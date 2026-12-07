@@ -5,7 +5,6 @@
 //! a colon as an interface child of its parent device.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::usb::{UsbDevice, UsbInterface};
@@ -37,23 +36,16 @@ fn parse_max_power(s: &str) -> u32 {
 
 fn read_interfaces(dev_path: &Path) -> Vec<UsbInterface> {
     let mut out = Vec::new();
-    let Ok(rd) = fs::read_dir(dev_path) else {
-        return out;
-    };
-    for entry in rd.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
+    for entry in reader::entries(dev_path) {
+        let name = entry.name;
         if !name.contains(':') {
             continue;
         }
-        let if_path = entry.path();
+        let if_path = entry.path;
         let Some(class) = reader::read_hex(if_path.join("bInterfaceClass")) else {
             continue;
         };
-        let driver = fs::read_link(if_path.join("driver"))
-            .ok()
-            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()))
-            .unwrap_or_default();
+        let driver = reader::resolve_link(if_path.join("driver")).unwrap_or_default();
         let number = name
             .rsplit_once('.')
             .and_then(|(_, n)| n.parse().ok())
@@ -86,12 +78,6 @@ struct PortView {
     connect_type: String,
 }
 
-fn link_basename(link: &Path) -> String {
-    link.file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// Resolve `<dev>/port`, then `<port>/peer`.
 ///
 /// Both are relative symlinks (`../5-0:1.0/usb5-port2`,
@@ -101,10 +87,10 @@ fn link_basename(link: &Path) -> String {
 /// keeps the injectable-root design working for fixtures.
 fn read_port_view(dev_path: &Path) -> PortView {
     let mut view = PortView::default();
-    let Ok(port_link) = fs::read_link(dev_path.join("port")) else {
+    let Some(port_link) = reader::read_link(dev_path.join("port")) else {
         return view;
     };
-    view.id = link_basename(&port_link);
+    view.id = reader::link_target_name(&port_link).unwrap_or_default();
     let port_dir = dev_path.join(&port_link);
 
     // The kernel writes the literal "unknown" on every hub-internal port.
@@ -114,8 +100,8 @@ fn read_port_view(dev_path: &Path) -> PortView {
         .filter(|s| s != "unknown")
         .unwrap_or_default();
 
-    if let Ok(peer_link) = fs::read_link(port_dir.join("peer")) {
-        view.peer_id = link_basename(&peer_link);
+    if let Some(peer_link) = reader::read_link(port_dir.join("peer")) {
+        view.peer_id = reader::link_target_name(&peer_link).unwrap_or_default();
         view.peer_state =
             reader::read_attr(port_dir.join(&peer_link).join("state")).unwrap_or_default();
     }

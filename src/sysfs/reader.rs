@@ -145,6 +145,55 @@ pub fn read_bytes(path: impl AsRef<Path>) -> Option<Vec<u8>> {
     }
 }
 
+/// A sysfs attribute listing its choices with the active one in brackets,
+/// such as power_supply `charge_behaviour` (`auto [inhibit-charge]
+/// force-discharge`) or `charge_type`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BracketedAttr {
+    /// The bracketed (currently active) choice, brackets removed.
+    pub selected: String,
+    /// Every choice in file order, brackets removed, the selected one
+    /// included.
+    pub options: Vec<String>,
+}
+
+/// Parse a `[x] y z` attribute value into a [`BracketedAttr`].
+///
+/// Tokens are separated by ASCII whitespace. Exactly one token must be
+/// wrapped in `[` and `]` with a non-empty inside free of further brackets;
+/// anything else (no selection, two selections, `[]`, empty input) yields
+/// `None`. Never panics.
+pub fn parse_bracketed(s: &str) -> Option<BracketedAttr> {
+    let mut selected: Option<String> = None;
+    let mut options = Vec::new();
+    for token in s.split_ascii_whitespace() {
+        let inner = token
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'));
+        match inner {
+            Some(inner) => {
+                if inner.is_empty() || inner.contains(['[', ']']) || selected.is_some() {
+                    return None;
+                }
+                selected = Some(inner.to_string());
+                options.push(inner.to_string());
+            }
+            None => options.push(token.to_string()),
+        }
+    }
+    Some(BracketedAttr {
+        selected: selected?,
+        options,
+    })
+}
+
+/// Read a bracketed sysfs attribute such as power_supply `charge_behaviour`
+/// or `charge_type`. Returns `None` when the file is missing, empty or
+/// malformed (see [`parse_bracketed`]).
+pub fn read_bracketed(path: impl AsRef<Path>) -> Option<BracketedAttr> {
+    read_attr(path).and_then(|s| parse_bracketed(&s))
+}
+
 /// `true` when the path exists.
 pub fn path_exists(path: impl AsRef<Path>) -> bool {
     path.as_ref().exists()
@@ -183,7 +232,13 @@ pub fn read_link(path: impl AsRef<Path>) -> Option<PathBuf> {
 /// reads. Returns `None` when the path is missing, is not a symlink, or its
 /// target has no final file name (`..`, `/`). Never panics.
 pub fn resolve_link(path: impl AsRef<Path>) -> Option<String> {
-    let target = read_link(path)?;
+    link_target_name(&read_link(path)?)
+}
+
+/// The final file name of a link target already read with [`read_link`],
+/// for callers that need both the raw target (to join against) and its
+/// name without reading the link twice. `None` for `..` or `/`.
+pub(crate) fn link_target_name(target: &Path) -> Option<String> {
     target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -373,6 +428,48 @@ mod tests {
         );
         assert!(read_link(d.path().join("file")).is_none());
         assert!(read_link("/no/such/path/usbeehive").is_none());
+    }
+
+    fn bracketed(selected: &str, options: &[&str]) -> BracketedAttr {
+        BracketedAttr {
+            selected: selected.to_string(),
+            options: options.iter().map(|o| o.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn parse_bracketed_picks_the_selection() {
+        assert_eq!(
+            parse_bracketed("[a] b c"),
+            Some(bracketed("a", &["a", "b", "c"]))
+        );
+        assert_eq!(
+            parse_bracketed("auto [inhibit-charge] force-discharge\n"),
+            Some(bracketed(
+                "inhibit-charge",
+                &["auto", "inhibit-charge", "force-discharge"]
+            ))
+        );
+        assert_eq!(
+            parse_bracketed("[only]"),
+            Some(bracketed("only", &["only"]))
+        );
+    }
+
+    #[test]
+    fn parse_bracketed_rejects_malformed_input() {
+        for s in ["", "[", "]]", "[] a", "a b c", "[a] [b]"] {
+            assert!(parse_bracketed(s).is_none(), "{s:?} must not parse");
+        }
+    }
+
+    #[test]
+    fn read_bracketed_reads_files() {
+        let d = tmp();
+        let p = d.path().join("charge_behaviour");
+        write(&p, "x [y]\n");
+        assert_eq!(read_bracketed(&p), Some(bracketed("y", &["x", "y"])));
+        assert!(read_bracketed("/no/such/path/usbeehive").is_none());
     }
 
     #[test]
