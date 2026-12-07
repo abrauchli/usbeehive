@@ -9,6 +9,7 @@ repository = "https://github.com/abrauchli/usbeehive"
 homepage = "https://github.com/abrauchli/usbeehive"
 readme = "README.md"
 rust-version = "1.85"
+resolver = "3"
 keywords = ["usb", "usb-c", "power-delivery", "sysfs", "cli"]
 categories = ["command-line-utilities", "hardware-support", "os::linux-apis"]
 exclude = [
