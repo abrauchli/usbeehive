@@ -765,7 +765,7 @@ pub struct DataRateAssessment {
 }
 
 /// Render an Mbps figure the way the CLI and the D-Bus prose do.
-fn rate_str(mbps: u32) -> String {
+pub(crate) fn rate_str(mbps: u32) -> String {
     if mbps >= 1_000 && mbps % 1_000 == 0 {
         format!("{} Gbps", mbps / 1_000)
     } else if mbps >= 1_000 {

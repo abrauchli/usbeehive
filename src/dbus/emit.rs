@@ -280,6 +280,7 @@ mod tests {
             resolved: vec![1],
             newly_rate_degraded: vec!["usb:1-1".into()],
             rate_restored: vec!["usb:3-3".into()],
+            ..Default::default()
         }
     }
 

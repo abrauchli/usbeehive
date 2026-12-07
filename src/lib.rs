@@ -62,6 +62,7 @@ pub mod typec;
 pub mod usb;
 pub mod usbclass;
 pub mod vendor;
+pub mod verdict;
 
 #[cfg(feature = "sysfs")]
 pub mod sysfs;
@@ -77,6 +78,7 @@ pub use summary::{Category, DeviceSummary, Status};
 pub use thunderbolt::ThunderboltRouter;
 pub use typec::{TypeCCable, TypeCIdentity, TypeCPartner, TypeCPort, TypeCPowerSupply};
 pub use usb::{LinkSpeed, UsbDevice, UsbInterface};
+pub use verdict::{Culprit, Family, Severity, VerdictRef};
 
 #[cfg(feature = "sysfs")]
 pub use sysfs::{

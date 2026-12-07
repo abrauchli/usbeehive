@@ -9,6 +9,7 @@ use crate::thunderbolt::ThunderboltRouter;
 use crate::topology::Topology;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
+use crate::verdict::{Family, VerdictChange, VerdictRef};
 
 use super::reader::Sysfs;
 
@@ -40,6 +41,11 @@ pub struct Snapshot {
 /// - `newly_rate_degraded` / `rate_restored` carry summary **ids** — the
 ///   data-side [`crate::bos::DataRateAssessment`], which lands on plain USB
 ///   devices that have no port number at all.
+///
+/// Those two Devices5 channels stay as they are. Devices6 reads the generic
+/// channel instead: `verdict_raised` / `verdict_updated` / `verdict_cleared`
+/// list [`VerdictChange`]s of every family, keyed by (id, family) on the
+/// envelope [`DeviceSummary::verdicts`] derives.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SnapshotDiff {
     /// Summary ids that exist in `self` but not in the previous snapshot.
@@ -68,10 +74,26 @@ pub struct SnapshotDiff {
     /// Summary ids whose previously-warning data-rate assessment cleared
     /// (e.g. the user moved the device to a faster port).
     pub rate_restored: Vec<String>,
+    /// Verdicts of any family that an entry carries now and did not carry
+    /// in the previous snapshot, including every verdict on a newly added
+    /// entry (Devices6 `VerdictChanged` `raised`, spec 8.1). `key` is the
+    /// new fingerprint.
+    pub verdict_raised: Vec<VerdictChange>,
+    /// Verdicts present before and after whose code, severity or culprit
+    /// changed (Devices6 `VerdictChanged` `updated`, spec 8.1). A change of
+    /// summary, detail or facts alone is not listed. `key` is the new
+    /// fingerprint.
+    pub verdict_updated: Vec<VerdictChange>,
+    /// Verdicts that disappeared from an entry that still exists (Devices6
+    /// `VerdictChanged` `cleared`, spec 8.1). A removed entry takes its
+    /// verdicts with it and is never listed here. `key` is the last
+    /// fingerprint before the verdict cleared.
+    pub verdict_cleared: Vec<VerdictChange>,
 }
 
 impl SnapshotDiff {
-    /// `true` when no entries appeared, disappeared, or changed.
+    /// `true` when no entries appeared, disappeared, or changed, and no
+    /// verdict transitioned.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty()
             && self.removed.is_empty()
@@ -80,6 +102,9 @@ impl SnapshotDiff {
             && self.changed.is_empty()
             && self.newly_rate_degraded.is_empty()
             && self.rate_restored.is_empty()
+            && self.verdict_raised.is_empty()
+            && self.verdict_updated.is_empty()
+            && self.verdict_cleared.is_empty()
     }
 }
 
@@ -179,6 +204,37 @@ impl Snapshot {
             }
         }
 
+        // Generic verdict channel (spec 8.1), keyed by (id, family) and
+        // fingerprinted on code, severity and culprit. Every family goes
+        // through here; a new family needs only a producer in `verdict.rs`.
+        let prev_by_id: HashMap<String, &DeviceSummary> =
+            previous.summaries.iter().map(|s| (s.id(), s)).collect();
+        let mut verdict_raised = Vec::new();
+        let mut verdict_updated = Vec::new();
+        let mut verdict_cleared = Vec::new();
+        for s in &self.summaries {
+            let id = s.id();
+            let now = s.verdicts();
+            let before = prev_by_id.get(&id).map(|p| p.verdicts());
+            for family in Family::ALL {
+                let key_in =
+                    |vs: &[VerdictRef]| vs.iter().find(|v| v.family == family).map(VerdictRef::key);
+                let now_key = key_in(&now);
+                let change = |key| VerdictChange {
+                    id: id.clone(),
+                    family,
+                    key,
+                };
+                match (before.as_deref().map(key_in), now_key) {
+                    // New entry, or a family the entry did not carry before.
+                    (None | Some(None), Some(k)) => verdict_raised.push(change(k)),
+                    (Some(Some(old)), Some(k)) if old != k => verdict_updated.push(change(k)),
+                    (Some(Some(old)), None) => verdict_cleared.push(change(old)),
+                    _ => {}
+                }
+            }
+        }
+
         SnapshotDiff {
             added,
             removed,
@@ -187,6 +243,9 @@ impl Snapshot {
             changed,
             newly_rate_degraded,
             rate_restored,
+            verdict_raised,
+            verdict_updated,
+            verdict_cleared,
         }
     }
 }
@@ -674,6 +733,140 @@ mod tests {
             summaries: build_summaries(&[usb], &[], &[], &[]),
             ..Default::default()
         };
+        let diff = snap.diff(&snap.clone());
+        assert!(diff.is_empty(), "{diff:?}");
+    }
+
+    fn rate(verdict: crate::bos::DataRateVerdict) -> crate::bos::DataRateAssessment {
+        use crate::bos::DataRateVerdict as V;
+        crate::bos::DataRateAssessment {
+            verdict,
+            negotiated_mbps: if verdict == V::Degraded { 480 } else { 10_000 },
+            capable_mbps: 10_000,
+            functional_floor_mbps: 5_000,
+            capable_gen: String::new(),
+            summary: "rate summary".into(),
+            detail: String::new(),
+            is_warning: verdict == V::Degraded,
+        }
+    }
+
+    fn usb_snapshot(ids: &[&str]) -> Snapshot {
+        let devs: Vec<UsbDevice> = ids
+            .iter()
+            .map(|id| UsbDevice {
+                bus_port: (*id).into(),
+                product: format!("dev {id}"),
+                ..Default::default()
+            })
+            .collect();
+        Snapshot {
+            summaries: build_summaries(&devs, &[], &[], &[]),
+            ..Default::default()
+        }
+    }
+
+    fn data_rate_change(id: &str, code: &'static str) -> VerdictChange {
+        use crate::verdict::{Culprit, Severity, VerdictKey};
+        let (severity, culprit) = match code {
+            "degraded" => (Severity::Warning, Culprit::Unknown),
+            "below_capability" => (Severity::Info, Culprit::Unknown),
+            _ => (Severity::Info, Culprit::None),
+        };
+        VerdictChange {
+            id: id.into(),
+            family: Family::DataRate,
+            key: VerdictKey {
+                code,
+                severity,
+                culprit,
+            },
+        }
+    }
+
+    #[test]
+    fn verdict_on_added_entry_is_raised() {
+        use crate::bos::DataRateVerdict as V;
+        let prev = usb_snapshot(&["1-1"]);
+        let mut cur = usb_snapshot(&["1-1", "1-2"]);
+        cur.summaries[1].data_rate = Some(rate(V::Degraded));
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.added, vec!["usb:1-2"]);
+        assert_eq!(
+            diff.verdict_raised,
+            vec![data_rate_change("usb:1-2", "degraded")]
+        );
+        assert!(diff.verdict_updated.is_empty());
+        assert!(diff.verdict_cleared.is_empty());
+    }
+
+    #[test]
+    fn removed_entry_gets_no_cleared_verdict() {
+        use crate::bos::DataRateVerdict as V;
+        let mut prev = usb_snapshot(&["1-1", "1-2"]);
+        prev.summaries[1].data_rate = Some(rate(V::Degraded));
+        let cur = usb_snapshot(&["1-1"]);
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.removed, vec!["usb:1-2"]);
+        assert!(diff.verdict_cleared.is_empty());
+        assert!(diff.verdict_raised.is_empty());
+    }
+
+    #[test]
+    fn code_change_is_updated_with_the_new_key() {
+        use crate::bos::DataRateVerdict as V;
+        let mut prev = usb_snapshot(&["1-1"]);
+        prev.summaries[0].data_rate = Some(rate(V::AtCapability));
+        let mut cur = usb_snapshot(&["1-1"]);
+        cur.summaries[0].data_rate = Some(rate(V::Degraded));
+        let diff = cur.diff(&prev);
+        assert_eq!(
+            diff.verdict_updated,
+            vec![data_rate_change("usb:1-1", "degraded")]
+        );
+        assert!(diff.verdict_raised.is_empty());
+        assert!(diff.verdict_cleared.is_empty());
+    }
+
+    #[test]
+    fn lost_verdict_is_cleared_with_the_last_key() {
+        use crate::bos::DataRateVerdict as V;
+        let mut prev = usb_snapshot(&["1-1"]);
+        prev.summaries[0].data_rate = Some(rate(V::BelowCapability));
+        let mut cur = usb_snapshot(&["1-1"]);
+        // Unknown publishes no verdict, exactly like an absent assessment.
+        cur.summaries[0].data_rate = Some(rate(V::Unknown));
+        let diff = cur.diff(&prev);
+        assert_eq!(
+            diff.verdict_cleared,
+            vec![data_rate_change("usb:1-1", "below_capability")]
+        );
+        assert!(diff.verdict_raised.is_empty());
+        assert!(diff.verdict_updated.is_empty());
+    }
+
+    #[test]
+    fn verdict_text_or_facts_change_alone_fires_nothing() {
+        use crate::bos::DataRateVerdict as V;
+        let mut prev = usb_snapshot(&["1-1"]);
+        prev.summaries[0].data_rate = Some(rate(V::BelowCapability));
+        let mut cur = usb_snapshot(&["1-1"]);
+        let mut a = rate(V::BelowCapability);
+        a.summary = "different words".into();
+        a.negotiated_mbps = 5_000;
+        cur.summaries[0].data_rate = Some(a);
+        let diff = cur.diff(&prev);
+        assert!(diff.verdict_raised.is_empty());
+        assert!(diff.verdict_updated.is_empty());
+        assert!(diff.verdict_cleared.is_empty());
+    }
+
+    #[test]
+    fn equal_snapshots_with_verdicts_diff_empty() {
+        use crate::bos::DataRateVerdict as V;
+        let mut snap = usb_snapshot(&["1-1", "1-2"]);
+        snap.summaries[0].data_rate = Some(rate(V::Degraded));
+        snap.summaries[1].data_rate = Some(rate(V::AtCapability));
         let diff = snap.diff(&snap.clone());
         assert!(diff.is_empty(), "{diff:?}");
     }
