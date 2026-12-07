@@ -116,6 +116,8 @@
       "epr_capable": false,
       "vdo_layout": "Pd3",
       "decode_warnings": [],
+      "classification": "Emarker",
+      "vpd": null,
       "vendor_id": 0,
       "vendor_name": "0x0000",
       "trust": {

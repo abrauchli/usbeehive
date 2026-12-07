@@ -115,6 +115,8 @@
       "epr_capable": false,
       "vdo_layout": "Pd2",
       "decode_warnings": [],
+      "classification": "Emarker",
+      "vpd": null,
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {

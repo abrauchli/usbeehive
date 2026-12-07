@@ -127,6 +127,8 @@
           "ReservedCurrent": 3
         }
       ],
+      "classification": "Emarker",
+      "vpd": null,
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {

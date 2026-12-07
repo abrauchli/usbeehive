@@ -43,7 +43,7 @@
       ],
       [
         "cable_type",
-        "passive"
+        "active"
       ],
       [
         "cable_vendor",
@@ -105,8 +105,8 @@
     },
     "power_delivery": null,
     "cable": {
-      "is_active": false,
-      "is_passive": true,
+      "is_active": true,
+      "is_passive": false,
       "cable_type": "passive",
       "plug_type": "type-c",
       "speed": "Usb32Gen2",
@@ -116,6 +116,8 @@
       "epr_capable": false,
       "vdo_layout": "Pd3",
       "decode_warnings": [],
+      "classification": "LayoutContradiction",
+      "vpd": null,
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {

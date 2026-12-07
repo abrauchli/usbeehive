@@ -1003,6 +1003,11 @@ impl DeviceSummary {
             } else if c.is_passive {
                 s.properties.push(("cable_type".into(), "passive".into()));
             }
+            // A VPD answered on SOP': a device on the cable path, not a
+            // cable. Its speed/current/power properties are absent above.
+            if c.vpd.is_some() {
+                s.properties.push(("cable.vpd".into(), "true".into()));
+            }
             if !c.vendor_name.is_empty() && !vendor::is_hex_fallback(&c.vendor_name) {
                 s.properties
                     .push(("cable_vendor".into(), c.vendor_name.clone()));
@@ -2254,6 +2259,31 @@ mod tests {
             .properties
             .iter()
             .any(|(k, _)| k == "cable.decode_warning"));
+    }
+
+    #[test]
+    fn vpd_cable_pushes_vpd_flag_and_no_ratings() {
+        use crate::typec::{TypeCCable, TypeCIdentity};
+        let port = TypeCPort {
+            port_number: 0,
+            partner: Some(crate::typec::TypeCPartner::default()),
+            ..Default::default()
+        };
+        let vpd = CableInfo::from_typec_cable(&TypeCCable {
+            r#type: "passive".into(),
+            identity: Some(TypeCIdentity {
+                vendor_id: 0x05AC,
+                product_id: 0,
+                vdos: vec![(6 << 27) | 0x05AC, 0, 0, 0x1200_451F],
+            }),
+            ..Default::default()
+        });
+        let s = DeviceSummary::from_typec_port(&port, None, Some(vpd), None);
+        let keys: Vec<_> = s.properties.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"cable.vpd"), "{keys:?}");
+        for absent in ["cable_speed", "cable_max_current", "cable_max_power"] {
+            assert!(!keys.contains(&absent), "{absent} in {keys:?}");
+        }
     }
 
     // --- Task 3: negotiated-speed cable cross-check tests ---

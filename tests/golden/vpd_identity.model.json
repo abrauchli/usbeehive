@@ -30,32 +30,16 @@
         "normal"
       ],
       [
-        "cable_speed",
-        "Reserved"
-      ],
-      [
-        "cable_max_current",
-        "USB Default"
-      ],
-      [
-        "cable_max_power",
-        "18W"
-      ],
-      [
         "cable_type",
         "passive"
       ],
       [
-        "cable_vendor",
-        "Apple"
-      ],
-      [
-        "cable.trust.reserved_bits",
+        "cable.vpd",
         "true"
       ],
       [
-        "cable.decode_warning",
-        "reserved speed value 7"
+        "cable_vendor",
+        "Apple"
       ]
     ],
     "link_speed_mbps": 0,
@@ -117,25 +101,30 @@
       "is_passive": true,
       "cable_type": "passive",
       "plug_type": "type-c",
-      "speed": {
-        "Reserved": 7
-      },
-      "current_rating": "UsbDefault",
-      "max_watts": 18,
-      "max_vbus_volts": 20,
+      "speed": null,
+      "current_rating": null,
+      "max_watts": 0,
+      "max_vbus_volts": null,
       "epr_capable": false,
-      "vdo_layout": "Pd3",
-      "decode_warnings": [
-        {
-          "ReservedSpeed": 7
-        }
-      ],
+      "vdo_layout": null,
+      "decode_warnings": [],
+      "classification": "Kernel",
+      "vpd": {
+        "hw_version": 1,
+        "fw_version": 2,
+        "vdo_version": 0,
+        "max_vbus_volts": 20,
+        "charge_through_current": "FiveAmp",
+        "vbus_impedance_mohm": 20,
+        "ground_impedance_mohm": 15,
+        "charge_through": true
+      },
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {
         "zero_vid": false,
         "vid_unknown": false,
-        "reserved_bits_set": true
+        "reserved_bits_set": false
       },
       "raw_attributes": {
         "plug_type": "type-c",

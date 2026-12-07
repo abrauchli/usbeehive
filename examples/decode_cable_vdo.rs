@@ -1,5 +1,6 @@
 //! Decode a hex ID Header and Cable VDO from the command line and print the
-//! parsed view.
+//! parsed view. When the ID Header names a VCONN-Powered Device, the second
+//! VDO is decoded as a VPD VDO instead.
 //!
 //! Run with:
 //!
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 
 use usbeehive::pd::{
     cable_current_label, cable_decode_warning_label, cable_speed_label, decode_cable_vdo,
-    decode_id_header, product_type_label, CableKind, PdRevision, ProductType,
+    decode_id_header, decode_vpd_vdo, product_type_label, CableKind, PdRevision, ProductType,
 };
 
 fn main() -> ExitCode {
@@ -49,6 +50,24 @@ fn main() -> ExitCode {
 
     if let Some(cable_arg) = args.get(1) {
         let cable_hex = parse_hex(cable_arg);
+        if id_hdr.ufp_product_type == Some(ProductType::Vpd) {
+            // A VCONN-Powered Device answers on SOP' with a VPD VDO, not a
+            // Cable VDO.
+            let vpd = decode_vpd_vdo(cable_hex);
+            println!();
+            println!("VPD VDO: 0x{cable_hex:08x}");
+            println!("  hw / fw      = {} / {}", vpd.hw_version, vpd.fw_version);
+            println!("  vdo version  = {}", vpd.vdo_version);
+            println!("  max VBUS     = {}V", vpd.max_vbus_volts);
+            println!(
+                "  CT current   = {}",
+                cable_current_label(vpd.charge_through_current)
+            );
+            println!("  VBUS imp.    = {} mOhm", vpd.vbus_impedance_mohm);
+            println!("  GND imp.     = {} mOhm", vpd.ground_impedance_mohm);
+            println!("  charge thru  = {}", vpd.charge_through);
+            return ExitCode::SUCCESS;
+        }
         let kind = if id_hdr.ufp_product_type == Some(ProductType::ActiveCable) {
             CableKind::Active
         } else {

@@ -6,6 +6,6 @@
   ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
   ⟨dim⟩• ⟨/⟩Cable max current: 5A
   ⟨dim⟩• ⟨/⟩Cable max power: 100W
-  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable type: active
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
 

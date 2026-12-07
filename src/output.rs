@@ -80,6 +80,8 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         "cable.trust.reserved_bits" => "Cable trust: reserved bits set",
         // A hint, not a trust warning — renders in the normal style.
         "cable.no_emarker" => "No cable e-marker visible (3A limit may apply)",
+        // A fact, not a warning — renders in the normal style.
+        "cable.vpd" => "VCONN-powered device on the cable path (not a cable)",
         // The device is linked below the speed its own descriptors say it
         // needs — the app's other headline use case, alongside slow cables.
         "usb_link_degraded" => "Linked below this device's own requirement",
@@ -696,6 +698,14 @@ mod tests {
         // The no-e-marker hint is informational — label only, no yellow.
         let out = render_property_string("cable.no_emarker", "true");
         assert!(out.contains("No cable e-marker visible"), "{out}");
+        assert!(!out.contains(YELLOW), "{out}");
+
+        // The VPD note is a fact, not a warning — normal style.
+        let out = render_property_string("cable.vpd", "true");
+        assert!(
+            out.contains("VCONN-powered device on the cable path (not a cable)"),
+            "{out}"
+        );
         assert!(!out.contains(YELLOW), "{out}");
     }
 

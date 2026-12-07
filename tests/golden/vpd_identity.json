@@ -1,9 +1,7 @@
 [
   {
     "cable": {
-      "current": "USB Default",
-      "maxWatts": 18,
-      "speed": "Reserved",
+      "maxWatts": 0,
       "type": "passive",
       "vendorId": "0x05ac",
       "vendorName": "Apple"
@@ -41,32 +39,16 @@
         "normal"
       ],
       [
-        "cable_speed",
-        "Reserved"
-      ],
-      [
-        "cable_max_current",
-        "USB Default"
-      ],
-      [
-        "cable_max_power",
-        "18W"
-      ],
-      [
         "cable_type",
         "passive"
       ],
       [
-        "cable_vendor",
-        "Apple"
-      ],
-      [
-        "cable.trust.reserved_bits",
+        "cable.vpd",
         "true"
       ],
       [
-        "cable.decode_warning",
-        "reserved speed value 7"
+        "cable_vendor",
+        "Apple"
       ]
     ],
     "status": "Connected",

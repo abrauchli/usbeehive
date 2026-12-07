@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::pd::{
-    decode_cable_vdo, decode_id_header, CableCurrent, CableDecodeWarning, CableKind, CableSpeed,
-    CableVdoLayout, PdRevision, ProductType,
+    decode_cable_vdo, decode_id_header, decode_vpd_vdo, CableCurrent, CableDecodeWarning,
+    CableKind, CableSpeed, CableVdoLayout, PdRevision, ProductType, VpdVdo,
 };
 use crate::typec::TypeCCable;
 use crate::vendor;
@@ -42,6 +42,27 @@ impl CableTrust {
     }
 }
 
+/// Where a cable's active / passive classification came from.
+///
+/// The rules port upstream WhatCable `Cable/CableClassification.swift`
+/// (`resolve`, Darryl Morley), with one Linux deviation: the bit-3
+/// contradiction only counts under the PD 3.x layout, because PD 2.0 defines
+/// bit 3 as "SOP'' controller present" on passive cables too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum CableClassification {
+    /// The e-marker's ID Header product type (active or passive cable)
+    /// decided.
+    Emarker,
+    /// The kernel `type` attribute decided: it reports the cable active
+    /// while the e-marker claims passive (the kernel is never downgraded),
+    /// or the e-marker does not identify as a cable at all.
+    Kernel,
+    /// The e-marker claims passive, but its PD 3.x Cable VDO sets bit 3,
+    /// which only active cables define, so the cable counts as active.
+    LayoutContradiction,
+}
+
 /// Decoded view of a cable's e-marker.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CableInfo {
@@ -71,6 +92,12 @@ pub struct CableInfo {
     pub vdo_layout: Option<CableVdoLayout>,
     /// Reserved encodings found in the Cable VDO (empty for a clean VDO).
     pub decode_warnings: Vec<CableDecodeWarning>,
+    /// Where [`Self::is_active`] / [`Self::is_passive`] came from; set by
+    /// [`Self::from_typec_cable`].
+    pub classification: Option<CableClassification>,
+    /// The decoded VPD VDO when the SOP' identity is a VCONN-Powered Device
+    /// rather than a cable. A VPD has no cable speed, current or power.
+    pub vpd: Option<VpdVdo>,
 
     /// Cable vendor ID (low 16 bits of the ID Header VDO).
     pub vendor_id: u16,
@@ -87,15 +114,34 @@ pub struct CableInfo {
 impl CableInfo {
     /// Decode a [`TypeCCable`] snapshot into a [`CableInfo`].
     ///
-    /// When the partner advertises an ID Header reporting an active cable,
-    /// [`Self::is_active`] is set even if the kernel `type` attribute said
-    /// `"passive"` — VDO data is the more authoritative source.
+    /// The SOP' ID Header's UFP product type decides what the 4th VDO is
+    /// (rules ported from upstream WhatCable `Cable/CableClassification.swift`):
+    ///
+    /// - **Active cable:** Cable VDO decoded with the active layout; the
+    ///   cable is active ([`CableClassification::Emarker`]), even when the
+    ///   kernel says passive.
+    /// - **Passive cable:** Cable VDO decoded with the passive layout. The
+    ///   cable is active when the kernel `type` says so
+    ///   ([`CableClassification::Kernel`]: e-marker data never downgrades
+    ///   the kernel) or when a PD 3.x VDO sets bit 3
+    ///   ([`CableClassification::LayoutContradiction`]); otherwise passive
+    ///   ([`CableClassification::Emarker`]).
+    /// - **VPD:** the 4th VDO is decoded as a VPD VDO into [`Self::vpd`]; no
+    ///   cable speed, current or power; active / passive from the kernel.
+    /// - **Anything else** (hub, peripheral, AMA, undefined) or no identity:
+    ///   nothing is decoded; active / passive from the kernel.
+    ///
+    /// The reserved-bits trust flag is kept only when the resolved kind
+    /// matches the header's: a promoted cable keeps its passive-layout
+    /// decode without raising a false trust flag.
     pub fn from_typec_cable(cable: &TypeCCable) -> CableInfo {
+        let kernel_active = cable.r#type == "active";
         let mut info = CableInfo {
             cable_type: cable.r#type.clone(),
             plug_type: cable.plug_type.clone(),
-            is_active: cable.r#type == "active",
+            is_active: kernel_active,
             is_passive: cable.r#type == "passive",
+            classification: Some(CableClassification::Kernel),
             raw_attributes: cable.raw_attributes.clone(),
             ..Default::default()
         };
@@ -109,14 +155,31 @@ impl CableInfo {
         let Some(&first) = id.vdos.first() else {
             return info;
         };
-        let hdr = decode_id_header(first);
-        let kind = if hdr.ufp_product_type == Some(ProductType::ActiveCable) {
-            CableKind::Active
-        } else {
-            CableKind::Passive
+        let header_kind = match decode_id_header(first).ufp_product_type {
+            Some(ProductType::ActiveCable) => CableKind::Active,
+            Some(ProductType::PassiveCable) => CableKind::Passive,
+            Some(ProductType::Vpd) => {
+                info.vpd = id.vdos.get(3).map(|&v| decode_vpd_vdo(v));
+                return info;
+            }
+            _ => return info,
         };
-        if let Some(&fourth) = id.vdos.get(3) {
-            let v = decode_cable_vdo(fourth, kind, PdRevision::parse(&cable.pd_revision));
+
+        let vdo = id
+            .vdos
+            .get(3)
+            .map(|&v| decode_cable_vdo(v, header_kind, PdRevision::parse(&cable.pd_revision)));
+        let (kind, classification) = match header_kind {
+            CableKind::Passive if kernel_active => (CableKind::Active, CableClassification::Kernel),
+            CableKind::Passive if vdo.is_some_and(|v| v.layout_contradiction) => {
+                (CableKind::Active, CableClassification::LayoutContradiction)
+            }
+            k => (k, CableClassification::Emarker),
+        };
+        info.is_active = kind == CableKind::Active;
+        info.is_passive = kind == CableKind::Passive;
+        info.classification = Some(classification);
+        if let Some(v) = vdo {
             info.speed = Some(v.speed);
             info.current_rating = Some(v.current_rating);
             info.max_watts = v.max_watts;
@@ -124,9 +187,7 @@ impl CableInfo {
             info.epr_capable = v.epr_capable;
             info.vdo_layout = Some(v.layout);
             info.decode_warnings = v.warnings();
-            info.is_active = v.is_active;
-            info.is_passive = !v.is_active;
-            info.trust.reserved_bits_set = v.reserved_bits_set;
+            info.trust.reserved_bits_set = kind == header_kind && v.reserved_bits_set;
         }
         info
     }
@@ -145,6 +206,134 @@ mod tests {
         }
     }
 
+    /// A cable with the given kernel `type`, revision and VDOs (Apple VID).
+    fn cable(kernel_type: &str, rev: &str, vdos: Vec<u32>) -> TypeCCable {
+        TypeCCable {
+            r#type: kernel_type.into(),
+            plug_type: String::new(),
+            identity: Some(id(vdos, 0x05AC)),
+            pd_revision: rev.into(),
+            raw_attributes: BTreeMap::new(),
+        }
+    }
+
+    const ACTIVE_HDR: u32 = 4 << 27;
+    const PASSIVE_HDR: u32 = 3 << 27;
+    const VPD_HDR: u32 = 6 << 27;
+
+    #[test]
+    fn active_header_is_active_from_the_emarker() {
+        let info = CableInfo::from_typec_cable(&cable(
+            "passive",
+            "3.1",
+            vec![ACTIVE_HDR, 0, 0, 3 | (2 << 5)],
+        ));
+        assert!(info.is_active);
+        assert!(!info.is_passive);
+        assert_eq!(info.classification, Some(CableClassification::Emarker));
+        assert_eq!(info.speed, Some(CableSpeed::Usb4Gen3));
+    }
+
+    #[test]
+    fn kernel_active_is_never_downgraded() {
+        // Passive header, PD 3.x bits 8..7 set (reserved on passive).
+        let raw = 2 | (2 << 5) | (1 << 7) | (1 << 8);
+        let info =
+            CableInfo::from_typec_cable(&cable("active", "3.1", vec![PASSIVE_HDR, 0, 0, raw]));
+        assert!(info.is_active);
+        assert!(!info.is_passive);
+        assert_eq!(info.classification, Some(CableClassification::Kernel));
+        // Decoded with the passive layout, but no trust flag on a promoted cable.
+        assert_eq!(info.vdo_layout, Some(CableVdoLayout::Pd3));
+        assert_eq!(info.speed, Some(CableSpeed::Usb32Gen2));
+        assert!(!info.trust.reserved_bits_set);
+    }
+
+    #[test]
+    fn pd3_passive_bit3_promotes_to_active() {
+        let raw = 2 | (1 << 3) | (1 << 5);
+        let info =
+            CableInfo::from_typec_cable(&cable("passive", "3.1", vec![PASSIVE_HDR, 0, 0, raw]));
+        assert!(info.is_active);
+        assert!(!info.is_passive);
+        assert_eq!(
+            info.classification,
+            Some(CableClassification::LayoutContradiction)
+        );
+        assert!(!info.trust.reserved_bits_set);
+    }
+
+    #[test]
+    fn pd20_passive_bit3_stays_passive() {
+        // Bit 3 is "SOP'' controller present" in PD 2.0, not active evidence.
+        let raw = 2 | (1 << 3) | (1 << 5);
+        let info =
+            CableInfo::from_typec_cable(&cable("passive", "2.0", vec![PASSIVE_HDR, 0, 0, raw]));
+        assert!(info.is_passive);
+        assert!(!info.is_active);
+        assert_eq!(info.classification, Some(CableClassification::Emarker));
+    }
+
+    #[test]
+    fn clean_passive_stays_passive_from_the_emarker() {
+        let info = CableInfo::from_typec_cable(&cable(
+            "passive",
+            "3.0",
+            vec![PASSIVE_HDR, 0, 0, 2 | (2 << 5)],
+        ));
+        assert!(info.is_passive);
+        assert!(!info.is_active);
+        assert_eq!(info.classification, Some(CableClassification::Emarker));
+    }
+
+    #[test]
+    fn vpd_identity_decodes_as_vpd_not_cable() {
+        // The VPD VDO's speed bits read 7 and its bit 8 is set: as a cable VDO
+        // that would be a reserved speed and a reserved-bits flag.
+        let info = CableInfo::from_typec_cable(&cable(
+            "passive",
+            "3.0",
+            vec![VPD_HDR, 0, 0, 0x1200_451F | 0x187],
+        ));
+        let vpd = info.vpd.expect("VPD decoded");
+        assert_eq!(vpd.hw_version, 1);
+        assert!(vpd.charge_through);
+        assert_eq!(info.speed, None);
+        assert_eq!(info.current_rating, None);
+        assert_eq!(info.max_watts, 0);
+        assert_eq!(info.vdo_layout, None);
+        assert!(info.decode_warnings.is_empty());
+        assert!(!info.trust.reserved_bits_set);
+        assert!(info.is_passive); // from the kernel string
+        assert_eq!(info.classification, Some(CableClassification::Kernel));
+        // Active / passive follows the kernel either way.
+        let info = CableInfo::from_typec_cable(&cable("active", "3.0", vec![VPD_HDR, 0, 0, 1]));
+        assert!(info.is_active);
+        assert!(info.vpd.is_some());
+    }
+
+    #[test]
+    fn non_cable_headers_decode_nothing() {
+        // Hub, Peripheral, AMA, undefined (0) and reserved (7) UFP types.
+        for ufp in [1u32, 2, 5, 0, 7] {
+            let info = CableInfo::from_typec_cable(&cable(
+                "passive",
+                "3.0",
+                vec![ufp << 27, 0, 0, 2 | (2 << 5) | (3 << 9) | (1 << 17)],
+            ));
+            assert_eq!(info.speed, None, "ufp {ufp}");
+            assert_eq!(info.current_rating, None, "ufp {ufp}");
+            assert_eq!(info.max_watts, 0, "ufp {ufp}");
+            assert!(info.vpd.is_none(), "ufp {ufp}");
+            assert!(info.is_passive, "ufp {ufp}");
+            assert_eq!(
+                info.classification,
+                Some(CableClassification::Kernel),
+                "ufp {ufp}"
+            );
+        }
+    }
+
     #[test]
     fn passive_string_only() {
         let c = TypeCCable {
@@ -158,6 +347,7 @@ mod tests {
         assert!(info.is_passive);
         assert!(info.speed.is_none());
         assert_eq!(info.max_watts, 0);
+        assert_eq!(info.classification, Some(CableClassification::Kernel));
     }
 
     #[test]
@@ -165,7 +355,7 @@ mod tests {
         let id_hdr = 4u32 << 27;
         let cable_vdo = 2u32 | (2 << 5) | (3 << 9);
         let cable = TypeCCable {
-            r#type: "passive".into(), // overridden by VDO active flag
+            r#type: "passive".into(), // overridden by the active ID header
             plug_type: String::new(),
             identity: Some(id(vec![id_hdr, 0, 0, cable_vdo], 0x05AC)),
             pd_revision: String::new(),

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cable.vpd` property.** An additive flag on Devices5 (the interface
+  stays `org.usbeehive.Devices5`), rendered as "VCONN-powered device on the
+  cable path (not a cable)". It fires when the SOP' identity is a
+  VCONN-Powered Device.
+
+- **Cable classification and VPD decode in the model.** `CableInfo` gains
+  `classification` (`cable::CableClassification`: `Emarker`, `Kernel` or
+  `LayoutContradiction`, the source of the active / passive verdict) and
+  `vpd` (`pd::VpdVdo`, the decoded VPD VDO). New library API:
+  `pd::VpdVdo`, `pd::decode_vpd_vdo`, `ProductType::Host`,
+  `ProductType::PowerBrick`.
+
 ### Changed
 
 - **Cable max power caps delivery at 48 V and shows 240W only for
@@ -97,6 +111,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   took the Product VDO's low half, which is bcdDevice. It now takes bits
   31:16, the USB Product ID, as the kernel's `PD_PRODUCT_PID` does; bcdDevice
   stays readable as `vdos[2] & 0xFFFF`.
+
+- **Kernel-active cables are never shown as passive.** An e-marker claiming
+  a passive cable used to override the kernel's `type` of `active`. The
+  kernel now wins in that direction (classification `Kernel`); e-marker data
+  only upgrades a cable to active.
+
+- **A passive-claiming PD 3.x Cable VDO with bit 3 set counts as active.**
+  Bit 3 is defined only for active cables under PD 3.x, so the cable is
+  classified active (`LayoutContradiction`). Under PD 2.0 bit 3 is "SOP''
+  controller present" for passive cables too, so it stays passive there (a
+  Linux deviation from upstream WhatCable, which has no PD revision input).
+  A promoted cable keeps its passive-layout decode and raises no
+  reserved-bits trust flag.
+
+- **The Cable VDO is decoded only when the ID Header says cable.** A
+  partner on SOP' whose ID Header names a hub, peripheral, AMA or nothing no
+  longer gets cable speed, current or power from its 4th VDO.
+
+- **VPDs decode as VPDs.** A VCONN-Powered Device's 4th VDO used to be read
+  as a Cable VDO, which invented a cable speed (`Reserved`), a current, a
+  `Cable max power` and a reserved-bits trust flag. It is now decoded as a
+  VPD VDO; the speed, current, power, decode-warning and trust lines are
+  gone, and the `cable.vpd` line says what the device is.
 
 ## [0.12.1] - 2026-09-17
 

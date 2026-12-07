@@ -10,6 +10,8 @@
 //!   active cables: 4th and 5th VDOs). The layout depends on the cable's PD
 //!   revision ([`PdRevision`]) and kind ([`CableKind`]); see
 //!   [`cable_vdo_layout`].
+//! - [`decode_vpd_vdo`] — parses a **VPD VDO** (the 4th VDO when the SOP'
+//!   ID Header names a VCONN-Powered Device instead of a cable).
 //!
 //! Decoders are pure functions: hand them a `u32` and they return strongly
 //! typed enums. They never read sysfs, never panic, and never allocate
@@ -512,6 +514,56 @@ pub fn decode_cable_vdo(vdo: u32, kind: CableKind, rev: Option<PdRevision>) -> C
     }
 }
 
+/// Decoded fields of a VPD (VCONN-Powered Device) VDO.
+///
+/// A VPD answers Discover Identity on SOP' like a cable e-marker does, but
+/// it is a device on the cable path (e.g. a charge-through dongle), not a
+/// cable: its 4th VDO is a VPD VDO, never a Cable VDO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct VpdVdo {
+    /// Hardware version (bits 31..28).
+    pub hw_version: u8,
+    /// Firmware version (bits 27..24).
+    pub fw_version: u8,
+    /// VDO version (bits 23..21); only 0 is valid.
+    pub vdo_version: u8,
+    /// Maximum VBUS voltage in volts, from bits 16..15: 0 gives 20, the
+    /// deprecated encodings 1 and 2 give 20, 3 gives 50.
+    pub max_vbus_volts: u32,
+    /// Charge-through current support (bit 14): 0 is 3 A, 1 is 5 A.
+    pub charge_through_current: CableCurrent,
+    /// VBUS impedance in milliohms (bits 12..7, in 2 mΩ units).
+    pub vbus_impedance_mohm: u32,
+    /// Ground impedance in milliohms (bits 6..1, in 1 mΩ units).
+    pub ground_impedance_mohm: u32,
+    /// `true` when the VPD supports charge-through (bit 0).
+    pub charge_through: bool,
+}
+
+/// Decode a VPD VDO.
+///
+/// Derived from WhatCable `PD/USBPDVDO.swift` `decodeVPDVDO` (Darryl
+/// Morley); bit layout per USB-PD R3.2 Table 6.45 (bits 16..15, 14 and 0
+/// also in the kernel's `include/linux/usb/pd_vdo.h` "VPD VDO"). Total over
+/// every `u32`.
+pub fn decode_vpd_vdo(vdo: u32) -> VpdVdo {
+    VpdVdo {
+        hw_version: ((vdo >> 28) & 0xF) as u8,
+        fw_version: ((vdo >> 24) & 0xF) as u8,
+        vdo_version: ((vdo >> 21) & 0x7) as u8,
+        max_vbus_volts: if (vdo >> 15) & 0x3 == 3 { 50 } else { 20 },
+        charge_through_current: if (vdo >> 14) & 1 != 0 {
+            CableCurrent::FiveAmp
+        } else {
+            CableCurrent::ThreeAmp
+        },
+        vbus_impedance_mohm: ((vdo >> 7) & 0x3F) * 2,
+        ground_impedance_mohm: (vdo >> 1) & 0x3F,
+        charge_through: vdo & 1 != 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,5 +924,35 @@ mod tests {
         assert_eq!(cable_speed_max_gbps(CableSpeed::Reserved(5)), 0);
         assert_eq!(cable_current_label(CableCurrent::Reserved(3)), "Reserved");
         assert!(cable_current_max_amps(CableCurrent::Reserved(3)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vpd_vdo_decodes_every_field() {
+        let v = decode_vpd_vdo(0x1200_451F);
+        assert_eq!(v.hw_version, 1);
+        assert_eq!(v.fw_version, 2);
+        assert_eq!(v.vdo_version, 0);
+        assert_eq!(v.max_vbus_volts, 20);
+        assert_eq!(v.charge_through_current, CableCurrent::FiveAmp);
+        assert_eq!(v.vbus_impedance_mohm, 20);
+        assert_eq!(v.ground_impedance_mohm, 15);
+        assert!(v.charge_through);
+    }
+
+    #[test]
+    fn vpd_vdo_max_vbus_and_current_encodings() {
+        let volts = |enc: u32| decode_vpd_vdo(enc << 15).max_vbus_volts;
+        assert_eq!(volts(0), 20);
+        assert_eq!(volts(1), 20); // deprecated
+        assert_eq!(volts(2), 20); // deprecated
+        assert_eq!(volts(3), 50);
+        let v = decode_vpd_vdo(0);
+        assert_eq!(v.charge_through_current, CableCurrent::ThreeAmp);
+        assert!(!v.charge_through);
+        let v = decode_vpd_vdo(u32::MAX);
+        assert_eq!(v.hw_version, 15);
+        assert_eq!(v.vdo_version, 7);
+        assert_eq!(v.vbus_impedance_mohm, 126);
+        assert_eq!(v.ground_impedance_mohm, 63);
     }
 }
