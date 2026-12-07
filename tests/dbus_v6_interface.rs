@@ -696,3 +696,226 @@ const DEVICES6_INTROSPECTION: &str = r#"<interface name="org.usbeehive.Devices6"
   </property>
 </interface>
 "#;
+
+// --- power and typec sections (03-09) -------------------------------------
+
+/// Apple's USB-IF vendor ID.
+const APPLE_VID: u32 = 0x05AC;
+/// ID header product type (bits 29..27): passive cable.
+const PASSIVE_CABLE: u32 = 3 << 27;
+
+fn fixed_pdo(voltage_mv: u32, current_ma: u32) -> PdoFixture {
+    PdoFixture {
+        voltage_mv,
+        current_ma,
+        power_mw: voltage_mv * current_ma / 1000,
+        kind: "fixed_supply",
+        min_voltage_mv: 0,
+        max_voltage_mv: 0,
+    }
+}
+
+/// The golden `epr_charger_epr_cable` setup (a 140 W EPR charger on the
+/// sink port0 of a laptop, through a 240 W EPR cable), with the UCSI
+/// supply online at a 28 V / 5 A operating point so one PDO is active.
+fn write_epr_charger_epr_cable(r: &Path) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        r,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(r, "port0", "device", &[]);
+    write_ucsi_source_psy(
+        r,
+        controller,
+        1,
+        &[
+            ("online", "1"),
+            ("voltage_now", "28000000"),
+            ("current_now", "5000000"),
+        ],
+    );
+    write_pd_port(
+        r,
+        "pd0",
+        0,
+        &[
+            fixed_pdo(5000, 3000),
+            fixed_pdo(9000, 3000),
+            fixed_pdo(15_000, 3000),
+            fixed_pdo(20_000, 5000),
+            fixed_pdo(28_000, 5000),
+        ],
+    );
+    write_cable(
+        r,
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (2 << 5) | (3 << 9) | (1 << 17),
+        "3.1",
+    );
+}
+
+/// `port0-cable`: passive, Type-C plug, the given ID header and Cable VDO,
+/// zero cert stat and product, and the cable's PD revision.
+fn write_cable(r: &Path, id_header: u32, vdo: u32, rev: &str) {
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", id_header),
+            ("cert_stat", 0),
+            ("product", 0),
+            ("product_type_vdo1", vdo),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", rev);
+}
+
+fn iface_over(root: &TempRoot, write: fn(&Path)) -> Devices6Iface {
+    write(root.path());
+    let state = make_state(root.path());
+    state.lock().unwrap().refresh();
+    Devices6Iface { state }
+}
+
+fn dict_items(v: &OwnedValue) -> Vec<HashMap<String, OwnedValue>> {
+    let list: Vec<OwnedValue> = Vec::try_from(v.try_clone().unwrap()).unwrap();
+    list.iter().map(dict).collect()
+}
+
+#[test]
+fn epr_charger_power_section_carries_the_contract_and_pdos() {
+    let root = TempRoot::new("dbus6-power");
+    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(port.status, "charging");
+
+    let power = section(&port, "power");
+    assert_eq!(string(&power["role"]), "sink");
+    assert_eq!(uint(&power["contract_mw"]), 140_000);
+    assert_eq!(uint(&power["contract_mv"]), 28_000);
+    assert_eq!(uint(&power["requested_ma"]), 5000);
+    assert_eq!(uint(&power["requested_mw"]), 140_000);
+    assert_eq!(uint(&power["charger_max_mw"]), 140_000);
+    assert!(!power.contains_key("sourcing_mw"));
+
+    let pdos = dict_items(&power["pdos"]);
+    assert_eq!(pdos.len(), 5);
+    let indices: Vec<u32> = pdos.iter().map(|p| uint(&p["index"])).collect();
+    assert_eq!(indices, [1, 2, 3, 4, 5], "kernel order, 1-based");
+    let active: Vec<u32> = pdos
+        .iter()
+        .filter(|p| boolean(&p["active"]))
+        .map(|p| uint(&p["index"]))
+        .collect();
+    assert_eq!(active, [5], "exactly the 28 V PDO is active");
+    for p in &pdos {
+        assert_eq!(string(&p["kind"]), "fixed");
+        assert!(!p.contains_key("max_voltage_mv"), "fixed supply");
+    }
+    assert_eq!(uint(&pdos[4]["voltage_mv"]), 28_000);
+    assert_eq!(uint(&pdos[4]["current_ma"]), 5000);
+    assert_eq!(uint(&pdos[4]["power_mw"]), 140_000);
+}
+
+#[test]
+fn epr_charger_typec_section_is_tokens_and_known_false_flags() {
+    let root = TempRoot::new("dbus6-typec");
+    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert_eq!(uint(&typec["port_number"]), 0);
+    assert_eq!(string(&typec["data_role"]), "device");
+    assert_eq!(string(&typec["power_role"]), "sink");
+    assert_eq!(string(&typec["port_type"]), "dual_role");
+    assert_eq!(string(&typec["power_op_mode"]), "usb_power_delivery");
+    assert_eq!(string(&typec["orientation"]), "normal");
+    assert_eq!(string(&typec["pd_revision"]), "3.1");
+    for flag in [
+        "dp_active",
+        "dp_advertised",
+        "tb_active",
+        "tb_advertised",
+        "usb4_active",
+    ] {
+        assert!(!boolean(&typec[flag]), "{flag} is a known false");
+    }
+    assert!(
+        !typec.contains_key("altmodes"),
+        "the charger advertises none"
+    );
+}
+
+#[test]
+fn empty_port_has_no_power_section_and_no_altmodes() {
+    let root = TempRoot::new("dbus6-empty-port");
+    let iface = iface_over(&root, |r| {
+        write_typec_port(
+            r,
+            "port0",
+            &[
+                ("data_role", "[host] device"),
+                ("power_role", "[source] sink"),
+                ("port_type", "dual"),
+                ("orientation", "unknown"),
+            ],
+        );
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(port.status, "empty");
+    assert!(!port.sections.contains_key("power"), "{:?}", port.sections);
+    let typec = section(&port, "typec");
+    assert_eq!(string(&typec["data_role"]), "host");
+    for key in ["orientation", "altmodes", "dp_active", "usb4_active"] {
+        assert!(!typec.contains_key(key), "{key} must be absent");
+    }
+}
+
+/// BOS with one Billboard capability: DisplayPort mode 1, configuration
+/// unsuccessful, no USB PD communication.
+fn billboard_bos() -> Vec<u8> {
+    let mut cap = vec![0x00, 0x10, 0x0D, 0x00, 0x01, 0x00, 0x00, 0x00];
+    let mut configured = [0u8; 32];
+    configured[0] = 0b10;
+    cap.extend_from_slice(&configured);
+    cap.extend_from_slice(&[0x10, 0x01, 0x01, 0x00]);
+    cap.extend_from_slice(&[0x01, 0xFF, 0x01, 0x00]);
+    cap[0] = cap.len() as u8;
+    let total = (5 + cap.len()) as u16;
+    let mut bos = vec![0x05, 0x0F, total as u8, (total >> 8) as u8, 0x01];
+    bos.extend_from_slice(&cap);
+    bos
+}
+
+#[test]
+fn billboard_device_carries_billboard_keys_and_plain_devices_no_typec() {
+    let root = TempRoot::new("dbus6-billboard");
+    let iface = iface_over(&root, |r| {
+        write_adapter_behind_usb2_hub(r);
+        write_bos(r, "2-1", &billboard_bos());
+    });
+    let hub = section(&entry_by_id(&iface, "usb:2-1"), "typec");
+    assert_eq!(string(&hub["billboard_state"]), "unsuccessful");
+    let modes = dict_items(&hub["billboard_altmodes"]);
+    assert_eq!(modes.len(), 1);
+    assert_eq!(uint(&modes[0]["svid"]), 0xFF01);
+    assert_eq!(uint(&modes[0]["mode"]), 1);
+    assert_eq!(string(&modes[0]["state"]), "unsuccessful");
+    let failures: Vec<String> =
+        Vec::try_from(hub["billboard_failures"].try_clone().unwrap()).unwrap();
+    assert_eq!(failures, ["no_usb_pd"]);
+    assert!(!hub.contains_key("port_number"));
+
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    assert!(!adapter.sections.contains_key("typec"));
+}

@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{Dict, OwnedValue, Type, Value};
+use zbus::zvariant::{Array, Dict, OwnedValue, Type, Value};
 
 use super::{emit, State};
 use crate::summary::{BuildContext, Category, DeviceSummary, Status};
@@ -30,7 +30,9 @@ use crate::topology::Topology;
 
 mod identity;
 mod link;
+mod power;
 mod topology;
+mod typec;
 mod verdicts;
 
 pub use verdicts::verdict_map;
@@ -77,6 +79,17 @@ pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Value<'a
     }
 }
 
+/// An `aa{sv}` list of `items`, in order. An empty list is a real value
+/// (spec `trust.flags`: "read, nothing to flag").
+pub(crate) fn dict_list(items: Vec<SectionMap>) -> Option<OwnedValue> {
+    let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
+    for item in items {
+        // The element signature is `a{sv}` by construction.
+        let _ = list.append(Value::Dict(Dict::from(item)));
+    }
+    ov(Value::Array(list))
+}
+
 /// A section builder: the section name and its map, or `None` when the
 /// entry has no such section. An empty map is dropped as well.
 type SectionBuilder = fn(&DeviceSummary, &BuildContext<'_>) -> Option<(&'static str, SectionMap)>;
@@ -84,8 +97,13 @@ type SectionBuilder = fn(&DeviceSummary, &BuildContext<'_>) -> Option<(&'static 
 /// Every `a{sv}` section builder, in publication order (D-13). The
 /// `verdicts` section is not listed: [`entries`] appends it to every entry
 /// from [`DeviceSummary::verdicts`].
-pub(crate) const SECTION_BUILDERS: &[SectionBuilder] =
-    &[identity::identity, link::link, topology::topology];
+pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
+    identity::identity,
+    link::link,
+    topology::topology,
+    power::power,
+    typec::typec,
+];
 
 /// Section and capability names this daemon populates (spec 2.3
 /// `Features`). Lists only what is populated today.
@@ -93,6 +111,8 @@ pub const FEATURES: &[&str] = &[
     "identity",
     "link",
     "topology",
+    "power",
+    "typec",
     "verdicts",
     // One name per verdict family with a producer (D-23).
     "verdict:charging",
