@@ -689,3 +689,131 @@ mod tests {
         assert!(!d.present);
     }
 }
+
+/// Characterization guard for D-14: the `org.usbeehive.Devices5`
+/// introspection XML is frozen. The expected text was captured from the
+/// pre-split code at 4b4c409; any change to a method, property or signal
+/// signature shows up here as an XML diff.
+#[cfg(test)]
+mod introspection_guard {
+    use super::*;
+
+    const DEVICES5_INTROSPECTION: &str = r#"<interface name="org.usbeehive.Devices5">
+  <!--
+   Return one [`DeviceEntry`] per summary in the latest snapshot.
+   -->
+  <method name="ListDevices">
+    <arg type="a(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)" direction="out"/>
+  </method>
+  <!--
+   Type-C `port_number`s currently exposed (in snapshot order).
+   -->
+  <method name="ListPorts">
+    <arg type="ai" direction="out"/>
+  </method>
+  <!--
+   Charging diagnostic for `port_number`. Returns
+   `DiagnosticEntry { present: false, .. }` when no diagnostic exists.
+   -->
+  <method name="Diagnose">
+    <arg name="port_number" type="i" direction="in"/>
+    <arg type="(bsssb)" direction="out"/>
+  </method>
+  <!--
+   Full structured snapshot serialised with `serde_json`. Mirrors the
+   CLI's `--json` output so any client can deserialise it without
+   re-deriving D-Bus types for every nested field.
+   -->
+  <method name="SnapshotJson">
+    <arg type="s" direction="out"/>
+  </method>
+  <!--
+   Force a re-enumeration. Returns the new summary count.
+   -->
+  <method name="Refresh">
+    <arg type="u" direction="out"/>
+  </method>
+  <!--
+   Emitted when a new device or port becomes visible.
+   -->
+  <signal name="DeviceAdded">
+    <arg name="id" type="s"/>
+    <arg name="headline" type="s"/>
+  </signal>
+  <!--
+   Emitted when a previously-visible device or port disappears.
+   -->
+  <signal name="DeviceRemoved">
+    <arg name="id" type="s"/>
+  </signal>
+  <!--
+   Emitted when a device/port that remains present changes user-visible
+   state (status, role, transport, link speed, active PDO, driver).
+   Additive — existing consumers ignore it; new consumers re-snapshot.
+   Excludes raw power-magnitude jitter.
+   -->
+  <signal name="DeviceChanged">
+    <arg name="id" type="s"/>
+  </signal>
+  <!--
+   Emitted when a port's charging diagnostic newly raises `is_warning`.
+   Payload duplicates `entry.charging_diag.{summary,detail}` so the
+   signal is self-contained for notification UX.
+   -->
+  <signal name="CapabilityDegraded">
+    <arg name="port_number" type="i"/>
+    <arg name="summary" type="s"/>
+    <arg name="detail" type="s"/>
+  </signal>
+  <!--
+   Emitted when a port that was previously raising `is_warning` no
+   longer is — the bottleneck cleared.
+   -->
+  <signal name="CapabilityRestored">
+    <arg name="port_number" type="i"/>
+  </signal>
+  <!--
+   Emitted when a USB device's **data-rate** assessment newly raises
+   `is_warning` — the link negotiated below the speed the device's own
+   BOS declares it needs for full functionality.
+
+   Keyed on the summary `id` string, not a Type-C port number: the
+   affected device is usually a plain USB device behind a hub and has no
+   port number. Payload duplicates the `usb_link_*` properties' prose so
+   the signal is self-contained for notification UX.
+
+   Additive — does not bump the interface, same as `DeviceChanged`.
+   -->
+  <signal name="DataRateDegraded">
+    <arg name="id" type="s"/>
+    <arg name="summary" type="s"/>
+    <arg name="detail" type="s"/>
+  </signal>
+  <!--
+   Emitted when a device that was previously raising a data-rate warning
+   no longer is — e.g. the user moved it to a faster port.
+   -->
+  <signal name="DataRateRestored">
+    <arg name="id" type="s"/>
+  </signal>
+  <!--
+   Number of summaries in the latest snapshot.
+   -->
+  <property name="DeviceCount" type="u" access="read"/>
+  <!--
+   Crate version, e.g. `"0.5.1"`.
+   -->
+  <property name="Version" type="s" access="read"/>
+</interface>
+"#;
+
+    #[test]
+    fn devices5_introspection_xml_is_unchanged() {
+        let manager = DeviceManager::with_sysfs(crate::Sysfs::with_root("/no/such/usbeehive"));
+        let state = Arc::new(Mutex::new(State::new(manager)));
+        let iface = DevicesIface { state };
+        let mut xml = String::new();
+        zbus::object_server::Interface::introspect_to_writer(&iface, &mut xml, 0);
+        assert_eq!(xml, DEVICES5_INTROSPECTION);
+    }
+}
