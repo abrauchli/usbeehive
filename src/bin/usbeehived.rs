@@ -3,10 +3,12 @@
 //! Hosts `org.usbeehive.Devices5` and `org.usbeehive.Devices6` on one
 //! object path of the session bus (see [`usbeehive::dbus`]). A background thread runs the libudev hot-plug
 //! loop, refreshes the [`DeviceManager`] under a mutex, plans the
-//! Devices5 signals with [`usbeehive::dbus::emit::plan_v5`] and, after
+//! Devices5 signals with [`usbeehive::dbus::emit::plan_v5`] and the
+//! Devices6 signals with [`usbeehive::dbus::emit::plan_v6`] and, after
 //! releasing the mutex, emits them (`DeviceAdded` / `DeviceRemoved` /
 //! `DeviceChanged` / `CapabilityDegraded` / `CapabilityRestored` /
-//! `DataRateDegraded` / `DataRateRestored`) as the snapshot changes.
+//! `DataRateDegraded` / `DataRateRestored`, then `DevicesChanged` /
+//! `VerdictChanged`) as the snapshot changes.
 //!
 //! Run with `RUST_LOG=info` for connect/disconnect tracing on stderr.
 //!
@@ -146,18 +148,27 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         // `Timer` refreshes like `Hotplug`; the daemon requests no timer
         // wakes yet, so every call returns `Ok(None)`.
         let result = run_loop_with(config, |reason| {
+            let origin = match reason {
+                RefreshReason::Timer => emit::Origin::Timer,
+                _ => emit::Origin::Hotplug,
+            };
             // Refresh and plan the signals under the lock, then drop the
             // guard before any D-Bus call: a slow bus or a method call
             // waiting on the same lock must never stall the refresh thread.
+            // Devices5 signals first, then Devices6 (`plan_v6`).
             let signals = {
                 let mut guard = watcher_state.lock().expect("state mutex poisoned");
                 let diff = guard.refresh();
-                emit::plan_v5(guard.manager.devices(), &diff)
+                let mut signals = emit::plan_v5(guard.manager.devices(), &diff);
+                signals.extend(emit::plan_v6(&guard, &diff, origin));
+                signals
             };
 
             if matches!(reason, RefreshReason::Initial) {
                 // Baseline-prime: don't fire signals for the devices that
-                // were already plugged in when we started.
+                // were already plugged in when we started (Devices6 spec
+                // 8.2: the initial enumeration sets Generation to 1 and
+                // emits nothing).
                 return Ok(None);
             }
 
@@ -179,7 +190,8 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Emit the planned Devices5 `signals` on the published interface.
+/// Emit the planned Devices5 and Devices6 `signals` on the published
+/// object path.
 ///
 /// Called without the state lock held.
 fn send_signals(connection: &zbus::blocking::Connection, signals: &[emit::Signal]) {

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{Dict, OwnedValue, Type, Value};
 
-use super::State;
+use super::{emit, State};
 use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
@@ -227,10 +227,26 @@ impl Devices6Iface {
 
     /// Force a re-enumeration. Returns the `Generation` after it.
     #[zbus(out_args("generation"))]
-    fn refresh(&self) -> u32 {
-        let mut state = self.state.lock().expect("state mutex poisoned");
-        let _ = state.refresh();
-        state.generation
+    async fn refresh(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        // Refresh and plan under the lock, send after it drops (T-03-14).
+        // The transitions this call consumes would otherwise never reach
+        // either interface's subscribers, so it sends both plans.
+        let (signals, generation) = {
+            let mut state = self.state.lock().expect("state mutex poisoned");
+            let first = state.generation == 0;
+            let diff = state.refresh();
+            let signals = if first {
+                // The initial enumeration emits nothing (spec 8.2).
+                Vec::new()
+            } else {
+                let mut signals = emit::plan_v5(state.manager.devices(), &diff);
+                signals.extend(emit::plan_v6(&state, &diff, emit::Origin::Method));
+                signals
+            };
+            (signals, state.generation)
+        };
+        emit::send(&emitter, &signals).await;
+        generation
     }
 
     /// Full structured snapshot as JSON, mirroring CLI `--json`. Diagnostic

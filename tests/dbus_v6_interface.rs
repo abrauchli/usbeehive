@@ -426,6 +426,53 @@ fn since_generation_moves_on_update_and_leaves_on_clear() {
     assert_eq!(guard.prior_since.get(&key), Some(&2));
 }
 
+#[test]
+fn plan_v6_over_a_real_refresh_updates_the_verdict_at_the_new_generation() {
+    use usbeehive::dbus::emit::{plan_v6, Origin, Signal};
+
+    let root = TempRoot::new("dbus6-plan");
+    write_adapter_behind_usb2_hub(root.path());
+    let state = make_state(root.path());
+    let mut guard = state.lock().unwrap();
+    guard.refresh();
+    let quiet = guard.refresh();
+    assert!(plan_v6(&guard, &quiet, Origin::Hotplug).is_empty());
+
+    write_bos(root.path(), "2-1.1", BOS_LAN_SS_FLOOR);
+    let diff = guard.refresh();
+    let signals = plan_v6(&guard, &diff, Origin::Timer);
+    let verdicts: Vec<_> = signals
+        .iter()
+        .filter_map(|s| match s {
+            Signal::VerdictChanged {
+                id,
+                family,
+                change,
+                verdict,
+            } => Some((id.as_str(), family.as_str(), change.as_str(), verdict)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(verdicts.len(), 1, "{signals:?}");
+    let (id, family, change, verdict) = verdicts[0];
+    assert_eq!((id, family, change), ("usb:2-1.1", "data_rate", "updated"));
+    assert_eq!(string(&verdict["code"]), "degraded");
+    assert_eq!(uint(&verdict["since_generation"]), 2);
+    for s in &signals {
+        if let Signal::DevicesChanged { generation, .. } = s {
+            assert_eq!(*generation, 2);
+        }
+    }
+    // Every DevicesChanged precedes every VerdictChanged.
+    let first_verdict = signals
+        .iter()
+        .position(|s| matches!(s, Signal::VerdictChanged { .. }))
+        .unwrap();
+    assert!(signals[first_verdict..]
+        .iter()
+        .all(|s| matches!(s, Signal::VerdictChanged { .. })));
+}
+
 fn verdict_of_opt(e: &Entry, family: &str) -> Option<HashMap<String, OwnedValue>> {
     e.sections.get("verdicts")?;
     verdict_of(e, family)

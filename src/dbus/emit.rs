@@ -13,12 +13,22 @@
 //! Signal order is the Devices5 order the daemon has always used:
 //! `DeviceAdded`, `DeviceRemoved`, `DeviceChanged`, `CapabilityDegraded`,
 //! `CapabilityRestored`, `DataRateDegraded`, `DataRateRestored`.
+//!
+//! [`plan_v6`] plans the Devices6 signals of the same refresh
+//! (DBUS-V6-DESIGN-SPEC 8.1, 8.2, Phase 3 skeleton): `DevicesChanged`
+//! `removed`, then `added`, then `changed`, one event per id, then one
+//! `VerdictChanged` per raised, updated or cleared verdict in snapshot
+//! order. The daemon sends the Devices5 plan first, then the Devices6 plan.
+
+use std::collections::BTreeMap;
 
 use zbus::object_server::SignalEmitter;
 
-use super::DevicesIface;
+use super::v6::{ov, verdict_map, Devices6Iface, SectionMap};
+use super::{DevicesIface, State};
 use crate::summary::DeviceSummary;
 use crate::sysfs::manager::SnapshotDiff;
+use crate::verdict::Family;
 
 /// One D-Bus signal to emit, with owned arguments.
 ///
@@ -71,6 +81,190 @@ pub enum Signal {
         /// Summary id.
         id: String,
     },
+    /// Devices6 `VerdictChanged (sssa{sv})` (spec 8.1).
+    VerdictChanged {
+        /// Entry id.
+        id: String,
+        /// Family token (spec 4.41).
+        family: String,
+        /// `raised`, `updated` or `cleared` (spec 4.44).
+        change: String,
+        /// The verdict envelope (spec 7.1); for `cleared`, the last verdict
+        /// with its last `since_generation`.
+        verdict: SectionMap,
+    },
+    /// Devices6 `DevicesChanged (ussa(ss)a{sv})` (spec 8.2).
+    DevicesChanged {
+        /// The `Generation` after the refresh.
+        generation: u32,
+        /// `added`, `removed` or `changed` (spec 4.45).
+        kind: String,
+        /// The group root; in the Phase 3 skeleton the one member's id.
+        root_id: String,
+        /// `(id, headline)` of every member, root first.
+        members: Vec<(String, String)>,
+        /// `notable` (`b`) and `reason` (`s`, spec 4.46).
+        detail: SectionMap,
+    },
+}
+
+/// What triggered the refresh behind a Devices6 plan (spec 4.46 `reason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// udev events: `hotplug` for added and removed entries,
+    /// `state_change` for changed ones.
+    Hotplug,
+    /// A timer refresh: `state_change` for every event.
+    Timer,
+    /// A client `Refresh` call on either interface: `refresh`.
+    Method,
+}
+
+impl Origin {
+    /// `reason` of an `added` or `removed` event.
+    fn membership_reason(self) -> &'static str {
+        match self {
+            Origin::Hotplug => "hotplug",
+            Origin::Timer => "state_change",
+            Origin::Method => "refresh",
+        }
+    }
+
+    /// `reason` of a `changed` event.
+    fn change_reason(self) -> &'static str {
+        match self {
+            Origin::Hotplug | Origin::Timer => "state_change",
+            Origin::Method => "refresh",
+        }
+    }
+}
+
+/// Everything [`plan_v6`] reads from [`State`], borrowed.
+struct V6View<'a> {
+    current: &'a [DeviceSummary],
+    prior: &'a [DeviceSummary],
+    generation: u32,
+    since: &'a BTreeMap<(String, Family), u32>,
+    prior_since: &'a BTreeMap<(String, Family), u32>,
+}
+
+/// Plan the Devices6 signals for `diff`, the diff `state.refresh()` just
+/// returned.
+///
+/// Pure: no locking, no I/O. Reads the current summaries, `state.prior`
+/// (removed headlines, cleared verdicts), `state.generation`,
+/// `state.verdict_since` and `state.prior_since`. A diff without
+/// [`SnapshotDiff::has_generation_events`] plans nothing. The initial
+/// enumeration emits nothing either (spec 8.2, no replay): callers skip
+/// the plan of the refresh that set the generation to `1`.
+pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
+    plan_v6_view(
+        &V6View {
+            current: state.manager.devices(),
+            prior: &state.prior.summaries,
+            generation: state.generation,
+            since: &state.verdict_since,
+            prior_since: &state.prior_since,
+        },
+        diff,
+        origin,
+    )
+}
+
+fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
+    if !diff.has_generation_events() {
+        return Vec::new();
+    }
+    let find = |list: &'_ [DeviceSummary], id: &str| -> Option<usize> {
+        list.iter().position(|s| s.id() == id)
+    };
+    let mut signals = Vec::new();
+    let mut event =
+        |kind: &str, id: &str, summary: Option<&DeviceSummary>, notable: bool, reason: &str| {
+            let headline = summary.map_or_else(|| id.to_string(), |s| s.headline.clone());
+            let mut detail = SectionMap::new();
+            if let Some(v) = ov(notable) {
+                detail.insert("notable".into(), v);
+            }
+            if let Some(v) = ov(reason) {
+                detail.insert("reason".into(), v);
+            }
+            signals.push(Signal::DevicesChanged {
+                generation: view.generation,
+                kind: kind.into(),
+                root_id: id.into(),
+                members: vec![(id.into(), headline)],
+                detail,
+            });
+        };
+
+    for id in &diff.removed {
+        let s = find(view.prior, id).map(|i| &view.prior[i]);
+        event("removed", id, s, is_notable(s), origin.membership_reason());
+    }
+    for id in &diff.added {
+        let s = find(view.current, id).map(|i| &view.current[i]);
+        event("added", id, s, is_notable(s), origin.membership_reason());
+    }
+    for id in &diff.state_changed {
+        let s = find(view.current, id).map(|i| &view.current[i]);
+        event("changed", id, s, false, origin.change_reason());
+    }
+
+    // Verdict transitions, re-ordered into snapshot order, then family
+    // order. A removed entry is not in `current`, so it gets no `cleared`.
+    let mut transitions: BTreeMap<(&str, Family), &'static str> = BTreeMap::new();
+    for (list, change) in [
+        (&diff.verdict_raised, "raised"),
+        (&diff.verdict_updated, "updated"),
+        (&diff.verdict_cleared, "cleared"),
+    ] {
+        for c in list {
+            transitions.insert((c.id.as_str(), c.family), change);
+        }
+    }
+    for s in view.current {
+        let id = s.id();
+        let changes: Vec<(Family, &'static str)> = Family::ALL
+            .iter()
+            .filter_map(|f| transitions.get(&(id.as_str(), *f)).map(|c| (*f, *c)))
+            .collect();
+        if changes.is_empty() {
+            continue;
+        }
+        let now = s.verdicts();
+        let before = find(view.prior, &id).map(|i| view.prior[i].verdicts());
+        for (family, change) in changes {
+            let key = (id.clone(), family);
+            let found = if change == "cleared" {
+                before
+                    .as_ref()
+                    .and_then(|vs| vs.iter().find(|v| v.family == family))
+                    .map(|v| (v, view.prior_since.get(&key)))
+            } else {
+                now.iter()
+                    .find(|v| v.family == family)
+                    .map(|v| (v, view.since.get(&key)))
+            };
+            if let Some((v, since)) = found {
+                signals.push(Signal::VerdictChanged {
+                    id: id.clone(),
+                    family: family.wire_token().into(),
+                    change: change.into(),
+                    verdict: verdict_map(v, since.copied().unwrap_or(view.generation)),
+                });
+            }
+        }
+    }
+    signals
+}
+
+/// `notable` of an added or removed entry: `false` when its port is
+/// hardwired (a hub or device built into the host or a dock), `true`
+/// otherwise.
+fn is_notable(s: Option<&DeviceSummary>) -> bool {
+    !s.and_then(|s| s.usb_device.as_ref())
+        .is_some_and(|d| d.port_connect_type == "hardwired")
 }
 
 /// Plan the Devices5 signals for `diff`, reading argument text from
@@ -139,7 +333,10 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
 
 /// Log and emit `signals` in order on `emitter`.
 ///
-/// A failed emission is logged and does not stop the remaining signals.
+/// The emitter is bound to the connection and the object path, not to an
+/// interface, so one emitter sends both the Devices5 and the Devices6
+/// signals. A failed emission is logged and does not stop the remaining
+/// signals.
 pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
     for signal in signals {
         let (name, result) = match signal {
@@ -210,6 +407,46 @@ pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
                 (
                     "data_rate_restored",
                     DevicesIface::data_rate_restored(emitter, id.clone()).await,
+                )
+            }
+            Signal::DevicesChanged {
+                generation,
+                kind,
+                root_id,
+                members,
+                detail,
+            } => {
+                eprintln!("usbeehived: v6 {kind} {root_id} (generation {generation})");
+                (
+                    "devices_changed",
+                    Devices6Iface::devices_changed(
+                        emitter,
+                        *generation,
+                        kind.clone(),
+                        root_id.clone(),
+                        members.clone(),
+                        detail.clone(),
+                    )
+                    .await,
+                )
+            }
+            Signal::VerdictChanged {
+                id,
+                family,
+                change,
+                verdict,
+            } => {
+                eprintln!("usbeehived: v6 {id} {family} verdict {change}");
+                (
+                    "verdict_changed",
+                    Devices6Iface::verdict_changed(
+                        emitter,
+                        id.clone(),
+                        family.clone(),
+                        change.clone(),
+                        verdict.clone(),
+                    )
+                    .await,
                 )
             }
         };
@@ -396,5 +633,242 @@ mod tests {
     #[test]
     fn empty_diff_plans_no_signal() {
         assert!(plan_v5(&[usb("1-1", "Webcam")], &SnapshotDiff::default()).is_empty());
+    }
+
+    // --- Devices6 ---------------------------------------------------------
+
+    use crate::verdict::{VerdictChange, VerdictRef};
+    use zbus::zvariant::Value;
+
+    fn change(id: &str, family: Family, v: &VerdictRef) -> VerdictChange {
+        VerdictChange {
+            id: id.into(),
+            family,
+            key: v.key(),
+        }
+    }
+
+    fn verdict(s: &DeviceSummary, family: Family) -> VerdictRef {
+        s.verdicts()
+            .into_iter()
+            .find(|v| v.family == family)
+            .expect("verdict")
+    }
+
+    /// Current: a webcam with a degraded data rate (added), port 0
+    /// (state changed) and port 1, whose charging warning cleared. Prior:
+    /// a removed device with its own verdict, port 0, and port 1 still
+    /// warning.
+    struct Fixture {
+        current: Vec<DeviceSummary>,
+        prior: Vec<DeviceSummary>,
+        since: BTreeMap<(String, Family), u32>,
+        prior_since: BTreeMap<(String, Family), u32>,
+        diff: SnapshotDiff,
+    }
+
+    fn fixture() -> Fixture {
+        let mut cam = usb("1-1", "Webcam");
+        cam.data_rate = Some(rate("Running below its rated speed", "Linked at 480 Mbps"));
+        let mut old = usb("3-3", "Old drive");
+        old.data_rate = Some(rate("old", "old"));
+        let mut port1_before = typec(1);
+        port1_before.charging_diag = Some(diag("Cable is limiting", "Cable rated for 60W"));
+
+        let cam_rate = verdict(&cam, Family::DataRate);
+        let port1_charging = verdict(&port1_before, Family::Charging);
+        let diff = SnapshotDiff {
+            added: vec!["usb:1-1".into()],
+            removed: vec!["usb:3-3".into()],
+            changed: vec!["typec:port0".into()],
+            state_changed: vec!["typec:port0".into()],
+            verdict_raised: vec![change("usb:1-1", Family::DataRate, &cam_rate)],
+            verdict_cleared: vec![change("typec:port1", Family::Charging, &port1_charging)],
+            ..Default::default()
+        };
+        let mut since = BTreeMap::new();
+        since.insert(("usb:1-1".to_string(), Family::DataRate), 5);
+        let mut prior_since = BTreeMap::new();
+        prior_since.insert(("typec:port1".to_string(), Family::Charging), 2);
+        prior_since.insert(("usb:3-3".to_string(), Family::DataRate), 1);
+        Fixture {
+            current: vec![cam, typec(0), typec(1)],
+            prior: vec![old, typec(0), port1_before],
+            since,
+            prior_since,
+            diff,
+        }
+    }
+
+    fn plan(f: &Fixture, origin: Origin) -> Vec<Signal> {
+        plan_v6_view(
+            &V6View {
+                current: &f.current,
+                prior: &f.prior,
+                generation: 5,
+                since: &f.since,
+                prior_since: &f.prior_since,
+            },
+            &f.diff,
+            origin,
+        )
+    }
+
+    fn detail(notable: bool, reason: &str) -> SectionMap {
+        let mut d = SectionMap::new();
+        d.insert("notable".into(), ov(notable).unwrap());
+        d.insert("reason".into(), ov(reason).unwrap());
+        d
+    }
+
+    fn devices_changed(kind: &str, id: &str, headline: &str, detail: SectionMap) -> Signal {
+        Signal::DevicesChanged {
+            generation: 5,
+            kind: kind.into(),
+            root_id: id.into(),
+            members: vec![(id.into(), headline.into())],
+            detail,
+        }
+    }
+
+    #[test]
+    fn v6_plan_orders_removed_added_changed_then_verdicts() {
+        let f = fixture();
+        let cam_rate = verdict(&f.current[0], Family::DataRate);
+        let port1_charging = verdict(&f.prior[2], Family::Charging);
+        assert_eq!(
+            plan(&f, Origin::Hotplug),
+            vec![
+                // Removed: headline from the prior snapshot.
+                devices_changed("removed", "usb:3-3", "Old drive", detail(true, "hotplug")),
+                devices_changed("added", "usb:1-1", "Webcam", detail(true, "hotplug")),
+                // `changed` is never notable.
+                devices_changed(
+                    "changed",
+                    "typec:port0",
+                    &f.current[1].headline,
+                    detail(false, "state_change")
+                ),
+                Signal::VerdictChanged {
+                    id: "usb:1-1".into(),
+                    family: "data_rate".into(),
+                    change: "raised".into(),
+                    verdict: verdict_map(&cam_rate, 5),
+                },
+                // Cleared: the last verdict with its last since_generation.
+                Signal::VerdictChanged {
+                    id: "typec:port1".into(),
+                    family: "charging".into(),
+                    change: "cleared".into(),
+                    verdict: verdict_map(&port1_charging, 2),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn v6_verdicts_follow_snapshot_order_not_list_order() {
+        let mut f = fixture();
+        // Port 1 now comes first in the snapshot.
+        f.current.rotate_left(2);
+        let kinds: Vec<String> = plan(&f, Origin::Hotplug)
+            .into_iter()
+            .filter_map(|s| match s {
+                Signal::VerdictChanged { id, change, .. } => Some(format!("{change} {id}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kinds, ["cleared typec:port1", "raised usb:1-1"]);
+    }
+
+    #[test]
+    fn v6_reason_follows_the_origin() {
+        let f = fixture();
+        let reasons = |origin| -> Vec<(String, Value<'static>)> {
+            plan(&f, origin)
+                .into_iter()
+                .filter_map(|s| match s {
+                    Signal::DevicesChanged { kind, detail, .. } => {
+                        Some((kind, (*detail["reason"]).try_clone().unwrap()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let r = |k: &str, v: &str| (k.to_string(), Value::from(v.to_string()));
+        assert_eq!(
+            reasons(Origin::Timer),
+            [
+                r("removed", "state_change"),
+                r("added", "state_change"),
+                r("changed", "state_change")
+            ]
+        );
+        assert_eq!(
+            reasons(Origin::Method),
+            [
+                r("removed", "refresh"),
+                r("added", "refresh"),
+                r("changed", "refresh")
+            ]
+        );
+    }
+
+    #[test]
+    fn v6_hardwired_entries_are_not_notable() {
+        let mut f = fixture();
+        f.current[0].usb_device.as_mut().unwrap().port_connect_type = "hardwired".into();
+        let added = plan(&f, Origin::Hotplug)
+            .into_iter()
+            .find(|s| matches!(s, Signal::DevicesChanged { kind, .. } if kind == "added"))
+            .unwrap();
+        let Signal::DevicesChanged { detail, .. } = added else {
+            unreachable!()
+        };
+        assert_eq!(*detail["notable"], Value::Bool(false));
+    }
+
+    #[test]
+    fn v6_removed_entry_gets_no_verdict_signal() {
+        let mut f = fixture();
+        // Even a (malformed) cleared transition for the removed id is not
+        // published: removal is its only signal.
+        let old_rate = verdict(&f.prior[0], Family::DataRate);
+        f.diff
+            .verdict_cleared
+            .push(change("usb:3-3", Family::DataRate, &old_rate));
+        assert!(!plan(&f, Origin::Hotplug)
+            .iter()
+            .any(|s| matches!(s, Signal::VerdictChanged { id, .. } if id == "usb:3-3")));
+    }
+
+    #[test]
+    fn v6_diff_without_generation_events_plans_nothing() {
+        let mut f = fixture();
+        f.diff = SnapshotDiff::default();
+        assert!(plan(&f, Origin::Hotplug).is_empty());
+        // `changed` alone (only the Devices5 `usb_link_verdict` moved).
+        f.diff.changed = vec!["usb:1-1".into()];
+        f.diff.newly_rate_degraded = vec!["usb:1-1".into()];
+        assert!(plan(&f, Origin::Hotplug).is_empty());
+    }
+
+    #[test]
+    fn v6_updated_verdict_carries_the_new_envelope_and_since() {
+        let mut f = fixture();
+        let cam_rate = verdict(&f.current[0], Family::DataRate);
+        f.diff = SnapshotDiff {
+            verdict_updated: vec![change("usb:1-1", Family::DataRate, &cam_rate)],
+            ..Default::default()
+        };
+        assert_eq!(
+            plan(&f, Origin::Hotplug),
+            vec![Signal::VerdictChanged {
+                id: "usb:1-1".into(),
+                family: "data_rate".into(),
+                change: "updated".into(),
+                verdict: verdict_map(&cam_rate, 5),
+            }]
+        );
     }
 }

@@ -11,7 +11,7 @@ use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::Type;
 
-use super::State;
+use super::{emit, State};
 use crate::diagnostic::ChargingDiagnostic;
 use crate::summary::{DeviceSummary, PowerSummary};
 #[cfg(test)]
@@ -360,10 +360,27 @@ impl DevicesIface {
     }
 
     /// Force a re-enumeration. Returns the new summary count.
-    fn refresh(&mut self) -> u32 {
-        let mut state = self.state.lock().expect("state mutex poisoned");
-        let _ = state.refresh();
-        state.manager.devices().len() as u32
+    //
+    // Plain comment, not doc: the doc comment above is part of the frozen
+    // introspection XML (D-14). Devices5 `Refresh` still emits no Devices5
+    // signal, but it sends the Devices6 plan (`DevicesChanged`,
+    // `VerdictChanged`, reason `refresh`) for the transitions it consumed,
+    // so Devices6 `Generation` never advances without a signal. The
+    // `signal_emitter` parameter is not a D-Bus argument.
+    async fn refresh(&mut self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        let (signals, count) = {
+            let mut state = self.state.lock().expect("state mutex poisoned");
+            let first = state.generation == 0;
+            let diff = state.refresh();
+            let signals = if first {
+                Vec::new()
+            } else {
+                emit::plan_v6(&state, &diff, emit::Origin::Method)
+            };
+            (signals, state.manager.devices().len() as u32)
+        };
+        emit::send(&emitter, &signals).await;
+        count
     }
 
     /// Crate version, e.g. `"0.5.1"`.
