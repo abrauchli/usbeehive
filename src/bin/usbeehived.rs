@@ -1,7 +1,7 @@
 //! `usbeehived` — D-Bus daemon exposing the usbeehive snapshot.
 //!
-//! Hosts `org.usbeehive.Devices5` on the session bus (see
-//! [`usbeehive::dbus`]). A background thread runs the libudev hot-plug
+//! Hosts `org.usbeehive.Devices5` and `org.usbeehive.Devices6` on one
+//! object path of the session bus (see [`usbeehive::dbus`]). A background thread runs the libudev hot-plug
 //! loop, refreshes the [`DeviceManager`] under a mutex, plans the
 //! Devices5 signals with [`usbeehive::dbus::emit::plan_v5`] and, after
 //! releasing the mutex, emits them (`DeviceAdded` / `DeviceRemoved` /
@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use usbeehive::dbus::{emit, DevicesIface, State, BUS_NAME, OBJECT_PATH};
+use usbeehive::dbus::{emit, Devices6Iface, DevicesIface, State, BUS_NAME, OBJECT_PATH};
 use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
 use usbeehive::DeviceManager;
 
@@ -115,15 +115,20 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let iface = DevicesIface {
         state: state.clone(),
     };
+    let iface6 = Devices6Iface {
+        state: state.clone(),
+    };
 
-    // Build the session-bus connection and register the interface.
+    // Build the session-bus connection and register both interfaces on the
+    // one path: `serve_at` only replaces an interface of the same name.
     let connection = connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, iface)?
+        .serve_at(OBJECT_PATH, iface6)?
         .build()?;
 
     eprintln!(
-        "usbeehived: registered {} at {} on the session bus",
+        "usbeehived: registered {} (org.usbeehive.Devices5, org.usbeehive.Devices6) at {} on the session bus",
         BUS_NAME, OBJECT_PATH
     );
 

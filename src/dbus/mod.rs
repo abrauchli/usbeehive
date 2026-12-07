@@ -9,7 +9,8 @@
 //! Compiled only when the `dbus` Cargo feature is enabled. Hosts the
 //! `org.usbeehive.Devices5` interface backing the `usbeehived` daemon, plus
 //! the wire types ([`DeviceEntry`], [`PowerEntry`], [`DiagnosticEntry`])
-//! clients receive.
+//! clients receive, and its successor `org.usbeehive.Devices6`
+//! ([`Devices6Iface`], see [`v6`]), served next to it on the same path.
 //!
 //! The interface state is held behind an `Arc<Mutex<…>>` so the daemon's
 //! background hot-plug thread (running [`crate::watch::run_loop`]) can
@@ -20,7 +21,8 @@
 //!
 //! Bus name: `org.usbeehive.Devices`
 //! Object path: `/org/usbeehive/Devices`
-//! Interface: `org.usbeehive.Devices5`
+//! Interfaces: `org.usbeehive.Devices5` (below) and `org.usbeehive.Devices6`
+//! ([`v6`], contract in `.planning/specs/DBUS-V6-DESIGN-SPEC.md`)
 //!
 //! ## `ListDevices` element shape
 //!
@@ -174,13 +176,15 @@
 pub mod emit;
 mod state;
 mod v5;
+pub mod v6;
 
 pub use state::State;
 pub use v5::{
     DeviceEntry, DevicesIface, DiagnosticEntry, PdoEntry, PowerEntry, DEVICES5_PROPERTY_KEYS,
 };
+pub use v6::Devices6Iface;
 
 /// Bus name the daemon requests on the session bus.
 pub const BUS_NAME: &str = "org.usbeehive.Devices";
-/// Object path the [`DevicesIface`] is published at.
+/// Object path [`DevicesIface`] and [`Devices6Iface`] are published at.
 pub const OBJECT_PATH: &str = "/org/usbeehive/Devices";
