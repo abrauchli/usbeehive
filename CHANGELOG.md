@@ -92,6 +92,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ProductType::Host` and 3 as the new `ProductType::PowerBrick` (labels
   `USB Host`, `Power Brick`), as the kernel's `pd_vdo.h` defines them.
 
+- **Type-C product ID is the PID, not bcdDevice.** `TypeCIdentity.product_id`
+  (and the SnapshotJson `product_id` of Type-C partner and cable identities)
+  took the Product VDO's low half, which is bcdDevice. It now takes bits
+  31:16, the USB Product ID, as the kernel's `PD_PRODUCT_PID` does; bcdDevice
+  stays readable as `vdos[2] & 0xFFFF`.
+
 ## [0.12.1] - 2026-09-17
 
 ### Fixed

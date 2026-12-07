@@ -30,7 +30,11 @@ fn read_identity(path: &Path) -> Option<TypeCIdentity> {
         id.vendor_id = (v & 0xFFFF) as u16;
     }
     if let Some(v) = reader::read_hex(id_path.join("product")) {
-        id.product_id = (v & 0xFFFF) as u16;
+        // Product VDO: bits 31:16 USB Product ID, bits 15:0 bcdDevice. The
+        // kernel reads it the same way: `PD_PRODUCT_PID(vdo) (((vdo) >> 16)
+        // & 0xffff)` in include/linux/usb/pd_vdo.h. bcdDevice stays
+        // recoverable as `vdos[2] & 0xFFFF`.
+        id.product_id = (v >> 16) as u16;
     }
     // Push VDOs in USB-PD spec order — *not* alphabetical filename order,
     // which would put cert_stat ahead of id_header. Decoders rely on this

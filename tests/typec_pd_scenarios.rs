@@ -140,6 +140,16 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
     assert_eq!(snap.pd_ports.len(), 1);
     assert_eq!(snap.summaries.len(), 1);
 
+    // The fixture's Product VDO 0x12A8_0001 distinguishes the PID (bits
+    // 31:16) from bcdDevice (bits 15:0) on purpose.
+    let partner_id = snap.typec_ports[0]
+        .partner
+        .as_ref()
+        .and_then(|p| p.identity.as_ref())
+        .expect("partner identity");
+    assert_eq!(partner_id.product_id, 0x12A8);
+    assert_eq!(partner_id.vdos[2] & 0xFFFF, 0x0001);
+
     let s = &snap.summaries[0];
     assert_eq!(s.status, Status::Charging);
     assert!(s.subtitle.contains("Apple"));

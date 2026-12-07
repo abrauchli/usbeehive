@@ -18,7 +18,8 @@ use serde::Serialize;
 pub struct TypeCIdentity {
     /// Vendor ID extracted from the ID Header VDO.
     pub vendor_id: u16,
-    /// Product ID extracted from the Product VDO.
+    /// USB Product ID from Product VDO bits 31:16; bcdDevice is
+    /// `vdos[2] & 0xFFFF`.
     pub product_id: u16,
     /// Raw VDO values, in spec order.
     pub vdos: Vec<u32>,
