@@ -79,7 +79,7 @@ fn read_ucsi_power_supply(
     if port_number < 0 {
         return None;
     }
-    let resolved = std::fs::canonicalize(port_path).ok()?;
+    let resolved = reader::canonicalize(port_path)?;
     let s = resolved.to_string_lossy();
     let controller = ucsi_controller(&s)?;
     let psy_path = psy_root.join(format!("{UCSI_PSY_PREFIX}{controller}{}", port_number + 1));
@@ -148,10 +148,8 @@ pub fn ucsi_controller(path: &str) -> Option<String> {
 /// a subdirectory named `pd<digits>` and take the first (sorted) match.
 /// Both lookups are best-effort — failure returns an empty string.
 fn partner_pd_name(partner_path: &Path) -> String {
-    if let Ok(target) = std::fs::read_link(partner_path.join("usb_power_delivery")) {
-        if let Some(name) = target.file_name() {
-            return name.to_string_lossy().into_owned();
-        }
+    if let Some(name) = reader::resolve_link(partner_path.join("usb_power_delivery")) {
+        return name;
     }
     let mut candidates: Vec<String> = reader::subdirs(partner_path)
         .into_iter()

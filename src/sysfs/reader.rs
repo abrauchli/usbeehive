@@ -174,6 +174,21 @@ pub fn read_link(path: impl AsRef<Path>) -> Option<PathBuf> {
     fs::read_link(path).ok()
 }
 
+/// Read a symlink and return the basename of its target, e.g. `"pd3"` for
+/// `usb_power_delivery -> ../../usb_power_delivery/pd3` or `"usb"` for a
+/// `driver` link.
+///
+/// Built on [`read_link`]: the link is never followed or canonicalized, so
+/// the target need not exist and a crafted target cannot redirect later
+/// reads. Returns `None` when the path is missing, is not a symlink, or its
+/// target has no final file name (`..`, `/`). Never panics.
+pub fn resolve_link(path: impl AsRef<Path>) -> Option<String> {
+    let target = read_link(path)?;
+    target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 /// Resolve a path to its canonical, symlink-free absolute form.
 ///
 /// Returns `None` when the path (or any component it passes through) is
@@ -358,6 +373,32 @@ mod tests {
         );
         assert!(read_link(d.path().join("file")).is_none());
         assert!(read_link("/no/such/path/usbeehive").is_none());
+    }
+
+    #[test]
+    fn resolve_link_returns_target_basename() {
+        let d = tmp();
+        std::os::unix::fs::symlink("../../x/pd3", d.path().join("a")).unwrap();
+        assert_eq!(resolve_link(d.path().join("a")).as_deref(), Some("pd3"));
+    }
+
+    #[test]
+    fn resolve_link_rejects_non_links_and_missing() {
+        let d = tmp();
+        write(&d.path().join("file"), "x");
+        fs::create_dir_all(d.path().join("dir")).unwrap();
+        assert!(resolve_link(d.path().join("file")).is_none());
+        assert!(resolve_link(d.path().join("dir")).is_none());
+        assert!(resolve_link("/no/such/path/usbeehive").is_none());
+    }
+
+    #[test]
+    fn resolve_link_rejects_targets_without_a_file_name() {
+        let d = tmp();
+        std::os::unix::fs::symlink("../..", d.path().join("up")).unwrap();
+        std::os::unix::fs::symlink("/", d.path().join("root")).unwrap();
+        assert!(resolve_link(d.path().join("up")).is_none());
+        assert!(resolve_link(d.path().join("root")).is_none());
     }
 
     #[test]
