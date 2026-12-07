@@ -277,13 +277,16 @@ impl Debounce {
     /// The refresh due at `now`, if any, clearing the state it consumes.
     ///
     /// A passed event deadline yields [`RefreshReason::Hotplug`] and also
-    /// clears the timer (the refresh covers it); otherwise a passed timer
-    /// yields [`RefreshReason::Timer`].
+    /// clears a timer that is due by then (the refresh covers it); a timer
+    /// still in the future stays set. Otherwise a passed timer yields
+    /// [`RefreshReason::Timer`].
     pub fn due(&mut self, now: Instant) -> Option<RefreshReason> {
         if self.deadline.is_some_and(|d| now >= d) {
             self.deadline = None;
             self.first_pending = None;
-            self.timer = None;
+            if self.timer.is_some_and(|t| now >= t) {
+                self.timer = None;
+            }
             return Some(RefreshReason::Hotplug);
         }
         if self.timer.is_some_and(|t| now >= t) {
@@ -570,6 +573,19 @@ mod tests {
         assert_eq!(d.due(now), Some(RefreshReason::Hotplug));
         assert_eq!(d.due(now), None);
         assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn debounce_hotplug_keeps_a_timer_that_is_not_due_yet() {
+        // IN-06: only a due timer is absorbed by an event-driven refresh.
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        let wake = t0 + Duration::from_secs(10);
+        d.on_event(t0);
+        d.set_timer(Some(wake));
+        assert_eq!(d.due(t0 + DEBOUNCE), Some(RefreshReason::Hotplug));
+        assert_eq!(d.next_deadline(), Some(wake));
+        assert_eq!(d.due(wake), Some(RefreshReason::Timer));
     }
 
     #[test]
