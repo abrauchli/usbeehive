@@ -233,9 +233,11 @@ impl Snapshot {
             }
         }
 
-        // Generic verdict channel (spec 8.1), keyed by (id, family) and
-        // fingerprinted on code, severity and culprit. Every family goes
-        // through here; a new family needs only a producer in `verdict.rs`.
+        // Generic verdict channel (spec 8.1), keyed by (id, family). Only a
+        // code or severity change is a transition (spec 7.1, 8.1): a
+        // culprit-only change fires nothing and keeps `since_generation`.
+        // Every family goes through here; a new family needs only a
+        // producer in `verdict.rs`.
         let prev_by_id: HashMap<String, &DeviceSummary> =
             previous.summaries.iter().map(|s| (s.id(), s)).collect();
         let mut verdict_raised = Vec::new();
@@ -257,7 +259,9 @@ impl Snapshot {
                 match (before.as_deref().map(key_in), now_key) {
                     // New entry, or a family the entry did not carry before.
                     (None | Some(None), Some(k)) => verdict_raised.push(change(k)),
-                    (Some(Some(old)), Some(k)) if old != k => verdict_updated.push(change(k)),
+                    (Some(Some(old)), Some(k)) if k.is_transition_from(&old) => {
+                        verdict_updated.push(change(k))
+                    }
                     (Some(Some(old)), None) => verdict_cleared.push(change(old)),
                     _ => {}
                 }
@@ -909,6 +913,28 @@ mod tests {
         assert!(diff.verdict_raised.is_empty());
         assert!(diff.verdict_updated.is_empty());
         assert!(diff.verdict_cleared.is_empty());
+    }
+
+    #[test]
+    fn culprit_only_change_fires_nothing() {
+        // WR-02: a hub's twin appearing moves the culprit `hub` -> `unknown`
+        // under the same code and severity: no transition (spec 7.1, 8.1).
+        use crate::bos::DataRateVerdict as V;
+        let mut prev = usb_snapshot(&["1-1"]);
+        let mut hub = rate(V::Degraded);
+        hub.culprit = crate::verdict::Culprit::Hub;
+        hub.limiting_hub_id = Some("usb:1".into());
+        prev.summaries[0].data_rate = Some(hub);
+        let mut cur = usb_snapshot(&["1-1"]);
+        cur.summaries[0].data_rate = Some(rate(V::Degraded));
+        let diff = cur.diff(&prev);
+        assert!(diff.verdict_raised.is_empty());
+        assert!(diff.verdict_updated.is_empty(), "{diff:?}");
+        assert!(diff.verdict_cleared.is_empty());
+        // The published envelope still carries the current culprit.
+        let now = cur.summaries[0].verdicts();
+        assert_eq!(now[0].culprit, crate::verdict::Culprit::Unknown);
+        assert_eq!(now[0].fact("limiting_hub_id"), None);
     }
 
     #[test]

@@ -201,9 +201,9 @@ pub struct VerdictRef {
 }
 
 impl VerdictRef {
-    /// The fingerprint a verdict transition is judged on: code, severity
-    /// and culprit. A change of `summary`, `detail` or `facts` alone is not
-    /// a transition.
+    /// The verdict's code, severity and culprit. Only a change of code or
+    /// severity is a transition ([`VerdictKey::is_transition_from`]); a
+    /// change of `culprit`, `summary`, `detail` or `facts` alone is not.
     pub fn key(&self) -> VerdictKey {
         VerdictKey {
             code: self.code,
@@ -218,8 +218,9 @@ impl VerdictRef {
     }
 }
 
-/// The part of a verdict whose change is a transition (D-10): code,
-/// severity and culprit.
+/// The fingerprint of a verdict in a transition (D-10): code, severity and
+/// culprit. Only code and severity decide whether a change is a transition
+/// (spec 7.1 `since_generation`, 8.1 `updated`); the culprit rides along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VerdictKey {
     /// Code token.
@@ -228,6 +229,15 @@ pub struct VerdictKey {
     pub severity: Severity,
     /// Culprit.
     pub culprit: Culprit,
+}
+
+impl VerdictKey {
+    /// `true` when going from `old` to `self` is a verdict transition: the
+    /// code or the severity changed. A culprit-only change is not one, so it
+    /// neither fires `updated` nor moves `since_generation`.
+    pub fn is_transition_from(&self, old: &VerdictKey) -> bool {
+        self.code != old.code || self.severity != old.severity
+    }
 }
 
 /// One verdict transition in a snapshot diff, keyed by (`id`, `family`).
