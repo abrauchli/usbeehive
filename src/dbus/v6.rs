@@ -29,6 +29,8 @@ use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
 mod identity;
+mod link;
+mod topology;
 mod verdicts;
 
 pub use verdicts::verdict_map;
@@ -67,6 +69,14 @@ pub(crate) fn ov<'a>(v: impl Into<Value<'a>>) -> Option<OwnedValue> {
     v.into().try_into_owned().ok()
 }
 
+/// Insert `value` under `key` in a section map; a value that cannot be
+/// owned leaves the key out (absence means unknown).
+pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Value<'a>>) {
+    if let Some(v) = ov(value) {
+        map.insert(key.to_string(), v);
+    }
+}
+
 /// A section builder: the section name and its map, or `None` when the
 /// entry has no such section. An empty map is dropped as well.
 type SectionBuilder = fn(&DeviceSummary, &BuildContext<'_>) -> Option<(&'static str, SectionMap)>;
@@ -74,12 +84,15 @@ type SectionBuilder = fn(&DeviceSummary, &BuildContext<'_>) -> Option<(&'static 
 /// Every `a{sv}` section builder, in publication order (D-13). The
 /// `verdicts` section is not listed: [`entries`] appends it to every entry
 /// from [`DeviceSummary::verdicts`].
-pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[identity::identity];
+pub(crate) const SECTION_BUILDERS: &[SectionBuilder] =
+    &[identity::identity, link::link, topology::topology];
 
 /// Section and capability names this daemon populates (spec 2.3
 /// `Features`). Lists only what is populated today.
 pub const FEATURES: &[&str] = &[
     "identity",
+    "link",
+    "topology",
     "verdicts",
     // One name per verdict family with a producer (D-23).
     "verdict:charging",

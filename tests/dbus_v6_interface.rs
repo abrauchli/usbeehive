@@ -478,6 +478,143 @@ fn verdict_of_opt(e: &Entry, family: &str) -> Option<HashMap<String, OwnedValue>
     verdict_of(e, family)
 }
 
+fn boolean(v: &OwnedValue) -> bool {
+    bool::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+// --- link and topology sections (03-09) -----------------------------------
+
+#[test]
+fn hub_fixture_topology_carries_hub_depth_parent_and_occupancy() {
+    let root = TempRoot::new("dbus6-topology");
+    let iface = hub_fixture_iface(&root);
+
+    let hub = section(&entry_by_id(&iface, "usb:2-1"), "topology");
+    assert_eq!(uint(&hub["hub_depth_raw"]), 0);
+    assert_eq!(uint(&hub["hub_depth_external"]), 0);
+    assert!(!hub.contains_key("parent_id"), "the parent is a root hub");
+    assert_eq!(uint(&hub["hub_ports_total"]), 4);
+    assert_eq!(uint(&hub["hub_ports_used"]), 1);
+    assert_eq!(string(&hub["port_id"]), "usb2-port1");
+    assert_eq!(string(&hub["peer_port_id"]), "usb3-port1");
+    assert_eq!(string(&hub["peer_port_state"]), "not_attached");
+    assert_eq!(string(&hub["connect_type"]), "hotplug");
+
+    let adapter = section(&entry_by_id(&iface, "usb:2-1.1"), "topology");
+    assert_eq!(uint(&adapter["hub_depth_raw"]), 1);
+    assert_eq!(uint(&adapter["hub_depth_external"]), 1);
+    assert_eq!(string(&adapter["parent_id"]), "usb:2-1");
+    assert_eq!(string(&adapter["port_id"]), "2-1-port1");
+    // A hub-internal port: the kernel says `unknown`, so no key.
+    assert!(!adapter.contains_key("connect_type"));
+    assert!(!adapter.contains_key("hub_ports_total"));
+    assert!(!adapter.contains_key("typec_port_id"));
+}
+
+#[test]
+fn hub_fixture_link_section_compares_negotiated_and_capable() {
+    let root = TempRoot::new("dbus6-link");
+    let iface = hub_fixture_iface(&root);
+
+    let adapter = section(&entry_by_id(&iface, "usb:2-1.1"), "link");
+    assert_eq!(uint(&adapter["speed_mbps"]), 480);
+    assert_eq!(string(&adapter["usb_version"]), "3.2");
+    assert_eq!(uint(&adapter["capable_speed_mbps"]), 5000);
+    assert_eq!(uint(&adapter["functional_floor_mbps"]), 480);
+    assert!(!boolean(&adapter["bos_suppressed"]));
+
+    let hub = section(&entry_by_id(&iface, "usb:2-1"), "link");
+    assert_eq!(uint(&hub["speed_mbps"]), 480);
+    assert!(
+        !hub.contains_key("capable_speed_mbps"),
+        "the hub has no BOS"
+    );
+    assert!(!boolean(&hub["bos_suppressed"]));
+}
+
+#[test]
+fn hub_culprit_is_visible_on_devices6() {
+    let root = TempRoot::new("dbus6-fix11");
+    let iface = hub_fixture_iface(&root);
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    let v = verdict_of(&adapter, "data_rate").expect("data_rate verdict");
+    assert_eq!(string(&v["culprit"]), "hub");
+    assert_eq!(string(&dict(&v["facts"])["limiting_hub_id"]), "usb:2-1");
+}
+
+#[test]
+fn no_entry_carries_a_topology_via_key() {
+    let root = TempRoot::new("dbus6-novia");
+    let iface = hub_fixture_iface(&root);
+    for e in iface.entries() {
+        if let Some(t) = e.sections.get("topology") {
+            assert!(!dict(t).contains_key("via"), "{} has via", e.id);
+        }
+    }
+}
+
+/// Root hub `usb1`, a phone `1-1` enumerated through the partner of
+/// `port0`.
+fn write_phone_on_typec_port(r: &Path) {
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x18D1,
+        product: 0x4EE1,
+        product_name: "Pixel 7",
+        manufacturer: "Google",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 500,
+        version: " 2.00",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x06,
+            sub_class: 0x01,
+            protocol: 0x01,
+            driver: "",
+        }],
+    }
+    .write(r);
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+            ("port_type", "dual"),
+            ("orientation", "reverse"),
+        ],
+    );
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "1-1");
+}
+
+#[test]
+fn typec_join_publishes_typec_port_id_and_usb_device_id() {
+    let root = TempRoot::new("dbus6-join");
+    write_phone_on_typec_port(root.path());
+    let state = make_state(root.path());
+    state.lock().unwrap().refresh();
+    let iface = Devices6Iface { state };
+
+    let phone = section(&entry_by_id(&iface, "usb:1-1"), "topology");
+    assert_eq!(string(&phone["typec_port_id"]), "typec:port0");
+    assert_eq!(uint(&phone["hub_depth_raw"]), 0);
+
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(
+        string(&section(&port, "topology")["usb_device_id"]),
+        "usb:1-1"
+    );
+    // Both ids resolve to entries.
+    assert!(iface.entry("usb:1-1").is_ok());
+}
+
 /// The Devices6 introspection element as shipped (characterization guard).
 const DEVICES6_INTROSPECTION: &str = r#"<interface name="org.usbeehive.Devices6">
   <!--
