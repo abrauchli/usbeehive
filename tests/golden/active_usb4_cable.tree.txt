@@ -1,0 +1,12 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB4 Gen 3 (20/40 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 5A
+  ⟨dim⟩• ⟨/⟩Cable max power: 100W
+  ⟨dim⟩• ⟨/⟩Cable type: active
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: reserved bits set⟨/⟩
+

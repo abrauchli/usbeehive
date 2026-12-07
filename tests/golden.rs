@@ -336,3 +336,215 @@ fn empty_port() {
     );
     render_scenario("empty_port", root.path(), false);
 }
+
+// --- Cable decode scenarios ---------------------------------------------
+//
+// Vectors come from the kernel `pd_vdo.h` layouts (ID header bits 29..27 =
+// UFP/cable product type, Cable VDO fields), not from the current decoder.
+// Apple's VID 0x05AC keeps `cable.trust.vid_unknown` quiet.
+
+/// Apple's USB-IF vendor ID.
+const APPLE_VID: u32 = 0x05AC;
+/// ID header product type (bits 29..27): passive cable.
+const PASSIVE_CABLE: u32 = 3 << 27;
+/// ID header product type (bits 29..27): active cable.
+const ACTIVE_CABLE: u32 = 4 << 27;
+/// ID header product type (bits 29..27): VCONN-powered USB device (VPD).
+const VPD: u32 = 6 << 27;
+
+/// The sink-side laptop port every cable scenario plugs into.
+fn cable_port(root: &Path) {
+    write_typec_port(
+        root,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+}
+
+/// Write `port0-cable` of the given kernel `type` with an ID header, zero
+/// cert stat and product, the Cable/VPD VDO, and (if given) the cable's PD
+/// revision.
+fn cable(root: &Path, kind: &str, id_header: u32, vdo: u32, rev: Option<&str>) {
+    write_typec_cable(
+        root,
+        "port0",
+        kind,
+        "type-c",
+        &[
+            ("id_header", id_header),
+            ("cert_stat", 0),
+            ("product", 0),
+            ("product_type_vdo1", vdo),
+        ],
+    );
+    if let Some(rev) = rev {
+        write_cable_pd_revision(root, "port0", rev);
+    }
+}
+
+/// A fixed-supply PDO.
+fn fixed(voltage_mv: u32, current_ma: u32) -> PdoFixture {
+    PdoFixture {
+        voltage_mv,
+        current_ma,
+        power_mw: voltage_mv * current_ma / 1000,
+        kind: "fixed_supply",
+        min_voltage_mv: 0,
+        max_voltage_mv: 0,
+    }
+}
+
+/// A 140 W EPR charger (5/9/15 V at 3 A, 20/28 V at 5 A) as partner of port0.
+fn epr_charger(root: &Path) {
+    write_typec_partner(root, "port0", "device", &[]);
+    write_pd_port(
+        root,
+        "pd0",
+        0,
+        &[
+            fixed(5000, 3000),
+            fixed(9000, 3000),
+            fixed(15_000, 3000),
+            fixed(20_000, 5000),
+            fixed(28_000, 5000),
+        ],
+    );
+}
+
+/// A 140 W EPR charger with a 240 W EPR cable (50 V, 5 A, EPR-capable bit 17).
+#[test]
+fn epr_charger_epr_cable() {
+    let root = TempRoot::new("golden-epr_charger_epr_cable");
+    let r = root.path();
+    cable_port(r);
+    epr_charger(r);
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("epr_charger_epr_cable", r, false);
+}
+
+/// The same 140 W charger with a 50 V 5 A cable that lacks the EPR bit, so it
+/// cannot carry more than 100 W.
+#[test]
+fn epr_charger_spr_cable() {
+    let root = TempRoot::new("golden-epr_charger_spr_cable");
+    let r = root.path();
+    cable_port(r);
+    epr_charger(r);
+    let vdo = 2 | (2 << 5) | (3 << 9);
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("epr_charger_spr_cable", r, false);
+}
+
+/// An active USB4 Gen 3 cable with an SOP'' controller and VBUS through the
+/// cable, plugged in with nothing at the far end.
+#[test]
+fn active_usb4_cable() {
+    let root = TempRoot::new("golden-active_usb4_cable");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 3 | (1 << 3) | (1 << 4) | (2 << 5);
+    cable(r, "active", ACTIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("active_usb4_cable", r, false);
+}
+
+/// The PD 2.0 e-marker vector `0x00402FB2` (directionality bits 8..7 set),
+/// on a controller that reports cable revision 2.0.
+#[test]
+fn pd20_cable() {
+    let root = TempRoot::new("golden-pd20_cable");
+    let r = root.path();
+    cable_port(r);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        0x0040_2FB2,
+        Some("2.0"),
+    );
+    render_scenario("pd20_cable", r, false);
+}
+
+/// The same PD 2.0 cable on a UCSI controller that reports no cable revision.
+#[test]
+fn pd20_cable_unknown_rev() {
+    let root = TempRoot::new("golden-pd20_cable_unknown_rev");
+    let r = root.path();
+    cable_port(r);
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, 0x0040_2FB2, None);
+    render_scenario("pd20_cable_unknown_rev", r, false);
+}
+
+/// An e-marker programmed with reserved speed 5 and reserved current 3.
+#[test]
+fn reserved_values_cable() {
+    let root = TempRoot::new("golden-reserved_values_cable");
+    let r = root.path();
+    cable_port(r);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        5 | (3 << 5),
+        Some("3.0"),
+    );
+    render_scenario("reserved_values_cable", r, false);
+}
+
+/// A cable whose header says passive but which sets bit 3, the active-only
+/// SOP'' controller field.
+#[test]
+fn passive_vdo_bit3() {
+    let root = TempRoot::new("golden-passive_vdo_bit3");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 2 | (1 << 3) | (1 << 5);
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("passive_vdo_bit3", r, false);
+}
+
+/// A blank e-marker: vendor ID 0 with an otherwise clean Cable VDO.
+#[test]
+fn zero_vid_cable() {
+    let root = TempRoot::new("golden-zero_vid_cable");
+    let r = root.path();
+    cable_port(r);
+    cable(r, "passive", PASSIVE_CABLE, 1 | (1 << 5), Some("3.0"));
+    render_scenario("zero_vid_cable", r, false);
+}
+
+/// A UCSI PPM reports the cable as active while its e-marker header says
+/// passive.
+#[test]
+fn kernel_active_passive_vdo() {
+    let root = TempRoot::new("golden-kernel_active_passive_vdo");
+    let r = root.path();
+    cable_port(r);
+    cable(
+        r,
+        "active",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (2 << 5),
+        Some("3.0"),
+    );
+    render_scenario("kernel_active_passive_vdo", r, false);
+}
+
+/// A VCONN-powered device answering on SOP' (VPD VDO: HW 1, FW 2, max VBUS
+/// 20 V, charge-through 5 A, VBUS impedance 10, ground impedance 15,
+/// charge-through supported).
+#[test]
+fn vpd_identity() {
+    let root = TempRoot::new("golden-vpd_identity");
+    let r = root.path();
+    cable_port(r);
+    cable(r, "passive", VPD | APPLE_VID, 0x1200_451F, Some("3.0"));
+    render_scenario("vpd_identity", r, false);
+}
