@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Cable max power caps delivery at 48 V and shows 240W only for
+  EPR-capable cables.** `cable_max_power` / "Cable max power" (and the JSON
+  `maxWatts` / model `max_watts`) was the e-marker's max VBUS times its
+  current rating, so every 50 V 5 A cable claimed 250W. USB-PD never
+  delivers more than 48 V (EPR fixed supply), and a cable without the
+  EPR-capable bit (Cable VDO bit 17) cannot leave the 20 V SPR range. A
+  50 V 5 A cable now reads 240W with the EPR bit and 100W without it. Against
+  an EPR charger the 100W cable now raises the `CableLimit` diagnostic
+  ("Cable rated for 100W, but charger can deliver 140W"). The 100W rule
+  deviates from upstream WhatCable (240W regardless of the EPR bit); it is an
+  inferred decision awaiting confirmation and lives only in
+  `pd::cable_max_watts` and `pd::MAX_PD_DELIVERY_VOLTS`.
+
+- **Reserved cable speed and current values read `Reserved`.** A Cable VDO
+  speed of 5-7 (3-7 under PD 2.0) used to read `USB 2.0`, and current
+  encoding 3 read `USB Default`. Both now read `Reserved`; a reserved current
+  contributes 0 W (no `cable_max_power` line), and a reserved speed never
+  takes part in the cable-vs-device data-speed check. A new additive
+  value-bearing property `cable.decode_warning` names the values (e.g.
+  `reserved speed value 5, reserved current value 3`) and renders as a
+  yellow "Cable e-marker warning:" line. The D-Bus interface stays
+  `org.usbeehive.Devices5`.
+
+- **New model / SnapshotJson fields.** `TypeCCable.pd_revision` (the
+  cable's raw `usb_power_delivery_revision`), and on `CableInfo`:
+  `max_vbus_volts` (`null` when unknown), `epr_capable`, `vdo_layout`
+  (`Pd2` / `Pd3`) and `decode_warnings`. `CableSpeed` / `CableCurrent`
+  serialize a reserved value as `{"Reserved": n}`.
+
+- **Library API (breaking, for 0.13).** `pd::decode_cable_vdo(vdo, kind,
+  rev)` and `pd::cable_vdo_reserved_bits_set(vdo, kind, rev)` take a
+  `CableKind` and an `Option<PdRevision>` instead of `is_active`;
+  `CableVdo.max_vbus_volts` is `Option<u32>` and `CableVdo` gains
+  `max_vbus_deprecated`, `epr_capable`, `layout`, `reserved_bits_set`,
+  `layout_contradiction` and `warnings()`. New: `PdRevision`, `CableKind`,
+  `CableVdoLayout`, `CableDecodeWarning`, `cable_vdo_layout`,
+  `cable_max_watts`, `cable_decode_warning_label`, `MAX_PD_DELIVERY_VOLTS`,
+  and `CableSpeed::Reserved` / `CableCurrent::Reserved`. `ProductType`,
+  `CableSpeed`, `CableCurrent`, `CableVdo` and the new decode enums are
+  `#[non_exhaustive]`.
+
+### Fixed
+
+- **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
+  PD 2.0 Cable VDOs use bits 10..7 for SuperSpeed directionality, which the
+  PD 3.x decoder read as a 50 V max VBUS plus reserved bits 8..7. The decoder
+  now picks the layout from the cable's PD revision, and without one treats a
+  passive cable setting bits 8..7 as PD 2.0. The vector `0x00402FB2`
+  (passive, 3 A) now reads 60W instead of 150W, with no trust flag; with no
+  revision its max VBUS is unknown.
+
+- **Deprecated max-VBUS encodings read as 20 V.** Encodings 1 (30 V) and 2
+  (40 V) are deprecated in PD 3.x and now decode as 20 V; only encoding 3
+  is 50 V.
+
+- **VBUS-through-cable is read only where it exists.** Bit 4 is reserved on
+  PD 3.x passive cables; it is now read only for active cables and the PD
+  2.0 layout.
+
+- **The reserved-bits trust flag fires only on PD 3.x passive bits 8..7.**
+  Bit 3 is the SOP'' controller field on active and PD 2.0 cables and no
+  longer raises `cable.trust.reserved_bits`; active USB4 cables lose the
+  false flag. On a PD 3.x passive cable, bit 3 is now decoded as a
+  classification contradiction instead of a trust signal.
+
 ## [0.12.1] - 2026-09-17
 
 ### Fixed
