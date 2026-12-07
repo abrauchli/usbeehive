@@ -36,6 +36,7 @@ usbeehive/
 │   │   ├── mod.rs / reader.rs          # Sysfs handle + read helpers
 │   │   ├── usb.rs / typec.rs / power.rs # impl Sysfs::*
 │   │   ├── manager.rs                  # DeviceManager + Snapshot
+│   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
 │   ├── watch.rs                        ← #[cfg(feature = "watch")]
 │   ├── dbus.rs                         ← #[cfg(feature = "dbus")]
@@ -45,6 +46,8 @@ usbeehive/
 │   ├── usb_enumeration.rs              # gated on `sysfs`
 │   ├── typec_pd_scenarios.rs           # gated on `sysfs`
 │   ├── cli_smoke.rs                    # gated on `cli`
+│   ├── capture.rs                      # gated on `cli` (capture round trip)
+│   ├── golden.rs + golden/             # gated on `cli` (byte-for-byte output)
 │   └── dbus_interface.rs               # gated on `dbus`
 ├── examples/{decode_cable_vdo,cable_info,list_devices,snapshot_diff,print_changes,dbus_client}.rs
 ├── CHANGELOG.md / README.md / AGENTS.md
@@ -71,6 +74,11 @@ usbeehive/
   edition 2024). Crate-level `#![warn(missing_docs)]`,
   `#![deny(unsafe_code)]` (the watch module re-allows unsafe locally to
   call `libc::poll` / `libc::signal`).
+  `Cargo.toml` sets `resolver = "3"`, so lock updates prefer dependency
+  versions whose `rust-version` fits 1.85. Check every `Cargo.lock` change
+  with `cargo +1.85 build --locked --all-features`: the daemon's zbus /
+  zvariant family is what drifts past the MSRV, and a default-feature build
+  does not compile it.
 - All sysfs reads go through `crate::sysfs::reader` — never read `/sys/`
   directly with raw `std::fs` from outside that module.
 - Handle missing sysfs paths gracefully — return `None` / empty
@@ -97,9 +105,37 @@ cargo build --release --no-default-features                    # library, pure d
 ## Testing
 
 ```bash
-cargo test                          # full suite, requires libudev-dev (98 tests)
-cargo test --no-default-features    # decoders only, no libudev (50 tests)
+cargo test                                         # full suite, requires libudev-dev
+cargo test --no-default-features                   # decoders only, no libudev
+cargo test --no-default-features --features dbus   # daemon + D-Bus interface paths
 ```
+
+### Golden output tests
+
+`tests/golden.rs` renders every fixture scenario through the real
+`usbeehive` binary (default tree, `--list`, `--json`) plus an in-process
+model snapshot (`mgr.devices()`, the D-Bus `SnapshotJson` payload), and
+compares each byte for byte with `tests/golden/{scenario}.{view}`
+(`tree.txt`, `list.txt`, `json`, `model.json`; hostile-string scenarios also
+pin `list-raw.txt` and `json-raw.json`).
+
+Normalization keeps goldens host-independent: the CLI runs with a cleared
+environment and the pinned `tests/golden/usb.ids`; the fixture root becomes
+`<ROOT>`, the crate version `<VERSION>`; the formatter's own color codes
+become readable tags (`⟨yellow⟩`, `⟨/⟩`); any other control or bidi
+character from a device becomes a visible `⟦U+XXXX⟧` marker.
+
+To regenerate after an intended output change:
+
+```bash
+USBEEHIVE_UPDATE_GOLDEN=1 cargo test --test golden   # rewrites the goldens, then fails on purpose
+git diff -- tests/golden                             # review every changed line
+cargo test --test golden                             # must pass without the variable
+```
+
+Any change to CLI text, CLI JSON or the model lands as a reviewed golden
+diff **in the same commit** as the code that causes it. A golden diff
+nobody can explain is a regression, not a refresh.
 
 Manual smoke tests:
 
@@ -107,6 +143,8 @@ Manual smoke tests:
 - `./target/debug/usbeehive --json`
 - `./target/debug/usbeehive --watch`     (requires `watch` feature)
 - `./target/debug/usbeehive --sysfs-root tests/fixture-root`
+- `./target/debug/usbeehive --capture-sysfs /tmp/usbeehive-capture`, then
+  `./target/debug/usbeehive --sysfs-root /tmp/usbeehive-capture`
 
 ## Adding a new sysfs scenario
 
@@ -116,6 +154,21 @@ Manual smoke tests:
 2. Construct a `DeviceManager::with_sysfs(Sysfs::with_root(path))`.
 3. Assert against `mgr.snapshot()` — `usb_devices`, `typec_ports`,
    `pd_ports`, or the rendered `summaries`.
+4. If the scenario changes or pins visible output, add a golden scenario:
+   one `#[test]` fn in `tests/golden.rs` with a doc comment naming the
+   real-world case it models, add its name to `SCENARIOS`, then generate
+   and review its files with `USBEEHIVE_UPDATE_GOLDEN=1 cargo test --test
+   golden`.
+
+**From a real machine:** `usbeehive --capture-sysfs DIR` copies the sysfs
+attributes usbeehive reads (USB devices, Type-C, USB PD, power supply,
+Thunderbolt) into a replayable tree and writes `DIR/usbeehive-reference.json`
+next to it. Serial numbers and Thunderbolt identifiers are stripped; `DIR`
+must be missing or empty. Replay with `usbeehive --sysfs-root DIR`. The
+replay lacks `product_db` model names (the udev hwdb only resolves real
+`/sys` paths) and shows blank USB serials. Review a capture for personal
+data (device names, unusual strings) before committing any of it as a
+fixture.
 
 ## Key files
 
@@ -127,12 +180,14 @@ Manual smoke tests:
 | `src/summary.rs` | Plain-English `DeviceSummary` |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` |
 | `src/sysfs/manager.rs` | `DeviceManager` + `Snapshot` |
+| `src/sysfs/capture.rs` | `Sysfs::capture_into` — whitelisted, serial-free copy of a sysfs tree (`--capture-sysfs`) |
 | `src/watch.rs` | `Watcher` + `run_loop` |
 | `src/dbus.rs` | `org.usbeehive.Devices5` interface + `DeviceEntry` / `PdoEntry` / `DiagnosticEntry` wire types |
 | `src/bin/usbeehived.rs` | D-Bus daemon entrypoint (zbus + hot-plug thread) |
 | `src/output.rs` | CLI text + JSON rendering |
 | `src/main.rs` | CLI parser + dispatch |
 | `tests/fixture_builder.rs` | Programmatic sysfs-tree builder |
+| `tests/golden.rs` + `tests/golden/` | Byte-for-byte golden output tests and their committed views |
 
 ## Release
 
@@ -148,16 +203,20 @@ green while master CI goes red — exactly what happened with v0.11.0):
 cargo fmt --all --check                            # rustfmt gate (CI: lint)
 cargo clippy --all-targets -- -D warnings          # clippy gate (CI: lint, default features)
 cargo clippy --all-targets --all-features -- -D warnings  # also lint the dbus/daemon code (CI's default-feature clippy skips it)
-cargo test                                         # full suite
+cargo test                                         # full suite (includes the golden tests)
+cargo test --no-default-features                   # pure-decoder build
 cargo test --no-default-features --features dbus   # daemon + DeviceChanged signal paths
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs) — MISSING from this
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # ...and CI's default-feature run skips dbus.rs
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs)
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus.rs (CI: docs)
+cargo +1.85 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
 ```
 
 The two `cargo doc` lines were added after v0.12.0 shipped with a red `docs`
 job: a public doc comment linked to a private const, which neither clippy nor
-the test suite catches. Note the second line goes *beyond* CI, which only runs
-default features — `src/dbus.rs` module docs are invisible to CI's rustdoc.
+the test suite catches. CI's `docs` job now runs both rustdoc lines and the
+`msrv` job builds `--locked --all-features` on 1.85, so the daemon is covered
+there. CI's clippy still runs default features only: the all-features clippy
+line above is the only lint of `src/dbus.rs` and `usbeehived`.
 
 If `cargo fmt --all --check` reports a diff, run `cargo fmt --all` and
 re-stage before committing.

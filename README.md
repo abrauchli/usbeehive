@@ -89,19 +89,32 @@ sudo install -Dm755 target/release/usbeehive /usr/local/bin/usbeehive
 ```bash
 cargo test                                # full suite (requires libudev-dev)
 cargo test --no-default-features          # pure-decoder subset, no libudev
+cargo test --no-default-features --features dbus   # D-Bus daemon and interface
 ```
+
+Golden tests (`tests/golden.rs`) pin the CLI text, JSON and model output
+byte for byte; after an intended output change, regenerate them with
+`USBEEHIVE_UPDATE_GOLDEN=1 cargo test --test golden` and review
+`git diff -- tests/golden`.
 
 ## CLI usage
 
 ```bash
-usbeehive                                  # human-readable summary of every USB device
+usbeehive                                  # topology tree of every USB device and Type-C port (default)
+usbeehive --list                           # flat list with full per-device details
 usbeehive --json                           # structured JSON output
 usbeehive --watch                          # stream updates as devices come and go
 usbeehive --raw                            # include raw sysfs attributes
-usbeehive --sysfs-root /tmp/fixture-root   # run against a captured tree (testing)
+usbeehive --capture-sysfs ~/usbeehive-capture  # replayable sysfs tree + reference JSON, serials stripped
+usbeehive --sysfs-root ~/usbeehive-capture # replay a capture (or any fixture tree)
 usbeehive --version
 usbeehive --help
 ```
+
+`--capture-sysfs DIR` copies only the attributes usbeehive reads and writes
+`DIR/usbeehive-reference.json` beside them; `DIR` must be missing or empty.
+Serial numbers and Thunderbolt identifiers are left out, but review a
+capture before sharing it.
 
 ## Library usage
 
@@ -242,8 +255,11 @@ enum variants (`device_class`, `status`, `power_role`, `bottleneck`) is
 non-breaking; clients MUST treat any unrecognized string as `Unknown` /
 fall back to category-based behavior. Machine-keyed flag properties
 (`cable.trust.*`, `transport.*`) are pushed only when their flag fires —
-absence is the "off" state. The CHANGELOG has the full break-by-break
-migration table.
+absence is the "off" state. `transport.dp_altmode` / `transport.tb` fire
+only for an *entered* altmode; a partner that offers DisplayPort or
+Thunderbolt 3 without entering it raises `transport.dp_advertised` /
+`transport.tb_advertised` instead, so "supports DP" is the OR of the two.
+The CHANGELOG has the full break-by-break migration table.
 
 ## How it works
 
@@ -259,8 +275,14 @@ required for basic info:
 
 Hotplug uses `libudev` to detect connect/disconnect events in real time.
 
-Cable speed and power decoding follow the USB Power Delivery 3.x spec,
-ported from the original WhatCable's Swift implementation.
+Cable speed and power decoding follow the USB Power Delivery spec, ported
+from the original WhatCable's Swift implementation; the Cable VDO layout
+(PD 2.0 or PD 3.x) is chosen from the cable's PD revision.
+
+Text output (tree, list, `--raw`) prints control and bidi characters in
+device-supplied strings as `\u{HEX}`, so a hostile USB descriptor cannot
+change terminal state or forge output lines; JSON output carries the
+strings as they are, with standard JSON escaping only.
 
 ## Caveats
 
