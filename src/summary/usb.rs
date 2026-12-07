@@ -501,6 +501,20 @@ impl DeviceSummary {
             if a.is_warning {
                 properties.push(("usb_link_degraded".into(), "true".into()));
             }
+            // Who the shortfall points at (bos::attribute). CLI and JSON
+            // only: neither key is on the Devices5 allowlist.
+            if a.culprit == crate::verdict::Culprit::Hub {
+                let hub = a.limiting_hub_id.as_deref().and_then(|id| {
+                    let bus_port = id.strip_prefix("usb:")?;
+                    ctx.topology?.usb(bus_port)
+                });
+                if let Some(hub) = hub {
+                    properties.push(("usb_link_limited_by".into(), crate::bos::hub_label(hub)));
+                }
+            }
+            if a.companion_missing {
+                properties.push(("usb_link_companion_missing".into(), "true".into()));
+            }
         }
 
         // Physical connector / port. `port.peer_state` is the companion of
@@ -1028,6 +1042,59 @@ mod tests {
         ] {
             assert!(prop(&s, absent).is_none(), "{absent} must be absent");
         }
+    }
+
+    /// The `usb_behind_hub` golden topology: a SuperSpeed LAN adapter at
+    /// 480 Mbps under a USB 2.0 hub.
+    fn lan_behind_usb2_hub() -> [UsbDevice; 2] {
+        const LAN_BOS: &[u8] = &[
+            0x05, 0x0f, 0x16, 0x00, 0x02, // BOS header, 2 caps
+            0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, // USB 2.0 Extension
+            0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, // SuperSpeed
+        ];
+        [
+            UsbDevice {
+                bus_port: "2-1.1".into(),
+                speed: 480,
+                version: "3.20".into(),
+                bos: crate::bos::parse(LAN_BOS),
+                ..Default::default()
+            },
+            UsbDevice {
+                bus_port: "2-1".into(),
+                product: "4-Port USB 2.0 Hub".into(),
+                speed: 480,
+                version: "2.10".into(),
+                is_hub: true,
+                device_class: 0x09,
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn limited_by_names_the_hub_only_when_it_is_the_culprit() {
+        let usb = lan_behind_usb2_hub();
+        let topo = crate::topology::Topology::build(&usb, &[], &[], &[]);
+        let ctx = BuildContext::with_topology(&topo);
+        let s = DeviceSummary::from_usb_device_in(&usb[0], &ctx);
+        assert_eq!(
+            prop(&s, "usb_link_limited_by"),
+            Some("4-Port USB 2.0 Hub (2-1)")
+        );
+        assert!(prop(&s, "usb_link_companion_missing").is_none());
+
+        // No topology: no attribution, no key.
+        let bare = DeviceSummary::from_usb_device(&usb[0]);
+        assert!(prop(&bare, "usb_link_limited_by").is_none());
+
+        // A SuperSpeed-capable hub is not the culprit: no key.
+        let mut usb = lan_behind_usb2_hub();
+        usb[1].version = "3.20".into();
+        let topo = crate::topology::Topology::build(&usb, &[], &[], &[]);
+        let ctx = BuildContext::with_topology(&topo);
+        let s = DeviceSummary::from_usb_device_in(&usb[0], &ctx);
+        assert!(prop(&s, "usb_link_limited_by").is_none());
     }
 
     #[test]

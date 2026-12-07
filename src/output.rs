@@ -81,6 +81,7 @@ fn property_label(key: &str) -> String {
         "usb_capable_tx_lanes" => "Capable TX lanes".into(),
         "usb_functional_floor_mbps" => "Needs at least (Mbps)".into(),
         "usb_link_verdict" => "Link vs capability".into(),
+        "usb_link_limited_by" => "Limited by".into(),
         "usb_bos_container_id" => "Container ID".into(),
         "usb_altmode_svids" => "Alt-mode SVIDs".into(),
         "usb_altmode_state" => "Alt-mode state".into(),
@@ -135,6 +136,11 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         // The device is linked below the speed its own descriptors say it
         // needs — the app's other headline use case, alongside slow cables.
         "usb_link_degraded" => "Linked below this device's own requirement",
+        // The USB 2 half of a SuperSpeed hub came up without its twin: the
+        // SuperSpeed link is missing, not the hub (crate::bos::attribute).
+        "usb_link_companion_missing" => {
+            "Only the USB 2 half of this hub came up; its SuperSpeed link (cable or host port) did not"
+        }
         // Not a fault: the kernel simply never read this device's BOS.
         "usb_bos_suppressed" => "Capability unknown (kernel suppresses BOS for this device)",
         _ => return None,
@@ -150,7 +156,8 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
             // stand out against the routine transport / link bullets. The
             // zero-VID flag is a hedged note, not a warning (normal style).
             let warning = (key.starts_with("cable.trust.") && key != "cable.trust.zero_vid")
-                || key == "usb_link_degraded";
+                || key == "usb_link_degraded"
+                || key == "usb_link_companion_missing";
             let color = if warning { YELLOW } else { "" };
             return writeln!(w, "  {DIM}• {RESET}{color}{label}{RESET}");
         }

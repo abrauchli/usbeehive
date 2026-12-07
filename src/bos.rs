@@ -930,8 +930,29 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
         }
         a.culprit = Culprit::Hub;
         a.limiting_hub_id = Some(format!("usb:{}", hub.bus_port));
+        if a.verdict == DataRateVerdict::Degraded {
+            // The hub is the finding; port-or-cable advice would be wrong.
+            a.detail = format!(
+                "Limited by the USB 2.0 hub it is connected through, {}, which runs at {}",
+                hub_label(hub),
+                rate_str(hub.speed)
+            );
+        }
         return;
     }
+}
+
+/// Display name of a hub for attribution text: its `iProduct` string
+/// (falling back to `USB hub`) and its `bus_port`, e.g.
+/// `4-Port USB 2.0 Hub (2-1)`. The product string is device-controlled;
+/// renderers escape it.
+pub fn hub_label(hub: &UsbDevice) -> String {
+    let name = if hub.product.trim().is_empty() {
+        "USB hub"
+    } else {
+        hub.product.as_str()
+    };
+    format!("{name} ({})", hub.bus_port)
 }
 
 /// Decode a raw `bos_descriptors` blob.
@@ -1881,6 +1902,13 @@ mod tests {
         }
     }
 
+    /// `LAN_5_2_1_1` with bFunctionalitySupport 0x03: needs SuperSpeed.
+    const LAN_SS_FLOOR: &[u8] = &[
+        0x05, 0x0f, 0x16, 0x00, 0x02, // BOS header, 2 caps
+        0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, // USB 2.0 Extension
+        0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x03, 0x0a, 0xff, 0x07, // SuperSpeed
+    ];
+
     /// Evaluate `devs[0]` and attribute it against a topology of `devs`.
     fn attributed(devs: &[UsbDevice]) -> DataRateAssessment {
         let topo = Topology::build(devs, &[], &[], &[]);
@@ -1942,6 +1970,45 @@ mod tests {
         let a = attributed(&devs);
         assert_ne!(a.culprit, Culprit::Hub);
         assert_eq!(a.limiting_hub_id, None);
+    }
+
+    #[test]
+    fn degraded_hub_detail_names_the_hub_without_a_remedy() {
+        let degraded = UsbDevice {
+            bos: parse(LAN_SS_FLOOR),
+            ..usb_dev("2-1.1", 480, "3.20")
+        };
+        let devs = [degraded, usb_hub("2-1", 480, "2.10")];
+        let unattributed = devs[0].data_rate().unwrap();
+        assert_eq!(unattributed.verdict, DataRateVerdict::Degraded);
+        assert!(unattributed.detail.contains("faster port"));
+
+        let a = attributed(&devs);
+        assert_eq!(a.culprit, Culprit::Hub);
+        assert_eq!(
+            a.detail,
+            "Limited by the USB 2.0 hub it is connected through, \
+             4-Port USB 2.0 Hub (2-1), which runs at 480 Mbps"
+        );
+        assert_eq!(a.summary, unattributed.summary);
+
+        // Without a hub to blame, today's detail stays byte for byte.
+        let alone = attributed(&devs[..1]);
+        assert_eq!(alone.detail, unattributed.detail);
+
+        // BelowCapability keeps its (remedy-free) detail.
+        let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "2.10")];
+        let a = attributed(&devs);
+        assert_eq!(a.detail, devs[0].data_rate().unwrap().detail);
+    }
+
+    #[test]
+    fn hub_label_falls_back_to_usb_hub() {
+        assert_eq!(
+            hub_label(&usb_hub("2-1", 480, "2.10")),
+            "4-Port USB 2.0 Hub (2-1)"
+        );
+        assert_eq!(hub_label(&usb_dev("3-2", 480, "2.00")), "USB hub (3-2)");
     }
 
     #[test]

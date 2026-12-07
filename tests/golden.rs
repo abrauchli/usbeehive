@@ -95,6 +95,7 @@ const SCENARIOS: &[&str] = &[
     "kernel_active_passive_vdo",
     "vpd_identity",
     "usb_behind_hub",
+    "ss_degraded_behind_usb2_hub",
     "dfp_host_partner",
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
@@ -612,14 +613,37 @@ const BOS_LAN_SUPERSPEED: &[u8] = &[
     0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07,
 ];
 
+/// `BOS_LAN_SUPERSPEED` with bFunctionalitySupport 0x03: the adapter declares
+/// full function only from SuperSpeed (5 Gbps), so 480 Mbps is Degraded.
+const BOS_LAN_SS_FLOOR: &[u8] = &[
+    0x05, 0x0f, 0x16, 0x00, 0x02, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x03, 0x0a, 0xff, 0x07,
+];
+
 /// A SuperSpeed-capable USB 3.2 Ethernet adapter stuck at 480 Mbps because
 /// it hangs off a USB 2.0 hub; the root port's SuperSpeed companion never
-/// trained. Pins today's advice for the hub-blind fix (FIX-11, Phase 3).
+/// trained. The verdict names the hub (FIX-11).
 #[test]
 fn usb_behind_hub() {
     let root = TempRoot::new("golden-usb_behind_hub");
-    let r = root.path();
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED);
+    render_scenario("usb_behind_hub", root.path(), false);
+}
 
+/// The same adapter declaring SuperSpeed as its functional floor, so its
+/// 480 Mbps link behind the USB 2.0 hub is Degraded: the detail names the
+/// hub and carries no port-or-cable advice (FIX-11, D-08).
+#[test]
+fn ss_degraded_behind_usb2_hub() {
+    let root = TempRoot::new("golden-ss_degraded_behind_usb2_hub");
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SS_FLOOR);
+    render_scenario("ss_degraded_behind_usb2_hub", root.path(), false);
+}
+
+/// Root hubs usb2/usb3 with peered first ports, a USB 2.0 hub `2-1` and an
+/// ASIX adapter `2-1.1` at 480 Mbps carrying `adapter_bos`.
+fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8]) {
     root_hub(r, 2, 480, " 2.00", 0x0002);
     root_hub(r, 3, 5000, " 3.10", 0x0003);
     let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
@@ -688,10 +712,8 @@ fn usb_behind_hub() {
         }],
     }
     .write(r);
-    write_bos(r, "2-1.1", BOS_LAN_SUPERSPEED);
+    write_bos(r, "2-1.1", adapter_bos);
     link_device_port(r, "2-1.1", &hub_port1);
-
-    render_scenario("usb_behind_hub", r, false);
 }
 
 /// A laptop attached as USB host (laptop-to-laptop): the partner's ID header

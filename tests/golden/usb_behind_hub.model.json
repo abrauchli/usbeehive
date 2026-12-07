@@ -257,6 +257,10 @@
         "BelowCapability"
       ],
       [
+        "usb_link_limited_by",
+        "4-Port USB 2.0 Hub (2-1)"
+      ],
+      [
         "port.id",
         "2-1-port1"
       ],
