@@ -620,25 +620,25 @@ Every phase also touches: `tests/golden/` (its own new scenarios; existing golde
 | A8 | A culprit-only change fires `VerdictChanged updated` (D-10 adds culprit to the fingerprint; spec 8.1 says code or severity) | Pattern 5 | Low: an extra `updated`; clients notify only on `warning` |
 | A9 | Holding the State lock across `block_on(signal)` can deadlock | Pitfall 7 | Low: the recommended structure avoids it regardless |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **`hub_power` family and `trust` section: spec says Phase 3, CONTEXT does not.**
+1. (RESOLVED, CONTEXT D-21) **`hub_power` family and `trust` section: spec says Phase 3, CONTEXT does not.**
    - What we know: design spec section 13 lists for Phase 3 "the `charging`, `data_rate` and `hub_power` families" and the `trust` section "(existing flags as `trust.flags`)", plus `topology.parent_id`, `topology.typec_port_id` and the Devices5 allowlist. U-01 (a user decision) says the daemon owns `hub_power`. CONTEXT D-12 says "Implemented exactly per DBUS-V6-DESIGN-SPEC" yet lists sections without `trust`; the CONTEXT deferred list moves `hub_power` to "Phases 8 and later", and ROADMAP Phase 8 does not mention it, so it can be dropped silently.
    - Recommendation: include `topology.parent_id`, `topology.typec_port_id` and the allowlist (spec keys, cheap from `Topology`, and the allowlist is required by Pitfall 3). Escalate `hub_power` and `trust` to the orchestrator as a scope question: either add them to Phase 3 (both are small: `hub_power` is a comparison of two existing numbers; `trust.flags` maps three existing flags), or record them explicitly in the ROADMAP for Phases 5 (`trust`) and 8 (`hub_power`) so they are not lost. Pre-registering the `hub_power` family token (no producer) is harmless either way.
 
-2. **External hub depth rule.**
+2. (RESOLVED, CONTEXT D-20) **External hub depth rule.**
    - What we know: kernel `removable` is relative to the parent port, so a per-hub "fixed means host-internal" rule miscounts dock-internal hubs; fixtures cannot tell the rules apart.
    - Recommendation: implement the prefix rule (host-internal only while the whole chain from the root down is fixed/hardwired) as the faithful reading of D-07's "hubs built into the host"; mark it inferred; verify on real hardware at UAT (a laptop with an internal hub plus an external dock).
 
-3. **Default watch subsystems.**
+3. (RESOLVED, CONTEXT D-18) **Default watch subsystems.**
    - What we know: code default is `usb`, `typec`; D-16 claims five.
    - Recommendation: keep the code default; the daemon passes its own list, extended by each feature phase. This keeps D-16's stated intent ("behavior is unchanged").
 
-4. **Debounce value in Phase 3.**
+4. (RESOLVED, CONTEXT D-19) **Debounce value in Phase 3.**
    - What we know: D-16 suggests the daemon passes 1.5 s debounce with a 5 s cap; spec section 10 ties the 500 ms to 1.5 s change to LIVE-01 (Phase 8) and calls it "the only Devices5 behavior change that is not a value fix".
    - Recommendation: Phase 3 keeps the 500 ms debounce everywhere and adds the 5 s max-latency cap (a pure safety bound); Phase 8 switches to 1.5 s with its settle window.
 
-5. **`topology.via`.**
+5. (RESOLVED, CONTEXT D-21 (no via)) **`topology.via`.**
    - What we know: spec section 13 lists resolving `via` for a Thunderbolt dock's own xHCI and display joins as Phase 3 research; there are no `tb:` or `drm:` entries until Phases 5 and 7.
    - Recommendation: no `via` in Phase 3 (no target entry exists to point at); Phase 5 adds it in the `topology.rs` TB section.
 
