@@ -246,11 +246,18 @@ impl Debounce {
 
     /// Record an event at `now`: the deadline moves to `now + debounce`,
     /// but never past `first_pending + max_latency`.
+    ///
+    /// Never panics on a huge duration (`Duration::MAX` as "no cap"): a
+    /// bound past what [`Instant`] can represent drops out, and if both do
+    /// the burst is due at once.
     pub fn on_event(&mut self, now: Instant) {
         let first = *self.first_pending.get_or_insert(now);
-        let trailing = now + self.debounce;
-        let cap = first + self.max_latency;
-        self.deadline = Some(trailing.min(cap));
+        let trailing = now.checked_add(self.debounce);
+        let cap = first.checked_add(self.max_latency);
+        self.deadline = match (trailing, cap) {
+            (Some(t), Some(c)) => Some(t.min(c)),
+            (t, c) => t.or(c).or(Some(now)),
+        };
     }
 
     /// Replace the requested timer wake (`None` cancels it).
@@ -563,6 +570,24 @@ mod tests {
         assert_eq!(d.due(now), Some(RefreshReason::Hotplug));
         assert_eq!(d.due(now), None);
         assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn debounce_huge_durations_never_panic() {
+        // WR-05: `Duration::MAX` as "no cap" must not overflow `Instant`.
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, Duration::MAX);
+        d.on_event(t0);
+        assert_eq!(d.next_deadline(), Some(t0 + DEBOUNCE));
+        assert_eq!(d.due(t0 + DEBOUNCE), Some(RefreshReason::Hotplug));
+
+        let mut d = Debounce::new(Duration::MAX, MAX_LATENCY);
+        d.on_event(t0);
+        assert_eq!(d.next_deadline(), Some(t0 + MAX_LATENCY));
+
+        let mut d = Debounce::new(Duration::MAX, Duration::MAX);
+        d.on_event(t0);
+        assert_eq!(d.due(t0), Some(RefreshReason::Hotplug));
     }
 
     #[test]
