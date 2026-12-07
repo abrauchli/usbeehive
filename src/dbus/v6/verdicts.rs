@@ -166,6 +166,7 @@ mod tests {
             is_warning: false,
             culprit: Culprit::None,
             limiting_hub_id: None,
+            limiting_hub_mbps: None,
             companion_missing: false,
         });
         s.charging_diag = Some(ChargingDiagnostic {

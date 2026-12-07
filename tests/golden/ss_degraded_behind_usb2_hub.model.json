@@ -296,7 +296,8 @@
       "detail": "Limited by the USB 2.0 hub it is connected through, 4-Port USB 2.0 Hub (2-1), which runs at 480 Mbps",
       "is_warning": true,
       "culprit": "hub",
-      "limiting_hub_id": "usb:2-1"
+      "limiting_hub_id": "usb:2-1",
+      "limiting_hub_mbps": 480
     },
     "usb_device": {
       "sysfs_path": "<ROOT>/bus/usb/devices/2-1.1",

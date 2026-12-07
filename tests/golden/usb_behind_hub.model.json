@@ -292,7 +292,8 @@
       "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
       "is_warning": false,
       "culprit": "hub",
-      "limiting_hub_id": "usb:2-1"
+      "limiting_hub_id": "usb:2-1",
+      "limiting_hub_mbps": 480
     },
     "usb_device": {
       "sysfs_path": "<ROOT>/bus/usb/devices/2-1.1",

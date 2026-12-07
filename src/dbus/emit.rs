@@ -613,6 +613,7 @@ mod tests {
             is_warning: true,
             culprit: crate::verdict::Culprit::Unknown,
             limiting_hub_id: None,
+            limiting_hub_mbps: None,
             companion_missing: false,
         }
     }

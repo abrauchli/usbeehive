@@ -46,8 +46,9 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `usb_link_companion_missing` (yellow flag) on a SuperSpeed device stuck at
   480 Mbps behind a USB 2.0 hub, or behind a hub whose SuperSpeed half did
   not come up (FIX-11).
-- `dataRate` (`DataRateAssessment`) gains `culprit`, `limiting_hub_id` and
-  `companion_missing` in `--json` and SnapshotJson (FIX-11).
+- `dataRate` (`DataRateAssessment`) gains `culprit`, `limiting_hub_id`,
+  `limiting_hub_mbps` and `companion_missing` in `--json` and SnapshotJson
+  (FIX-11).
 - The `Degraded` data-rate `detail` (Devices5 `usb_link_detail`, CLI, JSON)
   names the limiting hub, or the missing SuperSpeed link of the hub above,
   instead of suggesting another port or cable; `BelowCapability` text is

@@ -98,6 +98,7 @@
       "functional_floor_mbps": 480,
       "is_warning": false,
       "limiting_hub_id": "usb:2-1",
+      "limiting_hub_mbps": 480,
       "negotiated_mbps": 480,
       "summary": "Linked at 480 Mbps of an advertised 5 Gbps",
       "verdict": "BelowCapability"

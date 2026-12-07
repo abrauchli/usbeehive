@@ -768,19 +768,34 @@ pub struct DataRateAssessment {
     pub is_warning: bool,
     /// The party the shortfall points at. [`Culprit::None`] for
     /// [`DataRateVerdict::AtCapability`], [`Culprit::Unknown`] otherwise,
-    /// until [`attribute`] names a USB 2.0 hub ([`Culprit::Hub`]).
+    /// until [`attribute`] names a USB 2.0 or USB 1.1 hub ([`Culprit::Hub`]).
     pub culprit: Culprit,
-    /// Summary id (`usb:<bus_port>`) of the USB 2.0 hub that limits the
+    /// Summary id (`usb:<bus_port>`) of the USB 2.0 or 1.1 hub that limits the
     /// link, set by [`attribute`] together with [`Culprit::Hub`]. Absent
     /// from JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limiting_hub_id: Option<String>,
+    /// Negotiated rate of the hub named by `limiting_hub_id`, in Mbps (`480`
+    /// for a USB 2.0 hub, `12` for a USB 1.1 one), set together with it.
+    /// Absent from JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limiting_hub_mbps: Option<u32>,
     /// `true` when the device sits behind the USB 2 half of a SuperSpeed hub
     /// whose SuperSpeed half never enumerated: the SuperSpeed link (cable or
     /// host port) is missing, not the hub. Set only by [`attribute`]; the
     /// culprit stays [`Culprit::Unknown`]. Absent from JSON when `false`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub companion_missing: bool,
+}
+
+/// The USB version a hub's negotiated rate implies, for attribution prose:
+/// `USB 1.1` at 12 Mbps or less, `USB 2.0` otherwise.
+pub(crate) fn hub_version_label(mbps: u32) -> &'static str {
+    if mbps <= 12 {
+        "USB 1.1"
+    } else {
+        "USB 2.0"
+    }
 }
 
 /// Render an Mbps figure the way the CLI and the D-Bus prose do.
@@ -816,6 +831,7 @@ impl DataRateAssessment {
             is_warning: false,
             culprit: Culprit::Unknown,
             limiting_hub_id: None,
+            limiting_hub_mbps: None,
             companion_missing: false,
         };
 
@@ -940,8 +956,9 @@ fn superspeed_twin_present(hub: &UsbDevice, topology: &Topology<'_>) -> bool {
 ///   hub whose SuperSpeed half never enumerated: `companion_missing` is set,
 ///   the culprit stays [`Culprit::Unknown`] and the walk stops: the
 ///   SuperSpeed link (cable or host port) is missing, not the hub;
-/// - otherwise it is a USB 2.0 hub: `culprit` becomes [`Culprit::Hub`] and
-///   `limiting_hub_id` `usb:<bus_port>`.
+/// - otherwise it is a USB 2.0 (or, at 12 Mbps or less, USB 1.1) hub:
+///   `culprit` becomes [`Culprit::Hub`], `limiting_hub_id` `usb:<bus_port>`
+///   and `limiting_hub_mbps` the hub's negotiated rate.
 ///
 /// For [`DataRateVerdict::Degraded`] the hub and companion cases replace
 /// the port-or-cable advice in `detail` with the finding.
@@ -986,10 +1003,12 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
         }
         a.culprit = Culprit::Hub;
         a.limiting_hub_id = Some(format!("usb:{}", hub.bus_port));
+        a.limiting_hub_mbps = Some(hub.speed);
         if a.verdict == DataRateVerdict::Degraded {
             // The hub is the finding; port-or-cable advice would be wrong.
             a.detail = format!(
-                "Limited by the USB 2.0 hub it is connected through, {}, which runs at {}",
+                "Limited by the {} hub it is connected through, {}, which runs at {}",
+                hub_version_label(hub.speed),
                 hub_label(hub),
                 rate_str(hub.speed)
             );
@@ -2056,6 +2075,30 @@ mod tests {
         let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "2.10")];
         let a = attributed(&devs);
         assert_eq!(a.detail, devs[0].data_rate().unwrap().detail);
+    }
+
+    #[test]
+    fn degraded_detail_names_a_full_speed_hub_as_usb_1_1() {
+        // WR-03: a 12 Mbps hub is a USB 1.1 hub, not a USB 2.0 one.
+        let degraded = UsbDevice {
+            bos: parse(LAN_SS_FLOOR),
+            ..usb_dev("2-1.1", 12, "3.20")
+        };
+        let hub = UsbDevice {
+            product: "USB 1.1 Hub".into(),
+            ..usb_hub("2-1", 12, "1.10")
+        };
+        let a = attributed(&[degraded, hub]);
+        assert_eq!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_mbps, Some(12));
+        assert_eq!(
+            a.detail,
+            "Limited by the USB 1.1 hub it is connected through, \
+             USB 1.1 Hub (2-1), which runs at 12 Mbps"
+        );
+
+        let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "2.10")];
+        assert_eq!(attributed(&devs).limiting_hub_mbps, Some(480));
     }
 
     #[test]

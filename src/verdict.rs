@@ -21,7 +21,7 @@
 
 use serde::Serialize;
 
-use crate::bos::{rate_str, DataRateAssessment, DataRateVerdict};
+use crate::bos::{hub_version_label, rate_str, DataRateAssessment, DataRateVerdict};
 use crate::diagnostic::{Bottleneck, ChargingDiagnostic};
 use crate::summary::DeviceSummary;
 
@@ -310,11 +310,18 @@ pub fn data_rate_v6_detail(a: &DataRateAssessment) -> String {
         DataRateVerdict::BelowCapability | DataRateVerdict::Degraded
             if a.culprit == Culprit::Hub =>
         {
-            format!(
-                "The device advertises up to {} but sits behind the USB 2.0 hub {}, which carries at most 480 Mbps",
-                rate_str(a.capable_mbps),
-                a.limiting_hub_id.as_deref().unwrap_or("above it")
-            )
+            let capable = rate_str(a.capable_mbps);
+            let hub = a.limiting_hub_id.as_deref().unwrap_or("above it");
+            // The hub's rate is stated only when known (spec 7.1: facts,
+            // not guesses); a full-speed hub is a USB 1.1 hub at 12 Mbps.
+            match a.limiting_hub_mbps {
+                Some(mbps) => format!(
+                    "The device advertises up to {capable} but sits behind the {} hub {hub}, which carries at most {}",
+                    hub_version_label(mbps),
+                    rate_str(mbps)
+                ),
+                None => format!("The device advertises up to {capable} but sits behind the hub {hub}"),
+            }
         }
         DataRateVerdict::BelowCapability => {
             if a.functional_floor_mbps > 0 {
@@ -572,6 +579,7 @@ mod tests {
                 _ => Culprit::Unknown,
             },
             limiting_hub_id: None,
+            limiting_hub_mbps: None,
             companion_missing: false,
         }
     }
@@ -719,8 +727,9 @@ mod tests {
             let mut a = assessment(verdict, 5_000);
             a.culprit = Culprit::Hub;
             a.limiting_hub_id = Some("usb:2-1".into());
+            a.limiting_hub_mbps = Some(480);
             let mut s = usb_summary();
-            s.data_rate = Some(a);
+            s.data_rate = Some(a.clone());
             let v = &s.verdicts()[0];
             assert_eq!(v.culprit, Culprit::Hub);
             assert_eq!(
@@ -729,8 +738,24 @@ mod tests {
             );
             assert!(v.fact("companion_missing").is_none());
             assert!(v.detail.contains("usb:2-1"), "{}", v.detail);
+            assert!(v.detail.contains("USB 2.0 hub"), "{}", v.detail);
             assert!(v.detail.contains("480 Mbps"), "{}", v.detail);
             assert_remedy_free(&v.detail);
+
+            // WR-03: a full-speed hub is a USB 1.1 hub carrying 12 Mbps.
+            a.limiting_hub_mbps = Some(12);
+            let detail = data_rate_v6_detail(&a);
+            assert_eq!(
+                detail,
+                "The device advertises up to 10 Gbps but sits behind the \
+                 USB 1.1 hub usb:2-1, which carries at most 12 Mbps"
+            );
+
+            // An unknown hub rate is not stated.
+            a.limiting_hub_mbps = None;
+            let detail = data_rate_v6_detail(&a);
+            assert!(!detail.contains("Mbps"), "{detail}");
+            assert!(!detail.contains("USB 2.0"), "{detail}");
         }
     }
 
