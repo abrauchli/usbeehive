@@ -64,7 +64,10 @@ Decisions it implements:
 | D-14 topology and docks | 2.2, 5 (`topology` rows) |
 | D-15 consumer spec | `DBUS-V6-CONSUMER-SPEC.md` (plans 02-03, 02-04) |
 
-Status: sections 1-6 are written by plan 02-01; sections 7-13 by plan 02-02.
+Status: complete. Sections 1-6 were written by plan 02-01, sections 7-13 by
+plan 02-02, which also appended tables 4.41-4.47, the CHG-02 and CHG-05 rows
+of table 4.8, and the Phase 1 keys `cable.decode_warning` and `cable.vpd` to
+sections 5 and 6.2.
 
 ## 2. Wire shape
 
@@ -1772,3 +1775,404 @@ Clients during the transition:
   values.
 - **New usbee** switches to Devices6 outright, raises its minimum daemon to
   0.13.0, and needs no dual-interface code (consumer spec, plan 02-04).
+
+## 11. Proposed introspection XML
+
+Per D-01, D-06 and D-10. This is the full Devices6 node in the layout of
+usbee's `dbus-iface.xml` (same DOCTYPE, two-space indentation, `arg` attribute
+order `type`, `direction`, `name`). It is the single source for usbee's
+Devices6 copy: usbee keeps its own subset copy, and the consumer spec (plan
+02-04, section 9.4) derives it from this block.
+
+```xml
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.usbeehive.Devices6">
+    <method name="ListDevices">
+      <arg type="a(ssssssa{sv})" direction="out" name="entries"/>
+    </method>
+    <method name="GetDevice">
+      <arg type="s" direction="in" name="id"/>
+      <arg type="(ssssssa{sv})" direction="out" name="entry"/>
+    </method>
+    <method name="Refresh">
+      <arg type="u" direction="out" name="generation"/>
+    </method>
+    <method name="SnapshotJson">
+      <arg type="s" direction="out" name="json"/>
+    </method>
+    <property name="Version" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+    </property>
+    <property name="DeviceCount" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/>
+    </property>
+    <property name="SchemaVersion" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+    </property>
+    <property name="Generation" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="false"/>
+    </property>
+    <property name="Features" type="as" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+    </property>
+    <signal name="VerdictChanged">
+      <arg type="s" name="id"/>
+      <arg type="s" name="family"/>
+      <arg type="s" name="change"/>
+      <arg type="a{sv}" name="verdict"/>
+    </signal>
+    <signal name="DevicesChanged">
+      <arg type="u" name="generation"/>
+      <arg type="s" name="kind"/>
+      <arg type="s" name="root_id"/>
+      <arg type="a(ss)" name="members"/>
+      <arg type="a{sv}" name="detail"/>
+    </signal>
+  </interface>
+</node>
+```
+
+PropertiesChanged policy (inferred): the D-Bus default for a property without
+an annotation is that it emits `org.freedesktop.DBus.Properties.PropertiesChanged`
+on every change, which a client would then have to subscribe to. The
+annotations state the real behavior instead. `Version`, `SchemaVersion` and
+`Features` are `const`: they are fixed for the daemon's lifetime (a new value
+means a new daemon, which a client sees as `NameOwnerChanged`). `Generation`
+and `DeviceCount` are `false`: they change with every refresh that matters,
+and `DevicesChanged` already carries the generation, after which a client
+refetches and reads both; a second signal per refresh would only add traffic
+(threat T-02-04). Devices5 declares no annotations and emits no
+PropertiesChanged today; that stays.
+
+`GetDevice` on an unknown id fails with `org.usbeehive.Error.NoSuchDevice`
+(2.3); introspection XML has no element for errors, so the name lives here.
+
+The Devices5 interface element as 0.13.0 introspects it, with every member
+element left out of this excerpt because each one is unchanged (section 10
+lists their signatures; usbee's existing `dbus-iface.xml` keeps them):
+
+```xml
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.usbeehive.Devices5">
+    <annotation name="org.freedesktop.DBus.Deprecated" value="true"/>
+    <!-- every Devices5 member is unchanged (section 10) -->
+  </interface>
+</node>
+```
+
+The annotation is the only introspection difference on Devices5 (D-12).
+Whether zbus emits it is Phase 3 research (section 10 names the fallback).
+usbee's existing Devices5 copy needs no edit: the annotation does not change
+any signature it byte-compares.
+
+## 12. Worked example
+
+GVariant text as `gdbus call` and `gdbus monitor` print it (single-quoted
+strings and keys, variants in angle brackets, `uint32` before unsigned values
+inside variants), broken across lines and indented here for reading; the real
+output is one line. Values come from the reference captures in
+`DBUS-BOS-CONSUMER-SPEC.md` 7.1 and `DBUS-TRIM-CONSUMER-SPEC.md` 8.3 where
+those pin them; the charger, its cable and the subtitles are illustrative
+(the reference machine has no Type-C hardware).
+
+### (a) Type-C port charging from a 100 W charger through a 3 A cable
+
+```
+$ gdbus call --session --dest org.usbeehive.Devices \
+    --object-path /org/usbeehive/Devices \
+    --method org.usbeehive.Devices6.GetDevice 'typec:port0'
+(('typec:port0', 'typec_port', 'charging', 'USB-C Port 0',
+  'Anker — Power Brick', 'plug',
+  {'identity': <{'vendor': <'Anker'>,
+                 'vendor_id': <uint32 10522>,
+                 'product_id': <uint32 4097>,
+                 'vendor_source': <'builtin_table'>}>,
+   'power': <{'role': <'sink'>,
+              'requested_mw': <uint32 60000>,
+              'requested_ma': <uint32 3000>,
+              'contract_mw': <uint32 100000>,
+              'contract_mv': <uint32 20000>,
+              'charger_max_mw': <uint32 100000>,
+              'pdos': <[{'index': <uint32 1>, 'kind': <'fixed'>,
+                         'voltage_mv': <uint32 5000>, 'current_ma': <uint32 3000>,
+                         'power_mw': <uint32 15000>, 'active': <false>},
+                        {'index': <uint32 2>, 'kind': <'fixed'>,
+                         'voltage_mv': <uint32 9000>, 'current_ma': <uint32 3000>,
+                         'power_mw': <uint32 27000>, 'active': <false>},
+                        {'index': <uint32 3>, 'kind': <'fixed'>,
+                         'voltage_mv': <uint32 15000>, 'current_ma': <uint32 3000>,
+                         'power_mw': <uint32 45000>, 'active': <false>},
+                        {'index': <uint32 4>, 'kind': <'fixed'>,
+                         'voltage_mv': <uint32 20000>, 'current_ma': <uint32 5000>,
+                         'power_mw': <uint32 100000>, 'active': <true>}]>}>,
+   'typec': <{'port_number': <uint32 0>,
+              'data_role': <'device'>,
+              'power_role': <'sink'>,
+              'port_type': <'dual_role'>,
+              'power_op_mode': <'usb_power_delivery'>,
+              'orientation': <'normal'>,
+              'pd_revision': <'3.0'>,
+              'dp_active': <false>, 'dp_advertised': <false>,
+              'tb_active': <false>, 'tb_advertised': <false>,
+              'usb4_active': <false>,
+              'partner_dfp_type': <'power_brick'>}>,
+   'cable': <{'speed': <'usb2_0'>,
+              'speed_mbps': <uint32 480>,
+              'current': <'three_amp'>,
+              'max_current_ma': <uint32 3000>,
+              'max_vbus_mv': <uint32 20000>,
+              'max_power_mw': <uint32 60000>,
+              'epr_capable': <false>,
+              'type': <'passive'>,
+              'vpd': <false>,
+              'vendor': <'Anker'>,
+              'vendor_id': <uint32 10522>,
+              'product_id': <uint32 8195>,
+              'vendor_source': <'builtin_table'>,
+              'emarker_read': <true>}>,
+   'trust': <{'state': <'clean'>, 'flags': <@aa{sv} []>}>,
+   'sources': <{'cable.max_power_mw': <'emarker_claim'>,
+                'power.charger_max_mw': <'charger_claim'>,
+                'power.requested_mw': <'negotiated'>}>,
+   'verdicts': <[{'family': <'charging'>,
+                  'code': <'cable_limit'>,
+                  'severity': <'warning'>,
+                  'culprit': <'cable'>,
+                  'summary': <'Cable is limiting charging speed'>,
+                  'detail': <'Cable rated for 60 W, charger can deliver 100 W'>,
+                  'facts': <{'cable_max_mw': <uint32 60000>,
+                             'charger_max_mw': <uint32 100000>}>,
+                  'since_generation': <uint32 16>}]>}),)
+```
+
+Annotations:
+
+- The core is six strings; everything else is in sections. `identity`
+  carries the charger's ID Header VID and its Product VDO PID (FIX-06), which
+  Devices5 sent as `0`; `typec.partner_dfp_type` is `power_brick` (FIX-05) and
+  `typec.partner_ufp_type` is absent because the charger's UFP type is
+  undefined.
+- `power.contract_mw` is what the active PDO allows (20 V at 5 A);
+  `power.requested_mw` is what the sink asked for, held to 3 A by the cable.
+  No figure is a measurement (CHG-04).
+- The cable's 3 A rating at 20 V gives `cable.max_power_mw` 60000; the
+  `charging` verdict names the cable with both numbers in `facts`, and its
+  `detail` states the finding without a remedy (D-08). Devices5 shows the same
+  diagnostic as `charging_diag` `(true, 'CableLimit', ..., true)`.
+- `trust.flags` is an empty list: the VDOs were read and nothing was flagged
+  (absent would mean not read). Phase 5 adds the `cable_trust` verdict
+  (`clean`) and Phase 4 the `battery` section on a laptop; neither is shown.
+- Flags known to be `false` are published (`dp_active`, `epr_capable`,
+  `vpd`), per section 3 rule 5.
+- `topology` is omitted: a charger enumerates no USB device, so
+  `topology.usb_device_id` is absent and the section would be empty (2.2).
+
+### (b) RTL8153 adapter behind the USB 2.0 hub
+
+```
+$ gdbus call --session --dest org.usbeehive.Devices \
+    --object-path /org/usbeehive/Devices \
+    --method org.usbeehive.Devices6.GetDevice 'usb:5-2.1.1'
+(('usb:5-2.1.1', 'usb_device', 'connected', 'USB 10/100/1000 LAN',
+  'Realtek · Network', 'network-wired',
+  {'identity': <{'device_class': <'network_wired'>,
+                 'vendor': <'Realtek'>,
+                 'product': <'USB 10/100/1000 LAN'>,
+                 'vendor_id': <uint32 3034>,
+                 'product_id': <uint32 33107>,
+                 'vendor_source': <'descriptor'>,
+                 'driver': <'r8152'>,
+                 'drivers': <['r8152']>,
+                 'mount': <'removable'>,
+                 'product_db': <'RTL8153 Gigabit Ethernet Adapter'>}>,
+   'link': <{'speed_mbps': <uint32 480>,
+             'usb_version': <'2.1'>,
+             'capable_speed_mbps': <uint32 5000>,
+             'functional_floor_mbps': <uint32 480>,
+             'bos_suppressed': <false>}>,
+   'topology': <{'parent_id': <'usb:5-2.1'>,
+                 'hub_depth_raw': <uint32 2>,
+                 'hub_depth_external': <uint32 2>,
+                 'port_id': <'5-2.1-port1'>}>,
+   'power': <{'source': <'bus'>,
+              'declared_max_ma': <uint32 350>}>,
+   'kernel': <{'quirks': <['no_lpm']>}>,
+   'verdicts': <[{'family': <'data_rate'>,
+                  'code': <'below_capability'>,
+                  'severity': <'info'>,
+                  'culprit': <'hub'>,
+                  'summary': <'Linked at 480 Mbps behind a USB 2.0 hub'>,
+                  'detail': <'The device advertises 5 Gbps'>,
+                  'facts': <{'negotiated_mbps': <uint32 480>,
+                             'capable_mbps': <uint32 5000>,
+                             'functional_floor_mbps': <uint32 480>,
+                             'limiting_hub_id': <'usb:5-2.1'>}>,
+                  'since_generation': <uint32 1>}]>}),)
+```
+
+Annotations:
+
+- Same device as `DBUS-BOS-CONSUMER-SPEC.md` 7.1 and
+  `DBUS-TRIM-CONSUMER-SPEC.md` 8.3. Devices5 sends `usb_link_verdict`
+  `BelowCapability` and the strings `"5000"`, `"480"`, `"350"` and `"NO_LPM"`;
+  Devices6 sends numbers and tokens.
+- `topology.parent_id` names the hub it hangs off, so no id-string parsing is
+  needed; both hub depths are 2 (`usb:5-2.1` and `usb:5-2`, root hub
+  excluded, and neither is built into this desktop). There is no
+  `topology.peer_port_id`: the device sits on a hub-internal port.
+- After FIX-11 the `data_rate` culprit is `hub`, with the hub's id in
+  `facts`, instead of Devices5's "could go faster elsewhere" prose. This
+  assumes `usb:5-2.1` is a USB 2.0 hub with no SuperSpeed twin; if Phase 3's
+  fixture shows that the only limit is `usb:5-2`'s SuperSpeed half never
+  training (its `topology.peer_port_state` is `not_attached`), the culprit is
+  `unknown` with `companion_missing` `true` instead (7.2, FIX-11).
+- Severity stays `info`: the vendor's floor is 480 Mbps, so nothing is wrong
+  (the false-positive rule). Phase 6 adds a `network` section and possibly a
+  `network` verdict (`usb_link_limits`) to this same entry.
+- `since_generation` is `1`: the verdict was already there when the daemon
+  started, and no signal announced it (D-11).
+
+### (c) Signals
+
+```
+$ gdbus monitor --session --dest org.usbeehive.Devices
+/org/usbeehive/Devices: org.usbeehive.Devices6.VerdictChanged
+  ('typec:port0', 'charging', 'raised',
+   {'family': <'charging'>,
+    'code': <'cable_limit'>,
+    'severity': <'warning'>,
+    'culprit': <'cable'>,
+    'summary': <'Cable is limiting charging speed'>,
+    'detail': <'Cable rated for 60 W, charger can deliver 100 W'>,
+    'facts': <{'cable_max_mw': <uint32 60000>,
+               'charger_max_mw': <uint32 100000>}>,
+    'since_generation': <uint32 16>})
+/org/usbeehive/Devices: org.usbeehive.Devices6.DevicesChanged
+  (uint32 17, 'reconnected', 'usb:5-2.1.1',
+   [('usb:5-2.1.1', 'USB 10/100/1000 LAN')],
+   {'notable': <true>,
+    'previous_ids': <['usb:5-2.1.1']>,
+    'reason': <'hotplug'>})
+```
+
+Annotations:
+
+- `VerdictChanged` fired in generation 16 when the charger in (a) was plugged
+  in: the `typec:port0` entry already existed (Type-C ports are always
+  entries), so its `charging` verdict is `raised`, keyed on the id, not on
+  port number 0. Devices5 fired `CapabilityDegraded (0, 'Cable is limiting
+  charging speed', ...)` in the same refresh. A client notifies because the
+  severity is `warning`.
+- `DevicesChanged` in generation 17: the RTL8153 from (b) was unplugged and
+  plugged back into the same hub port within the settle window, so Phase 8
+  pairs the removal and the addition into one `reconnected` event instead of
+  a `removed` and an `added`. `previous_ids` is parallel to `members`; here
+  the id is the same because the location kept its name. A Thunderbolt dock
+  whose own xHCI comes back on a new bus number is the case where they differ.
+  Devices5 fired `DeviceRemoved('usb:5-2.1.1')` then
+  `DeviceAdded('usb:5-2.1.1', 'USB 10/100/1000 LAN')`.
+- A client holding generation 16 sees 17, which is greater, and calls
+  `ListDevices` (D-11). No `VerdictChanged` follows for the adapter: its
+  `data_rate` verdict is unchanged across the reconnect (inferred: a
+  `reconnected` entry is compared with its previous self, like a `changed`
+  one).
+
+## 13. Hand-off to later phases
+
+What each later phase implements from this spec. Each phase adds keys, tokens
+and codes only; a change to anything in sections 2, 3, 7.1 or 8 is a spec
+change and goes back to this document first.
+
+### Phase 3: model refactor and Devices6 skeleton
+
+- Serve `org.usbeehive.Devices6` next to Devices5 on `/org/usbeehive/Devices`
+  (section 10), with the core (2.1), `ListDevices`, `GetDevice`, `Refresh`
+  returning the `Generation`, `SnapshotJson`, and the properties `Version`,
+  `DeviceCount`, `SchemaVersion` (`1`), `Generation` and `Features` (2.3),
+  matching the XML of section 11.
+- The sections that carry today's facts: `identity`, `link`, `topology`,
+  `power`, `typec`, `cable`, `trust` (existing flags as `trust.flags`),
+  `kernel`, with every enum as an explicit `match` to the tokens of section 4.
+- The verdict envelope (7.1) with the `charging`, `data_rate` and `hub_power`
+  families (7.2), and the FIX-11 hub culprit.
+- `topology.hub_depth_raw` and `topology.hub_depth_external` (MODEL-06),
+  `topology.parent_id`, `topology.typec_port_id`.
+- `VerdictChanged` (8.1) and `DevicesChanged` without grouping (8.2: one event
+  per id, kinds `added`, `removed`, `changed`), from one generic diff that
+  also feeds the unchanged Devices5 signals (8.3).
+- The Devices5 `properties` allowlist (section 6.2 keys) and the
+  `org.freedesktop.DBus.Deprecated` annotation on Devices5 (section 10).
+- Research items: whether zbus can emit an interface-level annotation (else
+  the fallback of section 10); the hub-depth derivation, in particular how to
+  tell hubs built into the host from external ones (D-14); resolving
+  `topology.via` for a Thunderbolt dock's own xHCI and for display joins.
+- Keep `tests/dbus_interface.rs` and the `src/dbus.rs` unit tests frozen.
+
+### Phase 4: battery-aware charging
+
+- The `battery` section on `typec_port` entries (section 5 `battery.*` keys,
+  tables 4.26-4.28).
+- The battery charging codes `battery_full`, `charge_limit_reached`,
+  `firmware_charge_limit`, `charging_on_hold`, `not_charging`,
+  `on_battery_with_charger` (CHG-02, with the CHG-03 hold) and the hold-back
+  hint `charger_held_back` (CHG-05), with the precedence rule of 7.2.
+- `battery` and `verdict:charging` already in `Features`; add the battery
+  facts keys of 7.1.
+
+### Phase 5: Thunderbolt link, data-link verdict and cable trust
+
+- `thunderbolt_device` and `thunderbolt_peer` entries with `tb:` ids, the
+  Thunderbolt `link` keys (`link.rx_lanes`, `link.tx_lanes`,
+  `link.rx_lane_speed_mbps`, `link.tx_lane_speed_mbps`, `link.tb_generation`,
+  `link.tb_class`, `link.xdomain`), `topology.tb_route`, `topology.tb_depth`,
+  and `topology.via` from Type-C ports to routers (LINK-01).
+- The `data_link` family with all nine codes and its facts (LINK-02,
+  LINK-03), plus `link.host_max_mbps`, `link.cable_max_mbps`,
+  `link.authorized`.
+- The `trust` section graded (`trust.state`, flags with severity and kind,
+  decode warnings) and the `cable_trust` family, including `proven` after the
+  data-link verdict exists (LINK-04, LINK-05); `cable.epr_capable`,
+  `cable.plug_type`, `cable.latency_max_ns`.
+- E-marker silicon (`cable.emarker_chip_vendor`, LINK-06), the vendor source
+  (`identity.vendor_source`, `cable.vendor_source`, LINK-07), the XID
+  (`identity.xid`) and the cable fingerprints (`cable.fingerprint_name`,
+  LINK-08).
+
+### Phase 6: network adapters
+
+- The `network` section on USB NIC entries (NET-01) and
+  `network.adapter_max_mbps` behind the `ethtool` feature (NET-02).
+- The `network` family: `usb_link_limits`, `below_adapter_maximum`.
+
+### Phase 7: display and DisplayPort lanes
+
+- `typec.dp_lanes` and `typec.dp_pin_assignment` (LINK-09).
+- `display` entries with `drm:` ids, the `display` section (DISP-01,
+  DISP-02) and `topology.via` to the Type-C port for DP alt mode.
+- The `display` family: `fine`, `below_monitor_maximum`, `adapter_limit`,
+  `unknown_mode` (DISP-03).
+
+### Phase 8: live events
+
+- Grouping in `DevicesChanged`: fold under the nearest changed ancestor, one
+  event per group per settle window, the debounce at about 1.5 s on both
+  interfaces (LIVE-01, section 10).
+- `reconnected` with `previous_ids`; `notable` and `reason` `resume` for
+  suspend and resume (8.2).
+- The `fault` family (`over_current`, `reenumerated`) and
+  `kernel.over_current_count`, `kernel.reenumeration_count`, raised only and
+  hedged (LIVE-02).
+- Devices5 keeps its per-device signals (ROADMAP Phase 8 SC1).
+
+### Phase 9: output polish and release
+
+- The `sources` section populated for every labeled fact (OUT-01, table
+  4.21).
+- The CHANGELOG 0.13.0 section written from the CHANGELOG entry column of
+  section 9, plus the Devices6 interface and both new signals (WIRE-05).
+- `SchemaVersion` is `1` at release; any key that slips to a 0.13.x point
+  release takes the next value (section 3 rule 9).
