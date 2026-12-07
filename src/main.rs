@@ -1,6 +1,8 @@
 //! usbeehive CLI entry point.
 
+use std::fs::File;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
@@ -42,7 +44,21 @@ struct Cli {
     /// Override the sysfs root (default: /sys). Useful for fixture-based testing.
     #[arg(long, value_name = "PATH")]
     sysfs_root: Option<std::path::PathBuf>,
+
+    /// Copy the sysfs attributes usbeehive reads into DIR (serial numbers
+    /// stripped) and write DIR/usbeehive-reference.json; replay with
+    /// --sysfs-root DIR. Uses --sysfs-root as the source when given. DIR must
+    /// be missing or empty.
+    #[arg(
+        long,
+        value_name = "DIR",
+        conflicts_with_all = ["watch", "json", "list", "tree", "raw"]
+    )]
+    capture_sysfs: Option<PathBuf>,
 }
+
+/// File name of the reference JSON written inside a capture.
+const REFERENCE_JSON: &str = "usbeehive-reference.json";
 
 fn main() -> io::Result<()> {
     let cli = Cli::parse();
@@ -50,6 +66,10 @@ fn main() -> io::Result<()> {
         Some(p) => Sysfs::with_root(p),
         None => Sysfs::linux(),
     };
+    if let Some(dir) = cli.capture_sysfs.as_deref() {
+        run_capture(&sysfs, dir);
+        return Ok(());
+    }
     let mut mgr = DeviceManager::with_sysfs(sysfs);
 
     let use_list = cli.list;
@@ -72,6 +92,41 @@ fn main() -> io::Result<()> {
     } else {
         print_tree(&mut out, &mgr)
     }
+}
+
+/// `--capture-sysfs DIR`: copy, then render the reference JSON **from the
+/// capture**, so `usbeehive --sysfs-root DIR --json` always equals the stored
+/// file. Any failure prints one line to stderr and exits with status 2.
+fn run_capture(source: &Sysfs, dir: &Path) {
+    let fail = |what: &str, e: io::Error| -> ! {
+        eprintln!("usbeehive: {what} {}: {e}", dir.display());
+        std::process::exit(2);
+    };
+    let report = source
+        .capture_into(dir)
+        .unwrap_or_else(|e| fail("cannot capture into", e));
+
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(dir));
+    mgr.refresh();
+    let reference = dir.join(REFERENCE_JSON);
+    let written = File::create(&reference).and_then(|f| {
+        let mut out = io::BufWriter::new(f);
+        print_json(&mut out, &mgr, false)?;
+        out.flush()
+    });
+    if let Err(e) = written {
+        fail("cannot write the reference JSON into", e);
+    }
+    eprintln!(
+        "Captured {} files and {} links into {} ({} identifiers stripped, {} entries skipped). \
+         Replay: usbeehive --sysfs-root {} --json",
+        report.files,
+        report.links,
+        dir.display(),
+        report.stripped,
+        report.skipped,
+        dir.display()
+    );
 }
 
 #[cfg(feature = "watch")]
