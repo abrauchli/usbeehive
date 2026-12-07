@@ -3,9 +3,9 @@
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Cable speed: USB 2.0
+  ⟨dim⟩• ⟨/⟩Cable speed: Reserved
   ⟨dim⟩• ⟨/⟩Cable max current: USB Default
-  ⟨dim⟩• ⟨/⟩Cable max power: 36W
+  ⟨dim⟩• ⟨/⟩Cable max power: 18W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: reserved bits set⟨/⟩

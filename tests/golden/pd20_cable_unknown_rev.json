@@ -2,7 +2,7 @@
   {
     "cable": {
       "current": "3A",
-      "maxWatts": 150,
+      "maxWatts": 60,
       "speed": "USB 3.2 Gen 2 (10 Gbps)",
       "type": "passive",
       "vendorId": "0x05ac",
@@ -50,7 +50,7 @@
       ],
       [
         "cable_max_power",
-        "150W"
+        "60W"
       ],
       [
         "cable_type",
@@ -59,10 +59,6 @@
       [
         "cable_vendor",
         "Apple"
-      ],
-      [
-        "cable.trust.reserved_bits",
-        "true"
       ]
     ],
     "status": "Connected",

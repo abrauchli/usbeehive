@@ -87,6 +87,7 @@
             66
           ]
         },
+        "pd_revision": "3.0",
         "raw_attributes": {
           "plug_type": "type-c",
           "type": "active",
@@ -111,6 +112,10 @@
       "speed": "Usb32Gen2",
       "current_rating": "FiveAmp",
       "max_watts": 100,
+      "max_vbus_volts": 20,
+      "epr_capable": false,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {

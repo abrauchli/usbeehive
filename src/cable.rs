@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::pd::{
-    cable_vdo_reserved_bits_set, decode_cable_vdo, decode_id_header, CableCurrent, CableSpeed,
-    ProductType,
+    decode_cable_vdo, decode_id_header, CableCurrent, CableDecodeWarning, CableKind, CableSpeed,
+    CableVdoLayout, PdRevision, ProductType,
 };
 use crate::typec::TypeCCable;
 use crate::vendor;
@@ -29,8 +29,9 @@ pub struct CableTrust {
     /// USB-IF vendor database (i.e. [`vendor::lookup`] fell back to a hex
     /// string).
     pub vid_unknown: bool,
-    /// `true` when the raw Cable VDO sets bits that USB-PD R3.x defines
-    /// as reserved (see [`cable_vdo_reserved_bits_set`]).
+    /// `true` when a PD 3.x passive Cable VDO sets reserved bits 8..7
+    /// (see [`crate::pd::cable_vdo_reserved_bits_set`]). Never fires for
+    /// active or PD 2.0 cables, where those bits carry meaning.
     pub reserved_bits_set: bool,
 }
 
@@ -57,8 +58,19 @@ pub struct CableInfo {
     pub speed: Option<CableSpeed>,
     /// Decoded VBUS current rating.
     pub current_rating: Option<CableCurrent>,
-    /// `current_rating × max_vbus_volts`, as a convenience.
+    /// Rated cable power in watts, from [`crate::pd::cable_max_watts`]
+    /// (48 V delivery cap, 240 W only with the EPR bit); 0 when unknown.
     pub max_watts: u32,
+    /// Maximum VBUS voltage the cable is rated for, in volts; `None` when
+    /// there is no Cable VDO or the PD 2.0 layout was inferred without a
+    /// cable revision.
+    pub max_vbus_volts: Option<u32>,
+    /// `true` when the PD 3.x Cable VDO sets the EPR-capable bit.
+    pub epr_capable: bool,
+    /// The Cable VDO layout used for decoding, when a Cable VDO is present.
+    pub vdo_layout: Option<CableVdoLayout>,
+    /// Reserved encodings found in the Cable VDO (empty for a clean VDO).
+    pub decode_warnings: Vec<CableDecodeWarning>,
 
     /// Cable vendor ID (low 16 bits of the ID Header VDO).
     pub vendor_id: u16,
@@ -98,15 +110,23 @@ impl CableInfo {
             return info;
         };
         let hdr = decode_id_header(first);
-        let active = hdr.ufp_product_type == Some(ProductType::ActiveCable);
+        let kind = if hdr.ufp_product_type == Some(ProductType::ActiveCable) {
+            CableKind::Active
+        } else {
+            CableKind::Passive
+        };
         if let Some(&fourth) = id.vdos.get(3) {
-            let v = decode_cable_vdo(fourth, active);
+            let v = decode_cable_vdo(fourth, kind, PdRevision::parse(&cable.pd_revision));
             info.speed = Some(v.speed);
             info.current_rating = Some(v.current_rating);
             info.max_watts = v.max_watts;
+            info.max_vbus_volts = v.max_vbus_volts;
+            info.epr_capable = v.epr_capable;
+            info.vdo_layout = Some(v.layout);
+            info.decode_warnings = v.warnings();
             info.is_active = v.is_active;
             info.is_passive = !v.is_active;
-            info.trust.reserved_bits_set = cable_vdo_reserved_bits_set(fourth, active);
+            info.trust.reserved_bits_set = v.reserved_bits_set;
         }
         info
     }
@@ -131,6 +151,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: "type-c".into(),
             identity: None,
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&c);
@@ -147,13 +168,17 @@ mod tests {
             r#type: "passive".into(), // overridden by VDO active flag
             plug_type: String::new(),
             identity: Some(id(vec![id_hdr, 0, 0, cable_vdo], 0x05AC)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert_eq!(info.vendor_name, "Apple");
         assert_eq!(info.speed, Some(CableSpeed::Usb32Gen2));
         assert_eq!(info.current_rating, Some(CableCurrent::FiveAmp));
-        assert_eq!(info.max_watts, 250);
+        // 50 V 5 A without the EPR bit: the SPR 20 V ceiling applies.
+        assert_eq!(info.max_watts, 100);
+        assert_eq!(info.max_vbus_volts, Some(50));
+        assert!(!info.epr_capable);
         assert!(info.is_active);
         assert!(!info.is_passive);
     }
@@ -166,6 +191,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![id_hdr, 0, 0, cable_vdo], 0x0BDA)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
@@ -182,6 +208,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![3u32 << 27, 0, 0, 1], 0)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
@@ -197,6 +224,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![3u32 << 27, 0, 0, 1], 0xDEAD)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
@@ -206,16 +234,62 @@ mod tests {
 
     #[test]
     fn trust_reserved_bits_fires_on_dirty_vdo() {
-        let dirty = 1u32 | (1 << 5) | (1 << 3); // bit 3 is reserved
+        // Bit 7 is reserved on a PD 3.x passive cable. The revision must be
+        // known: without it, bits 8..7 select the PD 2.0 layout.
+        let dirty = 1u32 | (1 << 5) | (1 << 7);
         let cable = TypeCCable {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![3u32 << 27, 0, 0, dirty], 0x05AC)),
+            pd_revision: "3.0".into(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert!(info.trust.reserved_bits_set);
         assert!(!info.trust.vid_unknown); // Apple is in the vendor DB
+    }
+
+    #[test]
+    fn pd20_cable_raises_no_flag_and_rates_60w() {
+        for rev in ["2.0", ""] {
+            let cable = TypeCCable {
+                r#type: "passive".into(),
+                plug_type: String::new(),
+                identity: Some(id(vec![3u32 << 27, 0, 0, 0x0040_2FB2], 0x05AC)),
+                pd_revision: rev.into(),
+                raw_attributes: BTreeMap::new(),
+            };
+            let info = CableInfo::from_typec_cable(&cable);
+            assert!(!info.trust.reserved_bits_set, "rev {rev:?}");
+            assert_eq!(info.max_watts, 60, "rev {rev:?}");
+            assert_eq!(info.vdo_layout, Some(CableVdoLayout::Pd2), "rev {rev:?}");
+            assert!(!info.epr_capable, "rev {rev:?}");
+            let expect_vbus = if rev.is_empty() { None } else { Some(20) };
+            assert_eq!(info.max_vbus_volts, expect_vbus, "rev {rev:?}");
+            assert!(info.decode_warnings.is_empty());
+        }
+    }
+
+    #[test]
+    fn reserved_values_surface_as_decode_warnings() {
+        let cable = TypeCCable {
+            r#type: "passive".into(),
+            plug_type: String::new(),
+            identity: Some(id(vec![3u32 << 27, 0, 0, 5 | (3 << 5)], 0x05AC)),
+            pd_revision: "3.0".into(),
+            raw_attributes: BTreeMap::new(),
+        };
+        let info = CableInfo::from_typec_cable(&cable);
+        assert_eq!(info.speed, Some(CableSpeed::Reserved(5)));
+        assert_eq!(info.current_rating, Some(CableCurrent::Reserved(3)));
+        assert_eq!(info.max_watts, 0);
+        assert_eq!(
+            info.decode_warnings,
+            vec![
+                CableDecodeWarning::ReservedSpeed(5),
+                CableDecodeWarning::ReservedCurrent(3)
+            ]
+        );
     }
 
     #[test]
@@ -225,6 +299,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![3u32 << 27, 0, 0, clean], 0x05AC)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
@@ -237,6 +312,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![1u32 << 31], 0x05AC)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&cable);
@@ -258,6 +334,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![3u32 << 27, 0, 0, 1u32 | (1 << 5)], 0x05AC)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&with_vdo);
@@ -269,6 +346,7 @@ mod tests {
             r#type: "passive".into(),
             plug_type: String::new(),
             identity: Some(id(vec![3u32 << 27], 0x05AC)),
+            pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
         };
         let info = CableInfo::from_typec_cable(&without_vdo);

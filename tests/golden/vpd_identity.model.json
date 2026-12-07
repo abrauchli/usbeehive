@@ -31,7 +31,7 @@
       ],
       [
         "cable_speed",
-        "USB 2.0"
+        "Reserved"
       ],
       [
         "cable_max_current",
@@ -39,7 +39,7 @@
       ],
       [
         "cable_max_power",
-        "36W"
+        "18W"
       ],
       [
         "cable_type",
@@ -91,6 +91,7 @@
             302007583
           ]
         },
+        "pd_revision": "3.0",
         "raw_attributes": {
           "plug_type": "type-c",
           "type": "passive",
@@ -112,9 +113,19 @@
       "is_passive": true,
       "cable_type": "passive",
       "plug_type": "type-c",
-      "speed": "Usb20",
+      "speed": {
+        "Reserved": 7
+      },
       "current_rating": "UsbDefault",
-      "max_watts": 36,
+      "max_watts": 18,
+      "max_vbus_volts": 20,
+      "epr_capable": false,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [
+        {
+          "ReservedSpeed": 7
+        }
+      ],
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {

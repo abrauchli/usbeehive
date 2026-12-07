@@ -288,6 +288,8 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
             r#type: reader::read_attr(cable_path.join("type")).unwrap_or_default(),
             plug_type: reader::read_attr(cable_path.join("plug_type")).unwrap_or_default(),
             identity: read_identity(&cable_path),
+            pd_revision: reader::read_attr(cable_path.join("usb_power_delivery_revision"))
+                .unwrap_or_default(),
             raw_attributes: reader::read_all_attrs(&cable_path),
         });
     }

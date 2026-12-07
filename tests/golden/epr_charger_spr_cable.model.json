@@ -39,7 +39,7 @@
       ],
       [
         "cable_max_power",
-        "250W"
+        "100W"
       ],
       [
         "cable_type",
@@ -63,10 +63,10 @@
       "power_role": "Sink"
     },
     "charging_diag": {
-      "bottleneck": "Fine",
-      "summary": "Charging at up to 140W",
-      "detail": "",
-      "is_warning": false
+      "bottleneck": "CableLimit",
+      "summary": "Cable is limiting charging speed",
+      "detail": "Cable rated for 100W, but charger can deliver 140W",
+      "is_warning": true
     },
     "data_rate": null,
     "usb_device": null,
@@ -105,6 +105,7 @@
             1602
           ]
         },
+        "pd_revision": "3.1",
         "raw_attributes": {
           "plug_type": "type-c",
           "type": "passive",
@@ -186,7 +187,11 @@
       "plug_type": "type-c",
       "speed": "Usb32Gen2",
       "current_rating": "FiveAmp",
-      "max_watts": 250,
+      "max_watts": 100,
+      "max_vbus_volts": 50,
+      "epr_capable": false,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {

@@ -2,8 +2,8 @@
   {
     "cable": {
       "current": "USB Default",
-      "maxWatts": 36,
-      "speed": "USB 2.0",
+      "maxWatts": 18,
+      "speed": "Reserved",
       "type": "passive",
       "vendorId": "0x05ac",
       "vendorName": "Apple"
@@ -42,7 +42,7 @@
       ],
       [
         "cable_speed",
-        "USB 2.0"
+        "Reserved"
       ],
       [
         "cable_max_current",
@@ -50,7 +50,7 @@
       ],
       [
         "cable_max_power",
-        "36W"
+        "18W"
       ],
       [
         "cable_type",

@@ -7,7 +7,7 @@
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
   ⟨dim⟩• ⟨/⟩Cable max current: 5A
-  ⟨dim⟩• ⟨/⟩Cable max power: 250W
+  ⟨dim⟩• ⟨/⟩Cable max power: 100W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Charger max: 140W

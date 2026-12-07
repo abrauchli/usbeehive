@@ -23,12 +23,14 @@
 //! # Example — decode a Cable VDO
 //!
 //! ```
-//! use usbeehive::pd::{decode_cable_vdo, CableSpeed, CableCurrent};
+//! use usbeehive::pd::{decode_cable_vdo, CableCurrent, CableKind, CableSpeed, PdRevision};
 //!
-//! let v = decode_cable_vdo(2 | (2 << 5) | (3 << 9), false);
+//! // Passive Gen 2, 5 A, 50 V, EPR-capable (bit 17), PD 3.1 e-marker.
+//! let raw = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+//! let v = decode_cable_vdo(raw, CableKind::Passive, PdRevision::parse("3.1"));
 //! assert_eq!(v.speed, CableSpeed::Usb32Gen2);
 //! assert_eq!(v.current_rating, CableCurrent::FiveAmp);
-//! assert_eq!(v.max_watts, 250);
+//! assert_eq!(v.max_watts, 240); // 48 V x 5 A; 100 W without the EPR bit
 //! ```
 //!
 //! # Example — enumerate `/sys`

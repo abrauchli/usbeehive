@@ -8,5 +8,4 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 100W
   ⟨dim⟩• ⟨/⟩Cable type: active
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: reserved bits set⟨/⟩
 

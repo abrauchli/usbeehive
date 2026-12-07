@@ -87,6 +87,7 @@
             33
           ]
         },
+        "pd_revision": "3.0",
         "raw_attributes": {
           "plug_type": "type-c",
           "type": "passive",
@@ -111,6 +112,10 @@
       "speed": "Usb32Gen1",
       "current_rating": "ThreeAmp",
       "max_watts": 60,
+      "max_vbus_volts": 20,
+      "epr_capable": false,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
       "vendor_id": 0,
       "vendor_name": "0x0000",
       "trust": {

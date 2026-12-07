@@ -66,7 +66,8 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
         ],
     );
 
-    // Cable: active, Gen2, 5A, 50V (250W max)
+    // Cable: active, Gen2, 5A, 50V, no EPR bit (100W max: without EPR the
+    // cable cannot go above the 20V SPR ceiling)
     let id_hdr = (4u32 << 27) | 0x05AC; // ActiveCable, Apple
     let cable_vdo = 2u32 | (2 << 5) | (3 << 9); // Gen2, 5A, 50V
     write_typec_cable(
@@ -145,10 +146,10 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
     let cable = s.cable.as_ref().unwrap();
     assert_eq!(cable.speed, Some(CableSpeed::Usb32Gen2));
     assert_eq!(cable.current_rating, Some(CableCurrent::FiveAmp));
-    assert_eq!(cable.max_watts, 250);
+    assert_eq!(cable.max_watts, 100);
     assert!(cable.is_active);
 
-    // 100W charger + 250W cable = no bottleneck
+    // 100W charger + 100W cable = no bottleneck
     let diag = s.charging_diag.as_ref().unwrap();
     assert_eq!(diag.bottleneck, Bottleneck::Fine);
 

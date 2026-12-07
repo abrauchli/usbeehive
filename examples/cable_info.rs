@@ -3,7 +3,7 @@
 //! captures.
 //!
 //! ```sh
-//! cargo run -p usbeehive-core --example cable_info -- 0x205AC 0x000005AC 0 0x00000642
+//! cargo run --example cable_info -- 0x205AC 0x000005AC 0 0x00000642
 //! ```
 //!
 //! The four hex args are pushed in order as `id_header`, `cert_stat`,
@@ -40,6 +40,7 @@ fn main() {
             product_id: 0,
             vdos: args.clone(),
         }),
+        pd_revision: String::new(),
         raw_attributes: BTreeMap::new(),
     };
     let info = CableInfo::from_typec_cable(&cable);

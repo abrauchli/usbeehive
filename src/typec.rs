@@ -70,6 +70,11 @@ pub struct TypeCCable {
     pub plug_type: String,
     /// Decoded Discover Identity, if the cable advertises an e-marker.
     pub identity: Option<TypeCIdentity>,
+    /// Raw cable `usb_power_delivery_revision` attribute (`"X.Y"`, or
+    /// `"0.0"` when PD is unsupported); empty when the kernel does not
+    /// publish it. Parse with [`crate::pd::PdRevision::parse`].
+    #[serde(default)]
+    pub pd_revision: String,
     /// Every regular file under the cable sysfs directory.
     pub raw_attributes: BTreeMap<String, String>,
 }

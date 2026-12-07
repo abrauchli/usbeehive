@@ -2,7 +2,7 @@
   {
     "cable": {
       "current": "5A",
-      "maxWatts": 250,
+      "maxWatts": 240,
       "speed": "USB 3.2 Gen 2 (10 Gbps)",
       "type": "passive",
       "vendorId": "0x05ac",
@@ -95,7 +95,7 @@
       ],
       [
         "cable_max_power",
-        "250W"
+        "240W"
       ],
       [
         "cable_type",

@@ -39,7 +39,7 @@
       ],
       [
         "cable_max_power",
-        "150W"
+        "60W"
       ],
       [
         "cable_type",
@@ -48,10 +48,6 @@
       [
         "cable_vendor",
         "Apple"
-      ],
-      [
-        "cable.trust.reserved_bits",
-        "true"
       ]
     ],
     "link_speed_mbps": 0,
@@ -91,6 +87,7 @@
             4206514
           ]
         },
+        "pd_revision": "2.0",
         "raw_attributes": {
           "plug_type": "type-c",
           "type": "passive",
@@ -114,13 +111,17 @@
       "plug_type": "type-c",
       "speed": "Usb32Gen2",
       "current_rating": "ThreeAmp",
-      "max_watts": 150,
+      "max_watts": 60,
+      "max_vbus_volts": 20,
+      "epr_capable": false,
+      "vdo_layout": "Pd2",
+      "decode_warnings": [],
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {
         "zero_vid": false,
         "vid_unknown": false,
-        "reserved_bits_set": true
+        "reserved_bits_set": false
       },
       "raw_attributes": {
         "plug_type": "type-c",

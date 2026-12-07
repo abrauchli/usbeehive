@@ -8,5 +8,4 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: reserved bits set⟨/⟩
 

@@ -1,21 +1,27 @@
-//! Decode a hex Cable VDO from the command line and print the parsed view.
+//! Decode a hex ID Header and Cable VDO from the command line and print the
+//! parsed view.
 //!
 //! Run with:
 //!
 //! ```sh
-//! cargo run -p usbeehive-core --example decode_cable_vdo -- 0x00000642
+//! cargo run --example decode_cable_vdo -- 0x18000000 0x00082052 3.0
 //! ```
+//!
+//! The optional third argument is the cable's PD revision (as in
+//! `usb_power_delivery_revision`); without it the decoder picks the layout
+//! from the VDO itself.
 
 use std::process::ExitCode;
 
 use usbeehive::pd::{
-    cable_current_label, cable_speed_label, decode_cable_vdo, decode_id_header, product_type_label,
+    cable_current_label, cable_decode_warning_label, cable_speed_label, decode_cable_vdo,
+    decode_id_header, product_type_label, CableKind, PdRevision, ProductType,
 };
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("usage: decode_cable_vdo <hex-id-header> [hex-cable-vdo]");
+        eprintln!("usage: decode_cable_vdo <hex-id-header> [hex-cable-vdo] [pd-revision]");
         return ExitCode::from(2);
     }
 
@@ -43,17 +49,39 @@ fn main() -> ExitCode {
 
     if let Some(cable_arg) = args.get(1) {
         let cable_hex = parse_hex(cable_arg);
-        let cable = decode_cable_vdo(cable_hex, /* is_active */ false);
+        let kind = if id_hdr.ufp_product_type == Some(ProductType::ActiveCable) {
+            CableKind::Active
+        } else {
+            CableKind::Passive
+        };
+        let rev = args.get(2).and_then(|s| PdRevision::parse(s));
+        let cable = decode_cable_vdo(cable_hex, kind, rev);
         println!();
         println!("Cable VDO: 0x{cable_hex:08x}");
+        println!("  kind         = {kind:?}");
+        match rev {
+            Some(r) => println!("  PD revision  = {}.{}", r.major, r.minor),
+            None => println!("  PD revision  = unknown"),
+        }
+        println!("  layout       = {:?}", cable.layout);
         println!("  speed        = {}", cable_speed_label(cable.speed));
         println!(
             "  current      = {}",
             cable_current_label(cable.current_rating)
         );
-        println!("  max VBUS     = {}V", cable.max_vbus_volts);
+        match cable.max_vbus_volts {
+            Some(v) if cable.max_vbus_deprecated => {
+                println!("  max VBUS     = {v}V (deprecated encoding)")
+            }
+            Some(v) => println!("  max VBUS     = {v}V"),
+            None => println!("  max VBUS     = unknown"),
+        }
+        println!("  EPR capable  = {}", cable.epr_capable);
         println!("  max watts    = {}W", cable.max_watts);
         println!("  vbus thru    = {}", cable.vbus_through_cable);
+        for w in cable.warnings() {
+            println!("  warning      = {}", cable_decode_warning_label(w));
+        }
     }
 
     ExitCode::SUCCESS
@@ -70,7 +98,7 @@ fn parse_hex(s: &str) -> u32 {
     })
 }
 
-fn p_label(p: usbeehive::pd::ProductType) -> &'static str {
+fn p_label(p: ProductType) -> &'static str {
     use usbeehive::pd::ProductType::*;
     match p {
         Hub => "hub",
@@ -81,5 +109,6 @@ fn p_label(p: usbeehive::pd::ProductType) -> &'static str {
         Vpd => "VPD",
         Other => "other",
         Undefined => "undefined",
+        _ => "unknown",
     }
 }

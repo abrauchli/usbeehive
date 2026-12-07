@@ -2,7 +2,7 @@
   {
     "cable": {
       "current": "5A",
-      "maxWatts": 250,
+      "maxWatts": 100,
       "speed": "USB 3.2 Gen 2 (10 Gbps)",
       "type": "passive",
       "vendorId": "0x05ac",
@@ -10,9 +10,9 @@
     },
     "category": "typec",
     "charging": {
-      "detail": "",
-      "isWarning": false,
-      "summary": "Charging at up to 140W"
+      "detail": "Cable rated for 100W, but charger can deliver 140W",
+      "isWarning": true,
+      "summary": "Cable is limiting charging speed"
     },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
@@ -95,7 +95,7 @@
       ],
       [
         "cable_max_power",
-        "250W"
+        "100W"
       ],
       [
         "cable_type",

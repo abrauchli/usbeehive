@@ -39,7 +39,7 @@
       ],
       [
         "cable_max_power",
-        "250W"
+        "240W"
       ],
       [
         "cable_type",
@@ -105,6 +105,7 @@
             132674
           ]
         },
+        "pd_revision": "3.1",
         "raw_attributes": {
           "plug_type": "type-c",
           "type": "passive",
@@ -186,7 +187,11 @@
       "plug_type": "type-c",
       "speed": "Usb32Gen2",
       "current_rating": "FiveAmp",
-      "max_watts": 250,
+      "max_watts": 240,
+      "max_vbus_volts": 50,
+      "epr_capable": true,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
       "vendor_id": 1452,
       "vendor_name": "Apple",
       "trust": {
