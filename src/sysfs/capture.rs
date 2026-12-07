@@ -794,7 +794,7 @@ mod tests {
 
         let dest = dest_of(&out);
         let r = capture(root, &dest);
-        let names: Vec<String> = reader::entries(&dest.join("class/power_supply"))
+        let names: Vec<String> = reader::entries(dest.join("class/power_supply"))
             .into_iter()
             .map(|e| e.name)
             .collect();
