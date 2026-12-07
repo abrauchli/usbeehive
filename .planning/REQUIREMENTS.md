@@ -24,9 +24,9 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [x] **FIX-05**: DFP product type 2 = Host and 3 = Power Brick; the test at `pd.rs:308` asserts the right mapping; USB4 speed labels read "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)" and "USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)"
 - [x] **FIX-06**: `product_id` is Product VDO bits 31:16 (not bcdDevice), with fixtures that distinguish the two
 - [x] **FIX-07**: Active/passive classification never downgrades a cable the kernel reports as active; a passive-claiming VDO with bit 3 set counts as evidence of active; the cable VDO is decoded only when the ID header says cable; the VPD VDO decoder exists
-- [ ] **FIX-08**: `transport.dp_altmode` and `transport.tb` are true only when the altmode is active; the advertised fact moves to a distinct key
-- [ ] **FIX-09**: Text output escapes C0/C1 controls and bidi overrides in device-supplied strings (product, manufacturer, `display_name()`); JSON stays as is
-- [ ] **FIX-10**: A zero vendor ID no longer says "likely counterfeit"; wording is a hedged note
+- [x] **FIX-08**: `transport.dp_altmode` and `transport.tb` are true only when the altmode is active; the advertised fact moves to a distinct key
+- [x] **FIX-09**: Text output escapes C0/C1 controls and bidi overrides in device-supplied strings (product, manufacturer, `display_name()`); JSON stays as is
+- [x] **FIX-10**: A zero vendor ID no longer says "likely counterfeit"; wording is a hedged note
 - [ ] **FIX-11**: A device behind a hub running at 480 Mbps or less has its limit attributed to the hub, not "use a faster port/cable"; when only the USB 2 companion of a dock enumerated, the verdict points at the missing SuperSpeed link/cable/host port, not the hub
 
 ### D-Bus interface (WIRE)
@@ -126,9 +126,9 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | FIX-05 | Phase 1 | Complete |
 | FIX-06 | Phase 1 | Complete |
 | FIX-07 | Phase 1 | Complete |
-| FIX-08 | Phase 1 | Pending |
-| FIX-09 | Phase 1 | Pending |
-| FIX-10 | Phase 1 | Pending |
+| FIX-08 | Phase 1 | Complete |
+| FIX-09 | Phase 1 | Complete |
+| FIX-10 | Phase 1 | Complete |
 | FIX-11 | Phase 3 | Pending |
 | WIRE-01 | Phase 2 | Complete |
 | WIRE-02 | Phase 2 | Complete |
