@@ -3,7 +3,7 @@
     "cable": {
       "current": "5A",
       "maxWatts": 100,
-      "speed": "USB4 Gen 3 (20/40 Gbps)",
+      "speed": "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)",
       "type": "active",
       "vendorId": "0x05ac",
       "vendorName": "Apple"
@@ -42,7 +42,7 @@
       ],
       [
         "cable_speed",
-        "USB4 Gen 3 (20/40 Gbps)"
+        "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)"
       ],
       [
         "cable_max_current",

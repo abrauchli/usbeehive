@@ -107,6 +107,8 @@ fn p_label(p: ProductType) -> &'static str {
         ActiveCable => "active cable",
         Ama => "AMA",
         Vpd => "VPD",
+        Host => "host",
+        PowerBrick => "power brick",
         Other => "other",
         Undefined => "undefined",
         _ => "unknown",

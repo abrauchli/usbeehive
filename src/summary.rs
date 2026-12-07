@@ -886,10 +886,15 @@ impl DeviceSummary {
             if let Some(&vdo) = partner.identity.as_ref().and_then(|id| id.vdos.first()) {
                 // Precedence 1: identity VDO label — wins when present.
                 let hdr = decode_id_header(vdo);
-                let product_label = product_type_label(
-                    hdr.ufp_product_type
-                        .unwrap_or(crate::pd::ProductType::Undefined),
-                );
+                // Inferred UX decision: a defined UFP product type wins;
+                // otherwise fall back to the DFP type, so a charger partner
+                // reads "Apple — Power Brick" instead of "Apple — Unknown".
+                let product_type = hdr
+                    .ufp_product_type
+                    .filter(|t| *t != ProductType::Undefined)
+                    .or(hdr.dfp_product_type)
+                    .unwrap_or(ProductType::Undefined);
+                let product_label = product_type_label(product_type);
                 let vendor_label = vendor::lookup(hdr.vendor_id);
                 s.vendor_id = hdr.vendor_id;
                 if vendor::is_hex_fallback(&vendor_label) {
@@ -2720,6 +2725,48 @@ mod tests {
             .properties
             .iter()
             .any(|(k, v)| k == "usb_device" && v == "usb:2-2"));
+    }
+
+    fn subtitle_for_id_header(id_header_vdo: u32) -> String {
+        use crate::typec::TypeCIdentity;
+        let port = TypeCPort {
+            port_number: 0,
+            partner: Some(crate::typec::TypeCPartner {
+                identity: Some(TypeCIdentity {
+                    vendor_id: (id_header_vdo & 0xFFFF) as u16,
+                    product_id: 0,
+                    vdos: vec![id_header_vdo],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        DeviceSummary::from_typec_port(&port, None, None, None).subtitle
+    }
+
+    #[test]
+    fn power_brick_subtitle_falls_back_to_dfp_type() {
+        // UFP field 0 (undefined), DFP field 3 (power brick), Apple VID.
+        assert_eq!(
+            subtitle_for_id_header((3 << 23) | 0x05AC),
+            "Apple — Power Brick"
+        );
+        // DFP field 2 is a host.
+        assert_eq!(
+            subtitle_for_id_header((2 << 23) | 0x05AC),
+            "Apple — USB Host"
+        );
+    }
+
+    #[test]
+    fn defined_ufp_type_wins_over_dfp_type() {
+        // UFP field 2 (peripheral) and DFP field 3 (power brick).
+        assert_eq!(
+            subtitle_for_id_header((2 << 27) | (3 << 23) | 0x05AC),
+            "Apple — USB Peripheral"
+        );
+        // Neither field defined: Unknown.
+        assert_eq!(subtitle_for_id_header(0x05AC), "Apple — Unknown");
     }
 
     #[test]

@@ -76,7 +76,7 @@
       ]
     ],
     "status": "Charging",
-    "subtitle": "Apple — Unknown",
+    "subtitle": "Apple — Power Brick",
     "typec": {
       "connected": true,
       "dataRole": "device",

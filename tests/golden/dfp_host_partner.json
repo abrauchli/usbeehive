@@ -34,7 +34,7 @@
       ]
     ],
     "status": "Connected",
-    "subtitle": "Apple — Unknown",
+    "subtitle": "Apple — USB Host",
     "typec": {
       "connected": true,
       "dataRole": "device",

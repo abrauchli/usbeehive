@@ -1,5 +1,5 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
-  Apple — Unknown
+  Apple — USB Host
   ⟨dim⟩• ⟨/⟩Data role: device
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1

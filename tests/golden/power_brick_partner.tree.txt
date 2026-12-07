@@ -1,5 +1,5 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
-  Apple — Unknown
+  Apple — Power Brick
   ⟨dim⟩• ⟨/⟩Charging in: up to 60W
   ⟨dim⟩• ⟨/⟩Data role: device
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery

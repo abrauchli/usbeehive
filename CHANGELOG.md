@@ -50,6 +50,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CableSpeed`, `CableCurrent`, `CableVdo` and the new decode enums are
   `#[non_exhaustive]`.
 
+- **Partner subtitle names hosts and chargers.** When a partner's ID Header
+  leaves the UFP product type undefined, the Type-C summary `subtitle`
+  (Devices5 `subtitle`, model `subtitle`) now falls back to the DFP product
+  type: a charger reads `Apple — Power Brick` and a host `Apple — USB Host`
+  instead of `Apple — Unknown`. A defined UFP type still wins. This is an
+  inferred UX decision.
+
+- **USB4 cable speed labels name the Thunderbolt class.** The `cable_speed`
+  values read `USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)` and `USB4 Gen 4
+  (80 Gbps, Thunderbolt 5 class)` instead of `USB4 Gen 3 (20/40 Gbps)` and
+  `USB4 Gen 4 (40/80 Gbps)`, matching upstream WhatCable.
+
 ### Fixed
 
 - **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
@@ -73,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer raises `cable.trust.reserved_bits`; active USB4 cables lose the
   false flag. On a PD 3.x passive cable, bit 3 is now decoded as a
   classification contradiction instead of a trust signal.
+
+- **DFP product types decode per the USB-PD table.** The ID Header's DFP
+  product type field (bits 25..23) was read with the wrong table: 2 decoded
+  as `Peripheral` and 3 not at all. It now decodes 1 as `Hub`, 2 as the new
+  `ProductType::Host` and 3 as the new `ProductType::PowerBrick` (labels
+  `USB Host`, `Power Brick`), as the kernel's `pd_vdo.h` defines them.
 
 ## [0.12.1] - 2026-09-17
 

@@ -52,6 +52,10 @@ pub enum ProductType {
     Ama,
     /// VCONN-Powered Device (VPD).
     Vpd,
+    /// USB host (DFP product type 2).
+    Host,
+    /// Power brick / charger (DFP product type 3).
+    PowerBrick,
     /// Reserved or vendor-specific value not interpreted.
     Other,
 }
@@ -74,9 +78,11 @@ pub enum CableSpeed {
     Usb32Gen1,
     /// USB 3.2 Gen 2 — 10 Gbps single lane.
     Usb32Gen2,
-    /// USB4 Gen 3 — 20 Gbps single lane / 40 Gbps dual lane.
+    /// USB4 Gen 3 — 20 Gbps single lane / 40 Gbps dual lane (Thunderbolt 4
+    /// class).
     Usb4Gen3,
-    /// USB4 Gen 4 — 40 Gbps single lane / 80 Gbps dual lane.
+    /// USB4 Gen 4 — 40 Gbps single lane / 80 Gbps dual lane (Thunderbolt 5
+    /// class).
     Usb4Gen4,
     /// A speed encoding the cable's VDO layout reserves (the raw field
     /// value). Not a speed; compares above every real speed (see the type
@@ -248,6 +254,8 @@ pub fn product_type_label(t: ProductType) -> &'static str {
         ProductType::ActiveCable => "Active Cable",
         ProductType::Ama => "Alternate Mode Adapter",
         ProductType::Vpd => "VCONN-Powered Device",
+        ProductType::Host => "USB Host",
+        ProductType::PowerBrick => "Power Brick",
         ProductType::Other => "Other",
         ProductType::Undefined => "Unknown",
     }
@@ -259,8 +267,8 @@ pub fn cable_speed_label(s: CableSpeed) -> &'static str {
         CableSpeed::Usb20 => "USB 2.0",
         CableSpeed::Usb32Gen1 => "USB 3.2 Gen 1 (5 Gbps)",
         CableSpeed::Usb32Gen2 => "USB 3.2 Gen 2 (10 Gbps)",
-        CableSpeed::Usb4Gen3 => "USB4 Gen 3 (20/40 Gbps)",
-        CableSpeed::Usb4Gen4 => "USB4 Gen 4 (40/80 Gbps)",
+        CableSpeed::Usb4Gen3 => "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)",
+        CableSpeed::Usb4Gen4 => "USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)",
         CableSpeed::Reserved(_) => "Reserved",
     }
 }
@@ -313,10 +321,15 @@ fn ufp_from_bits(bits: u32) -> Option<ProductType> {
     }
 }
 
+/// DFP product type field (ID Header bits 25..23). The DFP table differs
+/// from the UFP one: 1 hub, 2 host, 3 power brick; 0 is "not a DFP" and
+/// 4..7 are reserved. Matches the kernel's `IDH_PTYPE_DFP_HUB` /
+/// `IDH_PTYPE_DFP_HOST` / `IDH_PTYPE_DFP_PB` in `include/linux/usb/pd_vdo.h`.
 fn dfp_from_bits(bits: u32) -> Option<ProductType> {
     match bits {
         1 => Some(ProductType::Hub),
-        2 => Some(ProductType::Peripheral),
+        2 => Some(ProductType::Host),
+        3 => Some(ProductType::PowerBrick),
         _ => None,
     }
 }
@@ -517,8 +530,19 @@ mod tests {
 
     #[test]
     fn id_header_dfp_field() {
-        let h = decode_id_header(2 << 23);
-        assert_eq!(h.dfp_product_type, Some(ProductType::Peripheral));
+        // The DFP table (bits 25..23) is 1 hub, 2 host, 3 power brick.
+        let dfp = |bits: u32| decode_id_header(bits << 23).dfp_product_type;
+        assert_eq!(dfp(1), Some(ProductType::Hub));
+        assert_eq!(dfp(2), Some(ProductType::Host));
+        assert_eq!(dfp(3), Some(ProductType::PowerBrick));
+        for bits in [0u32, 4, 5, 6, 7] {
+            assert_eq!(dfp(bits), None, "DFP field {bits}");
+        }
+        // The UFP table differs: field 2 is still a peripheral there.
+        assert_eq!(
+            decode_id_header(2 << 27).ufp_product_type,
+            Some(ProductType::Peripheral)
+        );
     }
 
     #[test]
@@ -830,9 +854,15 @@ mod tests {
     #[test]
     fn label_helpers() {
         assert_eq!(product_type_label(ProductType::Hub), "USB Hub");
+        assert_eq!(product_type_label(ProductType::Host), "USB Host");
+        assert_eq!(product_type_label(ProductType::PowerBrick), "Power Brick");
+        assert_eq!(
+            cable_speed_label(CableSpeed::Usb4Gen3),
+            "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)"
+        );
         assert_eq!(
             cable_speed_label(CableSpeed::Usb4Gen4),
-            "USB4 Gen 4 (40/80 Gbps)"
+            "USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)"
         );
         assert_eq!(cable_speed_max_gbps(CableSpeed::Usb32Gen1), 5);
         assert_eq!(cable_speed_max_gbps(CableSpeed::Usb20), 0);
