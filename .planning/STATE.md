@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-02-PLAN.md
-last_updated: "2026-12-07T22:33:30.231Z"
+stopped_at: Completed 03-03-PLAN.md
+last_updated: "2026-12-07T22:36:47.219Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-02 (dbus.rs split into dbus/{mod,state,v5,emit}.rs, Devices5 allowlist, signals sent outside the lock)"
-state_head: 65248627d56e75dd7bb3e8cce18bef72c4a7e69c
+last_activity_desc: "Completed 03-03 (reader::resolve_link and read_bracketed; usb.rs and typec.rs read only through sysfs::reader)"
+state_head: 3d47a8c53acec55423109209f6a93d67e2e8e76a
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 13
+  completed_plans: 14
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 3 of 10
+Plan: 4 of 10
 Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-02 (dbus.rs split into dbus/{mod,state,v5,emit}.rs; pure emit::plan_v5 + emit::send outside the lock; 54-key Devices5 property allowlist; introspection XML pinned; suites 359 / 210 / 341)
+Last activity: 2026-12-07 — Completed 03-03 (reader::resolve_link, BracketedAttr / parse_bracketed / read_bracketed; six raw std::fs reads in usb.rs and typec.rs routed through sysfs::reader; zero golden diff; suites 365 / 210 / 347)
 
-Progress: [██████░░░░] 62%
+Progress: [███████░░░] 67%
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Progress: [██████░░░░] 62%
 | Phase 01 P07 | 4min | 3 tasks | 12 files |
 | Phase 03 P01 | 12min | 2 tasks | 4 files |
 | Phase 03 P02 | 4min | 3 tasks | 5 files |
+| Phase 03 P03 | 2min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -91,6 +92,8 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-02: The Devices5 introspection pin includes the doc comments zbus renders into Introspect; editing a Devices5 member doc comment changes wire-visible XML and must update the pin deliberately (inferred)
 - [Phase 03]: 03-02: Devices5 signals are planned purely (emit::plan_v5) under the state lock and sent (emit::send) after the guard drops; 03-08 appends Devices6 variants to emit::Signal
 - [Phase 03]: 03-02: DEVICES5_PROPERTY_KEYS (54 keys, spec 6.2) filters every Devices5 entry; new model properties never join it
+- [Phase 03]: 03-03: parse_bracketed returns None for no, two, empty or nested-bracket selections; options keep every token in file order (inferred)
+- [Phase 03]: 03-03: read_port_view reads each link once and names it with reader::link_target_name (no double read, no hotplug race)
 
 ### Pending Todos
 
@@ -113,6 +116,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T22:33:30.115Z
-Stopped at: Completed 03-02-PLAN.md
+Last session: 2026-12-07T22:36:47.082Z
+Stopped at: Completed 03-03-PLAN.md
 Resume file: None
