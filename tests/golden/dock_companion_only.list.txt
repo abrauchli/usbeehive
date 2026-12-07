@@ -1,0 +1,42 @@
+⟨bold⟩⟨blue⟩USB3.0 Hub⟨/⟩
+  Realtek · Hub
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
+  ⟨dim⟩• ⟨/⟩USB 2.1
+  ⟨dim⟩• ⟨/⟩VID:PID 0bda:5411
+  ⟨dim⟩• ⟨/⟩Driver: hub
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Container ID: 5eb10c4d-0c4b-4e11-9a7d-000307d0c401
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 12
+  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
+  ⟨dim⟩• ⟨/⟩Port: usb2-port1
+  ⟨dim⟩• ⟨/⟩Companion port: usb3-port1
+  ⟨dim⟩• ⟨/⟩Companion port state: not attached
+  ⟨dim⟩• ⟨/⟩Connector: hotplug
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+  ⟨dim⟩• ⟨/⟩Hub ports: 4
+  ⟨dim⟩• ⟨/⟩Hub ports in use: 1
+  ⟨dim⟩• ⟨/⟩Hub committed (mA): 248
+
+⟨bold⟩⟨green⟩AX88179A⟨/⟩
+  ASIX Electronics · Vendor Specific
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
+  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩VID:PID 0b95:1790
+  ⟨dim⟩• ⟨/⟩Driver: ax88179_178a
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 248
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Link vs capability: Degraded
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Linked below this device's own requirement⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Only the USB 2 half of the hub above came up; its SuperSpeed link (cable or host port) did not⟨/⟩
+  ⟨dim⟩• ⟨/⟩Port: 2-1-port1
+  ⟨dim⟩• ⟨/⟩Hubs above: 1
+  ⟨dim⟩• ⟨/⟩External hubs above: 1
+

@@ -139,7 +139,7 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         // The USB 2 half of a SuperSpeed hub came up without its twin: the
         // SuperSpeed link is missing, not the hub (crate::bos::attribute).
         "usb_link_companion_missing" => {
-            "Only the USB 2 half of this hub came up; its SuperSpeed link (cable or host port) did not"
+            "Only the USB 2 half of the hub above came up; its SuperSpeed link (cable or host port) did not"
         }
         // Not a fault: the kernel simply never read this device's BOS.
         "usb_bos_suppressed" => "Capability unknown (kernel suppresses BOS for this device)",

@@ -102,6 +102,11 @@ impl<'a> Topology<'a> {
         self.usb_by_id.get(bus_port).copied()
     }
 
+    /// Every indexed USB device, root hubs included, in `bus_port` order.
+    pub fn usb_devices(&self) -> impl Iterator<Item = &'a UsbDevice> + '_ {
+        self.usb_by_id.values().copied()
+    }
+
     /// The non-root hubs above `bus_port`, ordered from the root side down
     /// (the hub on the root port first, the device's own parent last).
     ///

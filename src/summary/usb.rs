@@ -1095,6 +1095,16 @@ mod tests {
         let ctx = BuildContext::with_topology(&topo);
         let s = DeviceSummary::from_usb_device_in(&usb[0], &ctx);
         assert!(prop(&s, "usb_link_limited_by").is_none());
+        // Its SuperSpeed twin is missing (no peer, no Container ID twin).
+        assert_eq!(prop(&s, "usb_link_companion_missing"), Some("true"));
+
+        // Twin evidence from the peer port: neither key.
+        usb[1].port_peer_state = "configured".into();
+        let topo = crate::topology::Topology::build(&usb, &[], &[], &[]);
+        let ctx = BuildContext::with_topology(&topo);
+        let s = DeviceSummary::from_usb_device_in(&usb[0], &ctx);
+        assert!(prop(&s, "usb_link_limited_by").is_none());
+        assert!(prop(&s, "usb_link_companion_missing").is_none());
     }
 
     #[test]

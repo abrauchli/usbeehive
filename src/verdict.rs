@@ -294,6 +294,9 @@ impl Verdict for DataRateAssessment {
 pub fn data_rate_v6_detail(a: &DataRateAssessment) -> String {
     match a.verdict {
         DataRateVerdict::AtCapability | DataRateVerdict::Unknown => String::new(),
+        DataRateVerdict::BelowCapability | DataRateVerdict::Degraded if a.companion_missing => {
+            "Only the USB 2 half of the hub above enumerated; its SuperSpeed link (cable or host port) did not come up".to_string()
+        }
         DataRateVerdict::BelowCapability | DataRateVerdict::Degraded
             if a.culprit == Culprit::Hub =>
         {
@@ -731,6 +734,10 @@ mod tests {
         assert_eq!(v.culprit, Culprit::Unknown);
         assert_eq!(v.fact("companion_missing"), Some(&FactValue::Bool(true)));
         assert!(v.fact("limiting_hub_id").is_none());
+
+        assert!(v.detail.contains("Only the USB 2 half"), "{}", v.detail);
+        assert!(v.detail.contains("SuperSpeed link"), "{}", v.detail);
+        assert_remedy_free(&v.detail);
 
         s.data_rate = Some(assessment(DataRateVerdict::Degraded, 5_000));
         let v = &s.verdicts()[0];

@@ -96,6 +96,7 @@ const SCENARIOS: &[&str] = &[
     "vpd_identity",
     "usb_behind_hub",
     "ss_degraded_behind_usb2_hub",
+    "dock_companion_only",
     "dfp_host_partner",
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
@@ -714,6 +715,102 @@ fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8]) {
     .write(r);
     write_bos(r, "2-1.1", adapter_bos);
     link_device_port(r, "2-1.1", &hub_port1);
+}
+
+/// BOS of the USB 2 half of a SuperSpeed hub: a USB 2.0 Extension, a
+/// SuperSpeed USB Device capability advertising 5 Gbps and a Container ID
+/// with a fixed non-zero UUID.
+const BOS_HUB_SS_CONTAINER: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x1e, 0xf4, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x00, 0x0e, 0x00, 0x01, 0x0a, 0xff, 0x03, //
+    0x14, 0x10, 0x04, 0x00, //
+    0x5e, 0xb1, 0x0c, 0x4d, 0x0c, 0x4b, 0x4e, 0x11, 0x9a, 0x7d, 0x00, 0x03, 0x07, 0xd0, 0xc4, 0x01,
+];
+
+/// A dock whose SuperSpeed half never enumerated: only the USB 2 half of its
+/// USB 3 hub (`2-1`, BOS with a 5 Gbps capability and a Container ID) came
+/// up, the root port's SuperSpeed companion `usb3-port1` is not attached and
+/// no `3-1` exists. The Degraded adapter below points at the missing
+/// SuperSpeed link (cable or host port), never at the hub (FIX-11, D-08).
+#[test]
+fn dock_companion_only() {
+    let root = TempRoot::new("golden-dock_companion_only");
+    let r = root.path();
+
+    root_hub(r, 2, 480, " 2.00", 0x0002);
+    root_hub(r, 3, 5000, " 3.10", 0x0003);
+    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
+    let usb3_port1 = write_hub_port(
+        r,
+        "usb3",
+        "3-0:1.0",
+        "usb3-port1",
+        "not attached",
+        "hotplug",
+    );
+    link_port_peer(&usb2_port1, &usb3_port1);
+    link_port_peer(&usb3_port1, &usb2_port1);
+
+    UsbDeviceFixture {
+        bus_port: "2-1",
+        vendor: 0x0BDA,
+        product: 0x5411,
+        product_name: "USB3.0 Hub",
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: " 2.10",
+        device_class: 0x09,
+        bus_num: 2,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    write_bos(r, "2-1", BOS_HUB_SS_CONTAINER);
+    link_device_port(r, "2-1", &usb2_port1);
+    write_maxchild(r, "2-1", 4);
+    let hub_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
+    for n in 2..=4 {
+        write_hub_port(
+            r,
+            "2-1",
+            "2-1:1.0",
+            &format!("2-1-port{n}"),
+            "not attached",
+            "",
+        );
+    }
+
+    UsbDeviceFixture {
+        bus_port: "2-1.1",
+        vendor: 0x0B95,
+        product: 0x1790,
+        product_name: "AX88179A",
+        manufacturer: "ASIX",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 248,
+        version: " 3.20",
+        device_class: 0xFF,
+        bus_num: 2,
+        dev_num: 3,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0,
+            driver: "ax88179_178a",
+        }],
+    }
+    .write(r);
+    write_bos(r, "2-1.1", BOS_LAN_SS_FLOOR);
+    link_device_port(r, "2-1.1", &hub_port1);
+
+    render_scenario("dock_companion_only", r, false);
 }
 
 /// A laptop attached as USB host (laptop-to-laptop): the partner's ID header
