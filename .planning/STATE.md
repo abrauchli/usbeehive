@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 1
 current_phase_name: Golden harness and decode fixes
 status: executing
-stopped_at: Completed 01-04-PLAN.md
-last_updated: "2026-12-07T20:30:35.918Z"
+stopped_at: Completed 01-05-PLAN.md
+last_updated: "2026-12-07T20:36:41.382Z"
 last_activity: 2026-12-07
-last_activity_desc: Completed 01-04 (revision-aware Cable VDO decoder, 240/100 W rule, reserved-value warning)
-state_head: 1a42e595fc33b994f31b065940bf5fc210bb3492
+last_activity_desc: Completed 01-05 (DFP Host/Power Brick, PID bits 31:16, never-downgrade cable classification, VPD decoder)
+state_head: 7d4b03df1c0814c5fe1ee93f92438ed4b7cc9b32
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 11
-  completed_plans: 8
+  completed_plans: 9
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 4 of 7 in current phase
-Status: In progress
-Last activity: 2026-12-07 — Completed 01-04 (FIX-01..04: revision-aware Cable VDO decoder, 48 V cap with 240 W only for EPR cables, reserved values with a decode warning)
+Plan: 5 of 7 in current phase
+Status: Ready to execute
+Last activity: 2026-12-07 — Completed 01-05 (FIX-05..07: DFP Host/Power Brick and USB4 class labels, PID from Product VDO bits 31:16, never-downgrade cable classification with a VPD decoder)
 
-Progress: [███████░░░] 73%
+Progress: [████████░░] 82%
 
 ## Performance Metrics
 
@@ -55,6 +55,7 @@ Progress: [███████░░░] 73%
 | Phase 01 P02 | 3min | 2 tasks | 3 files |
 | Phase 01 P03 | 7min | 2 tasks | 6 files |
 | Phase 01 P04 | 5min | 3 tasks | 46 files |
+| Phase 01 P05 | 5min | 3 tasks | 39 files |
 
 ## Accumulated Context
 
@@ -75,6 +76,9 @@ Recent decisions affecting current work:
 - [Phase 01]: 01-04: Reserved cable current gives 0 W (unknown); `#[non_exhaustive]` on the decode types; PD 3.x passive bit 3 is `CableVdo.layout_contradiction` (01-05 classifies), never a trust flag (all inferred)
 
 - [Phase 2]: Devices6 design complete (specs DBUS-V6-DESIGN-SPEC.md, DBUS-V6-CONSUMER-SPEC.md): typed core `(ssssssa{sv})` plus sections, generic verdict envelope, `VerdictChanged` and `DevicesChanged` signals, Devices5 served side by side and frozen. Inferred items awaiting user review: `hub_power` family, `cable_trust` never `warning`, Devices5 removal date.
+- [Phase 01]: 01-05: Type-C subtitle falls back to the DFP product type when the UFP type is undefined (charger reads 'Apple — Power Brick') (inferred)
+- [Phase 01]: 01-05: Bit-3 promotion to active only under the PD 3.x layout (PD 2.0 bit 3 is SOP'' present); kernel 'active' is never downgraded; classification source in CableInfo.classification (inferred)
+- [Phase 01]: 01-05: No bcd_device field (bcdDevice = identity.vdos[2] & 0xFFFF); Type-C summary product_id still 0, deferred (inferred)
 
 ### Pending Todos
 
@@ -97,6 +101,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:30:35.862Z
-Stopped at: Completed 01-04-PLAN.md
+Last session: 2026-12-07T20:36:41.312Z
+Stopped at: Completed 01-05-PLAN.md
 Resume file: None
