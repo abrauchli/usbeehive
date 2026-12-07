@@ -51,6 +51,11 @@
 //! | 20 | `pdo_list` | `a(usuuuub)` | `(index, kind, voltage_mv, max_voltage_mv, current_ma, power_mw, is_active)` per source PDO. Empty for entries without a companion `PowerDeliveryPort`. |
 //! | 21 | `active_pdo_index` | `i` | Index into `pdo_list` of the active contract, or `-1`. |
 //!
+//! The `properties` key set is now frozen: [`DEVICES5_PROPERTY_KEYS`] lists
+//! the 54 keys Devices5 publishes, and any other summary property is
+//! dropped from the Devices5 entry. Properties added from here on reach
+//! clients through Devices6 (or the CLI) only.
+//!
 //! ## Methods, properties, signals
 //!
 //! | Member | Signature | Notes |
@@ -171,7 +176,9 @@ mod state;
 mod v5;
 
 pub use state::State;
-pub use v5::{DeviceEntry, DevicesIface, DiagnosticEntry, PdoEntry, PowerEntry};
+pub use v5::{
+    DeviceEntry, DevicesIface, DiagnosticEntry, PdoEntry, PowerEntry, DEVICES5_PROPERTY_KEYS,
+};
 
 /// Bus name the daemon requests on the session bus.
 pub const BUS_NAME: &str = "org.usbeehive.Devices";

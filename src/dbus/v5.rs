@@ -123,6 +123,72 @@ impl From<Option<&ChargingDiagnostic>> for DiagnosticEntry {
     }
 }
 
+/// The frozen Devices5 property vocabulary: the key column of
+/// DBUS-V6-DESIGN-SPEC section 6.2, in the spec's row order.
+///
+/// [`DeviceEntry::from`] drops every summary property whose key is not
+/// listed here (D-21). New properties never join this list: they are
+/// Devices6 sections or CLI-only, so they cannot leak into the frozen
+/// Devices5 wire.
+pub const DEVICES5_PROPERTY_KEYS: [&str; 54] = [
+    // `UsbDevice` and `Hub` entries (30).
+    "serial",
+    "mount",
+    "drivers",
+    "usb_max_power_ma",
+    "transport.usb2",
+    "transport.usb3",
+    "usb_bos_container_id",
+    "usb_capable_rx_lanes",
+    "usb_capable_tx_lanes",
+    "usb_altmode_svids",
+    "usb_altmode_state",
+    "usb_altmode_failure",
+    "usb_bos_suppressed",
+    "usb_capable_speed_mbps",
+    "usb_capable_speed",
+    "usb_capable_gen",
+    "usb_functional_floor_mbps",
+    "usb_link_verdict",
+    "usb_link_degraded",
+    "port.id",
+    "port.peer_id",
+    "port.peer_state",
+    "port.connect_type",
+    "hub.ports_total",
+    "hub.ports_used",
+    "power.source",
+    "hub.power_budget_ma",
+    "hub.power_committed_ma",
+    "kernel.quirks",
+    "product_db",
+    // `TypeCPort` entries (24).
+    "data_role",
+    "power_mode",
+    "usb_device",
+    "pd_contract",
+    "pd_revision",
+    "plug_orientation",
+    "transport.dp_altmode",
+    "transport.tb",
+    "transport.usb4",
+    "cable_speed",
+    "cable_max_current",
+    "cable_max_power",
+    "cable_type",
+    "cable_vendor",
+    "cable.trust.zero_vid",
+    "cable.trust.vid_unknown",
+    "cable.trust.reserved_bits",
+    "cable.data_speed_limit",
+    "charger_max",
+    "cable.no_emarker",
+    "transport.dp_advertised",
+    "transport.tb_advertised",
+    "cable.decode_warning",
+    "cable.vpd",
+];
+
 /// One device or Type-C port as published over D-Bus.
 ///
 /// Serialisable mirror of [`DeviceSummary`]. See the module docs for the
@@ -205,7 +271,12 @@ impl From<&DeviceSummary> for DeviceEntry {
             vendor_id: s.vendor_id,
             product_id: s.product_id,
             primary_driver: s.primary_driver.clone(),
-            properties: s.properties.clone(),
+            properties: s
+                .properties
+                .iter()
+                .filter(|(key, _)| DEVICES5_PROPERTY_KEYS.contains(&key.as_str()))
+                .cloned()
+                .collect(),
             port_number,
             link_speed_mbps: s.link_speed_mbps,
             usb_version: s.usb_version.clone(),
@@ -612,5 +683,68 @@ mod introspection_guard {
         let mut xml = String::new();
         zbus::object_server::Interface::introspect_to_writer(&iface, &mut xml, 0);
         assert_eq!(xml, DEVICES5_INTROSPECTION);
+    }
+}
+
+/// D-21: the Devices5 `properties` bag carries only the section 6.2 keys.
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    use crate::usb::UsbDevice;
+
+    /// Keys later plans add to the model; they must never reach Devices5.
+    const UNLISTED: [&str; 2] = ["topology.hub_depth_raw", "usb_link_limited_by"];
+
+    fn summary_with(properties: Vec<(String, String)>) -> DeviceSummary {
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            ..Default::default()
+        });
+        s.properties = properties;
+        s
+    }
+
+    #[test]
+    fn allowlist_holds_54_distinct_keys() {
+        let distinct: BTreeSet<&str> = DEVICES5_PROPERTY_KEYS.iter().copied().collect();
+        assert_eq!(DEVICES5_PROPERTY_KEYS.len(), 54);
+        assert_eq!(distinct.len(), DEVICES5_PROPERTY_KEYS.len());
+        for key in UNLISTED {
+            assert!(!distinct.contains(key), "{key} must not be a Devices5 key");
+        }
+    }
+
+    #[test]
+    fn unlisted_keys_are_dropped_and_listed_keys_keep_the_summary_order() {
+        // Summary order: the allowlist reversed, with the unlisted keys
+        // spliced into the middle and at the end.
+        let mut props: Vec<(String, String)> = DEVICES5_PROPERTY_KEYS
+            .iter()
+            .rev()
+            .map(|k| (k.to_string(), format!("v-{k}")))
+            .collect();
+        props.insert(20, (UNLISTED[0].into(), "3".into()));
+        props.push((UNLISTED[1].into(), "hub".into()));
+
+        let e = DeviceEntry::from(&summary_with(props.clone()));
+
+        let expected: Vec<(String, String)> = props
+            .into_iter()
+            .filter(|(k, _)| !UNLISTED.contains(&k.as_str()))
+            .collect();
+        assert_eq!(e.properties.len(), 54);
+        assert_eq!(e.properties, expected);
+    }
+
+    #[test]
+    fn a_summary_with_only_unlisted_keys_yields_no_properties() {
+        let props = UNLISTED
+            .iter()
+            .map(|k| (k.to_string(), "x".to_string()))
+            .collect();
+        let e = DeviceEntry::from(&summary_with(props));
+        assert!(e.properties.is_empty());
     }
 }
