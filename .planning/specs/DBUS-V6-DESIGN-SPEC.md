@@ -387,7 +387,8 @@ the key for `Unknown`; Devices6 omits the verdict (D-08 envelope, section 7).
 ### 4.8 Charging bottleneck (`verdicts.charging` code)
 
 From `Bottleneck` (Devices5 `charging_diag.bottleneck`). Phase 4 adds the
-battery codes (CHG-02, CHG-05) in section 7.
+battery codes (CHG-02) and the hold-back hint (CHG-05), listed here and
+defined in 7.2.
 
 | Devices5 wire string | Devices6 token | Meaning |
 |---|---|---|
@@ -398,6 +399,13 @@ battery codes (CHG-02, CHG-05) in section 7.
 | `DeviceLimit` | `device_limit` | Contract well below what the charger can deliver |
 | `SinkLimit` | `sink_limit` | Contract healthy, sink requests much less (charge limit, thermal) |
 | `Fine` | `fine` | Charging at the charger's maximum |
+| (new, CHG-02) | `battery_full` | Battery full; the charger holds it there |
+| (new, CHG-02) | `charge_limit_reached` | Capacity at or above the numeric end threshold and not charging |
+| (new, CHG-02) | `firmware_charge_limit` | A vendor or firmware limit without a numeric threshold (hedged) |
+| (new, CHG-02) | `charging_on_hold` | `charge_behaviour` inhibits or reverses charging |
+| (new, CHG-02) | `not_charging` | On AC, not charging, no limit or hold explains it (hedged) |
+| (new, CHG-02) | `on_battery_with_charger` | A charger is connected but the system runs on battery (after the CHG-03 hold) |
+| (new, CHG-05) | `charger_held_back` | The charger offers 3 A or less although its rating is higher, and no e-marker was read (hedged hint) |
 | (none) | `unknown` | Unmappable |
 
 ### 4.9 Cable type (`cable.type`)
@@ -831,6 +839,100 @@ carries 2.
 | (kernel `F`) | `f` | Pin assignment F (deprecated) |
 | (other) | `unknown` | Unmappable |
 
+### 4.41 Verdict family (`verdicts[].family`, `VerdictChanged` `family`)
+
+Per D-08. Families are added by later phases, never renamed.
+
+| Devices5 wire string | Devices6 token | Meaning |
+|---|---|---|
+| (`charging_diag`, `CapabilityDegraded`) | `charging` | Charging bottleneck on a Type-C port (7.2) |
+| (`usb_link_verdict`, `DataRateDegraded`) | `data_rate` | BOS capability against negotiated speed on one USB device (7.2) |
+| (`cable.data_speed_limit`) | `data_link` | Host, cable, hub and device ceilings against the active rate on one port (7.2) |
+| (`cable.trust.*`) | `cable_trust` | Graded cable trust (7.2) |
+| (new) | `network` | USB network adapter throughput (7.2) |
+| (new) | `display` | External monitor mode (7.2) |
+| (new) | `fault` | Mid-session fault hints, raised only (7.2) |
+| (client-side in usbee) | `hub_power` | Bus-powered hub budget against declared draw (7.2) |
+| (none) | `unknown` | Unmappable |
+
+### 4.42 Verdict severity (`verdicts[].severity`)
+
+Per D-08. `warning` is the only severity that deserves a notification.
+
+| Devices5 wire string | Devices6 token | Meaning |
+|---|---|---|
+| (`is_warning` false) | `info` | A finding with nothing to act on (at capability, fine, a battery at its limit) |
+| (`is_warning` false) | `notice` | Something holds the connection below what it could do; worth showing, not worth interrupting for |
+| (`is_warning` true) | `warning` | Actionable now; badge and notification are appropriate |
+| (none) | `unknown` | Never published; clients render it as `info` |
+
+### 4.43 Verdict culprit (`verdicts[].culprit`)
+
+Per D-08. Which party the finding points at.
+
+| Devices5 wire string | Devices6 token | Meaning |
+|---|---|---|
+| (new) | `none` | No party limits anything (at capability, fine, host-to-host) |
+| (new) | `host` | This computer's port, controller or security policy |
+| (new) | `cable` | The cable |
+| (new) | `device` | The attached device, or for charging this computer's PD policy as the contract's sink |
+| (new) | `hub` | A hub on the path (FIX-11) |
+| (new) | `charger` | The charger (PD source) |
+| (new) | `sink` | The sink's own request inside a healthy contract (charge limit, thermal) |
+| (new) | `battery` | The system battery state or its charge policy (CHG-02) |
+| (new) | `adapter` | A network or display adapter |
+| (new) | `monitor` | The monitor |
+| (none) | `unknown` | A limit exists but the daemon cannot tell which party causes it |
+
+### 4.44 Verdict change (`VerdictChanged` `change`)
+
+Per D-10.
+
+| Devices5 wire string | Devices6 token | Meaning |
+|---|---|---|
+| (`CapabilityDegraded`, `DataRateDegraded`) | `raised` | A verdict of this family appeared on the entry |
+| (new) | `updated` | The family's verdict changed `code` or `severity` |
+| (`CapabilityRestored`, `DataRateRestored`) | `cleared` | The family's verdict disappeared from an entry that still exists |
+| (none) | `unknown` | Unmappable |
+
+### 4.45 Devices change kind (`DevicesChanged` `kind`)
+
+Per D-10.
+
+| Devices5 wire string | Devices6 token | Meaning |
+|---|---|---|
+| (`DeviceAdded`) | `added` | A group of entries appeared |
+| (`DeviceRemoved`) | `removed` | A group of entries disappeared |
+| (`DeviceChanged`) | `changed` | Entries present before and after changed their fingerprinted state |
+| (new, LIVE-01) | `reconnected` | A removal and an addition at the same location with the same name inside one settle window |
+| (none) | `unknown` | Unmappable |
+
+### 4.46 Devices change reason (`DevicesChanged` `detail` key `reason`)
+
+What triggered the refresh behind the event. Token names inferred.
+
+| Devices5 wire string | Devices6 token | Meaning |
+|---|---|---|
+| (new) | `hotplug` | A udev add, remove or bind event |
+| (new) | `state_change` | A udev change event or a timer refresh found a fingerprinted state change |
+| (new) | `resume` | Re-enumeration around system suspend and resume (LIVE-02); `notable` is `false` |
+| (new) | `refresh` | A client called `Refresh` |
+| (none) | `unknown` | Unmappable |
+
+### 4.47 Verdict codes of the other families (`verdicts[].code`)
+
+Charging codes are table 4.8 and data_rate codes table 4.7. The remaining
+families' codes, each defined with its severity, culprit and facts in 7.2:
+
+| Family | Devices6 tokens |
+|---|---|
+| `data_link` | `cable_limit`, `host_limit`, `device_limit`, `hub_limit`, `degraded`, `unknown_cable`, `cable_contradicts_active`, `blocked_by_security`, `host_to_host`, `unknown` |
+| `cable_trust` | `proven`, `clean`, `noted`, `warned`, `not_read`, `unknown` |
+| `network` | `usb_link_limits`, `below_adapter_maximum`, `unknown` |
+| `display` | `fine`, `below_monitor_maximum`, `adapter_limit`, `unknown_mode`, `unknown` |
+| `fault` | `over_current`, `reenumerated`, `unknown` |
+| `hub_power` | `within_budget`, `over_budget`, `unknown` |
+
 ## 5. Key/type/since table
 
 Per D-03, D-04 and D-14. One row per key, grouped by section in the order of
@@ -1005,8 +1107,8 @@ Notes:
   Phase 3 research.
 - The `verdicts.<family>` rows describe one element of the `verdicts` list;
   the envelope keys (`family`, `code`, `severity`, `culprit`, `summary`,
-  `detail`, `facts`, `since_generation`) are defined in section 7 by plan
-  02-02, not here.
+  `detail`, `facts`, `since_generation`) and the `facts` keys are defined in
+  section 7.1, not here.
 
 ## 6. Devices5 to Devices6 mapping
 
@@ -1146,3 +1248,382 @@ Signal names `VerdictChanged` and `DevicesChanged` are fixed by D-10; plan
 
 New members with no Devices5 counterpart: `GetDevice`, `SchemaVersion`,
 `Generation`, `Features` (2.3).
+
+## 7. Verdict envelope
+
+Per D-08 and MODEL-02: every verdict family has the same shape, so a client
+renders, mutes and notifies on all of them with one code path, and a new
+family (Phases 4-8) adds codes, never a new shape.
+
+### 7.1 Verdict shape
+
+The `verdicts` section holds an `aa{sv}`: one `a{sv}` verdict per family per
+entry, at most one element per `family`. The list is ordered by table 4.41
+(inferred, for stable output) and is omitted when the entry has no verdict
+(2.2).
+
+| Key | Type | Meaning | Absent when |
+|---|---|---|---|
+| `family` | `s` | Token from table 4.41 | Never |
+| `code` | `s` | Token from the family's code table (4.7, 4.8, 4.47; defined in 7.2) | Never |
+| `severity` | `s` | `info`, `notice` or `warning` (table 4.42) | Never |
+| `culprit` | `s` | `none`, `host`, `cable`, `device`, `hub`, `charger`, `sink`, `battery`, `adapter`, `monitor` or `unknown` (table 4.43) | Never |
+| `summary` | `s` | One line of advisory English prose | Never (may be empty only when the daemon has no text for a new code) |
+| `detail` | `s` | Second line of advisory English prose | Nothing more to say |
+| `facts` | `a{sv}` | The typed numbers and tokens behind the verdict (keys below) | Never (an empty dict when the code needs no fact) |
+| `since_generation` | `u` | The `Generation` in which this `code` and `severity` began; a change of `summary`, `detail` or `facts` alone does not move it (inferred). Verdicts present at daemon start carry `1`. | Never |
+
+Severity rule: `warning` is the only severity that deserves a notification.
+`notice` deserves a visible but quiet treatment (a badge, a colored row),
+`info` none. Devices5 `is_warning` true maps to `warning`; Devices5
+`is_warning` false maps to `info` or `notice` per code (7.2). On the data side
+only `data_rate` `degraded` (below the vendor's own functional floor) is a
+`warning`, which keeps the false-positive rule of
+`DBUS-BOS-CONSUMER-SPEC.md` section 6 for every data family (inferred).
+
+`summary` and `detail` are advisory English. Clients may compose their own
+text from `code` and `facts` and are expected to when they localize. Devices6
+text states the finding and leaves remedies to the client (D-08): it says
+"Linked at 480 Mbps behind a USB 2.0 hub", not "move it to a faster port".
+Devices5 keeps its existing prose, including remedies, unchanged apart from
+the Phase 1 bug-fix wording (FIX-10, FIX-11). Both fields may quote
+device-supplied strings and are untrusted plain text (section 3, T-02-01).
+
+`facts` follows section 3: typed numbers with unit suffixes, flags as `b`,
+enum values as tokens from section 4, and absence means unknown (a fact the
+daemon could not read is left out, never sent as `0`). Facts keys are flat
+(no section prefix) and keep one meaning across every family that uses them
+(inferred). They duplicate section keys on purpose, so a `VerdictChanged`
+payload is self-contained. Defined facts keys:
+
+| Facts key | Type | Meaning | Families |
+|---|---|---|---|
+| `charger_max_mw` | `u` | Highest source PDO the charger advertises, mW | `charging` |
+| `cable_max_mw` | `u` | Cable e-marker power rating, mW (FIX-02 cap) | `charging` |
+| `contract_mw` | `u` | Power the active PDO allows, mW | `charging` |
+| `contract_ma` | `u` | Current the active PDO allows, mA | `charging` |
+| `requested_mw` | `u` | The sink's requested operating power, mW (never measured, CHG-04) | `charging` |
+| `requested_ma` | `u` | The sink's requested operating current, mA | `charging` |
+| `battery_status` | `s` | Token from table 4.26 | `charging` |
+| `capacity_pct` | `u` | Battery capacity, percent | `charging` |
+| `charge_end_threshold_pct` | `u` | Numeric charge end threshold, percent | `charging` |
+| `charge_type` | `s` | Token from table 4.28 | `charging` |
+| `charge_behaviour` | `s` | Token from table 4.27 | `charging` |
+| `charger_rated_mw` | `u` | The charger's rating from the CHG-05 rating table, mW | `charging` |
+| `partner_vendor_id` | `u` | Charger ID Header VID | `charging` |
+| `partner_product_id` | `u` | Charger Product VDO PID (FIX-06) | `charging` |
+| `negotiated_mbps` | `u` | Negotiated USB link speed of this device, Mbps | `data_rate` |
+| `capable_mbps` | `u` | BOS maximum, Mbps | `data_rate` |
+| `functional_floor_mbps` | `u` | The vendor's declared floor for full function, Mbps | `data_rate` |
+| `limiting_hub_id` | `s` | Entry `id` of the hub that limits the link (FIX-11) | `data_rate`, `data_link`, `network` |
+| `companion_missing` | `b` | Only the USB 2 half of a SuperSpeed-capable path enumerated (FIX-11) | `data_rate`, `data_link` |
+| `active_mbps` | `u` | Active aggregate rate on the port (USB `speed` as is; Thunderbolt lane speed times lanes, LINK-02) | `data_link` |
+| `host_max_mbps` | `u` | Host ceiling, Mbps | `data_link` |
+| `cable_max_mbps` | `u` | Cable ceiling, Mbps | `data_link`, `cable_trust` |
+| `device_max_mbps` | `u` | Device ceiling (BOS maximum or Thunderbolt generation), Mbps | `data_link` |
+| `hub_max_mbps` | `u` | Ceiling of the slowest hub on the path, Mbps | `data_link` |
+| `lanes` | `u` | Lanes in use (Thunderbolt) | `data_link` |
+| `notes_count` | `u` | Trust flags at severity `note` | `cable_trust` |
+| `warnings_count` | `u` | Trust flags at severity `warning` | `cable_trust` |
+| `proven_speed_mbps` | `u` | Rate the cable was seen carrying, Mbps (LINK-05) | `cable_trust` |
+| `proven_power_mw` | `u` | Contract power the cable was seen carrying, mW (LINK-05) | `cable_trust` |
+| `net_speed_mbps` | `u` | Ethernet link speed, Mbps | `network` |
+| `usb_speed_mbps` | `u` | USB link speed of the adapter, Mbps | `network` |
+| `adapter_max_mbps` | `u` | Adapter's best supported link mode, Mbps (NET-02) | `network` |
+| `max_width_px`, `max_height_px` | `u` | Monitor top mode, pixels | `display` |
+| `max_refresh_hz` | `d` | Monitor top mode refresh, Hz | `display` |
+| `live_width_px`, `live_height_px` | `u` | Live mode, pixels | `display` |
+| `live_refresh_hz` | `d` | Live mode refresh, Hz | `display` |
+| `dp_lanes` | `u` | DisplayPort lanes on the Type-C port (LINK-09) | `display` |
+| `over_current_count` | `u` | Over-current events since connect | `fault` |
+| `reenumeration_count` | `u` | Re-enumerations while the Type-C partner stayed attached | `fault` |
+| `budget_ma` | `u` | Current a bus-powered hub can offer, mA | `hub_power` |
+| `committed_ma` | `u` | Sum of the children's declared `bMaxPower`, mA | `hub_power` |
+
+A new facts key is an additive revision like any other key (section 3 rule
+9); clients ignore facts keys they do not know.
+
+### 7.2 Families and codes
+
+Per D-09. The codes of `charging`, `data_rate`, `data_link` and `network`
+carry over the existing vocabulary in lower_snake_case; Phases 4-8 add codes,
+never new shapes. Severities, culprits and facts for codes D-08 and D-09 do
+not pin are inferred. A code row whose Devices5 equivalent is "none" has no
+Devices5 counterpart. In every family, Devices5 `is_warning` true maps to
+severity `warning`.
+
+`data_rate` and `data_link` answer different questions. `data_rate` is per
+USB device: the device's own BOS capability against the speed it negotiated,
+judged against the vendor's functional floor; it lives on `usb_device` and
+`hub` entries and has no notion of a port or cable. `data_link` is per port:
+the minimum of the host, cable, hub and device ceilings against the active
+rate on that port (LINK-02), naming the party that limits it; it lives on the
+entry directly attached to the port (the first USB device or hub below the
+root hub, or the first Thunderbolt router), whose `link` section carries the
+rate it judges, and the `typec_port` entry reaches it through
+`topology.usb_device_id` (inferred). A device can be `data_rate`
+`at_capability` while its port's `data_link` is `host_limit`.
+
+#### `charging`
+
+On `typec_port` entries. Replaces Devices5 `charging_diag`; present whenever
+Devices5 `charging_diag.present` was true, plus the battery codes from Phase 4.
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `no_charger` | `info` | `none` | none | Not produced at 2e0eb1d (`evaluate` returns no diagnostic without source PDOs); reserved by D-09 | `NoCharger` (never emitted) |
+| `charger_limit` | `notice` | `charger` | `charger_max_mw` | Not produced at 2e0eb1d; reserved by D-09 for Phase 4 | `ChargerLimit` (never emitted) |
+| `cable_limit` | `warning` | `cable` | `cable_max_mw`, `charger_max_mw` | Phase 3 (MODEL-02) | `CableLimit`, `is_warning` true |
+| `cable_no_emarker` | `warning` | `cable` | `contract_ma`, `requested_ma` | Phase 3 (MODEL-02) | `CableNoEMarker`, `is_warning` true |
+| `device_limit` | `notice` | `device` | `contract_mw`, `charger_max_mw` | Phase 3 (MODEL-02) | `DeviceLimit`, `is_warning` false |
+| `sink_limit` | `info` | `sink` | `requested_mw`, `contract_mw` | Phase 3 (MODEL-02) | `SinkLimit`, `is_warning` false |
+| `fine` | `info` | `none` | `contract_mw` | Phase 3 (MODEL-02) | `Fine`, `is_warning` false |
+| `battery_full` | `info` | `battery` | `battery_status`, `capacity_pct` | Phase 4 (CHG-02) | none (Devices5 said `Fine`, `DeviceLimit` or `SinkLimit`) |
+| `charge_limit_reached` | `info` | `battery` | `capacity_pct`, `charge_end_threshold_pct` | Phase 4 (CHG-02) | none (Devices5 said `DeviceLimit` or `SinkLimit` with the "often a battery charge limit" hedge) |
+| `firmware_charge_limit` | `info` | `battery` | `charge_type`, `capacity_pct` | Phase 4 (CHG-02; hedged: "battery-saver limit set by firmware") | none |
+| `charging_on_hold` | `notice` | `battery` | `charge_behaviour` | Phase 4 (CHG-02) | none |
+| `not_charging` | `info` | `battery` | `battery_status`, `capacity_pct` | Phase 4 (CHG-02; hedged) | none |
+| `on_battery_with_charger` | `warning` | `unknown` | `battery_status`, `charger_max_mw`, `requested_mw` | Phase 4 (CHG-02; daemon and `--watch` only after the 5 s hold of CHG-03) | none |
+| `charger_held_back` | `notice` | `cable` | `charger_max_mw`, `charger_rated_mw`, `partner_vendor_id`, `partner_product_id` | Phase 4 (CHG-05; hedged "cable may be limiting charging") | none |
+
+A `typec_port` entry carries one `charging` verdict. When a battery code and a
+Devices5-era code both apply, the `warning`-severity code wins, else the
+battery code replaces `device_limit`, `sink_limit` and `fine`, since it
+explains them (inferred; Phase 4 pins the order in its fixtures). A battery
+`status` of `unknown` produces no battery code (CHG-02).
+
+#### `data_rate`
+
+On `usb_device` and `hub` entries. Replaces Devices5 `usb_link_verdict` and
+`usb_link_degraded`. Devices5 `Unknown` publishes no verdict.
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `at_capability` | `info` | `none` | `negotiated_mbps`, `capable_mbps` | Phase 3 (MODEL-02) | `AtCapability`, `is_warning` false |
+| `below_capability` | `info` | `hub` with `limiting_hub_id` when a hub on the path runs at 480 Mbps or less (FIX-11); `unknown` with `companion_missing` when only the USB 2 companion of a SuperSpeed path enumerated (FIX-11: the missing SuperSpeed link, cable or host port); else `unknown` | `negotiated_mbps`, `capable_mbps`, `functional_floor_mbps`, `limiting_hub_id`, `companion_missing` | Phase 3 (MODEL-02, FIX-11) | `BelowCapability`, `is_warning` false |
+| `degraded` | `warning` | as `below_capability` | `negotiated_mbps`, `capable_mbps`, `functional_floor_mbps`, `limiting_hub_id`, `companion_missing` | Phase 3 (MODEL-02, FIX-11) | `Degraded`, `is_warning` true (and `usb_link_degraded`) |
+
+#### `data_link`
+
+Per port (placement above). The decision rules are LINK-02 (which ceilings,
+USB `speed` as is, lanes multiplied only for Thunderbolt) and LINK-03 (drop
+limits far below the achieved rate, tie-break device then host then cable,
+multi-hop Thunderbolt compares against the end device, a ratio within
+0.9..1.111 counts as the same tier). Phase 5 implements them; this table fixes
+only the wire.
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `cable_limit` | `notice` | `cable` | `active_mbps`, `cable_max_mbps`, `host_max_mbps`, `device_max_mbps` | Phase 5 (LINK-02, LINK-03) | `cable.data_speed_limit` property (no verdict) |
+| `host_limit` | `info` | `host` | `active_mbps`, `host_max_mbps`, `device_max_mbps` | Phase 5 (LINK-02, LINK-03) | none |
+| `device_limit` | `info` | `device` | `active_mbps`, `device_max_mbps`, `host_max_mbps` | Phase 5 (LINK-02, LINK-03) | none |
+| `hub_limit` | `notice` | `hub` | `active_mbps`, `hub_max_mbps`, `limiting_hub_id` | Phase 5 (LINK-03; FIX-11 attribution) | none |
+| `degraded` | `notice` | `unknown` | `active_mbps`, `host_max_mbps`, `cable_max_mbps`, `device_max_mbps`, `companion_missing` | Phase 5 (LINK-03) | none |
+| `unknown_cable` | `info` | `unknown` | `active_mbps`, `host_max_mbps`, `device_max_mbps` | Phase 5 (LINK-03: no e-marker read, the cable ceiling is unknown) | none |
+| `cable_contradicts_active` | `notice` | `cable` | `active_mbps`, `cable_max_mbps` (both numbers, LINK-03) | Phase 5 (LINK-03) | none |
+| `blocked_by_security` | `notice` | `host` | none | Phase 5 (LINK-03: Thunderbolt `authorized` is false) | none |
+| `host_to_host` | `info` | `none` | `active_mbps`, `lanes` | Phase 5 (LINK-03: XDomain peer, no culprit; on `thunderbolt_peer` entries) | none |
+
+#### `cable_trust`
+
+On `typec_port` entries with a cable. Summarizes `trust.state` and
+`trust.flags`; the codes mirror table 4.29. Graded per LINK-04; there is no
+red tier (LINK-05), so no code reaches `warning` (inferred: trust flags are
+claims about who made the cable, not a fault that limits the user now, and
+D-08 keeps notifications for those). The proven state appears only when the
+`data_link` verdict or the PD contract showed the cable meeting its rating
+(LINK-05), and its text says negotiated, never delivered (CHG-04).
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `proven` | `info` | `none` | `proven_speed_mbps` or `proven_power_mw`, `cable_max_mbps` | Phase 5 (LINK-05) | none |
+| `clean` | `info` | `none` | `notes_count`, `warnings_count` (both `0`) | Phase 5 (LINK-04) | no `cable.trust.*` key |
+| `noted` | `info` | `cable` | `notes_count` | Phase 5 (LINK-04; e.g. zero VID with a clean VDO, FIX-10 wording) | none |
+| `warned` | `notice` | `cable` | `notes_count`, `warnings_count` | Phase 3 (existing flags); Phase 5 (LINK-04 decode warnings) | any `cable.trust.*` key |
+| `not_read` | `info` | `unknown` | none | Phase 5 (LINK-04: no VDOs read, so no flags) | none |
+
+#### `network`
+
+On `usb_device` entries with a `network` section.
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `usb_link_limits` | `notice` | the entry's `data_rate` culprit when it is `hub` (with `limiting_hub_id`), else `unknown` | `net_speed_mbps`, `usb_speed_mbps`, `adapter_max_mbps` | Phase 6 (NET-01, sysfs alone) | none |
+| `below_adapter_maximum` | `notice` | `unknown` (the text names cable, switch and router together, NET-02) | `net_speed_mbps`, `adapter_max_mbps` | Phase 6 (NET-02, `ethtool` feature) | none |
+
+No `network` verdict when the interface is down, wireless, or not on USB
+(ROADMAP Phase 6 SC1).
+
+#### `display`
+
+On `display` entries. Outcomes from DISP-03. The cable is never the culprit
+unless proven (DISP-03), so no code here names `cable`.
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `fine` | `info` | `none` | `live_width_px`, `live_height_px`, `live_refresh_hz` | Phase 7 (DISP-03) | none |
+| `below_monitor_maximum` | `notice` | `unknown` | `max_width_px`, `max_height_px`, `max_refresh_hz`, `live_width_px`, `live_height_px`, `live_refresh_hz`, `dp_lanes` | Phase 7 (DISP-03) | none |
+| `adapter_limit` | `notice` | `adapter` | as `below_monitor_maximum` | Phase 7 (DISP-03) | none |
+| `unknown_mode` | `info` | `unknown` | `max_width_px`, `max_height_px`, `max_refresh_hz` | Phase 7 (DISP-03: no `drm` feature, no access, or `--sysfs-root`) | none |
+
+#### `fault`
+
+On `usb_device`, `hub` and `typec_port` entries. Fault hints from LIVE-02,
+raised only: once raised a `fault` verdict stays until the connection ends,
+and it is never `cleared` (8.1). Wording is hedged as in ROADMAP Phase 8 SC3
+("the connection was re-established during this session"), never "dropped N
+times", and nothing is raised around suspend and resume.
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `over_current` | `warning` | `unknown` | `over_current_count` | Phase 8 (LIVE-02: hub-port `over_current_count` increase or an `OVER_CURRENT_*` uevent) | none |
+| `reenumerated` | `notice` | `unknown` | `reenumeration_count` | Phase 8 (LIVE-02: new device number at the same location while the Type-C partner stays attached) | none |
+
+When both apply, `over_current` wins and the transition is an `updated`.
+
+#### `hub_power`
+
+On `hub` entries whose `power.source` is `bus`. Inferred under D-08 and
+flagged for the user there: it moves the over-budget comparison usbee's
+`hasLinkIssue` derives client-side into the daemon. The draw is declared
+(`bMaxPower`), never measured, so over budget is a `notice`, not a `warning`
+(inferred).
+
+| Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
+|---|---|---|---|---|---|
+| `within_budget` | `info` | `none` | `budget_ma`, `committed_ma` | Phase 3 (MODEL-02) | none (usbee compared `hub.power_committed_ma` with `hub.power_budget_ma`) |
+| `over_budget` | `notice` | `hub` | `budget_ma`, `committed_ma` | Phase 3 (MODEL-02) | none (same client-side comparison) |
+
+## 8. Signals
+
+Per D-10: two signals replace the three Devices5 entry signals and the two
+Devices5 verdict pairs. Both are bounded (threat T-02-04): `DevicesChanged`
+fires at most once per group per settle window, `VerdictChanged` only on a
+`code` or `severity` transition, and neither replays state on start (D-11).
+
+### 8.1 VerdictChanged
+
+`VerdictChanged(s id, s family, s change, a{sv} verdict)`, signature
+`sssa{sv}`.
+
+| Arg | Type | Meaning |
+|---|---|---|
+| `id` | `s` | The entry `id`, for every family. Charging stops using the port number; the Type-C port number is the entry's `typec.port_number` fact (D-10). |
+| `family` | `s` | Token from table 4.41 |
+| `change` | `s` | `raised`, `updated` or `cleared` (table 4.44) |
+| `verdict` | `a{sv}` | The verdict envelope (7.1) |
+
+It fires for any `code` or `severity` transition of any family:
+
+- `raised`: the entry carries a verdict of this family that it did not carry
+  in the previous snapshot. A verdict on a newly added entry is `raised` too,
+  in the same refresh, after the `DevicesChanged` that adds the entry, so a
+  client sees a new device that arrives with a warning (Devices5
+  `CapabilityDegraded` and `DataRateDegraded` also fired for arrivals) and
+  keeps one notification path (inferred). This includes `info` verdicts;
+  clients filter on `severity`.
+- `updated`: the family's verdict was present before and after and its
+  `code` or `severity` changed. A change of `summary`, `detail` or `facts`
+  alone does not fire (power figures move on every 500 ms poll); a client that
+  wants current facts calls `GetDevice`.
+- `cleared`: the family's verdict disappeared from an entry that still
+  exists. `verdict` holds the last verdict before it cleared, so a client can
+  say what cleared without a store lookup (inferred, rather than an empty
+  dict).
+
+An entry that disappears takes its verdicts with it: its `DevicesChanged`
+`removed` (or `reconnected`) event is the only signal, and no `cleared` fires
+for it (inferred; Devices5 `DataRateRestored` does not fire for removed ids
+either). `fault` verdicts are only raised (and `updated` when `over_current`
+supersedes `reenumerated`); they disappear with the entry, or, on a
+`typec_port` entry, when the partner detaches, without a `cleared` (D-10).
+
+A client notifies on `raised` or `updated` whose `verdict` has severity
+`warning`, keyed on (`id`, `family`) for muting (consumer spec, plan 02-04).
+
+### 8.2 DevicesChanged
+
+`DevicesChanged(u generation, s kind, s root_id, a(ss) members, a{sv} detail)`,
+signature `ussa(ss)a{sv}`.
+
+| Arg | Type | Meaning |
+|---|---|---|
+| `generation` | `u` | The `Generation` after the refresh that produced this event |
+| `kind` | `s` | `added`, `removed`, `changed` or `reconnected` (table 4.45) |
+| `root_id` | `s` | The group root: the entry the group folds under, the nearest changed ancestor (LIVE-01), e.g. the dock's hub. For `removed`, an id from the previous snapshot. |
+| `members` | `a(ss)` | `(id, headline)` for every entry in the group, root first, then in snapshot order (inferred). For `removed` the headline comes from the previous snapshot, so a removal needs no lookup. |
+| `detail` | `a{sv}` | Keys below; clients ignore keys they do not know |
+
+`detail` keys:
+
+| Key | Type | Meaning | Absent when |
+|---|---|---|---|
+| `notable` | `b` | Whether the event is worth surfacing to the user. `false` for a group whose root is hardwired (`topology.connect_type` `hardwired`), for suspend and resume re-enumeration (`reason` `resume`), and for every `changed` event, whose user-visible part arrives as `VerdictChanged` (inferred for `changed`). | Never |
+| `previous_ids` | `as` | For `reconnected`: the id each member had before, parallel to `members` (same length, same order); equal to the member's id when the location kept its id, different when, for example, a Thunderbolt dock's own xHCI came back on a new bus number (inferred) | `kind` is not `reconnected` |
+| `reason` | `s` | Token from table 4.46: `hotplug`, `state_change`, `resume`, `refresh` | Never |
+
+One event per dock or group per settle window (LIVE-01: the debounce grows
+from 500 ms to about 1.5 s). Entries that changed in one window fold under
+their nearest changed ancestor; a removal and an addition at the same
+location with the same name in one window pair into one `reconnected` event
+instead of a `removed` and an `added`. Unrelated groups in the same window
+produce separate events.
+
+`changed` uses the Devices5 fingerprint idea (curated state that is static
+for a connection or a transition worth a re-snapshot; raw power magnitudes
+excluded, `DBUS-TRIM-CONSUMER-SPEC.md` section 5), applied to the Devices6
+sections, but without verdict codes: a verdict-only change is a
+`VerdictChanged`, not also a `changed` (inferred; Devices5's own fingerprint,
+which includes `usb_link_verdict`, stays as it is).
+
+No replay (D-11): the daemon never replays existing devices or verdicts on
+start. The initial enumeration sets `Generation` to `1` and emits nothing (the
+Devices5 daemon already skips signals on `RefreshReason::Initial`); the
+baseline is `ListDevices`. A client holds the generation of the snapshot it
+last fetched and calls `ListDevices` again whenever a `DevicesChanged`
+carries a `generation` greater than that, then holds that `generation`. The
+daemon applies a refresh to its snapshot before emitting, so a `ListDevices`
+issued after the signal returns that generation or a newer one. An event
+whose `generation` is not greater than the held one is already covered and
+ignored. `Generation` is also readable as a property (2.3), and a daemon
+restart (`NameOwnerChanged`) means refetch.
+
+Emission order within one refresh (inferred): first `Generation` increments
+(2.3: only on a refresh that emits at least one of the two signals), then all
+`DevicesChanged` events (`removed`, then `reconnected`, then `added`, then
+`changed`), then all `VerdictChanged` events in snapshot order. A client
+therefore learns about an entry before any verdict on it, and an id-keyed
+store frees removed ids before an addition reuses them. A refresh with only
+verdict transitions increments `Generation` and emits only `VerdictChanged`;
+each verdict's `since_generation` carries the new value.
+
+Phase 3 skeleton, before Phase 8 adds grouping: one `DevicesChanged` per
+changed id with `root_id` equal to that id and `members` holding that one
+`(id, headline)` pair, kinds `added`, `removed` and `changed` only, same
+signature. `detail` carries `notable` (from `topology.connect_type`) and
+`reason` (`hotplug`, `state_change` or `refresh`). Phase 8 adds the settle
+window, folding, `reconnected` with `previous_ids`, and `reason` `resume`.
+Clients written against the skeleton keep working: a group is a list of
+members either way.
+
+### 8.3 Replaced Devices5 members
+
+Every one of these members keeps working unchanged on Devices5, which is
+served next to Devices6 (D-12, section 10). The table is what replaces each
+on Devices6. MODEL-02 asks for one generic snapshot-diff channel: Phase 3
+generalizes `SnapshotDiff` with one per-(`id`, `family`) verdict transition
+list, from which both Devices6 `VerdictChanged` and the Devices5
+`newly_degraded`, `resolved`, `newly_rate_degraded` and `rate_restored`
+lists are derived (inferred).
+
+| Devices5 member | Devices6 replacement | Mapping | SnapshotDiff source |
+|---|---|---|---|
+| `DeviceAdded` | `DevicesChanged` `kind` `added` | One Devices5 `(ss)` per id becomes one event per group; the same `(id, headline)` pair sits in `members` | `added` (headline from the current snapshot) |
+| `DeviceRemoved` | `DevicesChanged` `kind` `removed` | One Devices5 `s` per id becomes one event per group; `members` adds the headline | `removed` (headline from the previous snapshot) |
+| `DeviceChanged` | `DevicesChanged` `kind` `changed` | Same fingerprint idea minus verdict codes (8.2); grouped under the nearest changed ancestor | `changed` (`state_fingerprint`) |
+| `CapabilityDegraded` | `VerdictChanged` `family` `charging`, `change` `raised` or `updated`, severity `warning` | Keyed on the `typec:` id instead of the port number; `verdict` carries `summary`, `detail` and the typed facts that the Devices5 `(iss)` lacked | `newly_degraded` (port numbers) |
+| `CapabilityRestored` | `VerdictChanged` `family` `charging`, `change` `updated` (away from `warning`) or `cleared` | Keyed on the `typec:` id; the new verdict says what it is now | `resolved` (port numbers) |
+| `DataRateDegraded` | `VerdictChanged` `family` `data_rate`, `change` `raised` or `updated`, severity `warning` | Same key (`id`); `summary` and `detail` move into `verdict` | `newly_rate_degraded` |
+| `DataRateRestored` | `VerdictChanged` `family` `data_rate`, `change` `updated` or `cleared` | Same key (`id`) | `rate_restored` |
+| `ListPorts` | none (method dropped, D-06) | `ListDevices` filtered on `category` `typec_port`, reading `typec.port_number` | none (method) |
+| `Diagnose` | none (method dropped, D-06) | `GetDevice` on the `typec:` id, reading `verdicts.charging` | none (method) |
