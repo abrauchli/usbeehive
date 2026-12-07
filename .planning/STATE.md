@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 1
 current_phase_name: Golden harness and decode fixes
 status: executing
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-12-07T20:07:44.094Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-12-07T20:10:58.569Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 01-01 (golden harness and 0.12.1 goldens)"
-state_head: bfae6676ec18c5b7ec41811774e719b8bb27dc0a
+last_activity_desc: "Completed 01-02 (resolver 3, MSRV 1.85 all-features lock and CI)"
+state_head: cffe747f9fedbaa66792524db6e6a7f90ebdef99
 progress:
   total_phases: 9
   completed_phases: 0
   total_plans: 11
-  completed_plans: 3
+  completed_plans: 5
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 1 of 7 in current phase
+Plan: 2 of 7 in current phase
 Status: In progress
-Last activity: 2026-12-07 — Completed 01-01 (golden harness and 0.12.1 goldens for all 16 scenarios)
+Last activity: 2026-12-07 — Completed 01-02 (resolver 3, zbus family lock for MSRV 1.85, CI all-features msrv build and rustdoc)
 
-Progress: [███░░░░░░░] 27%
+Progress: [█████░░░░░] 45%
 
 ## Performance Metrics
 
@@ -52,6 +52,7 @@ Progress: [███░░░░░░░] 27%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01 P01 | 4min | 3 tasks | 69 files |
+| Phase 01 P02 | 3min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -65,6 +66,7 @@ Recent decisions affecting current work:
 - [Roadmap]: WIRE-04 maps to Phase 3 (Devices6 skeleton). Each feature phase then adds its verdict family to Devices6 under that contract (inferred).
 - [Roadmap]: Phase 8 depends only on Phase 3. Landing it after Phase 5, so grouping sees Thunderbolt ids, is a preference (inferred).
 - [Phase 01]: Golden normalizer keeps LF raw and marks every other C0/C1/bidi as ⟦U+XXXX⟧; 0.12.1 hostile_strings text views therefore pin a forged FAKE ROW line that FIX-09 must escape
+- [Phase 01]: 01-02: resolver 3 + narrow cargo update -p of the zbus family (zbus 5.13.2, zvariant 5.9.2) instead of a 75-package plain update
 
 ### Pending Todos
 
@@ -87,6 +89,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:07:44.041Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-12-07T20:10:58.488Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None
