@@ -85,7 +85,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 
 - **Hub attribution for data-rate verdicts (FIX-11).** A SuperSpeed device
   that negotiated 480 Mbps or less is blamed on the first USB 2.0 hub on
-  its path (`culprit` `hub`, `limiting_hub_id`), or flagged
+  its path (`culprit` `hub`, `limiting_hub_id`), unless the root port above
+  it is USB 2-only, or flagged
   `companion_missing` when the hub above enumerated only its USB 2 half.
   Library: `bos::attribute`, `bos::hub_label`.
 

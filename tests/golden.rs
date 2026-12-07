@@ -96,6 +96,7 @@ const SCENARIOS: &[&str] = &[
     "vpd_identity",
     "usb_behind_hub",
     "ss_degraded_behind_usb2_hub",
+    "usb2_hub_on_usb2_only_port",
     "dock_companion_only",
     "ss_hub_twin_up_without_usb2_half_ss_cap",
     "dfp_host_partner",
@@ -629,7 +630,7 @@ const BOS_LAN_SS_FLOOR: &[u8] = &[
 #[test]
 fn usb_behind_hub() {
     let root = TempRoot::new("golden-usb_behind_hub");
-    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED);
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED, true);
     render_scenario("usb_behind_hub", root.path(), false);
 }
 
@@ -639,13 +640,15 @@ fn usb_behind_hub() {
 #[test]
 fn ss_degraded_behind_usb2_hub() {
     let root = TempRoot::new("golden-ss_degraded_behind_usb2_hub");
-    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SS_FLOOR);
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SS_FLOOR, true);
     render_scenario("ss_degraded_behind_usb2_hub", root.path(), false);
 }
 
-/// Root hubs usb2/usb3 with peered first ports, a USB 2.0 hub `2-1` and an
-/// ASIX adapter `2-1.1` at 480 Mbps carrying `adapter_bos`.
-fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8]) {
+/// Root hubs usb2/usb3, a USB 2.0 hub `2-1` and an ASIX adapter `2-1.1` at
+/// 480 Mbps carrying `adapter_bos`. With `root_port_peered` the first ports
+/// of the two root hubs are SuperSpeed companions; without it `usb2-port1`
+/// is a USB 2-only port.
+fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8], root_port_peered: bool) {
     root_hub(r, 2, 480, " 2.00", 0x0002);
     root_hub(r, 3, 5000, " 3.10", 0x0003);
     let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
@@ -657,8 +660,10 @@ fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8]) {
         "not attached",
         "hotplug",
     );
-    link_port_peer(&usb2_port1, &usb3_port1);
-    link_port_peer(&usb3_port1, &usb2_port1);
+    if root_port_peered {
+        link_port_peer(&usb2_port1, &usb3_port1);
+        link_port_peer(&usb3_port1, &usb2_port1);
+    }
 
     UsbDeviceFixture {
         bus_port: "2-1",
@@ -716,6 +721,17 @@ fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8]) {
     .write(r);
     write_bos(r, "2-1.1", adapter_bos);
     link_device_port(r, "2-1.1", &hub_port1);
+}
+
+/// The Degraded adapter behind the USB 2.0 hub, but on a USB 2-only root
+/// port (`usb2-port1` has no SuperSpeed companion): removing the hub would
+/// still leave it at 480 Mbps, so the hub is not named and the
+/// port-or-cable detail stays (WR-04).
+#[test]
+fn usb2_hub_on_usb2_only_port() {
+    let root = TempRoot::new("golden-usb2_hub_on_usb2_only_port");
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SS_FLOOR, false);
+    render_scenario("usb2_hub_on_usb2_only_port", root.path(), false);
 }
 
 /// BOS of the USB 2 half of a SuperSpeed hub: a USB 2.0 Extension, a

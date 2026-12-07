@@ -936,6 +936,22 @@ fn superspeed_twin_present(hub: &UsbDevice, topology: &Topology<'_>) -> bool {
     cid_twin || matches!(hub.port_peer_state.as_str(), "configured" | "suspended")
 }
 
+/// `true` when the root port at the top of `chain` provably carries no
+/// SuperSpeed: the kernel published that port (`port_id`) but no SuperSpeed
+/// companion for it (`port_peer_id` empty), or root hubs are enumerated and
+/// none of them runs at SuperSpeed (a USB 2-only host).
+///
+/// The peer link is a firmware join: it is used here only to withhold a
+/// culprit, never to name one (D-06).
+fn root_port_usb2_only(chain: &[&UsbDevice], topology: &Topology<'_>) -> bool {
+    let unpeered = chain
+        .first()
+        .is_some_and(|top| !top.port_id.is_empty() && top.port_peer_id.is_empty());
+    let mut root_hubs = topology.usb_devices().filter(|d| d.is_root_hub).peekable();
+    let usb2_only_host = root_hubs.peek().is_some() && root_hubs.all(|r| r.speed <= 480);
+    unpeered || usb2_only_host
+}
+
 /// Attribute a data-rate shortfall to the hub chain above `dev`.
 ///
 /// Runs only when the verdict is [`DataRateVerdict::BelowCapability`] or
@@ -958,7 +974,10 @@ fn superspeed_twin_present(hub: &UsbDevice, topology: &Topology<'_>) -> bool {
 ///   SuperSpeed link (cable or host port) is missing, not the hub;
 /// - otherwise it is a USB 2.0 (or, at 12 Mbps or less, USB 1.1) hub:
 ///   `culprit` becomes [`Culprit::Hub`], `limiting_hub_id` `usb:<bus_port>`
-///   and `limiting_hub_mbps` the hub's negotiated rate.
+///   and `limiting_hub_mbps` the hub's negotiated rate. The exception is a
+///   USB 2-only root port (see `root_port_usb2_only`) with no SuperSpeed
+///   hub or twin above the candidate: the host port limits the link as
+///   much as the hub, so `a` is left as is.
 ///
 /// For [`DataRateVerdict::Degraded`] the hub and companion cases replace
 /// the port-or-cable advice in `detail` with the finding.
@@ -979,8 +998,14 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
     let Some(chain) = topology.hub_chain(&dev.bus_port) else {
         return;
     };
-    for hub in chain {
-        if !(1..=480).contains(&hub.speed) {
+    // A hub above the candidate shows SuperSpeed reaching it from the host.
+    let mut superspeed_above = false;
+    for hub in &chain {
+        if hub.speed > 480 {
+            superspeed_above = true;
+            continue;
+        }
+        if hub.speed == 0 {
             continue;
         }
         // An enumerated SuperSpeed twin proves this is the USB 2 half of a
@@ -988,6 +1013,7 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
         // says (many such halves publish only a USB 2.0 Extension and a
         // Container ID): the hub is not the limit.
         if superspeed_twin_present(hub, topology) {
+            superspeed_above = true;
             continue;
         }
         if hub_has_superspeed_evidence(hub) {
@@ -999,6 +1025,12 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
                     hub_label(hub)
                 );
             }
+            return;
+        }
+        // On a USB 2-only root port the host port limits the link as much
+        // as the hub does: removing the hub would not help, so neither is
+        // named and the port-or-cable detail stays (WR-04).
+        if !superspeed_above && root_port_usb2_only(&chain, topology) {
             return;
         }
         a.culprit = Culprit::Hub;
@@ -2075,6 +2107,85 @@ mod tests {
         let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "2.10")];
         let a = attributed(&devs);
         assert_eq!(a.detail, devs[0].data_rate().unwrap().detail);
+    }
+
+    /// A USB 2.0 hub at `bus_port` on root port `port`, its SuperSpeed
+    /// companion `peer` (`""` for none).
+    fn hub_on_port(bus_port: &str, port: &str, peer: &str) -> UsbDevice {
+        UsbDevice {
+            port_id: port.into(),
+            port_peer_id: peer.into(),
+            port_peer_state: if peer.is_empty() { "" } else { "not attached" }.into(),
+            ..usb_hub(bus_port, 480, "2.10")
+        }
+    }
+
+    fn root(bus: u32, speed: u32) -> UsbDevice {
+        UsbDevice {
+            is_root_hub: true,
+            ..usb_hub(
+                &format!("usb{bus}"),
+                speed,
+                if speed > 480 { "3.10" } else { "2.00" },
+            )
+        }
+    }
+
+    #[test]
+    fn usb2_only_root_port_names_no_hub() {
+        // WR-04: the root port has no SuperSpeed companion, so removing the
+        // hub would still leave the device at 480 Mbps.
+        let degraded = UsbDevice {
+            bos: parse(LAN_SS_FLOOR),
+            ..usb_dev("2-5.1", 480, "3.20")
+        };
+        let devs = [degraded.clone(), hub_on_port("2-5", "usb2-port5", "")];
+        let a = attributed(&devs);
+        assert_eq!(a.verdict, DataRateVerdict::Degraded);
+        assert_eq!(a.culprit, Culprit::Unknown);
+        assert_eq!(a.limiting_hub_id, None);
+        assert!(!a.companion_missing);
+        assert_eq!(a.detail, devs[0].data_rate().unwrap().detail);
+
+        // With a SuperSpeed companion the hub is the limit.
+        let devs = [
+            degraded.clone(),
+            hub_on_port("2-5", "usb2-port5", "usb3-port5"),
+        ];
+        assert_eq!(attributed(&devs).culprit, Culprit::Hub);
+
+        // Port unknown (no `port` link): no evidence either way, the hub is
+        // named as before.
+        let devs = [degraded.clone(), hub_on_port("2-5", "", "")];
+        assert_eq!(attributed(&devs).culprit, Culprit::Hub);
+
+        // A USB 2-only host: root hubs enumerated, none SuperSpeed.
+        let devs = [degraded.clone(), hub_on_port("2-5", "", ""), root(2, 480)];
+        assert_eq!(attributed(&devs).culprit, Culprit::Unknown);
+        let devs = [
+            degraded.clone(),
+            hub_on_port("2-5", "", ""),
+            root(2, 480),
+            root(3, 5_000),
+        ];
+        assert_eq!(attributed(&devs).culprit, Culprit::Hub);
+
+        // A SuperSpeed hub above proves SuperSpeed reaches the candidate.
+        let lan_deep = UsbDevice {
+            bos: parse(LAN_SS_FLOOR),
+            ..usb_dev("2-5.2.1", 480, "3.20")
+        };
+        let devs = [
+            lan_deep,
+            UsbDevice {
+                port_id: "usb2-port5".into(),
+                ..usb_hub("2-5", 5_000, "3.20")
+            },
+            usb_hub("2-5.2", 480, "2.00"),
+        ];
+        let a = attributed(&devs);
+        assert_eq!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_id.as_deref(), Some("usb:2-5.2"));
     }
 
     #[test]
