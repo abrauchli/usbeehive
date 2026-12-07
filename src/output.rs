@@ -120,7 +120,9 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         // mean entered). Facts, not warnings — normal style.
         "transport.dp_advertised" => "DisplayPort altmode advertised (not entered)",
         "transport.tb_advertised" => "Thunderbolt 3 altmode advertised (not entered)",
-        "cable.trust.zero_vid" => "Cable trust: zero VID (likely counterfeit)",
+        // A note, not a warning: a zero VID usually means an unprogrammed
+        // or generic e-marker, not a fake cable. Normal style.
+        "cable.trust.zero_vid" => "Cable note: vendor ID is zero; the e-marker may be unprogrammed",
         "cable.trust.vid_unknown" => "Cable trust: unknown VID",
         "cable.trust.reserved_bits" => "Cable trust: reserved bits set",
         // A hint, not a trust warning — renders in the normal style.
@@ -141,13 +143,12 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
 fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()> {
     if let Some(label) = property_flag_label(key) {
         if value == "true" {
-            // Cable-trust flags are warnings; colour them yellow so they
-            // stand out against the routine transport / link bullets.
-            let color = if key.starts_with("cable.trust.") || key == "usb_link_degraded" {
-                YELLOW
-            } else {
-                ""
-            };
+            // Cable-trust flags are warnings; color them yellow so they
+            // stand out against the routine transport / link bullets. The
+            // zero-VID flag is a hedged note, not a warning (normal style).
+            let warning = (key.starts_with("cable.trust.") && key != "cable.trust.zero_vid")
+                || key == "usb_link_degraded";
+            let color = if warning { YELLOW } else { "" };
             return writeln!(w, "  {DIM}• {RESET}{color}{label}{RESET}");
         }
         // Unexpected non-"true" value on a flag key — fall through to
@@ -760,9 +761,18 @@ mod tests {
         );
         assert!(!out.contains(YELLOW), "{out}");
 
+        // Zero VID is a hedged note in the normal style, never an
+        // accusation.
         let out = render_property_string("cable.trust.zero_vid", "true");
-        assert!(out.contains("zero VID"), "{out}");
-        // Trust flags carry the YELLOW warning colour code.
+        assert!(out.contains("vendor ID is zero"), "{out}");
+        assert!(out.contains("may be unprogrammed"), "{out}");
+        assert!(!out.contains("counterfeit"), "{out}");
+        assert!(!out.contains(YELLOW), "{out}");
+
+        // The other trust flags stay yellow warnings.
+        let out = render_property_string("cable.trust.vid_unknown", "true");
+        assert!(out.contains(YELLOW), "{out}");
+        let out = render_property_string("cable.trust.reserved_bits", "true");
         assert!(out.contains(YELLOW), "{out}");
 
         // The no-e-marker hint is informational — label only, no yellow.

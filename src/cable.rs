@@ -23,7 +23,8 @@ use crate::vendor;
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct CableTrust {
     /// `true` when the cable's ID Header VDO reports a vendor ID of zero.
-    /// USB-IF certified e-markers always carry a registered VID.
+    /// That usually means an unprogrammed or generic e-marker; it is not
+    /// proof the cable is fake, so render it as a note, not an accusation.
     pub zero_vid: bool,
     /// `true` when the vendor ID is non-zero but isn't in the bundled
     /// USB-IF vendor database (i.e. [`vendor::lookup`] fell back to a hex

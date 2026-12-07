@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consumers that want "the partner supports DisplayPort / Thunderbolt 3"
   must OR the active key with its `*_advertised` key.
 
+- **A zero cable vendor ID is no longer called likely counterfeit.** The CLI
+  line for `cable.trust.zero_vid` reads "Cable note: vendor ID is zero; the
+  e-marker may be unprogrammed" in the normal style instead of the yellow
+  "Cable trust: zero VID (likely counterfeit)". A zero VID usually means an
+  unprogrammed or generic e-marker. The machine key `cable.trust.zero_vid`
+  and its value are unchanged; the other trust flags stay yellow warnings.
+
 - **Cable max power caps delivery at 48 V and shows 240W only for
   EPR-capable cables.** `cable_max_power` / "Cable max power" (and the JSON
   `maxWatts` / model `max_watts`) was the e-marker's max VBUS times its

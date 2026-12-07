@@ -7,5 +7,5 @@
   ⟨dim⟩• ⟨/⟩Cable max current: 3A
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: zero VID (likely counterfeit)⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable note: vendor ID is zero; the e-marker may be unprogrammed⟨/⟩
 
