@@ -893,9 +893,10 @@ impl DeviceSummary {
                 // Inferred UX decision: a defined UFP product type wins;
                 // otherwise fall back to the DFP type, so a charger partner
                 // reads "Apple — Power Brick" instead of "Apple — Unknown".
+                // Both decoders yield `None`, never `Undefined`, for an
+                // unrecognized type.
                 let product_type = hdr
                     .ufp_product_type
-                    .filter(|t| *t != ProductType::Undefined)
                     .or(hdr.dfp_product_type)
                     .unwrap_or(ProductType::Undefined);
                 let product_label = product_type_label(product_type);
@@ -2867,6 +2868,18 @@ mod tests {
         );
         // Neither field defined: Unknown.
         assert_eq!(subtitle_for_id_header(0x05AC), "Apple — Unknown");
+        // A reserved UFP value falls through to the DFP type.
+        assert_eq!(
+            subtitle_for_id_header((7 << 27) | (3 << 23) | 0x05AC),
+            "Apple — Power Brick"
+        );
+        // The precedence needs no `Undefined` filter: an unrecognized
+        // field decodes as `None` in either role.
+        for bits in 0..8u32 {
+            let hdr = decode_id_header((bits << 27) | (bits << 23));
+            assert_ne!(hdr.ufp_product_type, Some(ProductType::Undefined));
+            assert_ne!(hdr.dfp_product_type, Some(ProductType::Undefined));
+        }
     }
 
     #[test]
