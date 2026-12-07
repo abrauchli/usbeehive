@@ -57,7 +57,14 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A semantic-change ledger lists every key whose meaning or value domain changes: PID instead of bcdDevice, the 240 W cap, DFP Host, active-only transport flags, reserved values and hub-limited advice. Each entry gives the old meaning, the new meaning, and how Devices6 and the CHANGELOG carry it.
   4. The serving decision is recorded. Devices5 and Devices6 share one object path for at least one release, both fed the corrected values. Devices5 signatures stay byte-identical and its tests stay frozen.
   5. `.planning/specs/DBUS-V6-CONSUMER-SPEC.md` cites the usbee source it was written from (`notifier.js`, the D-Bus proxy, verdict rendering). It lists what usbee can delete (notification grouping, link-verdict logic) and usbee's uses of every ledger key, and covers `recursiveUnpack()`, hub depth, and Thunderbolt docks with their own xHCI.
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+- [ ] 02-01-PLAN.md — Design spec sections 1-6: typed core plus sections, typing rules, enum tokens, key/type/since table, Devices5 to Devices6 mapping
+- [ ] 02-02-PLAN.md — Design spec sections 7-13: verdict envelope, VerdictChanged/DevicesChanged, semantic-change ledger, serving decision, introspection XML, worked example, hand-off
+- [ ] 02-03-PLAN.md — Consumer spec sections 1-7: usbee sources, required changes, deletions, ledger-key use, recursiveUnpack(), hub depth, Thunderbolt docks
+- [ ] 02-04-PLAN.md — Consumer spec sections 8-11: key map, v5/v6 transition, ordered usbee change list; cross-check of both specs
+
 **UI hint**: no
 
 ### Phase 3: Model refactor and Devices6 skeleton
@@ -181,7 +188,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Golden harness and decode fixes | 0/TBD | Not started | - |
-| 2. Devices6 interface design | 0/TBD | Not started | - |
+| 2. Devices6 interface design | 0/4 | Planned | - |
 | 3. Model refactor and Devices6 skeleton | 0/TBD | Not started | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
