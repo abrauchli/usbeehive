@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-12-07T22:27:52.510Z"
+stopped_at: Completed 03-02-PLAN.md
+last_updated: "2026-12-07T22:33:30.231Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-01 (summary.rs split into summary/{mod,usb,typec}.rs, goldens unchanged)"
-state_head: a798b46bee4857528768c0bee8ed2d57eb0cb50c
+last_activity_desc: "Completed 03-02 (dbus.rs split into dbus/{mod,state,v5,emit}.rs, Devices5 allowlist, signals sent outside the lock)"
+state_head: 65248627d56e75dd7bb3e8cce18bef72c4a7e69c
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 12
+  completed_plans: 13
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 2 of 10
-Status: Executing Phase 03
-Last activity: 2026-12-07 — Completed 03-01 (summary.rs split into summary/{mod,usb,typec}.rs; 68 summary tests moved, goldens byte-identical; suites 359 / 210 / 332)
+Plan: 3 of 10
+Status: Ready to execute
+Last activity: 2026-12-07 — Completed 03-02 (dbus.rs split into dbus/{mod,state,v5,emit}.rs; pure emit::plan_v5 + emit::send outside the lock; 54-key Devices5 property allowlist; introspection XML pinned; suites 359 / 210 / 341)
 
-Progress: [██████░░░░] 57%
+Progress: [██████░░░░] 62%
 
 ## Performance Metrics
 
@@ -59,6 +59,7 @@ Progress: [██████░░░░] 57%
 | Phase 01 P06 | 6min | 3 tasks | 19 files |
 | Phase 01 P07 | 4min | 3 tasks | 12 files |
 | Phase 03 P01 | 12min | 2 tasks | 4 files |
+| Phase 03 P02 | 4min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -87,6 +88,9 @@ Recent decisions affecting current work:
 - [Phase 01]: Type-C summary product_id = partner identity PID, paired with the ID Header VID; Devices5 product_id value change for the Phase 2 ledger (01-06)
 - [Phase 01]: 01-07: CHANGELOG [Unreleased] opens with a FIX-tagged 'Wire and JSON-visible changes' ledger for Phase 2; golden harness and example fixes under a new Internal heading
 - [Phase 03]: 03-01: summary split needed no pub(super) helpers and no test_util module: no private helper or test fixture is shared between the USB and Type-C halves (inferred)
+- [Phase 03]: 03-02: The Devices5 introspection pin includes the doc comments zbus renders into Introspect; editing a Devices5 member doc comment changes wire-visible XML and must update the pin deliberately (inferred)
+- [Phase 03]: 03-02: Devices5 signals are planned purely (emit::plan_v5) under the state lock and sent (emit::send) after the guard drops; 03-08 appends Devices6 variants to emit::Signal
+- [Phase 03]: 03-02: DEVICES5_PROPERTY_KEYS (54 keys, spec 6.2) filters every Devices5 entry; new model properties never join it
 
 ### Pending Todos
 
@@ -109,6 +113,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T22:27:35.877Z
-Stopped at: Completed 03-01-PLAN.md
+Last session: 2026-12-07T22:33:30.115Z
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None
