@@ -883,7 +883,11 @@ impl DeviceSummary {
         s.status = Status::Connected;
 
         if let Some(partner) = &port.partner {
-            if let Some(&vdo) = partner.identity.as_ref().and_then(|id| id.vdos.first()) {
+            if let Some((id, &vdo)) = partner
+                .identity
+                .as_ref()
+                .and_then(|id| id.vdos.first().map(|v| (id, v)))
+            {
                 // Precedence 1: identity VDO label — wins when present.
                 let hdr = decode_id_header(vdo);
                 // Inferred UX decision: a defined UFP product type wins;
@@ -897,6 +901,9 @@ impl DeviceSummary {
                 let product_label = product_type_label(product_type);
                 let vendor_label = vendor::lookup(hdr.vendor_id);
                 s.vendor_id = hdr.vendor_id;
+                // The PID pairs with the ID Header VID: Product VDO bits
+                // 31:16 (see `sysfs::typec::read_identity`).
+                s.product_id = id.product_id;
                 if vendor::is_hex_fallback(&vendor_label) {
                     s.subtitle = product_label.to_string();
                 } else {
@@ -2829,6 +2836,26 @@ mod tests {
             subtitle_for_id_header((2 << 23) | 0x05AC),
             "Apple — USB Host"
         );
+    }
+
+    #[test]
+    fn typec_summary_carries_partner_vid_and_pid() {
+        use crate::typec::{TypeCIdentity, TypeCPartner};
+        let port = TypeCPort {
+            port_number: 0,
+            partner: Some(TypeCPartner {
+                identity: Some(TypeCIdentity {
+                    vendor_id: 0x05AC,
+                    product_id: 0x12A8,
+                    vdos: vec![(2 << 23) | 0x05AC, 0, 0x12A8_0001],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_typec_port(&port, None, None, None);
+        assert_eq!(s.vendor_id, 0x05AC);
+        assert_eq!(s.product_id, 0x12A8);
     }
 
     #[test]

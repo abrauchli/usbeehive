@@ -39,8 +39,8 @@
 //! | 8 | `icon` | `s` | freedesktop icon name. |
 //! | 9 | `vendor` | `s` | Manufacturer string (descriptor + vendor-DB fallback). |
 //! | 10 | `product` | `s` | Raw USB `iProduct` descriptor. |
-//! | 11 | `vendor_id` | `q` | `idVendor` (uint16). Zero for non-USB. |
-//! | 12 | `product_id` | `q` | `idProduct` (uint16). Zero for non-USB. |
+//! | 11 | `vendor_id` | `q` | `idVendor` (uint16). On `TypeCPort` entries, the partner's PD ID Header VID; zero without a partner identity. |
+//! | 12 | `product_id` | `q` | `idProduct` (uint16). On `TypeCPort` entries, the partner's PD Product VDO PID (bits 31:16); zero without a partner identity. |
 //! | 13 | `primary_driver` | `s` | Kernel driver bound to the device's first interface. Empty when unbound. |
 //! | 14 | `properties` | `a(ss)` | `(machine_key, value)` pairs. Adding keys is non-breaking; renaming/removing requires an interface bump. Additive keys added in 0.10.0: `usb_device` = `usb:<bus_port>` of the enumerated USB device correlated to this Type-C port via the partner's USB child node; present only on `TypeCPort` entries whose partner enumerated a USB device; adding it is non-breaking. The new JSON-only `TypeCPartner.usb_name` field (the partner's USB child dir basename) is also surfaced through `SnapshotJson` (additive, serde default-empty). Additive BOS keys (see below): `usb_capable_speed_mbps`, `usb_capable_speed`, `usb_capable_gen`, `usb_capable_rx_lanes`, `usb_capable_tx_lanes`, `usb_functional_floor_mbps`, `usb_link_verdict`, `usb_link_degraded`, `usb_bos_container_id`. Additive connector / power-budget / kernel keys (see below): `port.id`, `port.peer_id`, `port.peer_state`, `port.connect_type`, `hub.ports_total`, `hub.ports_used`, `power.source`, `hub.power_budget_ma`, `hub.power_committed_ma`, `kernel.quirks`, `product_db`. |
 //! | 15 | `port_number` | `i` | Type-C port number, `-1` otherwise. |

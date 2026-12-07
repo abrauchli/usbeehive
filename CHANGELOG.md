@@ -132,6 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   31:16, the USB Product ID, as the kernel's `PD_PRODUCT_PID` does; bcdDevice
   stays readable as `vdos[2] & 0xFFFF`.
 
+- **Type-C port entries carry the partner's PID.** A Type-C summary took the
+  partner's VID from its ID Header but left `product_id` at 0, so the CLI
+  read `VID:PID 05ac:0000` and Devices5 / JSON `product_id` stayed 0. It now
+  carries the partner identity's `product_id` alongside the VID.
+
 - **Kernel-active cables are never shown as passive.** An e-marker claiming
   a passive cable used to override the kernel's `type` of `active`. The
   kernel now wins in that direction (classification `Kernel`); e-marker data
