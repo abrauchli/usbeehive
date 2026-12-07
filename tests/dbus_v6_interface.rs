@@ -919,3 +919,197 @@ fn billboard_device_carries_billboard_keys_and_plain_devices_no_typec() {
     let adapter = entry_by_id(&iface, "usb:2-1.1");
     assert!(!adapter.sections.contains_key("typec"));
 }
+
+// --- cable, trust and kernel sections, Features (03-09) -------------------
+
+/// The sink-side laptop port every cable scenario of `tests/golden.rs`
+/// plugs into.
+fn write_cable_port(r: &Path) {
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+}
+
+/// `(code, severity, kind)` of every `trust.flags` element, in order.
+fn trust_flags(e: &Entry) -> Vec<(String, String, String)> {
+    dict_items(&section(e, "trust")["flags"])
+        .iter()
+        .map(|f| {
+            (
+                string(&f["code"]),
+                string(&f["severity"]),
+                string(&f["kind"]),
+            )
+        })
+        .collect()
+}
+
+fn flag(code: &str, severity: &str, kind: &str) -> (String, String, String) {
+    (code.into(), severity.into(), kind.into())
+}
+
+#[test]
+fn zero_vid_cable_is_a_trust_note() {
+    // Golden `zero_vid_cable`: vendor ID 0, otherwise clean Cable VDO.
+    let root = TempRoot::new("dbus6-zero-vid");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE, 1 | (1 << 5), "3.0");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(trust_flags(&port), [flag("zero_vid", "note", "trust")]);
+    let cable = section(&port, "cable");
+    assert_eq!(uint(&cable["vendor_id"]), 0);
+    assert!(!cable.contains_key("vendor"), "a zero VID names no vendor");
+}
+
+#[test]
+fn reserved_values_cable_raises_decode_warnings() {
+    // Golden `reserved_values_cable`: reserved speed 5, reserved current 3;
+    // its bits 8..7 are clear, so no reserved_bits flag.
+    let root = TempRoot::new("dbus6-reserved");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, 5 | (3 << 5), "3.0");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(
+        trust_flags(&port),
+        [
+            flag("reserved_speed", "warning", "decode"),
+            flag("reserved_current", "warning", "decode"),
+        ]
+    );
+    let cable = section(&port, "cable");
+    assert_eq!(string(&cable["speed"]), "reserved");
+    assert_eq!(string(&cable["current"]), "reserved");
+    for key in ["speed_mbps", "max_current_ma", "max_power_mw"] {
+        assert!(!cable.contains_key(key), "{key} must be absent");
+    }
+}
+
+#[test]
+fn reserved_bits_are_a_trust_warning() {
+    let root = TempRoot::new("dbus6-reserved-bits");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(
+            r,
+            PASSIVE_CABLE | APPLE_VID,
+            2 | (2 << 5) | (1 << 7) | (1 << 8),
+            "3.1",
+        );
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("reserved_bits", "warning", "trust")]
+    );
+}
+
+#[test]
+fn clean_emarked_cable_publishes_its_claims_and_an_empty_flag_list() {
+    let root = TempRoot::new("dbus6-cable");
+    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert!(trust_flags(&port).is_empty(), "read, nothing to flag");
+
+    let cable = section(&port, "cable");
+    assert_eq!(string(&cable["speed"]), "usb3_2_gen2");
+    assert_eq!(uint(&cable["speed_mbps"]), 10_000);
+    assert_eq!(string(&cable["current"]), "five_amp");
+    assert_eq!(uint(&cable["max_current_ma"]), 5000);
+    assert_eq!(uint(&cable["max_power_mw"]), 240_000);
+    assert_eq!(uint(&cable["max_vbus_mv"]), 50_000);
+    assert_eq!(string(&cable["type"]), "passive");
+    assert_eq!(string(&cable["vendor"]), "Apple");
+    assert_eq!(uint(&cable["vendor_id"]), 0x05AC);
+    assert_eq!(uint(&cable["product_id"]), 0);
+    assert!(boolean(&cable["emarker_read"]));
+    assert!(!boolean(&cable["vpd"]));
+}
+
+#[test]
+fn vpd_identity_and_a_port_without_cable_vdos() {
+    // Golden `vpd_identity`: a VCONN-powered device answering on SOP'.
+    const VPD: u32 = 6 << 27;
+    let root = TempRoot::new("dbus6-vpd");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        let vdo = (1 << 28) | (2 << 24) | (1 << 14) | (10 << 7) | (15 << 1) | 1;
+        write_cable(r, VPD | APPLE_VID, vdo, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    let cable = section(&port, "cable");
+    assert!(boolean(&cable["vpd"]));
+    assert!(boolean(&cable["emarker_read"]));
+    for key in ["speed", "current", "max_power_mw"] {
+        assert!(!cable.contains_key(key), "{key} must be absent on a VPD");
+    }
+
+    // No cable at all: no cable and no trust section.
+    let root = TempRoot::new("dbus6-no-cable");
+    let iface = iface_over(&root, write_cable_port);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert!(!port.sections.contains_key("cable"));
+    assert!(
+        !port.sections.contains_key("trust"),
+        "not read is not clean"
+    );
+}
+
+#[test]
+fn kernel_quirks_are_tokens_and_every_usb_entry_carries_the_list() {
+    let root = TempRoot::new("dbus6-quirks");
+    let iface = iface_over(&root, |r| {
+        write_adapter_behind_usb2_hub(r);
+        // NO_LPM (bit 10) and a bit this build has no name for.
+        write_quirks(r, "2-1.1", (1 << 10) | (1 << 20));
+    });
+    let quirks = |id: &str| -> Vec<String> {
+        let kernel = section(&entry_by_id(&iface, id), "kernel");
+        Vec::try_from(kernel["quirks"].try_clone().unwrap()).unwrap()
+    };
+    assert_eq!(quirks("usb:2-1.1"), ["no_lpm", "bit_20"]);
+    assert!(quirks("usb:2-1").is_empty());
+}
+
+#[test]
+fn features_lists_exactly_the_populated_sections_and_families() {
+    let root = TempRoot::new("dbus6-features");
+    let iface = hub_fixture_iface(&root);
+    // The `Features` property returns exactly this list.
+    let features = usbeehive::dbus::v6::FEATURES;
+    assert_eq!(
+        features,
+        [
+            "identity",
+            "link",
+            "topology",
+            "power",
+            "typec",
+            "cable",
+            "trust",
+            "kernel",
+            "verdicts",
+            "verdict:charging",
+            "verdict:data_rate",
+            "verdict:hub_power",
+        ]
+    );
+    // Every section an entry carries is listed.
+    for e in iface.entries() {
+        for name in e.sections.keys() {
+            assert!(features.contains(&name.as_str()), "{name} not in Features");
+        }
+    }
+}

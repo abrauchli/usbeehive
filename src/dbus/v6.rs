@@ -28,10 +28,13 @@ use super::{emit, State};
 use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
+mod cable;
 mod identity;
+mod kernel;
 mod link;
 mod power;
 mod topology;
+mod trust;
 mod typec;
 mod verdicts;
 
@@ -103,18 +106,26 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     topology::topology,
     power::power,
     typec::typec,
+    cable::cable,
+    trust::trust,
+    kernel::kernel,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
-/// `Features`). Lists only what is populated today.
+/// `Features`): the populated sections, then one `verdict:<family>` name
+/// per verdict family with a producer (D-23). Lists only what is populated;
+/// Phases 4-8 append their section (`battery`, `network`, `display`) and
+/// `verdict:<family>` names here.
 pub const FEATURES: &[&str] = &[
     "identity",
     "link",
     "topology",
     "power",
     "typec",
+    "cable",
+    "trust",
+    "kernel",
     "verdicts",
-    // One name per verdict family with a producer (D-23).
     "verdict:charging",
     "verdict:data_rate",
     "verdict:hub_power",
@@ -392,6 +403,28 @@ mod tests {
         insert_section(&mut sections, "identity", ov(Value::from("x")));
         insert_section(&mut sections, "link", None);
         assert_eq!(sections.keys().collect::<Vec<_>>(), vec!["identity"]);
+    }
+
+    #[test]
+    fn features_list_the_phase_3_sections_and_families() {
+        assert_eq!(
+            FEATURES,
+            [
+                "identity",
+                "link",
+                "topology",
+                "power",
+                "typec",
+                "cable",
+                "trust",
+                "kernel",
+                "verdicts",
+                "verdict:charging",
+                "verdict:data_rate",
+                "verdict:hub_power",
+            ]
+        );
+        assert_eq!(SECTION_BUILDERS.len(), 8, "one builder per a{{sv}} section");
     }
 
     #[test]

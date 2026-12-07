@@ -1,0 +1,114 @@
+//! The Devices6 `kernel` section (DBUS-V6-DESIGN-SPEC section 5, kernel
+//! rows): workarounds the kernel applies to a USB device.
+//!
+//! `quirks` is an `as` of table 4.24 tokens, ascending by bit, from the
+//! same [`crate::usb::UsbDevice::quirk_names`] the CLI and Devices5 use.
+//! Every USB entry carries the key, an empty list when the kernel applied
+//! no quirk. A name outside the table is dropped, never sent raw. The
+//! fault counters (`over_current_count`, `reenumeration_count`) are
+//! Phase 8 (LIVE-02).
+
+use super::{put, SectionMap};
+use crate::summary::{BuildContext, DeviceSummary};
+
+/// Build the `kernel` section of `s`: USB device and hub entries.
+pub(super) fn kernel(
+    s: &DeviceSummary,
+    _ctx: &BuildContext<'_>,
+) -> Option<(&'static str, SectionMap)> {
+    let dev = s.usb_device.as_ref()?;
+    let quirks: Vec<String> = dev
+        .quirk_names()
+        .iter()
+        .filter_map(|name| quirk_token(name))
+        .collect();
+    let mut map = SectionMap::new();
+    put(&mut map, "quirks", quirks);
+    Some(("kernel", map))
+}
+
+/// Spec table 4.24, from a [`crate::usb::quirk_names`] name. A bit this
+/// build has no name for (`bit<N>`) becomes `bit_<N>`; anything else
+/// outside the table is `None`.
+pub(super) fn quirk_token(name: &str) -> Option<String> {
+    let token = match name {
+        "STRING_FETCH_255" => "string_fetch_255",
+        "RESET_RESUME" => "reset_resume",
+        "NO_SET_INTF" => "no_set_intf",
+        "CONFIG_INTF_STRINGS" => "config_intf_strings",
+        "RESET" => "reset",
+        "HONOR_BNUMINTERFACES" => "honor_bnuminterfaces",
+        "DELAY_INIT" => "delay_init",
+        "LINEAR_UFRAME_INTR_BINTERVAL" => "linear_uframe_intr_binterval",
+        "DEVICE_QUALIFIER" => "device_qualifier",
+        "IGNORE_REMOTE_WAKEUP" => "ignore_remote_wakeup",
+        "NO_LPM" => "no_lpm",
+        "LINEAR_FRAME_INTR_BINTERVAL" => "linear_frame_intr_binterval",
+        "DISCONNECT_SUSPEND" => "disconnect_suspend",
+        "DELAY_CTRL_MSG" => "delay_ctrl_msg",
+        "HUB_SLOW_RESET" => "hub_slow_reset",
+        "ENDPOINT_IGNORE" => "endpoint_ignore",
+        "SHORT_SET_ADDRESS_REQ_TIMEOUT" => "short_set_address_req_timeout",
+        "NO_BOS" => "no_bos",
+        "FORCE_ONE_CONFIG" => "force_one_config",
+        other => {
+            let bit: u32 = other.strip_prefix("bit")?.parse().ok()?;
+            return (bit < u32::BITS).then(|| format!("bit_{bit}"));
+        }
+    };
+    Some(token.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::typec::TypeCPort;
+    use crate::usb::{quirk_names, UsbDevice, USB_QUIRK_NO_BOS, USB_QUIRK_NO_LPM};
+    use zbus::zvariant::Value;
+
+    fn quirks_of(quirks: u32) -> Value<'static> {
+        let s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            quirks,
+            ..Default::default()
+        });
+        let (name, map) = kernel(&s, &BuildContext::default()).unwrap();
+        assert_eq!(name, "kernel");
+        map["quirks"].try_clone().unwrap().into()
+    }
+
+    fn strings(v: &[&str]) -> Value<'static> {
+        Value::from(v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn quirks_are_tokens_ascending_by_bit() {
+        assert_eq!(
+            quirks_of(USB_QUIRK_NO_BOS | USB_QUIRK_NO_LPM | (1 << 19)),
+            strings(&["no_lpm", "no_bos", "bit_19"])
+        );
+    }
+
+    #[test]
+    fn no_quirk_is_an_empty_list_and_a_port_has_no_section() {
+        assert_eq!(quirks_of(0), strings(&[]));
+        let port = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
+        assert!(kernel(&port, &BuildContext::default()).is_none());
+    }
+
+    #[test]
+    fn every_known_bit_has_a_token_and_unmapped_names_are_dropped() {
+        for name in quirk_names(u32::MAX) {
+            let token = quirk_token(&name).unwrap_or_else(|| panic!("{name} unmapped"));
+            assert_eq!(token, token.to_ascii_lowercase());
+        }
+        assert_eq!(
+            quirk_token("STRING_FETCH_255").as_deref(),
+            Some("string_fetch_255")
+        );
+        assert_eq!(quirk_token("bit31").as_deref(), Some("bit_31"));
+        assert_eq!(quirk_token("NEW_QUIRK"), None);
+        assert_eq!(quirk_token("bit"), None);
+        assert_eq!(quirk_token("bit99"), None);
+    }
+}

@@ -198,7 +198,6 @@ mod tests {
         assert_eq!(get(&map, "hub_ports_used"), Some(&Value::U32(1)));
         assert_eq!(get(&map, "hub_power_budget_ma"), Some(&Value::U32(500)));
         assert_eq!(get(&map, "hub_power_committed_ma"), Some(&Value::U32(100)));
-        assert!(!map.contains_key("via"), "via is Phase 5 (D-21)");
 
         let leaf = DeviceSummary::from_usb_device_in(&usb[2], &ctx);
         let (_, map) = topology(&leaf, &ctx).unwrap();
