@@ -45,6 +45,15 @@ Refactor for the parallel phases 4-8 and ship the Devices6 skeleton: `Topology` 
 ### Test and gate policy
 - **D-17:** Golden diffs are expected only for hub depth properties and the hub-attribution text; each lands in the same commit as its cause. Full suites once per plan; targeted test per task.
 
+### Research resolutions (2026-12-07, orchestrator, all inferred; override D-xx above where they conflict)
+- **D-18:** Default watch subsystems stay as in code (`usb`, `typec`); D-16's "five" was wrong. The daemon passes its own list via a `const` slice that feature phases extend.
+- **D-19:** Phase 3 keeps the daemon's 500 ms debounce and adds the 5 s max-latency cap; the switch to 1.5 s belongs to Phase 8 (LIVE-01).
+- **D-20:** External hub depth uses the prefix rule: a hub is host-internal only while the whole chain from the root down is fixed/hardwired; `removable` is relative to the parent port. Verify on hardware at UAT.
+- **D-21:** Add to Phase 3 (small, spec section 13, user decision U-01): the `hub_power` verdict family (over-budget comparison of the hub's committed vs budget mA, culprit `hub`, Devices6 only, severity per spec), the `trust` section carrying the existing flags as `trust.flags`, and `topology.parent_id` / `topology.typec_port_id`. No `topology.via` (Phase 5 adds it). The Devices5 property allowlist is mandatory so new properties never leak into Devices5.
+- **D-22:** Devices5 "deprecated" is docs-only (zbus 5.13.2 cannot annotate the interface): module docs, README, CHANGELOG note.
+- **D-23:** Pre-register all eight family tokens and the `Features` list in `verdict.rs`/`v6.rs`; only families with a producer are emitted. Phase 3 creates append-friendly hot spots (registry table, `Family` enum, `BuildContext` placeholders, subsystem const slice) so phases 4-8 add one line each.
+- **D-24:** Add `dock_companion_only` and `ss_degraded_behind_usb2_hub` golden scenarios (new files only) to exercise FIX-11; `evaluate()` stays topology-free, attribution is a second function called from the `_in` constructor.
+
 ### Claude's Discretion
 - Module-internal names, exact `Topology` accessor names, internal fact keys, wire key names not listed in DBUS-V6-DESIGN-SPEC.
 - Number and order of plans, provided the module split lands first and Devices6 comes after Topology/verdict.
