@@ -165,6 +165,79 @@ pub fn subdirs(path: impl AsRef<Path>) -> Vec<PathBuf> {
     out
 }
 
+/// Read the raw target text of a symlink, without resolving it.
+///
+/// Returns `None` when the path is missing or is not a symlink. Callers
+/// that only need the target's basename (`driver`, `port`, `peer`) use this
+/// rather than [`canonicalize`], which needs the target to exist.
+pub fn read_link(path: impl AsRef<Path>) -> Option<PathBuf> {
+    fs::read_link(path).ok()
+}
+
+/// Resolve a path to its canonical, symlink-free absolute form.
+///
+/// Returns `None` when the path (or any component it passes through) is
+/// missing or unreadable.
+pub fn canonicalize(path: impl AsRef<Path>) -> Option<PathBuf> {
+    fs::canonicalize(path).ok()
+}
+
+/// What a directory entry is, as reported **without following symlinks**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    /// A regular file (a sysfs attribute).
+    File,
+    /// A real directory (not a symlink to one).
+    Dir,
+    /// A symlink, whatever it points at (possibly nothing).
+    Symlink,
+}
+
+/// One entry of a directory listing produced by [`entries`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntryInfo {
+    /// Full path of the entry (`dir` joined with `name`).
+    pub path: PathBuf,
+    /// The entry's file name, lossily converted to UTF-8.
+    pub name: String,
+    /// Entry kind, determined without following symlinks.
+    pub kind: EntryKind,
+}
+
+/// List the files, directories and symlinks directly inside `dir`, sorted
+/// by name. Symlinks are reported as [`EntryKind::Symlink`] and never
+/// followed; other kinds (sockets, FIFOs, devices) are left out.
+///
+/// Returns an empty vec when the directory is missing or unreadable.
+pub fn entries(dir: impl AsRef<Path>) -> Vec<DirEntryInfo> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<DirEntryInfo> = rd
+        .filter_map(std::result::Result::ok)
+        .filter_map(|e| {
+            // `DirEntry::file_type` does not traverse symlinks.
+            let ft = e.file_type().ok()?;
+            let kind = if ft.is_symlink() {
+                EntryKind::Symlink
+            } else if ft.is_dir() {
+                EntryKind::Dir
+            } else if ft.is_file() {
+                EntryKind::File
+            } else {
+                return None;
+            };
+            Some(DirEntryInfo {
+                path: e.path(),
+                name: e.file_name().to_string_lossy().into_owned(),
+                kind,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
 /// Read every regular file in `dir` as a sysfs attribute, keyed by filename.
 /// Used for `--raw` rendering; silently skips unreadable entries.
 pub fn read_all_attrs(dir: impl AsRef<Path>) -> BTreeMap<String, String> {
@@ -272,6 +345,57 @@ mod tests {
         let attrs = read_all_attrs(d.path());
         assert_eq!(attrs.get("speed").map(String::as_str), Some("480"));
         assert_eq!(attrs.get("idVendor").map(String::as_str), Some("05ac"));
+    }
+
+    #[test]
+    fn read_link_returns_raw_text_only_for_symlinks() {
+        let d = tmp();
+        write(&d.path().join("file"), "x");
+        std::os::unix::fs::symlink("../some/where/usb5-port2", d.path().join("port")).unwrap();
+        assert_eq!(
+            read_link(d.path().join("port")),
+            Some(PathBuf::from("../some/where/usb5-port2"))
+        );
+        assert!(read_link(d.path().join("file")).is_none());
+        assert!(read_link("/no/such/path/usbeehive").is_none());
+    }
+
+    #[test]
+    fn canonicalize_resolves_links_and_rejects_missing() {
+        let d = tmp();
+        fs::create_dir_all(d.path().join("real/dir")).unwrap();
+        std::os::unix::fs::symlink("real/dir", d.path().join("alias")).unwrap();
+        let canon = canonicalize(d.path().join("alias")).unwrap();
+        assert_eq!(canon, canonicalize(d.path().join("real/dir")).unwrap());
+        assert!(canonicalize("/no/such/path/usbeehive").is_none());
+        // A dangling link has no canonical form.
+        std::os::unix::fs::symlink("gone", d.path().join("dangling")).unwrap();
+        assert!(canonicalize(d.path().join("dangling")).is_none());
+    }
+
+    #[test]
+    fn entries_lists_without_following_links_sorted() {
+        let d = tmp();
+        write(&d.path().join("b_file"), "1");
+        fs::create_dir_all(d.path().join("c_dir")).unwrap();
+        // A link to a directory must still report as a symlink.
+        std::os::unix::fs::symlink("c_dir", d.path().join("a_link")).unwrap();
+        std::os::unix::fs::symlink("nowhere", d.path().join("d_dangling")).unwrap();
+        let got: Vec<(String, EntryKind)> = entries(d.path())
+            .into_iter()
+            .map(|e| (e.name, e.kind))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("a_link".to_string(), EntryKind::Symlink),
+                ("b_file".to_string(), EntryKind::File),
+                ("c_dir".to_string(), EntryKind::Dir),
+                ("d_dangling".to_string(), EntryKind::Symlink),
+            ]
+        );
+        assert_eq!(entries(d.path())[1].path, d.path().join("b_file"));
+        assert!(entries("/no/such/path/usbeehive").is_empty());
     }
 
     #[test]

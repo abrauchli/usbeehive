@@ -179,7 +179,7 @@ fn partner_usb_name(partner_path: &Path) -> String {
 /// `.<digits>` hub-chain groups (e.g. `"2-2"`, `"2-2.1.4"`).
 ///
 /// Implemented with byte checks — the codebase avoids the regex crate.
-fn is_bus_port_name(s: &str) -> bool {
+pub(super) fn is_bus_port_name(s: &str) -> bool {
     let b = s.as_bytes();
     // Must have at least two bytes and contain a '-'.
     let Some(dash) = b.iter().position(|&c| c == b'-') else {
