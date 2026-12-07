@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-08-PLAN.md
-last_updated: "2026-12-07T23:15:10.426Z"
+stopped_at: Completed 03-09-PLAN.md
+last_updated: "2026-12-07T23:28:13.887Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-08 (Devices6 served next to Devices5: typed core, identity and verdicts sections, Generation, DevicesChanged and VerdictChanged)"
-state_head: 19953e86542d0cc9fea322dc1948518cdb4c0965
+last_activity_desc: "Completed 03-09 (Devices6 link, topology, power, typec, cable, trust and kernel sections; final Features)"
+state_head: f024100578fc7d65a5d612e1850c5e0b2e71fcdc
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 19
+  completed_plans: 20
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 9 of 10
+Plan: 10 of 10
 Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-08 (org.usbeehive.Devices6 next to Devices5: Entry (ssssssa{sv}), SECTION_BUILDERS with identity, verdicts with since_generation, Generation, plan_v6 DevicesChanged/VerdictChanged from the watch loop and both Refresh methods; Devices5 introspection unchanged; suites 432 / 256 / 443)
+Last activity: 2026-12-07 — Completed 03-09 (Devices6 sections link, topology (hub depth, parent_id, typec_port_id / usb_device_id), power (pdos aa{sv}), typec (altmodes, Billboard), cable, trust (graded trust.flags), kernel (quirk tokens); Features lists 12 names; no golden diff; suites 432 / 256 / 490)
 
-Progress: [█████████░] 90%
+Progress: [█████████░] 95%
 
 ## Performance Metrics
 
@@ -66,6 +66,7 @@ Progress: [█████████░] 90%
 | Phase 03 P06 | 5min | 2 tasks | 5 files |
 | Phase 03 P07 | 6min | 3 tasks | 19 files |
 | Phase 03 P08 | 8min | 3 tasks | 10 files |
+| Phase 03 P09 | 20min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -116,6 +117,9 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-08: GetDevice returns (Entry,) so the wire carries one (ssssssa{sv}) struct; zbus flattens a bare struct reply into its fields (inferred, reversible)
 - [Phase 03]: 03-08: both Refresh methods plan nothing when they perform the first enumeration (generation 0 to 1), so a Refresh racing the Initial refresh never replays devices (inferred)
 - [Phase 03]: 03-08: Devices5 Refresh sends only the Devices6 plan (reason refresh), Devices6 Refresh sends the v5 then the v6 plan; DevicesChanged reason: Hotplug gives hotplug/state_change, Timer state_change, Method refresh (inferred)
+- [Phase 03]: 03-09: unmapped values publish no key in the new Devices6 sections (plan rule); spec section 4 and 03-08 identity use `unknown`, so 03-10 reconciles (inferred)
+- [Phase 03]: 03-09: power.requested_mw is only the UCSI operating point, never the PDO estimate; typec.*_advertised means offered, entered or not (inferred)
+- [Phase 03]: 03-09: trust.flags grading: zero_vid note/trust, vid_unknown and reserved_bits warning/trust, reserved speed/current warning/decode; no trust section without read cable VDOs (inferred)
 
 ### Pending Todos
 
@@ -138,6 +142,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T23:15:10.305Z
-Stopped at: Completed 03-08-PLAN.md
+Last session: 2026-12-07T23:28:13.760Z
+Stopped at: Completed 03-09-PLAN.md
 Resume file: None
