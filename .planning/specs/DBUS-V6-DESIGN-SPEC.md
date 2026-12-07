@@ -8,6 +8,22 @@
 > D-XX decision in `02-CONTEXT.md` fixes. Everything else restates a locked
 > decision, cited by ID.
 
+> **User decisions, 2026-12-07** (these override any `(inferred)` mark on the
+> same point):
+> - **U-01:** the daemon owns the `hub_power` verdict family; usbee drops its
+>   client-side over-budget calculation.
+> - **U-02:** `cable_trust` stays capped below `warning` (trust flags are
+>   claims about who made the cable; a cable that actually limits the user is
+>   reported by `charging` / `data_link` with culprit `cable`). One exception,
+>   proposed to the user with no objection raised: `epr_contradiction`
+>   (EPR capable claimed with a 20 V maximum VBUS, trust flag
+>   `epr_with_20v_max`) is a possible safety issue, since a source may enter
+>   EPR on the strength of the e-marker, so it reaches `warning` and notifies.
+> - **U-03:** Devices5 removal not before usbeehive 0.14.0 (as in section on
+>   the transition plan).
+> - **U-04:** Thunderbolt routers / XDomain peers (`tb:`) and external
+>   monitors (`drm:`) are their own entries, as designed.
+
 ## 1. Scope and status
 
 This spec governs the Devices6 wire contract: the interface that `usbeehived`
@@ -1436,9 +1452,10 @@ only the wire.
 
 On `typec_port` entries with a cable. Summarizes `trust.state` and
 `trust.flags`; the codes mirror table 4.29. Graded per LINK-04; there is no
-red tier (LINK-05), so no code reaches `warning` (inferred: trust flags are
-claims about who made the cable, not a fault that limits the user now, and
-D-08 keeps notifications for those). The proven state appears only when the
+red tier (LINK-05), so no code except `epr_contradiction` reaches `warning`
+(U-02: trust flags are claims about who made the cable, not a fault that
+limits the user now, and D-08 keeps notifications for those; an EPR claim
+contradicted by a 20 V maximum is a possible safety issue and warns). The proven state appears only when the
 `data_link` verdict or the PD contract showed the cable meeting its rating
 (LINK-05), and its text says negotiated, never delivered (CHG-04).
 
@@ -1448,6 +1465,7 @@ D-08 keeps notifications for those). The proven state appears only when the
 | `clean` | `info` | `none` | `notes_count`, `warnings_count` (both `0`) | Phase 5 (LINK-04) | no `cable.trust.*` key |
 | `noted` | `info` | `cable` | `notes_count` | Phase 5 (LINK-04; e.g. zero VID with a clean VDO, FIX-10 wording) | none |
 | `warned` | `notice` | `cable` | `notes_count`, `warnings_count` | Phase 3 (existing flags); Phase 5 (LINK-04 decode warnings) | any `cable.trust.*` key |
+| `epr_contradiction` | `warning` | `cable` | `cable_max_vbus_mv` (20000) | Phase 5 (LINK-04: trust flag `epr_with_20v_max`; takes precedence over `warned`) | none |
 | `not_read` | `info` | `unknown` | none | Phase 5 (LINK-04: no VDOs read, so no flags) | none |
 
 #### `network`
