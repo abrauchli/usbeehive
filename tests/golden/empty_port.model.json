@@ -1,0 +1,51 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Empty",
+    "headline": "USB-C Port 0",
+    "subtitle": "Nothing connected",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port0",
+      "port_name": "port0",
+      "port_number": 0,
+      "data_role": "[host] device",
+      "power_role": "[source] sink",
+      "port_type": "dual",
+      "power_op_mode": "",
+      "orientation": "unknown",
+      "pd_revision": "",
+      "usb_typec_rev": "",
+      "power_supply": null,
+      "partner": null,
+      "cable": null,
+      "raw_attributes": {
+        "data_role": "[host] device",
+        "orientation": "unknown",
+        "port_type": "dual",
+        "power_role": "[source] sink"
+      }
+    },
+    "power_delivery": null,
+    "cable": null
+  }
+]

@@ -1,0 +1,10 @@
+#
+# Pinned mini usb.ids: a usbeehive test fixture, NOT the real database.
+#
+# tests/golden.rs hands this file to every spawned CLI through
+# USBEEHIVE_USB_IDS, so no golden can ever depend on the host's usb.ids.
+# usbeehive 0.12.1 has no usb.ids reader; this pins the input for the
+# future reader. Keep it tiny and edit it only together with the goldens.
+#
+05ac  Apple, Inc.
+0bda  Realtek Semiconductor Corp.

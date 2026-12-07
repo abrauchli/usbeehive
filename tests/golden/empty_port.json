@@ -1,0 +1,33 @@
+[
+  {
+    "category": "typec",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [],
+    "status": "Empty",
+    "subtitle": "Nothing connected",
+    "typec": {
+      "connected": false,
+      "dataRole": "host",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "",
+      "powerRole": "source"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  }
+]

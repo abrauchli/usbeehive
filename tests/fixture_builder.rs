@@ -309,6 +309,40 @@ pub fn write_typec_cable(
     }
 }
 
+/// Helper: write the cable's `usb_power_delivery_revision` attribute
+/// (`<port>-cable/usb_power_delivery_revision`). Kernel ABI: `"X.Y"`, or
+/// `"0.0"` when the cable does not support USB Power Delivery. UCSI
+/// controllers older than 2.1 leave it out, so "no call" models those.
+pub fn write_cable_pd_revision(root: &Path, port_name: &str, rev: &str) {
+    let dir = root.join("class/typec").join(format!("{port_name}-cable"));
+    write_attr(&dir, "usb_power_delivery_revision", rev);
+}
+
+/// Helper: write one partner alternate mode the way the kernel lays it out:
+/// a child device of the partner, `<port>-partner/<port>-partner.<index>/`,
+/// holding `svid` (4-digit lowercase hex), `mode` (decimal) and `active`
+/// (`yes`/`no`). See Documentation/driver-api/usb/typec.rst.
+///
+/// This is deliberately the kernel location, not the port-sibling location
+/// usbeehive 0.12.1 scans, so 0.12.1 shows no transport flags for these
+/// fixtures (the bug FIX-08 fixes).
+pub fn write_partner_altmode(
+    root: &Path,
+    port_name: &str,
+    index: u32,
+    svid: u16,
+    mode: u32,
+    active: bool,
+) {
+    let dir = root
+        .join("class/typec")
+        .join(format!("{port_name}-partner"))
+        .join(format!("{port_name}-partner.{index}"));
+    write_attr(&dir, "svid", &format!("{svid:04x}"));
+    write_attr(&dir, "mode", &mode.to_string());
+    write_attr(&dir, "active", if active { "yes" } else { "no" });
+}
+
 /// Helper: write a Type-C partner directory with optional VDOs.
 pub fn write_typec_partner(root: &Path, port_name: &str, partner_type: &str, vdos: &[(&str, u32)]) {
     let dir = root
