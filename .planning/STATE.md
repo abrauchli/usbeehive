@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-06-PLAN.md
-last_updated: "2026-12-07T22:54:39.825Z"
+stopped_at: Completed 03-07-PLAN.md
+last_updated: "2026-12-07T23:02:01.827Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-06 (verdict envelope with charging, data_rate and hub_power producers; generic verdict diff channel, state_changed, has_generation_events)"
-state_head: 06d20865479fc9c5af58318bed5248ad96164ac3
+last_activity_desc: "Completed 03-07 (FIX-11: bos::attribute names the USB 2.0 hub culprit or flags a missing SuperSpeed companion; goldens ss_degraded_behind_usb2_hub and dock_companion_only)"
+state_head: 47da105ccbe6bf5e1ab4b536d180775c9b284c0c
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 17
+  completed_plans: 18
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 7 of 10
+Plan: 8 of 10
 Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-06 (src/verdict.rs: Family/Severity/Culprit tokens, VerdictRef, DeviceSummary::verdicts with charging, data_rate and hub_power producers; SnapshotDiff verdict_raised/updated/cleared, state_changed, has_generation_events; zero golden diff; suites 414 / 240 / 396)
+Last activity: 2026-12-07 — Completed 03-07 (FIX-11: DataRateAssessment culprit/limiting_hub_id/companion_missing, bos::attribute over Topology::hub_chain, remedy-free hub and companion text, Limited by / companion list lines, goldens ss_degraded_behind_usb2_hub and dock_companion_only; suites 432 / 256 / 412)
 
-Progress: [████████░░] 81%
+Progress: [█████████░] 86%
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [████████░░] 81%
 | Phase 03 P04 | 2min | 2 tasks | 3 files |
 | Phase 03 P05 | 15min | 3 tasks | 16 files |
 | Phase 03 P06 | 5min | 2 tasks | 5 files |
+| Phase 03 P07 | 6min | 3 tasks | 19 files |
 
 ## Accumulated Context
 
@@ -107,10 +108,14 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-06: a culprit-only change fires verdict_updated (D-10 fingerprint includes culprit) (inferred, reversible)
 - [Phase 03]: 03-06: hub_power publishes only when budget and committed are both known; committed 0 is a real figure; within_budget when committed <= budget (inferred, reversible)
 - [Phase 03]: 03-06: has_generation_events = added, removed, state_changed or any verdict transition; a usb_link_verdict-only changed does not advance Generation
+- [Phase 03]: 03-07: attribution runs only for BelowCapability/Degraded, negotiated <= 480 Mbps and capability >= 5000 Mbps; first hub at 1..=480 Mbps on the root-side-first chain decides (inferred, reversible)
+- [Phase 03]: 03-07: SuperSpeed evidence = hub BOS >= 5 Gbps or version >= 3.0; twin present = same non-zero Container ID on another bus or upstream peer configured/suspended; peer state never names a culprit (inferred, reversible)
+- [Phase 03]: 03-07: Devices5 detail changes only for Degraded hub and companion cases; BelowCapability keeps its text (inferred)
+- [Phase 03]: 03-07: companion flag label reads 'the hub above' (renders on the downstream device)
 
 ### Pending Todos
 
-None yet.
+- [Phase 03]: Human UAT for FIX-11 on a real dock: once with a USB 2.0 hub in the path (Limited by, culprit hub), once with only the USB 2 half enumerated (companion flag, culprit unknown). No dock on the dev box.
 
 ### Blockers/Concerns
 
@@ -129,6 +134,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T22:54:39.704Z
-Stopped at: Completed 03-06-PLAN.md
+Last session: 2026-12-07T23:02:01.696Z
+Stopped at: Completed 03-07-PLAN.md
 Resume file: None

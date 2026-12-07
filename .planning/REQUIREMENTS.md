@@ -27,7 +27,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [x] **FIX-08**: `transport.dp_altmode` and `transport.tb` are true only when the altmode is active; the advertised fact moves to a distinct key
 - [x] **FIX-09**: Text output escapes C0/C1 controls and bidi overrides in device-supplied strings (product, manufacturer, `display_name()`); JSON stays as is
 - [x] **FIX-10**: A zero vendor ID no longer says "likely counterfeit"; wording is a hedged note
-- [ ] **FIX-11**: A device behind a hub running at 480 Mbps or less has its limit attributed to the hub, not "use a faster port/cable"; when only the USB 2 companion of a dock enumerated, the verdict points at the missing SuperSpeed link/cable/host port, not the hub
+- [x] **FIX-11**: A device behind a hub running at 480 Mbps or less has its limit attributed to the hub, not "use a faster port/cable"; when only the USB 2 companion of a dock enumerated, the verdict points at the missing SuperSpeed link/cable/host port, not the hub
 
 ### D-Bus interface (WIRE)
 
@@ -129,7 +129,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | FIX-08 | Phase 1 | Complete |
 | FIX-09 | Phase 1 | Complete |
 | FIX-10 | Phase 1 | Complete |
-| FIX-11 | Phase 3 | Pending |
+| FIX-11 | Phase 3 | Complete |
 | WIRE-01 | Phase 2 | Complete |
 | WIRE-02 | Phase 2 | Complete |
 | WIRE-03 | Phase 2 | Complete |
