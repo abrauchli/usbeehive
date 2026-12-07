@@ -1,5 +1,6 @@
 //! Text and JSON rendering for [`DeviceManager`].
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 use serde_json::{json, Map, Value};
@@ -8,6 +9,46 @@ use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
 use usbeehive::{DeviceManager, LinkSpeed};
+
+/// Escape a device-supplied string for the terminal.
+///
+/// Ranges ported from upstream WhatCable `Output/TerminalFieldEncoder.swift`.
+/// C0 and C1 controls (`U+0000..=U+001F`, `U+007F..=U+009F`, which cover ESC,
+/// CR, LF and the 8-bit CSI `U+009B`) and the bidi marks and overrides
+/// (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`) become
+/// `\u{HEX}` text (uppercase, unpadded), so a USB descriptor can neither
+/// change terminal state, forge an output row nor reverse the text around
+/// it. Zero-width joiners stay raw on purpose: emoji sequences need them and
+/// they cannot reorder or hide text.
+///
+/// Apply it to the model string only; the formatter's ANSI constants and
+/// line ends stay outside. JSON output is not escaped (serde already escapes
+/// C0, and JSON consumers render the strings themselves).
+fn term(s: &str) -> Cow<'_, str> {
+    fn needs_escape(c: char) -> bool {
+        matches!(
+            c as u32,
+            0x00..=0x1F
+                | 0x7F..=0x9F
+                | 0x061C
+                | 0x200E..=0x200F
+                | 0x202A..=0x202E
+                | 0x2066..=0x2069
+        )
+    }
+    if !s.chars().any(needs_escape) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if needs_escape(c) {
+            out.push_str(&format!("\\u{{{:X}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
 
 /// Machine property keys → English display labels. The daemon emits
 /// machine keys only; the CLI text renderer owns the display vocabulary.
@@ -117,7 +158,8 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
     if key == "cable.data_speed_limit" {
         return writeln!(
             w,
-            "  {DIM}• {RESET}{YELLOW}Cable limits data to {value}{RESET}"
+            "  {DIM}• {RESET}{YELLOW}Cable limits data to {}{RESET}",
+            term(value)
         );
     }
     // The e-marker uses reserved speed/current encodings: a yellow warning
@@ -125,10 +167,18 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
     if key == "cable.decode_warning" {
         return writeln!(
             w,
-            "  {DIM}• {RESET}{YELLOW}Cable e-marker warning: {value}{RESET}"
+            "  {DIM}• {RESET}{YELLOW}Cable e-marker warning: {}{RESET}",
+            term(value)
         );
     }
-    writeln!(w, "  {DIM}• {RESET}{}: {value}", property_label(key))
+    // Unknown keys fall through to their raw (device-reachable) form, so
+    // the label is escaped as well as the value.
+    writeln!(
+        w,
+        "  {DIM}• {RESET}{}: {}",
+        term(&property_label(key)),
+        term(value)
+    )
 }
 
 const RESET: &str = "\x1b[0m";
@@ -163,9 +213,9 @@ fn print_text_iter<W: Write>(
             Category::Hub => BLUE,
             Category::UsbDevice => GREEN,
         };
-        writeln!(w, "{BOLD}{color}{}{RESET}", dev.headline)?;
+        writeln!(w, "{BOLD}{color}{}{RESET}", term(&dev.headline))?;
         if !dev.subtitle.is_empty() {
-            writeln!(w, "  {}", dev.subtitle)?;
+            writeln!(w, "  {}", term(&dev.subtitle))?;
         }
         // Render the typed top-level fields first — link speed, version,
         // VID:PID — then the looser properties bag.
@@ -174,7 +224,7 @@ fn print_text_iter<W: Write>(
             writeln!(w, "  {DIM}• {RESET}{label}")?;
         }
         if !dev.usb_version.is_empty() {
-            writeln!(w, "  {DIM}• {RESET}USB {}", dev.usb_version)?;
+            writeln!(w, "  {DIM}• {RESET}USB {}", term(&dev.usb_version))?;
         }
         if dev.vendor_id != 0 || dev.product_id != 0 {
             writeln!(
@@ -184,7 +234,7 @@ fn print_text_iter<W: Write>(
             )?;
         }
         if !dev.primary_driver.is_empty() {
-            writeln!(w, "  {DIM}• {RESET}Driver: {}", dev.primary_driver)?;
+            writeln!(w, "  {DIM}• {RESET}Driver: {}", term(&dev.primary_driver))?;
         }
         write_power_lines(w, &dev.power)?;
         for (key, value) in &dev.properties {
@@ -194,12 +244,12 @@ fn print_text_iter<W: Write>(
         }
         if let Some(diag) = &dev.charging_diag {
             if diag.is_warning {
-                writeln!(w, "  {YELLOW}⚠ {}{RESET}", diag.summary)?;
+                writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&diag.summary))?;
             } else {
-                writeln!(w, "  {GREEN}✓ {}{RESET}", diag.summary)?;
+                writeln!(w, "  {GREEN}✓ {}{RESET}", term(&diag.summary))?;
             }
             if !diag.detail.is_empty() {
-                writeln!(w, "    {DIM}{}{RESET}", diag.detail)?;
+                writeln!(w, "    {DIM}{}{RESET}", term(&diag.detail))?;
             }
         }
         if let Some(pd) = &dev.power_delivery {
@@ -232,7 +282,7 @@ fn print_text_iter<W: Write>(
                 if !attrs.is_empty() {
                     writeln!(w, "  {DIM}Raw sysfs attributes:{RESET}")?;
                     for (k, v) in attrs.iter() {
-                        writeln!(w, "    {k} = {v}")?;
+                        writeln!(w, "    {} = {}", term(k), term(v))?;
                     }
                 }
             }
@@ -285,9 +335,9 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
 }
 
 fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
-    writeln!(w, "{BOLD}{CYAN}{}{RESET}", dev.headline)?;
+    writeln!(w, "{BOLD}{CYAN}{}{RESET}", term(&dev.headline))?;
     if !dev.subtitle.is_empty() {
-        writeln!(w, "  {}", dev.subtitle)?;
+        writeln!(w, "  {}", term(&dev.subtitle))?;
     }
     write_power_lines(w, &dev.power)?;
     for (key, value) in &dev.properties {
@@ -327,12 +377,12 @@ fn print_root<W: Write>(w: &mut W, dev: &UsbDevice) -> io::Result<()> {
         writeln!(
             w,
             "{color}● {}{RESET}  {DIM}{}{RESET}",
-            dev.bus_port,
+            term(&dev.bus_port),
             root_label(dev)
         )?;
     } else {
         let style = if dev.is_hub { ITALIC } else { "" };
-        writeln!(w, "{color}{style}{}{RESET}", dev.display_name())?;
+        writeln!(w, "{color}{style}{}{RESET}", term(&dev.display_name()))?;
     }
     let n = dev.children.len();
     for (i, child) in dev.children.iter().enumerate() {
@@ -361,6 +411,8 @@ fn print_branch<W: Write>(
         }
     }
 
+    // Compare the raw names for the hint above; escape only for printing.
+    let name = term(&name);
     writeln!(w, "{prefix}{color}{connector}{style}{name}{RESET}{hint}")?;
 
     let next_prefix = format!("{prefix}{DIM}{}{RESET}", if last { "   " } else { "│  " });
@@ -867,5 +919,185 @@ mod tests {
         assert!(out.contains("Charger profiles:"));
         assert!(out.contains("20.0V @ 5.00A"));
         assert!(out.contains("◀ active"));
+    }
+
+    // --- FIX-09: terminal escaping ---------------------------------------
+
+    /// ESC, CR, LF and RLO: the hostile mix used by the sink tests.
+    const HOSTILE: &str = "A\u{1b}[2J\r\nFAKE\u{202e}Z";
+
+    /// True for every char `term` must escape.
+    fn in_escape_set(c: char) -> bool {
+        matches!(
+            c as u32,
+            0x00..=0x1F
+                | 0x7F..=0x9F
+                | 0x061C
+                | 0x200E..=0x200F
+                | 0x202A..=0x202E
+                | 0x2066..=0x2069
+        )
+    }
+
+    /// Drop the formatter's own SGR sequences (the 12 constants), leaving
+    /// only what device strings contributed.
+    fn strip_formatter_sgr(s: &str) -> String {
+        let mut out = s.to_string();
+        for sgr in [
+            RESET,
+            BOLD,
+            DIM,
+            ITALIC,
+            GREEN,
+            YELLOW,
+            BLUE,
+            CYAN,
+            MAGENTA,
+            BRIGHT_BLACK,
+            BRIGHT_BLUE,
+            BRIGHT_MAGENTA,
+        ] {
+            out = out.replace(sgr, "");
+        }
+        out
+    }
+
+    #[test]
+    fn term_escapes_upstream_ranges() {
+        assert_eq!(term("\u{1b}"), "\\u{1B}");
+        assert_eq!(term("\r\n"), "\\u{D}\\u{A}");
+        assert_eq!(term("\u{0}"), "\\u{0}");
+        assert_eq!(term("\u{7f}"), "\\u{7F}");
+        assert_eq!(term("\u{9b}"), "\\u{9B}");
+        assert_eq!(term("\u{9f}"), "\\u{9F}");
+        assert_eq!(term("\u{61c}"), "\\u{61C}");
+        assert_eq!(term("\u{200e}"), "\\u{200E}");
+        assert_eq!(term("\u{200f}"), "\\u{200F}");
+        assert_eq!(term("\u{202a}"), "\\u{202A}");
+        assert_eq!(term("\u{202e}"), "\\u{202E}");
+        assert_eq!(term("\u{2066}"), "\\u{2066}");
+        assert_eq!(term("\u{2069}"), "\\u{2069}");
+        assert_eq!(
+            term("Evil\u{1b}]0;x\u{7}Cable"),
+            "Evil\\u{1B}]0;x\\u{7}Cable"
+        );
+    }
+
+    #[test]
+    fn term_leaves_clean_and_emoji_strings() {
+        assert!(matches!(term("Cable"), Cow::Borrowed("Cable")));
+        assert!(matches!(term(""), Cow::Borrowed("")));
+        for s in [
+            "\u{200d}", // ZWJ, needed by emoji sequences
+            "\u{1f468}\u{200d}\u{1f4bb}",
+            "\u{2014}", // em dash
+            "é",
+            "\u{a0}",   // NBSP, just above the C1 range
+            "\u{200c}", // ZWNJ, just below U+200E
+            "\u{2070}", // just above U+2069
+        ] {
+            assert!(matches!(term(s), Cow::Borrowed(_)), "{s:?}");
+        }
+    }
+
+    fn summary_with(text: &str) -> DeviceSummary {
+        use usbeehive::diagnostic::{Bottleneck, ChargingDiagnostic};
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            speed: 480,
+            version: "2.00".into(),
+            ..Default::default()
+        });
+        s.headline = format!("H{text}");
+        s.subtitle = format!("S{text}");
+        s.primary_driver = format!("D{text}");
+        s.properties.push(("serial".into(), format!("V{text}")));
+        s.properties.push((format!("k{text}"), format!("u{text}")));
+        s.properties
+            .push(("cable.data_speed_limit".into(), format!("L{text}")));
+        s.charging_diag = Some(ChargingDiagnostic {
+            bottleneck: Bottleneck::CableLimit,
+            summary: format!("G{text}"),
+            detail: format!("T{text}"),
+            is_warning: true,
+        });
+        s
+    }
+
+    #[test]
+    fn text_output_never_emits_device_controls() {
+        let render = |s: DeviceSummary| {
+            let mut buf = Vec::new();
+            print_text_iter(&mut buf, &[s], false).unwrap();
+            String::from_utf8(buf).unwrap()
+        };
+        let hostile = strip_formatter_sgr(&render(summary_with(HOSTILE)));
+        let clean = strip_formatter_sgr(&render(summary_with("plain")));
+        let leaked: Vec<char> = hostile
+            .chars()
+            .filter(|&c| c != '\n' && in_escape_set(c))
+            .collect();
+        assert!(leaked.is_empty(), "leaked {leaked:?} in {hostile}");
+        assert_eq!(
+            hostile.lines().count(),
+            clean.lines().count(),
+            "a device string forged a row:\n{hostile}"
+        );
+        assert!(hostile.contains("HA\\u{1B}[2J\\u{D}\\u{A}FAKE\\u{202E}Z"));
+    }
+
+    #[test]
+    fn raw_attributes_are_escaped() {
+        let mut dev = UsbDevice {
+            speed: 480,
+            ..Default::default()
+        };
+        dev.raw_attributes
+            .insert(format!("k{HOSTILE}"), format!("v{HOSTILE}"));
+        let s = DeviceSummary::from_usb_device(&dev);
+        let mut buf = Vec::new();
+        print_text_iter(&mut buf, &[s], true).unwrap();
+        let out = strip_formatter_sgr(&String::from_utf8(buf).unwrap());
+        assert!(!out.chars().any(|c| c != '\n' && in_escape_set(c)), "{out}");
+        assert!(
+            out.contains("vA\\u{1B}[2J\\u{D}\\u{A}FAKE\\u{202E}Z"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn tree_escapes_display_name() {
+        let child = UsbDevice {
+            product: "Evil\u{1b}]0;x\u{7}Cable\u{202e}gpj.exe".into(),
+            speed: 480,
+            ..Default::default()
+        };
+        let root = UsbDevice {
+            product: format!("Hub{HOSTILE}"),
+            bus_port: "usb1".into(),
+            speed: 480,
+            children: vec![child],
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        print_root(&mut buf, &root).unwrap();
+        let out = strip_formatter_sgr(&String::from_utf8(buf).unwrap());
+        assert!(!out.chars().any(|c| c != '\n' && in_escape_set(c)), "{out}");
+        // One line for the root, one for the child.
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert!(
+            out.contains("Evil\\u{1B}]0;x\\u{7}Cable\\u{202E}gpj.exe"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn json_output_not_escaped() {
+        let s = summary_with(HOSTILE);
+        let v = device_json(&s, false);
+        assert_eq!(v["headline"], format!("H{HOSTILE}"));
+        let text = serde_json::to_string_pretty(&v).unwrap();
+        // serde escapes C0 itself; RLO stays raw; no `\u{..}` text appears.
+        assert!(text.contains("HA\\u001b[2J\\r\\nFAKE\u{202e}Z"), "{text}");
+        assert!(!text.contains("\\u{"), "{text}");
     }
 }

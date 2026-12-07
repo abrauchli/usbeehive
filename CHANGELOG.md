@@ -156,6 +156,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   / `transport.tb` never fired on real hardware. Entries are now read from
   the partner directory, in index order.
 
+### Security
+
+- **Text output escapes control and bidi characters in device strings.**
+  A USB device chooses its own product, manufacturer and serial strings, and
+  0.12.1 printed them raw: an ESC or 8-bit CSI could change terminal state,
+  a CR/LF could forge an output row and a bidi override could reverse the
+  text around it. The list, tree and `--raw` views now print C0 and C1
+  controls (`U+0000`-`U+001F`, `U+007F`-`U+009F`) and the bidi marks and
+  overrides (`U+061C`, `U+200E`-`U+200F`, `U+202A`-`U+202E`,
+  `U+2066`-`U+2069`) in every device-supplied string as `\u{HEX}` text, the
+  ranges upstream WhatCable's `TerminalFieldEncoder` uses. JSON output
+  (`--json`, `--json --raw`, the D-Bus snapshot) is unchanged by design:
+  serde already escapes C0, and JSON consumers render the strings themselves.
+
 ## [0.12.1] - 2026-09-17
 
 ### Fixed
