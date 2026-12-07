@@ -601,3 +601,302 @@ through `valueTable`. `tests/forward-compat.test.js` keeps its KNOWN_KEYS
 versus LABELLED_KEYS comparison unchanged in shape: every renderable known
 key has a label and every labelled key is known. Its regex over
 `LABEL_SPECS` (`[a-z0-9_.]+`) already accepts `section.key` strings.
+
+## 9. Transition from Devices5 to Devices6
+
+Per D-12 and design section 10: usbeehive 0.13.0 serves
+`org.usbeehive.Devices5` and `org.usbeehive.Devices6` side by side on
+`/org/usbeehive/Devices`, both fed the corrected values. Today's usbee
+(2.11.0) keeps working against 0.13.0 through Devices5: its proxy's
+`Version` read succeeds, so the version gate passes and the generation probe
+never runs. The new usbee release switches to Devices6 outright. It carries
+no Devices5 code path and no dual-interface logic, because every daemon it
+accepts (0.13.0 or later) serves Devices6. Devices5 removal (not before
+usbeehive 0.14.0, and only after this usbee release has shipped) therefore
+breaks only usbee releases older than it.
+
+### 9.1 Minimum daemon version
+
+`src/daemon-status.js`: `MIN_USBEEHIVE_VERSION` moves from `'0.10.0'` to
+`'0.13.0'`, the first daemon that serves Devices6 (D-12), and
+`IFACE_GENERATION` moves from `5` to `6`. `isVersionAtLeast`, `UPDATE_CMD`,
+`DaemonState` and `_probeInterfaceGeneration` keep their code. What each
+`DaemonState` path does with old and new daemons:
+
+| Daemon on the bus | `Version` read on the Devices6 proxy | Gate and probe | Resulting state |
+|---|---|---|---|
+| usbeehive 0.10.0 to 0.12.x (Devices5 only) | Unreadable: the object has no `org.usbeehive.Devices6`, so the cached property is `null` | `_applyVersionGate` fails closed and records `''`; the probe introspects, finds `Devices5` (5 is not above 6) and changes nothing | `OUT_OF_DATE`, showing `UPDATE_CMD` (`cargo install usbeehive --features=dbus && systemctl --user restart usbeehived`) |
+| usbeehive older than 0.10.0 (Devices4 or before) | Unreadable, same reason | Same; the probe finds at most 4 | `OUT_OF_DATE` with `UPDATE_CMD` |
+| usbeehive 0.13.0 or later serving Devices6 | `"0.13.0"` or later | Gate passes | `RUNNING` |
+| A later daemon serving Devices6 and Devices7 | Readable on Devices6 | Gate passes | `RUNNING` (usbee keeps using Devices6) |
+| A later daemon serving Devices7 only | Unreadable | The probe finds 7, which is above 6 | `TOO_NEW`: the user must update usbee |
+| Another process owning `org.usbeehive.Devices` with no `org.usbeehive.Devices<N>` | Unreadable | The probe finds none | `OUT_OF_DATE` with an unknown version: the honest diagnosis (threat T-02-10) |
+
+`TOO_NEW` is reached only when `Version` is unreadable, exactly as today.
+Against a 0.12.x daemon the out-of-date message says "detected unknown",
+because the Devices6 proxy cannot read the old daemon's `Version`. usbee may
+read `Version` through `org.freedesktop.DBus.Properties.Get` on
+`org.usbeehive.Devices5` inside the probe to name the old version, as an
+optional refinement that keeps the state `OUT_OF_DATE` (inferred). `prefs.js`
+has its own minimal proxy (`USBEEHIVE_IFACE_XML`, declaring only `Version`
+on `org.usbeehive.Devices5`); it switches its interface name to
+`org.usbeehive.Devices6` in the same change, or the preferences window
+would keep gating through Devices5 and break when Devices5 is removed.
+
+### 9.2 Mute-list migration
+
+Per D-15 and threat T-02-09. Two GSettings keys replace `port-mutes` and
+`data-rate-mutes` (names and types inferred):
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `verdict-mutes` | `a(sss)` | `[]` | (`id`, `family`, `headline`) triples. A `VerdictChanged` warning whose (`id`, `family`) pair is listed raises no notification. `headline` is stored so the preferences row can name the entry without a daemon lookup. |
+| `verdict-mutes-migrated` | `b` | `false` | `true` once the one-time migration below has written `verdict-mutes` successfully |
+
+The migration is a pure function in `src/notify-policy.js` (zero imports, so
+bare-gjs CI tests it), `migratedVerdictMutes(portMutes, dataRateMutes,
+verdictMutes, portLabel)`, returning the new `verdict-mutes` list:
+
+1. Start from the current `verdict-mutes` entries, normalized as
+   `dataRateMuteEntries` normalizes today (entries that are not three
+   strings with a non-empty `id` and `family` are skipped).
+2. For each `port-mutes` string N that parses as a non-negative integer
+   (others are skipped, as `prefs.js` already skips poisoned entries): the
+   triple (`typec:port<N>`, `charging`, `portLabel(N)`). The id form is the
+   `typec:` row of design 2.1: `typec:` plus the kernel port name, which
+   `src/sysfs/typec.rs` only accepts as `port<digits>`, and the kernel names
+   the port with the same N that Devices5 sent as `port_number` (both come
+   from `port<N>`), so `typec:port0` is the entry Devices5 called port 0.
+   `portLabel` is the caller's `_('USB-C Port %d').format(N)`, translated
+   once at migration time (inferred; the module itself stays free of
+   gettext).
+3. For each `data-rate-mutes` pair (`id`, `headline`) that
+   `dataRateMuteEntries` keeps: the triple (`id`, `data_rate`,
+   `headline || id`). Data-rate ids are `usb:` ids on both interfaces, so
+   they carry over unchanged.
+4. Add each triple only when no entry with the same (`id`, `family`) pair is
+   present. An existing entry wins, so its headline is kept.
+
+The caller runs it once per process start, in the extension process before
+the notifier subscribes (`extension.js` `enable()` hands it to the
+`Notifier`, inferred) and in `prefs.js` before the muted rows are built,
+whichever runs first:
+
+1. If `verdict-mutes-migrated` is `true`, stop.
+2. Read `port-mutes`, `data-rate-mutes` and `verdict-mutes`; compute the
+   merged list; write it to `verdict-mutes`.
+3. Only if that write returns `true`, set `verdict-mutes-migrated` to
+   `true`.
+
+Why this neither drops nor duplicates a mute (T-02-09): the old keys are
+read, never cleared, so a failed write leaves every mute where it was and
+the next start retries; a run interrupted between steps 2 and 3, or two
+processes migrating at once, recomputes the same union, and step 4 makes
+the union idempotent (running it twice gives the result of running it
+once). After the flag is set the old keys are never read again, so unmuting
+an entry in `verdict-mutes` is not undone by a later run.
+
+`port-mutes` and `data-rate-mutes` stay in the schema for one usbee release,
+their descriptions marked deprecated and naming `verdict-mutes`, so a user
+who downgrades to usbee 2.11.0 finds the mutes it wrote; new usbee never
+writes them. The release after drops both keys (dconf keeps any stale value
+harmlessly).
+
+The mute action and the preferences list move to `verdict-mutes`. The
+notification's single action ("Don't notify about this again") writes
+(`id`, `family`, headline) through `withVerdictMute`, which replaces
+`withDataRateMute` (idempotent, returns a new array). The notifier checks
+`isVerdictMuted(entries, id, family)` live on every warning, as it reads
+`port-mutes` live today. A `DevicesChanged` `reconnected` event rewrites the
+`id` of every `verdict-mutes` entry found in `detail` `previous_ids` to the
+member's new id (section 7). `prefs.js` lists `verdict-mutes` instead of the
+two old lists: one row per triple, the headline clamped and escaped with
+`GLib.markup_escape_text` as today, the subtitle by family ("Charging
+warnings muted", "Data-rate warnings muted", else "Warnings muted",
+inferred), and a trash button that removes that (`id`, `family`) entry
+through `withoutVerdictMute`. It rebuilds on `changed::verdict-mutes`.
+
+### 9.3 Store and unit-test impact
+
+The store entry changes shape: `unpackDeviceEntry` returns
+`{id, category, status, headline, subtitle, icon, sections}` with typed
+section values (sections 5 and 8), so every test fixture built in the
+Devices5 shape changes. In `tests/forward-compat.test.js` the `device()`
+helper builds a Devices5-shaped store object (positional fields,
+`properties` string pairs, the `power` object, `charging_diag`, `pdo_list`,
+`active_pdo_index: -1`); it becomes a core-plus-sections builder, and the
+named fixtures (`noBos`, `belowCapability`, `hubWithDeadCompanion`,
+`atCapability`, `degraded`) keep their names and the machines they
+describe, with typed values and a `data_rate` verdict instead of
+`usb_link_verdict` strings. Per test file:
+
+| Test file | Rewritten | Deleted with the code it covers |
+|---|---|---|
+| `tests/dbus-client.test.js` | The proxy double gains `GetDeviceRemote` and its `connectSignal` recorder expects `VerdictChanged` and `DevicesChanged`. "DeviceChanged — re-snapshots, never notifies" becomes "`DevicesChanged` `changed` refetches once per newer generation and never notifies", with the generation cases (newer refetches once, equal or older does nothing, daemon appearance resets the held value to `0`). "DataRate signals — subscribed, forwarded" becomes "`VerdictChanged` subscribed, unpacked once and forwarded", with a `cleared` case. The `_applyVersionGate` passing case moves from `'0.11.0'` to `'0.13.0'`, and a `'0.12.1'` daemon must fail. The daemon-is-newer probe test keeps its shape and compares against generation 6. | The direct `client._scheduleRefresh()` call and the debounce it simulates; the `dev?.headline \|\| id` pre-removal lookup check; the `DeviceAdded`/`DeviceRemoved`/`CapabilityDegraded`/`CapabilityRestored` notifier doubles (`onCapabilityDegraded`, `onDataRateDegraded` and friends) |
+| `tests/daemon-status.test.js` | "MIN_USBEEHIVE_VERSION is '0.10.0'" becomes `'0.13.0'`; "IFACE_GENERATION is 5" becomes `6`; the `isVersionAtLeast` cases stay (they pass their own literals). The `prefs.js` import allowlist (`./src/daemon-status.js`, `./src/service-probe.js`) adds `./src/notify-policy.js`, which stays import-free, because `prefs.js` runs the migration (9.2). | None |
+| `tests/forward-compat.test.js` | "dbus-client.js carries both new signals" checks `VerdictChanged` and `DevicesChanged` in `IFACE_XML` and `dbus-iface.xml`, and `INTERFACE_NAME = 'org.usbeehive.Devices6'`. The IFACE_XML byte-equality check stays word for word (the literal equals `dbus-iface.xml` less the DOCTYPE). The three SnapshotJson absence checks stay word for word (9.4 leaves `SnapshotJson` out). "Refresh is still declared" stays. The KNOWN_KEYS versus LABELLED_KEYS comparison stays in shape over `section.key` strings (section 8). "property-policy — unknown keys are contained" uses `section.key` literals. "notify-policy — data-rate mute list" becomes the verdict-mute list plus migration cases: run twice equals run once; poisoned `port-mutes` and `data-rate-mutes` entries are skipped; an existing (`id`, `family`) entry is neither duplicated nor overwritten. "notifier.js tiers the new signals correctly" becomes the single `VerdictChanged` path (severity `warning` only, `cleared` dismiss-only). `deriveLinkInfo`, `hasLinkIssue`, `deriveHubInfo`, `deriveAltMode`, `formatUsbId`, `maxPdoIndex`, `deriveCapabilityTile`, `verdictStyleClass` keep their sections with token and typed inputs. New: `unpackDeviceEntry` and the unpack helper over real `GLib.Variant` values (`(ssssssa{sv})`), proving no `GLib.Variant` leaves the boundary (section 5). | "Diagnose is still declared" (`Diagnose` is gone); "passes port.connect_type to the notifier" (`kindOf()` goes); "the connector hint names no socket and no cause" (`deriveConnectorHint` goes); the hardwired cases of "connect/disconnect toast discipline" (the `notable` flag replaces them; the scope cases stay); the suppression-window checks of the notifier section ("DataRateDegraded honours the suppression window"); `hasLinkIssue`'s over-budget comparison cases (the `hub_power` code replaces them) |
+| `tests/service-probe.test.js` | Nothing: it covers the systemd unit probe, which does not touch the interface | None |
+
+Each usbee test file is a bare-gjs script that counts `check()` results;
+the counts change, the harness does not.
+
+### 9.4 dbus-iface.xml
+
+The proposed usbee `usbee@bitcreed.us/dbus-iface.xml` for Devices6: the
+subset of design section 11 that usbee calls. It declares `ListDevices`,
+`GetDevice`, `Refresh` (declared against a planned manual re-snapshot call
+site, as today), the one property usbee reads (`Version`, for the gate),
+and both signals. It leaves out `SnapshotJson` (usbee's forward-compat test
+asserts it absent), `DeviceCount`, `SchemaVersion`, `Generation` and
+`Features`, which usbee does not read (section 2, item 5 forbids reading the
+cached `Generation`; inferred for the other three: a client may declare a
+member when it gains a call site). Every element is copied from design
+section 11 unchanged, annotation included.
+
+```xml
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.usbeehive.Devices6">
+    <method name="ListDevices">
+      <arg type="a(ssssssa{sv})" direction="out" name="entries"/>
+    </method>
+    <method name="GetDevice">
+      <arg type="s" direction="in" name="id"/>
+      <arg type="(ssssssa{sv})" direction="out" name="entry"/>
+    </method>
+    <method name="Refresh">
+      <arg type="u" direction="out" name="generation"/>
+    </method>
+    <property name="Version" type="s" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+    </property>
+    <signal name="VerdictChanged">
+      <arg type="s" name="id"/>
+      <arg type="s" name="family"/>
+      <arg type="s" name="change"/>
+      <arg type="a{sv}" name="verdict"/>
+    </signal>
+    <signal name="DevicesChanged">
+      <arg type="u" name="generation"/>
+      <arg type="s" name="kind"/>
+      <arg type="s" name="root_id"/>
+      <arg type="a(ss)" name="members"/>
+      <arg type="a{sv}" name="detail"/>
+    </signal>
+  </interface>
+</node>
+```
+
+The `IFACE_XML` literal in `src/dbus-client.js` must be byte-equal to this
+file less the DOCTYPE, as the existing forward-compat test enforces (it
+strips the DOCTYPE from both and compares the rest). `INTERFACE_NAME`
+becomes `'org.usbeehive.Devices6'`; `BUS_NAME` and `OBJECT_PATH` stay
+(D-01). `prefs.js` `USBEEHIVE_IFACE_XML` declares only the `Version`
+property of the same interface element (no test compares it).
+
+## 10. Ordered usbee change list
+
+In dependency order. All steps land in one usbee release; intermediate
+states are development commits, never released. Paths are relative to
+`usbee@bitcreed.us/` unless they start with `tests/`.
+
+1. **Schema key and migration** (section 9.2). `schemas/org.gnome.shell.extensions.usbee.gschema.xml`
+   adds `verdict-mutes` and `verdict-mutes-migrated` and marks `port-mutes`
+   and `data-rate-mutes` deprecated; `src/notify-policy.js` gains
+   `verdictMuteEntries`, `isVerdictMuted`, `withVerdictMute`,
+   `withoutVerdictMute` and `migratedVerdictMutes`; `extension.js` (or
+   `src/notifier.js` at construction) and `prefs.js` run the migration;
+   `prefs.js` lists `verdict-mutes`. Tests: `tests/forward-compat.test.js`
+   mute cases, `tests/daemon-status.test.js` allowlist.
+2. **Interface declaration** (section 9.4). `dbus-iface.xml`, the
+   `IFACE_XML` literal and `INTERFACE_NAME` in `src/dbus-client.js`, and
+   `USBEEHIVE_IFACE_XML` in `prefs.js` move to `org.usbeehive.Devices6`.
+   Tests: `tests/forward-compat.test.js` interface checks.
+3. **Version floor and generation** (section 9.1). `src/daemon-status.js`
+   `MIN_USBEEHIVE_VERSION` `'0.13.0'`, `IFACE_GENERATION` `6`. Tests:
+   `tests/daemon-status.test.js`, the gate cases of `tests/dbus-client.test.js`.
+4. **Unpacking and the store** (section 5). A new zero-import unpack helper
+   module calling `recursiveUnpack()` once per value; `src/device-store.js`
+   `unpackDeviceEntry` destructures the six core strings and unpacks
+   `sections` once; `deriveTileText`, `deriveSubtitle` and `hasIssue` read
+   `power.requested_mw`, `power.sourcing_mw`, `power.contract_mw`,
+   `power.role`, `typec.port_number` and the `charging` verdict with
+   tokens 4.1, 4.2 and 4.5; `src/device-icon.js` reads
+   `identity.device_class` tokens 4.3. Tests: the `device()` fixture builder
+   and the new unpack tests in `tests/forward-compat.test.js`.
+5. **Key map** (section 8). `src/property-policy.js` tier sets and
+   `src/label-table.js` `LABEL_SPECS`, `UNIT_BY_KEY`, `valueTable`,
+   `flagValueTable` and `formatValueForKey` move to `section.key` strings
+   and typed values; the property loop in `src/popover.js`
+   `populateDeviceRowMenu` iterates flattened sections. Tests: the
+   property-policy and label-table sections of `tests/forward-compat.test.js`.
+6. **Link verdict** (section 3). `src/link-verdict.js` deletes `propsOf`,
+   `intProp`, `deriveConnectorHint`, `PEER_STATES_KNOWN`,
+   `SUPERSPEED_MBPS`, `HIGHSPEED_MBPS`, the `usb_link_degraded` check, the
+   hub over-budget comparison and the comma splitting in `deriveAltMode`;
+   `deriveLinkInfo`, `deriveCapabilityTile`, `verdictStyleClass`,
+   `hasLinkIssue` and `deriveHubInfo` read the `data_rate`, `data_link` and
+   `hub_power` verdicts (codes, `severity`, `culprit`, `facts`) and the typed
+   `link` and `topology` keys. Tests: the link-verdict sections of
+   `tests/forward-compat.test.js`.
+7. **Notifier** (section 2, item 6). `src/notifier.js` gets one verdict
+   entry point keyed and muted on (`id`, `family`), warning only, with
+   gettext text from `code` and `facts`, and one device-change toast per
+   `DevicesChanged` `added` or `removed` event with `detail` `notable`
+   true, titled from `members`; it deletes `SUPPRESSION_WINDOW_US`,
+   `onDaemonAppeared`'s window, `onCapabilityDegraded`,
+   `onCapabilityRestored`, `onDataRateDegraded`, `onDataRateRestored`,
+   `_emitDegraded`, `_emitDataRateDegraded`, `_muteByPort` and `_muteById`.
+   `src/notify-policy.js` `shouldToastDeviceChange` drops the hardwired
+   rule and compares tokens. Tests: the notifier and notify-policy sections
+   of `tests/forward-compat.test.js`.
+8. **D-Bus client** (section 2, items 2, 4, 5). `src/dbus-client.js`
+   subscribes `VerdictChanged` and `DevicesChanged` through
+   `addProxySignal`, unpacks `verdict` and `detail` once, applies verdicts
+   to the store in place, refetches with `_snapshotImmediate()` only on a
+   newer `generation` (reset to `0` on daemon appearance), moves per-id
+   state and `verdict-mutes` ids on `reconnected`, and adds `GetDevice`. It
+   deletes `_scheduleRefresh`, `_debounceId`, `_dropDebounce`, `kindOf()`,
+   the pre-removal headline lookup and the seven old subscriptions. Tests:
+   `tests/dbus-client.test.js`.
+9. **Rendering** (sections 2, 4, 6, 7). `src/popover.js` `visibleDevices`,
+   `populateDeviceRowMenu` (charging rows from the `charging` verdict, the
+   trust row from `trust.state` and `trust.flags`, the USB ID row by
+   absence, "Driver: not bound" by an absent `identity.driver`),
+   `buildLinkBlock`, `buildHubBlock`, `buildAltModeBlock`,
+   `buildTransportPillStrip` (`typec.dp_active`, `typec.tb_active`,
+   `typec.usb4_active`, USB 2 and USB 3 pills from `link.speed_mbps`),
+   `buildPdoListBlock` (`power.pdos`, tokens 4.6), the hub-depth caption
+   and the `topology.via` grouping; `src/tile.js` `_applyVerdictClass` takes
+   the token-based classes from `verdictTileStyleClasses()`. Tests: the
+   popover and tile structural checks of `tests/forward-compat.test.js`.
+10. **Tests** (section 9.3). Remaining fixture rewrites and deletions across
+    `tests/dbus-client.test.js`, `tests/daemon-status.test.js` and
+    `tests/forward-compat.test.js`; the full usbee suite passes against the
+    new shape with no Devices5 fixture left.
+11. **Release.** The usbee release that requires usbeehive 0.13.0: its
+    version bump, `CHANGELOG.md` (requires usbeehive 0.13.0 or later;
+    mutes migrate automatically; the old mute keys are deprecated), the
+    `README.md` install note, and the packaged zip. It ships only after
+    usbeehive 0.13.0 is published, because every user who updates usbee
+    first would otherwise land in `OUT_OF_DATE` with an `UPDATE_CMD` that
+    installs a daemon without Devices6.
+
+## 11. Out of scope for this milestone
+
+The ideas `02-CONTEXT.md` records as deferred, with no design here; neither
+is part of this milestone:
+
+- A daemon-side `tier` hint per key (default, technical, hidden), which would
+  let usbee drop its `property-policy.js` tier sets: a follow-up, not
+  required (section 8 keeps the tier sets in usbee).
+- A hub-depth over-limit verdict (the USB tier limit): out of milestone
+  scope (section 6).
+
+The usbee code changes themselves belong to the usbee repository's own GSD
+project, not to usbeehive: `.planning/REQUIREMENTS.md` lists "usbee code
+changes" in its out-of-scope table ("Separate repo and GSD project") and
+the adoption as FUT-04 ("usbee adoption of Devices6 (belongs to the usbee
+repo)"). This spec is the input that project plans from; usbeehive ships
+none of it.
