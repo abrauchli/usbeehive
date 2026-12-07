@@ -1,14 +1,20 @@
 ---
-gsd_state_version: '1.0'
+gsd_state_version: "1.0"
 milestone: v0.13
 milestone_name: WhatCable sync
-status: planning
+current_phase: 1
+current_phase_name: Golden harness and decode fixes
+status: executing
+stopped_at: Completed 01-01-PLAN.md
+last_updated: "2026-12-07T20:07:44.094Z"
+last_activity: 2026-12-07
+last_activity_desc: "Completed 01-01 (golden harness and 0.12.1 goldens)"
+state_head: bfae6676ec18c5b7ec41811774e719b8bb27dc0a
 progress:
   total_phases: 9
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_plans: 11
+  completed_plans: 3
 ---
 
 # Project State
@@ -23,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 0 of TBD in current phase
-Status: Ready to plan
-Last activity: 2026-12-07 — Roadmap created for milestone v0.13 "WhatCable sync" (9 phases, 50/50 requirements mapped)
+Plan: 1 of 7 in current phase
+Status: In progress
+Last activity: 2026-12-07 — Completed 01-01 (golden harness and 0.12.1 goldens for all 16 scenarios)
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 27%
 
 ## Performance Metrics
 
@@ -41,6 +47,11 @@ Progress: [░░░░░░░░░░] 0%
 | - | - | - | - |
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 4min | 3 tasks | 69 files |
 
 ## Accumulated Context
 
@@ -53,6 +64,7 @@ Recent decisions affecting current work:
 - [Roadmap]: LINK-09 (DP lane count) moves to Phase 7 with display, which keeps the Phase 5 serial chain shorter (inferred).
 - [Roadmap]: WIRE-04 maps to Phase 3 (Devices6 skeleton). Each feature phase then adds its verdict family to Devices6 under that contract (inferred).
 - [Roadmap]: Phase 8 depends only on Phase 3. Landing it after Phase 5, so grouping sees Thunderbolt ids, is a preference (inferred).
+- [Phase 01]: Golden normalizer keeps LF raw and marks every other C0/C1/bidi as ⟦U+XXXX⟧; 0.12.1 hostile_strings text views therefore pin a forged FAKE ROW line that FIX-09 must escape
 
 ### Pending Todos
 
@@ -75,6 +87,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07
-Stopped at: Roadmap and state initialized; ready for `/gsd-plan-phase 1` (and Phase 2 in parallel)
+Last session: 2026-12-07T20:07:44.041Z
+Stopped at: Completed 01-01-PLAN.md
 Resume file: None
