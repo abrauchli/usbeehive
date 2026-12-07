@@ -10,6 +10,11 @@
 //! 2. [`send`] is async I/O: it logs and emits each planned signal. The
 //!    daemon calls it after the lock guard has dropped.
 //!
+//! [`refresh_and_send`] runs both steps for every refresher (the hot-plug
+//! thread and both `Refresh` methods) under one process-wide emission
+//! order, so signals reach the bus in the order their refreshes were
+//! planned.
+//!
 //! Signal order is the Devices5 order the daemon has always used:
 //! `DeviceAdded`, `DeviceRemoved`, `DeviceChanged`, `CapabilityDegraded`,
 //! `CapabilityRestored`, `DataRateDegraded`, `DataRateRestored`.
@@ -456,10 +461,111 @@ pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
     }
 }
 
+/// Serializes every refresh-plan-send sequence in the process (WR-01).
+///
+/// Every refresher (the hot-plug thread, Devices5 `Refresh` and Devices6
+/// `Refresh`) takes it before the state lock and holds it through
+/// [`send`], so signals reach the bus in the order their refreshes were
+/// planned. It is an async mutex: holding it across the `.await` of
+/// [`send`] never blocks the zbus executor, and the `std` state lock is
+/// never held across an `.await`.
+static EMISSION: async_lock::Mutex<()> = async_lock::Mutex::new(());
+
+/// Refresh and plan under `state`'s lock, then send the planned signals
+/// on `emitter` after that lock has dropped, in planning order across
+/// every refresher.
+///
+/// `plan` runs with the state locked and returns the signals to send and
+/// the caller's result. While one refresher sends, the next one waits
+/// before it refreshes, so a later generation's signals can never overtake
+/// an earlier one's.
+pub async fn refresh_and_send<R>(
+    state: &std::sync::Mutex<State>,
+    emitter: &SignalEmitter<'_>,
+    plan: impl FnOnce(&mut State) -> (Vec<Signal>, R),
+) -> R {
+    in_emission_order(state, plan, |signals| async move {
+        send(emitter, &signals).await;
+    })
+    .await
+}
+
+/// [`refresh_and_send`] with the send step injected, so the ordering can
+/// be tested without a bus.
+async fn in_emission_order<T, R, F, Fut>(
+    state: &std::sync::Mutex<T>,
+    plan: impl FnOnce(&mut T) -> (Vec<Signal>, R),
+    send_planned: F,
+) -> R
+where
+    F: FnOnce(Vec<Signal>) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let _order = EMISSION.lock().await;
+    let (signals, result) = {
+        let mut guard = state.lock().expect("state mutex poisoned");
+        plan(&mut guard)
+    };
+    if !signals.is_empty() {
+        send_planned(signals).await;
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::thread;
+    use std::time::Duration;
+
     use crate::bos::{DataRateAssessment, DataRateVerdict};
+
+    /// WR-01: a refresh planned while an earlier refresh is still sending
+    /// waits for that send, so its signals can never overtake the earlier
+    /// ones on the bus.
+    #[test]
+    fn sends_follow_planning_order_across_refreshers() {
+        let state = Arc::new(Mutex::new(0u32));
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (planned_tx, planned_rx) = mpsc::channel();
+        let marker = |id: &str| vec![Signal::DeviceRemoved { id: id.to_string() }];
+
+        // First refresher: plans generation 1, then sends slowly.
+        let (s, l) = (state.clone(), log.clone());
+        let first = thread::spawn(move || {
+            zbus::block_on(in_emission_order(
+                &s,
+                |g| {
+                    *g += 1;
+                    planned_tx.send(()).unwrap();
+                    (marker("x"), *g)
+                },
+                |_| async move {
+                    thread::sleep(Duration::from_millis(100));
+                    l.lock().unwrap().push("sent 1".into());
+                },
+            ))
+        });
+
+        // Second refresher: starts once the first has planned.
+        planned_rx.recv().unwrap();
+        let l = log.clone();
+        let second = zbus::block_on(in_emission_order(
+            &state,
+            |g| {
+                *g += 1;
+                (marker("x"), *g)
+            },
+            |_| async move {
+                l.lock().unwrap().push("sent 2".into());
+            },
+        ));
+
+        assert_eq!(first.join().unwrap(), 1);
+        assert_eq!(second, 2);
+        assert_eq!(*log.lock().unwrap(), ["sent 1", "sent 2"]);
+    }
     use crate::diagnostic::{Bottleneck, ChargingDiagnostic};
     use crate::typec::{TypeCPartner, TypeCPort};
     use crate::usb::UsbDevice;

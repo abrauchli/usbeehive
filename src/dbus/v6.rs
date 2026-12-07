@@ -272,11 +272,11 @@ impl Devices6Iface {
     /// Force a re-enumeration. Returns the `Generation` after it.
     #[zbus(out_args("generation"))]
     async fn refresh(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
-        // Refresh and plan under the lock, send after it drops (T-03-14).
-        // The transitions this call consumes would otherwise never reach
-        // either interface's subscribers, so it sends both plans.
-        let (signals, generation) = {
-            let mut state = self.state.lock().expect("state mutex poisoned");
+        // Refresh and plan under the lock, send after it drops (T-03-14),
+        // in planning order across every refresher (WR-01). The
+        // transitions this call consumes would otherwise never reach either
+        // interface's subscribers, so it sends both plans.
+        emit::refresh_and_send(&self.state, &emitter, |state| {
             let first = state.generation == 0;
             let diff = state.refresh();
             let signals = if first {
@@ -284,13 +284,12 @@ impl Devices6Iface {
                 Vec::new()
             } else {
                 let mut signals = emit::plan_v5(state.manager.devices(), &diff);
-                signals.extend(emit::plan_v6(&state, &diff, emit::Origin::Method));
+                signals.extend(emit::plan_v6(state, &diff, emit::Origin::Method));
                 signals
             };
             (signals, state.generation)
-        };
-        emit::send(&emitter, &signals).await;
-        generation
+        })
+        .await
     }
 
     /// Full structured snapshot as JSON, mirroring CLI `--json`. Diagnostic

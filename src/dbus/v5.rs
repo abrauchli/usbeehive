@@ -368,19 +368,17 @@ impl DevicesIface {
     // so Devices6 `Generation` never advances without a signal. The
     // `signal_emitter` parameter is not a D-Bus argument.
     async fn refresh(&mut self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
-        let (signals, count) = {
-            let mut state = self.state.lock().expect("state mutex poisoned");
+        emit::refresh_and_send(&self.state, &emitter, |state| {
             let first = state.generation == 0;
             let diff = state.refresh();
             let signals = if first {
                 Vec::new()
             } else {
-                emit::plan_v6(&state, &diff, emit::Origin::Method)
+                emit::plan_v6(state, &diff, emit::Origin::Method)
             };
             (signals, state.manager.devices().len() as u32)
-        };
-        emit::send(&emitter, &signals).await;
-        count
+        })
+        .await
     }
 
     /// Crate version, e.g. `"0.5.1"`.

@@ -5,7 +5,8 @@
 //! loop, refreshes the [`DeviceManager`] under a mutex, plans the
 //! Devices5 signals with [`usbeehive::dbus::emit::plan_v5`] and the
 //! Devices6 signals with [`usbeehive::dbus::emit::plan_v6`] and, after
-//! releasing the mutex, emits them (`DeviceAdded` / `DeviceRemoved` /
+//! releasing the mutex, emits them in planning order across every
+//! refresher ([`usbeehive::dbus::emit::refresh_and_send`]): (`DeviceAdded` / `DeviceRemoved` /
 //! `DeviceChanged` / `CapabilityDegraded` / `CapabilityRestored` /
 //! `DataRateDegraded` / `DataRateRestored`, then `DevicesChanged` /
 //! `VerdictChanged`) as the snapshot changes.
@@ -140,6 +141,18 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let watcher_conn = connection.clone();
 
     thread::spawn(move || {
+        // The emitter is bound to the connection and the object path, so the
+        // Devices5 interface's emitter also sends the Devices6 signals.
+        let object_server = watcher_conn.object_server();
+        let iface_ref = match object_server.interface::<_, DevicesIface>(OBJECT_PATH) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("usbeehived: cannot resolve interface for signals: {e}");
+                let _ = quit_tx.send(());
+                return;
+            }
+        };
+        let emitter = iface_ref.signal_emitter();
         let config = WatchConfig {
             subsystems: DAEMON_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
             debounce: DAEMON_DEBOUNCE,
@@ -155,24 +168,22 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             // Refresh and plan the signals under the lock, then drop the
             // guard before any D-Bus call: a slow bus or a method call
             // waiting on the same lock must never stall the refresh thread.
-            // Devices5 signals first, then Devices6 (`plan_v6`).
-            let signals = {
-                let mut guard = watcher_state.lock().expect("state mutex poisoned");
-                let diff = guard.refresh();
-                let mut signals = emit::plan_v5(guard.manager.devices(), &diff);
-                signals.extend(emit::plan_v6(&guard, &diff, origin));
-                signals
-            };
-
-            if matches!(reason, RefreshReason::Initial) {
-                // Baseline-prime: don't fire signals for the devices that
-                // were already plugged in when we started (Devices6 spec
-                // 8.2: the initial enumeration sets Generation to 1 and
-                // emits nothing).
-                return Ok(None);
-            }
-
-            send_signals(&watcher_conn, &signals);
+            // `refresh_and_send` keeps the sends in planning order across
+            // this thread and both `Refresh` methods (WR-01). Devices5
+            // signals first, then Devices6 (`plan_v6`).
+            block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
+                let diff = state.refresh();
+                if matches!(reason, RefreshReason::Initial) {
+                    // Baseline-prime: don't fire signals for the devices
+                    // that were already plugged in when we started (Devices6
+                    // spec 8.2: the initial enumeration sets Generation to 1
+                    // and emits nothing).
+                    return (Vec::new(), ());
+                }
+                let mut signals = emit::plan_v5(state.manager.devices(), &diff);
+                signals.extend(emit::plan_v6(state, &diff, origin));
+                (signals, ())
+            }));
             let _ = io::stderr().flush();
             Ok(None)
         });
@@ -188,25 +199,6 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let _ = quit_rx.recv();
     eprintln!("usbeehived: shutting down");
     Ok(())
-}
-
-/// Emit the planned Devices5 and Devices6 `signals` on the published
-/// object path.
-///
-/// Called without the state lock held.
-fn send_signals(connection: &zbus::blocking::Connection, signals: &[emit::Signal]) {
-    if signals.is_empty() {
-        return;
-    }
-    let object_server = connection.object_server();
-    let iface_ref = match object_server.interface::<_, DevicesIface>(OBJECT_PATH) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("usbeehived: cannot resolve interface for signals: {e}");
-            return;
-        }
-    };
-    block_on(emit::send(iface_ref.signal_emitter(), signals));
 }
 
 fn user_unit_dir() -> Result<PathBuf, String> {
