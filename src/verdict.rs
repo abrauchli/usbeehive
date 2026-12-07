@@ -27,7 +27,7 @@ use crate::summary::DeviceSummary;
 
 /// Verdict family (spec table 4.41). Families are added by later phases,
 /// never renamed; [`Family::ALL`] fixes the publication order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Family {
     /// Charging bottleneck on a Type-C port.
     Charging,

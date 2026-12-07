@@ -307,6 +307,130 @@ fn generation_schema_version_and_device_count() {
     assert_eq!(iface.entries().len(), count);
 }
 
+/// BOS of the same adapter declaring SuperSpeed as its functional floor:
+/// at 480 Mbps its data_rate verdict is `degraded` (warning).
+const BOS_LAN_SS_FLOOR: &[u8] = &[
+    0x05, 0x0f, 0x16, 0x00, 0x02, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x03, 0x0a, 0xff, 0x07,
+];
+
+/// The `verdicts` list of an entry, each element unpacked.
+fn verdicts(e: &Entry) -> Vec<HashMap<String, OwnedValue>> {
+    let list = e.sections.get("verdicts").expect("no verdicts section");
+    let list: Vec<OwnedValue> = Vec::try_from(list.try_clone().unwrap()).unwrap();
+    list.iter().map(dict).collect()
+}
+
+fn verdict_of(e: &Entry, family: &str) -> Option<HashMap<String, OwnedValue>> {
+    verdicts(e)
+        .into_iter()
+        .find(|v| string(&v["family"]) == family)
+}
+
+fn uint(v: &OwnedValue) -> u32 {
+    u32::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+fn entry_by_id(iface: &Devices6Iface, id: &str) -> Entry {
+    iface.entry(id).unwrap_or_else(|_| panic!("{id} missing"))
+}
+
+#[test]
+fn adapter_behind_the_hub_publishes_a_below_capability_data_rate_verdict() {
+    let root = TempRoot::new("dbus6-verdict");
+    let iface = hub_fixture_iface(&root);
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    let v = verdict_of(&adapter, "data_rate").expect("data_rate verdict");
+    assert_eq!(string(&v["code"]), "below_capability");
+    assert_eq!(string(&v["severity"]), "info");
+    // Facts asserted by key: 03-07 adds hub facts next to these.
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["negotiated_mbps"]), 480);
+    assert_eq!(uint(&facts["capable_mbps"]), 5000);
+    assert_eq!(uint(&v["since_generation"]), 1);
+}
+
+#[test]
+fn every_verdict_after_the_first_refresh_carries_since_generation_1() {
+    let root = TempRoot::new("dbus6-since1");
+    let iface = hub_fixture_iface(&root);
+    let entries = iface.entries();
+    let mut seen = 0;
+    for e in &entries {
+        let Some(_) = e.sections.get("verdicts") else {
+            continue;
+        };
+        let list = verdicts(e);
+        assert!(
+            !list.is_empty(),
+            "an empty verdicts section is never published"
+        );
+        // Family::ALL order: charging, data_rate, ..., hub_power.
+        let order = ["charging", "data_rate", "hub_power"];
+        let families: Vec<String> = list.iter().map(|v| string(&v["family"])).collect();
+        let mut sorted = families.clone();
+        sorted.sort_by_key(|f| order.iter().position(|o| o == f));
+        assert_eq!(families, sorted);
+        for v in &list {
+            assert_eq!(uint(&v["since_generation"]), 1);
+            seen += 1;
+        }
+    }
+    assert!(seen >= 1);
+}
+
+#[test]
+fn since_generation_moves_on_update_and_leaves_on_clear() {
+    let root = TempRoot::new("dbus6-since");
+    write_adapter_behind_usb2_hub(root.path());
+    let state = make_state(root.path());
+    let iface = Devices6Iface {
+        state: state.clone(),
+    };
+    state.lock().unwrap().refresh();
+    assert_eq!(iface.current_generation(), 1);
+
+    // An unchanged refresh keeps both the generation and the since value.
+    state.lock().unwrap().refresh();
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    assert_eq!(
+        uint(&verdict_of(&adapter, "data_rate").unwrap()["since_generation"]),
+        1
+    );
+
+    // The adapter now declares a SuperSpeed floor: below_capability becomes
+    // degraded, an update at generation 2.
+    write_bos(root.path(), "2-1.1", BOS_LAN_SS_FLOOR);
+    state.lock().unwrap().refresh();
+    assert_eq!(iface.current_generation(), 2);
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    let v = verdict_of(&adapter, "data_rate").unwrap();
+    assert_eq!(string(&v["code"]), "degraded");
+    assert_eq!(string(&v["severity"]), "warning");
+    assert_eq!(uint(&v["since_generation"]), 2);
+
+    // The BOS disappears: the verdict clears at generation 3, leaves
+    // `verdict_since`, and its last value (2) moves to `prior_since`.
+    std::fs::remove_file(root.path().join("bus/usb/devices/2-1.1/bos_descriptors")).unwrap();
+    state.lock().unwrap().refresh();
+    assert_eq!(iface.current_generation(), 3);
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    assert!(verdict_of_opt(&adapter, "data_rate").is_none());
+    let key = (
+        "usb:2-1.1".to_string(),
+        usbeehive::verdict::Family::DataRate,
+    );
+    let guard = state.lock().unwrap();
+    assert!(!guard.verdict_since.contains_key(&key));
+    assert_eq!(guard.prior_since.get(&key), Some(&2));
+}
+
+fn verdict_of_opt(e: &Entry, family: &str) -> Option<HashMap<String, OwnedValue>> {
+    e.sections.get("verdicts")?;
+    verdict_of(e, family)
+}
+
 /// The Devices6 introspection element as shipped (characterization guard).
 const DEVICES6_INTROSPECTION: &str = r#"<interface name="org.usbeehive.Devices6">
   <!--

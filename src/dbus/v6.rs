@@ -29,6 +29,9 @@ use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
 mod identity;
+mod verdicts;
+
+pub use verdicts::verdict_map;
 
 /// The section map of one entry, and the `a{sv}` of every non-list
 /// section.
@@ -75,7 +78,14 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[identity::identity];
 
 /// Section and capability names this daemon populates (spec 2.3
 /// `Features`). Lists only what is populated today.
-pub const FEATURES: &[&str] = &["identity"];
+pub const FEATURES: &[&str] = &[
+    "identity",
+    "verdicts",
+    // One name per verdict family with a producer (D-23).
+    "verdict:charging",
+    "verdict:data_rate",
+    "verdict:hub_power",
+];
 
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
 pub const SCHEMA_VERSION: u32 = 1;
@@ -148,7 +158,16 @@ pub fn entries(state: &State) -> Vec<Entry> {
     let ctx = BuildContext::with_topology(&topo);
     snap.summaries
         .iter()
-        .map(|s| build_entry(s, &ctx, SECTION_BUILDERS))
+        .map(|s| {
+            let mut entry = build_entry(s, &ctx, SECTION_BUILDERS);
+            // Always last (D-13): every family through the one envelope.
+            insert_section(
+                &mut entry.sections,
+                "verdicts",
+                verdicts::verdicts_section(s, &state.verdict_since, state.generation),
+            );
+            entry
+        })
         .collect()
 }
 
