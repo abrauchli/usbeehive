@@ -33,13 +33,23 @@ use std::thread;
 use std::time::Duration;
 
 use usbeehive::dbus::{emit, DevicesIface, State, BUS_NAME, OBJECT_PATH};
-use usbeehive::watch::{run_loop, RefreshReason};
+use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
 use usbeehive::DeviceManager;
 
 use zbus::block_on;
 use zbus::blocking::connection;
 
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
+
+/// udev subsystems the daemon watches. Feature phases append here
+/// (Phase 6 `net`, Phase 7 `drm`).
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec"];
+
+/// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
+const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
+
+/// Longest a continuous event stream may delay a refresh.
+const DAEMON_MAX_LATENCY: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -123,7 +133,14 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let watcher_conn = connection.clone();
 
     thread::spawn(move || {
-        let result = run_loop(Duration::from_millis(500), |reason| {
+        let config = WatchConfig {
+            subsystems: DAEMON_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
+            debounce: DAEMON_DEBOUNCE,
+            max_latency: DAEMON_MAX_LATENCY,
+        };
+        // `Timer` refreshes like `Hotplug`; the daemon requests no timer
+        // wakes yet, so every call returns `Ok(None)`.
+        let result = run_loop_with(config, |reason| {
             // Refresh and plan the signals under the lock, then drop the
             // guard before any D-Bus call: a slow bus or a method call
             // waiting on the same lock must never stall the refresh thread.
@@ -136,12 +153,12 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             if matches!(reason, RefreshReason::Initial) {
                 // Baseline-prime: don't fire signals for the devices that
                 // were already plugged in when we started.
-                return Ok(());
+                return Ok(None);
             }
 
             send_signals(&watcher_conn, &signals);
             let _ = io::stderr().flush();
-            Ok(())
+            Ok(None)
         });
         if let Err(e) = result {
             eprintln!("usbeehived: hot-plug loop exited: {e}");

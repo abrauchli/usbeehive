@@ -171,6 +171,107 @@ pub fn install_default_signal_handlers() {
     }
 }
 
+/// Pure, clock-injected refresh timing for [`run_loop_with`].
+///
+/// A trailing debounce restarts on every event, but never past
+/// `max_latency` after the first event of the pending burst, so a chatty
+/// device cannot starve refreshes. Independently, a timer requested by the
+/// refresh callback fires a [`RefreshReason::Timer`] refresh with no event.
+/// When a pending burst and the timer are both due, one
+/// [`RefreshReason::Hotplug`] refresh absorbs the timer.
+///
+/// No method reads the clock; callers pass `now`.
+#[derive(Debug, Clone)]
+pub struct Debounce {
+    debounce: Duration,
+    max_latency: Duration,
+    /// Instant of the first event since the last event-driven refresh.
+    first_pending: Option<Instant>,
+    /// When the pending burst is flushed (debounce, capped by max_latency).
+    deadline: Option<Instant>,
+    /// Wake requested by the refresh callback.
+    timer: Option<Instant>,
+}
+
+impl Debounce {
+    /// Timing with a trailing `debounce` window capped at `max_latency`
+    /// after the first pending event.
+    pub fn new(debounce: Duration, max_latency: Duration) -> Self {
+        Debounce {
+            debounce,
+            max_latency,
+            first_pending: None,
+            deadline: None,
+            timer: None,
+        }
+    }
+
+    /// Record an event at `now`: the deadline moves to `now + debounce`,
+    /// but never past `first_pending + max_latency`.
+    pub fn on_event(&mut self, now: Instant) {
+        let first = *self.first_pending.get_or_insert(now);
+        let trailing = now + self.debounce;
+        let cap = first + self.max_latency;
+        self.deadline = Some(trailing.min(cap));
+    }
+
+    /// Replace the requested timer wake (`None` cancels it).
+    pub fn set_timer(&mut self, at: Option<Instant>) {
+        self.timer = at;
+    }
+
+    /// The earliest instant at which [`Debounce::due`] can return a reason,
+    /// or `None` when nothing is pending and no timer is set.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        match (self.deadline, self.timer) {
+            (Some(d), Some(t)) => Some(d.min(t)),
+            (d, t) => d.or(t),
+        }
+    }
+
+    /// The refresh due at `now`, if any, clearing the state it consumes.
+    ///
+    /// A passed event deadline yields [`RefreshReason::Hotplug`] and also
+    /// clears the timer (the refresh covers it); otherwise a passed timer
+    /// yields [`RefreshReason::Timer`].
+    pub fn due(&mut self, now: Instant) -> Option<RefreshReason> {
+        if self.deadline.is_some_and(|d| now >= d) {
+            self.deadline = None;
+            self.first_pending = None;
+            self.timer = None;
+            return Some(RefreshReason::Hotplug);
+        }
+        if self.timer.is_some_and(|t| now >= t) {
+            self.timer = None;
+            return Some(RefreshReason::Timer);
+        }
+        None
+    }
+}
+
+/// Configuration for [`run_loop_with`].
+#[derive(Debug, Clone)]
+pub struct WatchConfig {
+    /// udev subsystems to watch.
+    pub subsystems: Vec<String>,
+    /// Trailing debounce: a refresh waits this long after the last event.
+    pub debounce: Duration,
+    /// Upper bound from the first pending event to its refresh, however
+    /// often events keep arriving.
+    pub max_latency: Duration,
+}
+
+impl Default for WatchConfig {
+    /// `usb` + `typec`, 500 ms debounce, 5 s max latency.
+    fn default() -> Self {
+        WatchConfig {
+            subsystems: WatcherConfig::default().subsystems,
+            debounce: Duration::from_millis(500),
+            max_latency: Duration::from_secs(5),
+        }
+    }
+}
+
 /// Run a debounced render loop until `SIGINT` / `SIGTERM` arrives, or
 /// `on_refresh` returns an error.
 ///
@@ -178,6 +279,9 @@ pub fn install_default_signal_handlers() {
 /// per `debounce` window after each burst of kernel events. Callers
 /// typically perform a full sysfs re-enumeration + render inside this
 /// callback.
+///
+/// This is [`run_loop_with`] on the default subsystems with a 5 s
+/// max-latency cap and no timer wakes.
 ///
 /// ```no_run
 /// use std::time::Duration;
@@ -192,19 +296,64 @@ pub fn run_loop<F>(debounce: Duration, mut on_refresh: F) -> io::Result<()>
 where
     F: FnMut(RefreshReason) -> io::Result<()>,
 {
+    run_loop_with(
+        WatchConfig {
+            debounce,
+            ..WatchConfig::default()
+        },
+        |reason| on_refresh(reason).map(|()| None),
+    )
+}
+
+/// Poll timeout in milliseconds until `deadline`, rounded up so the loop
+/// does not spin through the final sub-millisecond; `None` waits forever.
+fn poll_timeout_ms(deadline: Option<Instant>, now: Instant) -> i32 {
+    match deadline.map(|d| d.saturating_duration_since(now)) {
+        Some(d) => d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32,
+        None => -1,
+    }
+}
+
+/// Run a debounced render loop on `config` until `SIGINT` / `SIGTERM`
+/// arrives, or `on_refresh` returns an error.
+///
+/// `on_refresh` runs once at startup with [`RefreshReason::Initial`], after
+/// each burst of events on `config.subsystems` with
+/// [`RefreshReason::Hotplug`] (no later than `config.max_latency` after the
+/// burst's first event), and with [`RefreshReason::Timer`] when a wake it
+/// requested comes due. Each call returns the next wake it wants, or
+/// `None` for none; the returned value replaces any earlier request.
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use usbeehive::watch::{run_loop_with, WatchConfig};
+///
+/// let config = WatchConfig {
+///     subsystems: vec!["usb".into(), "typec".into()],
+///     debounce: Duration::from_millis(500),
+///     max_latency: Duration::from_secs(5),
+/// };
+/// run_loop_with(config, |reason| {
+///     println!("refresh because: {reason:?}");
+///     Ok(None)
+/// }).unwrap();
+/// ```
+pub fn run_loop_with<F>(config: WatchConfig, mut on_refresh: F) -> io::Result<()>
+where
+    F: FnMut(RefreshReason) -> io::Result<Option<Instant>>,
+{
     install_default_signal_handlers();
 
-    let mut watcher = Watcher::new()?;
-    on_refresh(RefreshReason::Initial)?;
+    let mut watcher = Watcher::with_config(&WatcherConfig {
+        subsystems: config.subsystems.clone(),
+    })?;
+    let mut timing = Debounce::new(config.debounce, config.max_latency);
+    timing.set_timer(on_refresh(RefreshReason::Initial)?);
 
     let shutdown_fd = SHUTDOWN_PIPE_READ.load(Ordering::SeqCst);
-    let mut dirty: Option<Instant> = None;
 
     while GLOBAL_RUNNING.load(Ordering::SeqCst) {
-        let timeout_ms: i32 = match dirty.map(|d| d.saturating_duration_since(Instant::now())) {
-            Some(d) => d.as_millis().min(i32::MAX as u128) as i32,
-            None => -1,
-        };
+        let timeout_ms = poll_timeout_ms(timing.next_deadline(), Instant::now());
         let mut pfds = [
             libc::pollfd {
                 fd: watcher.fd(),
@@ -243,25 +392,27 @@ where
         }
         if (pfds[0].revents & libc::POLLIN) != 0 {
             watcher.drain();
-            dirty = Some(Instant::now() + debounce);
+            timing.on_event(Instant::now());
         }
-        if let Some(deadline) = dirty {
-            if Instant::now() >= deadline {
-                on_refresh(RefreshReason::Hotplug)?;
-                dirty = None;
-            }
+        if let Some(reason) = timing.due(Instant::now()) {
+            timing.set_timer(on_refresh(reason)?);
         }
     }
     Ok(())
 }
 
-/// Why [`run_loop`] is invoking the refresh callback.
+/// Why [`run_loop`] / [`run_loop_with`] is invoking the refresh callback.
+///
+/// Non-exhaustive: later releases may add reasons (e.g. resume).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RefreshReason {
     /// First call, before the watcher starts blocking.
     Initial,
     /// One or more kernel uevents arrived inside the previous debounce window.
     Hotplug,
+    /// A wake the refresh callback requested; no udev event.
+    Timer,
 }
 
 #[cfg(test)]
@@ -273,6 +424,45 @@ mod tests {
         let cfg = WatcherConfig::default();
         assert!(cfg.subsystems.iter().any(|s| s == "usb"));
         assert!(cfg.subsystems.iter().any(|s| s == "typec"));
+    }
+
+    const DEBOUNCE: Duration = Duration::from_millis(500);
+    const MAX_LATENCY: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn debounce_fires_hotplug_after_the_window() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        d.on_event(t0);
+        assert_eq!(d.next_deadline(), Some(t0 + DEBOUNCE));
+        assert_eq!(d.due(t0 + Duration::from_millis(499)), None);
+        assert_eq!(d.due(t0 + DEBOUNCE), Some(RefreshReason::Hotplug));
+        assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn debounce_timer_fires_without_an_event() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        d.set_timer(Some(t0 + Duration::from_secs(2)));
+        assert_eq!(d.due(t0 + Duration::from_millis(1999)), None);
+        assert_eq!(
+            d.due(t0 + Duration::from_secs(2)),
+            Some(RefreshReason::Timer)
+        );
+        assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn poll_timeout_rounds_up_and_waits_forever_without_deadline() {
+        let t0 = Instant::now();
+        assert_eq!(poll_timeout_ms(None, t0), -1);
+        assert_eq!(poll_timeout_ms(Some(t0), t0), 0);
+        assert_eq!(
+            poll_timeout_ms(Some(t0 + Duration::from_micros(400)), t0),
+            1
+        );
+        assert_eq!(poll_timeout_ms(Some(t0 + DEBOUNCE), t0), 500);
     }
 
     // Real watcher construction needs libudev. Inside this repo's CI we have

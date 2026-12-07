@@ -22,6 +22,13 @@ fn main() {
             RefreshReason::Hotplug => {
                 println!("[+{elapsed}ms] usb / typec change");
             }
+            RefreshReason::Timer => {
+                println!("[+{elapsed}ms] timer wake");
+            }
+            // `RefreshReason` is non-exhaustive.
+            _ => {
+                println!("[+{elapsed}ms] refresh ({reason:?})");
+            }
         }
         Ok(())
     })
