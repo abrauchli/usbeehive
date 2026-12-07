@@ -90,6 +90,7 @@ sudo install -Dm755 target/release/usbeehive /usr/local/bin/usbeehive
 cargo test                                # full suite (requires libudev-dev)
 cargo test --no-default-features          # pure-decoder subset, no libudev
 cargo test --no-default-features --features dbus   # D-Bus daemon and interface
+scripts/dbus-smoke.sh                     # live daemon on a private bus (needs dbus-run-session, gdbus)
 ```
 
 Golden tests (`tests/golden.rs`) pin the CLI text, JSON and model output
@@ -128,7 +129,7 @@ consumers pull in only what they need.
 | `sysfs` | yes | `Sysfs` handle + `DeviceManager` — Linux `/sys` enumeration with injectable root. |
 | `watch` | yes | libudev hotplug monitor: `watch::Watcher` + `watch::run_loop`. |
 | `cli` | yes | The `usbeehive` binary (clap + JSON / text rendering). |
-| `dbus` | no | `usbeehive::dbus` interface module + the `usbeehived` daemon binary publishing `org.usbeehive.Devices5` on the session bus (implies `watch`). |
+| `dbus` | no | `usbeehive::dbus` interface module + the `usbeehived` daemon binary publishing `org.usbeehive.Devices6` and the deprecated `org.usbeehive.Devices5` on the session bus (implies `watch`). |
 
 Library-only consumers can drop the binary deps:
 
@@ -204,10 +205,56 @@ cargo build --release --no-default-features --features dbus
 Building the `dbus` feature requires a C compiler (`cc`) and the `libudev`
 development headers — on Ubuntu / Debian: `sudo apt install gcc libudev-dev`.
 
-Wire surface — `org.usbeehive.Devices5` at `/org/usbeehive/Devices`:
+The daemon owns the bus name `org.usbeehive.Devices` and serves two
+interfaces on the one object path `/org/usbeehive/Devices`:
+`org.usbeehive.Devices6` for new clients and `org.usbeehive.Devices5`,
+deprecated and frozen, for existing ones. [`src/dbus/`](src/dbus) holds
+both (module docs in [`src/dbus/mod.rs`](src/dbus/mod.rs)).
+
+### Devices6
+
+Each entry is a typed core plus named sections,
+`(ssssssa{sv})` = `(id, category, status, headline, subtitle, icon,
+sections)`. Sections are dictionaries keyed by section name: `identity`,
+`link`, `topology` (including hub depth), `power` (including the PDO list),
+`typec`, `cable`, `trust`, `kernel` and `verdicts`. Enum values are
+lower_snake_case tokens (`unknown` when the daemon cannot map a value),
+an absent key means unknown, and a flag known to be false is sent as
+`false`. Every verdict (`data_rate`, `charging`, `hub_power`) uses one
+envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
+`facts`, `since_generation`. Clients ignore keys, sections and tokens they
+do not know.
+
+| Member | Kind | Notes |
+|---|---|---|
+| `ListDevices` | method `() → a(ssssssa{sv})` | One entry per summary, in snapshot order. |
+| `GetDevice` | method `(s) → (ssssssa{sv})` | The entry with that id; fails with `org.usbeehive.Error.NoSuchDevice`. |
+| `Refresh` | method `() → u` | Force a re-enumeration; returns the new `Generation`. |
+| `SnapshotJson` | method `() → s` | Full structured snapshot, same shape as `usbeehive --json` (diagnostic, not part of the contract). |
+| `Version` | property `s` | Crate version. |
+| `DeviceCount` | property `u` | Number of entries. |
+| `SchemaVersion` | property `u` | Additive revision of the interface (1). |
+| `Generation` | property `u` | `0` before the first enumeration, `1` after it, then one more per refresh that sends a Devices6 signal. |
+| `Features` | property `as` | Sections and verdict families this daemon populates (`identity`, …, `verdict:data_rate`). |
+| `DevicesChanged` | signal `(ussa(ss)a{sv})` | `(generation, kind, root_id, members, detail)`; `kind` is `added`, `removed` or `changed`. |
+| `VerdictChanged` | signal `(sssa{sv})` | `(id, family, change, verdict)`; `change` is `raised`, `updated` or `cleared`. |
+
+```sh
+gdbus call --session --dest org.usbeehive.Devices \
+    --object-path /org/usbeehive/Devices \
+    --method org.usbeehive.Devices6.ListDevices
+```
+
+The full contract is
+[`.planning/specs/DBUS-V6-DESIGN-SPEC.md`](.planning/specs/DBUS-V6-DESIGN-SPEC.md).
+`scripts/dbus-smoke.sh` builds the daemon, runs it on a private bus under
+`dbus-run-session` and checks both interfaces with `gdbus`; it needs no
+root and never touches your session bus.
+
+### Devices5 (deprecated)
 
 Each `ListDevices` entry is a 21-field tuple:
-`(id, category, device_class, device_subclass, status, headline, subtitle, icon, vendor, product, vendor_id, product_id, primary_driver, properties, port_number, link_speed_mbps, usb_version, power, charging_diag, pdo_list, active_pdo_index)`. See [`src/dbus.rs`](src/dbus.rs) module docs for per-field semantics.
+`(id, category, device_class, device_subclass, status, headline, subtitle, icon, vendor, product, vendor_id, product_id, primary_driver, properties, port_number, link_speed_mbps, usb_version, power, charging_diag, pdo_list, active_pdo_index)`. See the [`src/dbus/mod.rs`](src/dbus/mod.rs) module docs for per-field semantics.
 
 | Member | Kind | Notes |
 |---|---|---|
@@ -231,6 +278,14 @@ gdbus call --session --dest org.usbeehive.Devices \
 A minimal Rust client lives in [`examples/dbus_client.rs`](examples/dbus_client.rs).
 
 ### Devices5 migration
+
+`org.usbeehive.Devices5` is **deprecated** in favor of
+`org.usbeehive.Devices6`. It stays served and frozen: same introspection,
+same 54 property keys, same values, until a removal release is announced
+in the CHANGELOG. New facts (hub depth, the `Limited by` hub attribution,
+…) reach Devices6, the CLI and `--json` only. zbus cannot emit the D-Bus
+`Deprecated` annotation, so the deprecation is documented here and in the
+CHANGELOG only.
 
 `Devices4` was retired in favor of `Devices5`, continuing the honest-units
 theme: USB-PD wattages on the wire are *negotiated ceilings*, never

@@ -4,25 +4,50 @@
 // module — the public surface is still documented above each method.
 #![allow(missing_docs)]
 
-//! Optional D-Bus interface for `usbeehive`.
+//! Optional D-Bus interfaces for `usbeehive`.
 //!
-//! Compiled only when the `dbus` Cargo feature is enabled. Hosts the
-//! `org.usbeehive.Devices5` interface backing the `usbeehived` daemon, plus
-//! the wire types ([`DeviceEntry`], [`PowerEntry`], [`DiagnosticEntry`])
-//! clients receive, and its successor `org.usbeehive.Devices6`
-//! ([`Devices6Iface`], see [`v6`]), served next to it on the same path.
+//! Compiled only when the `dbus` Cargo feature is enabled. The
+//! `usbeehived` daemon serves two interfaces on one object path:
 //!
-//! The interface state is held behind an `Arc<Mutex<…>>` so the daemon's
-//! background hot-plug thread (running [`crate::watch::run_loop`]) can
-//! refresh the snapshot and emit signals while D-Bus method calls keep
-//! reading.
+//! - `org.usbeehive.Devices6` ([`Devices6Iface`], see [`v6`]): the current
+//!   interface. Typed-core entries `(ssssssa{sv})` with named sections, a
+//!   generic verdict envelope, `Generation`, `Features`, and the
+//!   `DevicesChanged` / `VerdictChanged` signals. Contract:
+//!   `.planning/specs/DBUS-V6-DESIGN-SPEC.md`.
+//! - `org.usbeehive.Devices5` ([`DevicesIface`], documented below):
+//!   **deprecated** in favor of Devices6 and **frozen**. Its introspection
+//!   XML, its 54 property keys ([`DEVICES5_PROPERTY_KEYS`]) and its values
+//!   stay as they are until a removal release is announced; new facts reach
+//!   Devices6 only. The deprecation is documented here, in the README and in
+//!   the CHANGELOG only: zbus cannot emit the
+//!   `org.freedesktop.DBus.Deprecated` annotation (D-22), and a doc comment
+//!   on a Devices5 member would change its pinned introspection XML.
+//!
+//! # Where things live
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `mod.rs` | These docs, [`BUS_NAME`], [`OBJECT_PATH`], re-exports |
+//! | `state.rs` | [`State`]: the shared `DeviceManager`, `Generation`, verdict `since_generation` bookkeeping |
+//! | `v5.rs` | Devices5: [`DevicesIface`], the wire types ([`DeviceEntry`], [`PowerEntry`], [`PdoEntry`], [`DiagnosticEntry`]), the property allowlist and the introspection pin |
+//! | `v6.rs` | Devices6: [`Devices6Iface`], [`v6::Entry`], the section registry (`SECTION_BUILDERS`), [`v6::FEATURES`] |
+//! | `v6/<section>.rs` | One Devices6 section builder each: `identity`, `link`, `topology`, `power`, `typec`, `cable`, `trust`, `kernel`, `verdicts` |
+//! | `emit.rs` | [`emit`]: pure signal planning for both interfaces ([`emit::plan_v5`], [`emit::plan_v6`]) and [`emit::send`] |
+//!
+//! The state is held behind an `Arc<Mutex<…>>` so the daemon's background
+//! hot-plug thread (running [`crate::watch::run_loop_with`]) can refresh the
+//! snapshot while D-Bus method calls keep reading. Signals are planned under
+//! the lock and sent after it drops: the Devices5 plan first, then the
+//! Devices6 plan.
 //!
 //! # Wire surface
 //!
 //! Bus name: `org.usbeehive.Devices`
 //! Object path: `/org/usbeehive/Devices`
-//! Interfaces: `org.usbeehive.Devices5` (below) and `org.usbeehive.Devices6`
-//! ([`v6`], contract in `.planning/specs/DBUS-V6-DESIGN-SPEC.md`)
+//! Interfaces: `org.usbeehive.Devices6` ([`v6`]) and the deprecated
+//! `org.usbeehive.Devices5` (the rest of this page).
+//!
+//! # Devices5 (deprecated, frozen)
 //!
 //! ## `ListDevices` element shape
 //!
@@ -64,7 +89,7 @@
 //! |---|---|---|
 //! | `ListDevices` | `() → a(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)` | One [`DeviceEntry`] per summary. |
 //! | `ListPorts` | `() → ai` | Type-C `port_number`s currently exposed. |
-//! | `Diagnose` | `(i) → (bsssb)` | Same shape as the per-entry `charging_diag`. `present == false` when no diagnostic is available for the port. |
+//! | `Diagnose` | `(i) → (bsssb)` | Same shape as the per-entry `charging_diag`. `present == false` when no diagnostic is available for the port. Known quirk, kept by the freeze: the reply body is the five fields `bsssb`, not one `(bsssb)` struct as the introspection says. |
 //! | `SnapshotJson` | `() → s` | Full structured snapshot serialised with `serde_json`. |
 //! | `Refresh` | `() → u` | Force a re-enumeration; returns the new summary count. |
 //! | `Version` (property) | `s` | The crate version string. |

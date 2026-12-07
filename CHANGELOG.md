@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Wire and JSON-visible changes
 
-What a Devices5, `--json` or SnapshotJson consumer sees change. The D-Bus
-interface stays `org.usbeehive.Devices5`; every item is detailed below.
+What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
+`org.usbeehive.Devices5` keeps its name and introspection; the new
+`org.usbeehive.Devices6` is served next to it. Every item is detailed below.
 
 - `cable_max_power` / `maxWatts` / `max_watts`: delivery capped at 48 V,
   240W only with the e-marker's EPR bit, else 100W; PD 2.0 cables no longer
@@ -36,8 +37,81 @@ interface stays `org.usbeehive.Devices5`; every item is detailed below.
   `max_vbus_volts`, `epr_capable`, `vdo_layout`, `decode_warnings`,
   `classification`, `vpd`; reserved speeds/currents serialize as
   `{"Reserved": n}` (FIX-01, FIX-04, FIX-07).
+- `org.usbeehive.Devices6` is served on `/org/usbeehive/Devices` next to
+  Devices5, same bus name and path (WIRE-04).
+- New CLI / JSON properties `topology.hub_depth_raw` and
+  `topology.hub_depth_external` (list labels "Hubs above", "External hubs
+  above") on USB devices and hubs (MODEL-06).
+- New CLI / JSON properties `usb_link_limited_by` ("Limited by") and
+  `usb_link_companion_missing` (yellow flag) on a SuperSpeed device stuck at
+  480 Mbps behind a USB 2.0 hub, or behind a hub whose SuperSpeed half did
+  not come up (FIX-11).
+- `dataRate` (`DataRateAssessment`) gains `culprit`, `limiting_hub_id` and
+  `companion_missing` in `--json` and SnapshotJson (FIX-11).
+- The `Degraded` data-rate `detail` (Devices5 `usb_link_detail`, CLI, JSON)
+  names the limiting hub, or the missing SuperSpeed link of the hub above,
+  instead of suggesting another port or cable; `BelowCapability` text is
+  unchanged (FIX-11).
+- Devices5 entries pass through an explicit allowlist of the 54 property
+  keys Devices5 already sent, so new model properties (hub depth, `Limited
+  by`, …) never reach Devices5. No Devices5 value changes today (MODEL-04).
+- Devices5 `Refresh` still returns the entry count and emits no Devices5
+  signal, but now sends the Devices6 `DevicesChanged` / `VerdictChanged`
+  signals for the transitions it consumed; Devices6 `Refresh` sends both
+  interfaces' signals (WIRE-04).
 
 ### Added
+
+- **`org.usbeehive.Devices6` D-Bus interface (WIRE-04).** Served by
+  `usbeehived` beside Devices5 on the same path. Entries are a typed core
+  `(ssssssa{sv})` (id, category, status, headline, subtitle, icon) plus
+  named sections: `identity`, `link`, `topology`, `power`, `typec`,
+  `cable`, `trust`, `kernel` and `verdicts`. Every enum is a
+  lower_snake_case token from an explicit table (an unmapped value is
+  `unknown`), absent keys mean unknown, and flags known to be false are
+  published as `false`. Methods `ListDevices`, `GetDevice` (error
+  `org.usbeehive.Error.NoSuchDevice`), `Refresh` (returns the new
+  `Generation`) and `SnapshotJson`; properties `Version`, `DeviceCount`,
+  `SchemaVersion` (1), `Generation` and `Features`; signals
+  `DevicesChanged (ussa(ss)a{sv})` and `VerdictChanged`. Verdicts
+  (`data_rate`, `charging`, `hub_power`) travel in one generic envelope
+  with `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
+  `facts` and `since_generation`. Contract: `.planning/specs/DBUS-V6-DESIGN-SPEC.md`.
+
+- **Hub depth (MODEL-06).** Every USB device and hub knows how many hubs
+  sit above it (`topology.hub_depth_raw`) and how many of those are
+  external (`topology.hub_depth_external`), from `topology::Topology`.
+
+- **Hub attribution for data-rate verdicts (FIX-11).** A SuperSpeed device
+  that negotiated 480 Mbps or less is blamed on the first USB 2.0 hub on
+  its path (`culprit` `hub`, `limiting_hub_id`), or flagged
+  `companion_missing` when the hub above enumerated only its USB 2 half.
+  Library: `bos::attribute`, `bos::hub_label`.
+
+- **Library API for the model seams (MODEL-01..MODEL-05).**
+  - `topology::Topology` (USB hub chains, root hub, `hub_depth` /
+    `HubDepth`, `parent_id`, Type-C / PD / USB joins,
+    `system_has_usb4_link`, Thunderbolt `tb_parent_route` / `tb_depth`).
+  - `summary::BuildContext` (`#[non_exhaustive]`, `with_topology`) and
+    `DeviceSummary::from_usb_device_in` / `from_typec_port_in`, the
+    context-aware builders the manager uses.
+  - The `verdict` module: `Family`, `Severity`, `Culprit`, `FactValue`,
+    `VerdictRef`, `VerdictKey`, `VerdictChange`, the `Verdict` trait,
+    `data_rate_v6_detail` and `DeviceSummary::verdicts`.
+  - `sysfs::reader::read_bracketed`, `parse_bracketed`, `BracketedAttr`
+    and `resolve_link`.
+  - `watch::run_loop_with`, `WatchConfig`, `Debounce` and
+    `RefreshReason::Timer`: a watch loop with configurable subsystems and
+    callback-requested timer wakes.
+  - `SnapshotDiff` fields `verdict_raised`, `verdict_updated`,
+    `verdict_cleared` and `state_changed`, and
+    `SnapshotDiff::has_generation_events`.
+  - `dbus::Devices6Iface`, `dbus::emit` (pure signal planning) and
+    `dbus::DEVICES5_PROPERTY_KEYS`.
+
+- **`scripts/dbus-smoke.sh`.** Builds `usbeehived`, runs it on a private
+  bus under `dbus-run-session` and checks both interfaces, `Generation`
+  and the `NoSuchDevice` error name with `gdbus`.
 
 - **`--capture-sysfs <DIR>` records a machine as a replayable fixture.**
   It copies the sysfs attributes usbeehive reads (USB devices and
@@ -141,6 +215,30 @@ interface stays `org.usbeehive.Devices5`; every item is detailed below.
   (80 Gbps, Thunderbolt 5 class)` instead of `USB4 Gen 3 (20/40 Gbps)` and
   `USB4 Gen 4 (40/80 Gbps)`, matching upstream WhatCable.
 
+- **`RefreshReason` is `#[non_exhaustive]` (breaking, for 0.13).** It
+  gained `Timer`; a `match` outside the crate needs a wildcard arm.
+
+- **New public `SnapshotDiff` fields (breaking, for 0.13).** Code that
+  builds a `SnapshotDiff` with a struct literal outside the crate must add
+  `verdict_raised`, `verdict_updated`, `verdict_cleared` and
+  `state_changed` (or use `..Default::default()`).
+
+- **The watch loop caps debounce latency at 5 s.** A steady stream of
+  uevents used to postpone the refresh indefinitely; `run_loop` now
+  refreshes at most 5 s after the first event of a burst (the debounce
+  passed in is unchanged).
+
+- **`summary` and `dbus` are directory modules.** `src/summary/` (`usb`,
+  `typec`, `context`) and `src/dbus/` (`state`, `v5`, `v6` with one file
+  per section, `emit`); every public path is unchanged.
+
+### Deprecated
+
+- **`org.usbeehive.Devices5`.** Use `org.usbeehive.Devices6`. Devices5
+  stays served and frozen (same introspection, same values) until a
+  removal release is announced. The deprecation is documented only: zbus
+  cannot emit the `org.freedesktop.DBus.Deprecated` interface annotation.
+
 ### Fixed
 
 - **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
@@ -221,7 +319,7 @@ interface stays `org.usbeehive.Devices5`; every item is detailed below.
   zvariant / zvariant_derive 5.9.2 and zvariant_utils 3.3.0 (adding
   winnow 0.7.15 beside 1.0.3). CI's `msrv` job now builds
   `--locked --all-features` on 1.85 and its `docs` job runs rustdoc with
-  all features, so the daemon and `src/dbus.rs` are covered.
+  all features, so the daemon and `src/dbus/` are covered.
 
 ### Security
 

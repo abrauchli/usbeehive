@@ -30,16 +30,28 @@ usbeehive/
 │   ├── power.rs                        # PowerDataObject / Port     ← always
 │   ├── cable.rs                        # CableInfo                  ← always
 │   ├── diagnostic.rs                   # ChargingDiagnostic         ← always
-│   ├── summary.rs                      # DeviceSummary              ← always
+│   ├── thunderbolt.rs                  # Thunderbolt / USB4 types   ← always
+│   ├── topology.rs                     # Topology: hub chains, hub depth, joins ← always
+│   ├── verdict.rs                      # verdict envelope, Family, PRODUCERS ← always
+│   ├── summary/                        # DeviceSummary              ← always
+│   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
+│   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
+│   │   └── context.rs                  # BuildContext (non_exhaustive)
 │   ├── usbclass.rs / vendor.rs         # lookup tables              ← always
 │   ├── sysfs/                          ← #[cfg(feature = "sysfs")]
 │   │   ├── mod.rs / reader.rs          # Sysfs handle + read helpers
-│   │   ├── usb.rs / typec.rs / power.rs # impl Sysfs::*
-│   │   ├── manager.rs                  # DeviceManager + Snapshot
+│   │   ├── usb.rs / typec.rs / power.rs / thunderbolt.rs # impl Sysfs::*
+│   │   ├── manager.rs                  # DeviceManager + Snapshot + SnapshotDiff
 │   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
 │   ├── watch.rs                        ← #[cfg(feature = "watch")]
-│   ├── dbus.rs                         ← #[cfg(feature = "dbus")]
+│   ├── dbus/                           ← #[cfg(feature = "dbus")]
+│   │   ├── mod.rs                      # module docs, BUS_NAME, OBJECT_PATH
+│   │   ├── state.rs                    # State shared by both interfaces
+│   │   ├── v5.rs                       # org.usbeehive.Devices5 (deprecated, frozen)
+│   │   ├── v6.rs                       # org.usbeehive.Devices6, SECTION_BUILDERS, FEATURES
+│   │   ├── v6/                         # one file per Devices6 section
+│   │   └── emit.rs                     # pure signal planning + send
 │   └── bin/usbeehived.rs               # D-Bus daemon  ← gated on `dbus`
 ├── tests/
 │   ├── fixture_builder.rs              # programmatic sysfs-tree builder
@@ -48,7 +60,9 @@ usbeehive/
 │   ├── cli_smoke.rs                    # gated on `cli`
 │   ├── capture.rs                      # gated on `cli` (capture round trip)
 │   ├── golden.rs + golden/             # gated on `cli` (byte-for-byte output)
-│   └── dbus_interface.rs               # gated on `dbus`
+│   ├── dbus_interface.rs               # gated on `dbus` (Devices5; frozen, never edit)
+│   └── dbus_v6_interface.rs            # gated on `dbus` (Devices6)
+├── scripts/dbus-smoke.sh               # live daemon on a private bus (dbus-run-session + gdbus)
 ├── examples/{decode_cable_vdo,cable_info,list_devices,snapshot_diff,print_changes,dbus_client}.rs
 ├── CHANGELOG.md / README.md / AGENTS.md
 └── .github/workflows/{ci,release}.yml
@@ -62,7 +76,7 @@ usbeehive/
 | `sysfs` | yes | `std::fs` | `/sys` enumeration, `Sysfs`, `DeviceManager` |
 | `watch` | yes | `udev`, `libc` | libudev hotplug (`Watcher`, `run_loop`) — implies `sysfs` |
 | `cli` | yes | `clap`, `serde_json` | `usbeehive` binary — implies `sysfs` |
-| `dbus` | no | `zbus`, `serde_json` | `usbeehive::dbus` module + `usbeehived` daemon publishing `org.usbeehive.Devices5` — implies `watch` |
+| `dbus` | no | `zbus`, `serde_json` | `usbeehive::dbus` module + `usbeehived` daemon publishing `org.usbeehive.Devices6` and the deprecated, frozen `org.usbeehive.Devices5` on one path — implies `watch` |
 
 `watch` and `cli` both transitively enable `sysfs`; `dbus` enables `watch`
 (and therefore `sysfs`). Pure-decoder consumers go
@@ -142,6 +156,14 @@ Any change to CLI text, CLI JSON or the model lands as a reviewed golden
 diff **in the same commit** as the code that causes it. A golden diff
 nobody can explain is a regression, not a refresh.
 
+Live D-Bus smoke test (local only, not in CI): `scripts/dbus-smoke.sh`
+builds `usbeehived`, starts it on a private bus under `dbus-run-session`
+(never your session bus) and checks with `gdbus` that both interfaces are
+served, `Generation` reaches 1, both `ListDevices` answer and `GetDevice`
+on an unknown id fails with `org.usbeehive.Error.NoSuchDevice`. It reads
+the host's real `/sys`, so it asserts shapes, not device counts. Run it
+after any change to `src/dbus/` or `src/bin/usbeehived.rs`.
+
 Manual smoke tests:
 
 - `./target/debug/usbeehive`
@@ -175,6 +197,29 @@ USB BOS Container IDs zeroed; `DIR` must be missing or empty. Replay with
 and has no `usb_bos_container_id`. Review a capture for personal data
 (device names, unusual strings) before committing any of it as a fixture.
 
+## Adding a Devices6 section or verdict family
+
+The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
+
+- **Section:** one `src/dbus/v6/<section>.rs` with a builder
+  `fn(&DeviceSummary, &BuildContext) -> Option<(&'static str, SectionMap)>`,
+  plus one line in `SECTION_BUILDERS` and one name in `FEATURES` (both in
+  `src/dbus/v6.rs`). Every enum goes through an explicit `match` to its
+  spec section 4 token: an empty or absent fact publishes no key, any other
+  unmapped value publishes `unknown`, never the raw string.
+- **Verdict family:** its `Family` variant already exists in
+  `src/verdict.rs`; add one producer fn and one line in `PRODUCERS`, and
+  `verdict:<family>` in `FEATURES`. Devices6 needs no other edit.
+- **Cross-device fact:** one field on `BuildContext`
+  (`src/summary/context.rs`, `#[non_exhaustive]`), filled in
+  `sysfs/manager.rs`, read in `from_usb_device_in` / `from_typec_port_in`;
+  whole-snapshot indexes go into `topology.rs`.
+- **New uevent subsystem:** one entry in `DAEMON_SUBSYSTEMS`
+  (`src/bin/usbeehived.rs`).
+- **Devices5 is frozen:** never add to `DEVICES5_PROPERTY_KEYS`, and never
+  edit `tests/dbus_interface.rs` or a Devices5 doc comment (they render
+  into its pinned introspection XML).
+
 ## Key files
 
 | File | Purpose |
@@ -182,17 +227,25 @@ and has no `usb_bos_container_id`. Review a capture for personal data
 | `src/pd.rs` | USB-PD VDO bit-field decoders |
 | `src/bos.rs` | USB BOS descriptor decoder + `DataRateAssessment` (capability vs negotiated link speed) |
 | `src/diagnostic.rs` | Charging-bottleneck classifier |
-| `src/summary.rs` | Plain-English `DeviceSummary` |
-| `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` |
+| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext` |
+| `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
+| `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
+| `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
 | `src/sysfs/manager.rs` | `DeviceManager` + `Snapshot` |
 | `src/sysfs/capture.rs` | `Sysfs::capture_into` — whitelisted, serial-free copy of a sysfs tree (`--capture-sysfs`) |
-| `src/watch.rs` | `Watcher` + `run_loop` |
-| `src/dbus.rs` | `org.usbeehive.Devices5` interface + `DeviceEntry` / `PdoEntry` / `DiagnosticEntry` wire types |
+| `src/watch.rs` | `Watcher` + `run_loop` / `run_loop_with` (`WatchConfig`, `Debounce`) |
+| `src/dbus/mod.rs` | D-Bus module docs (both interfaces), `BUS_NAME`, `OBJECT_PATH` |
+| `src/dbus/v5.rs` | `org.usbeehive.Devices5` (deprecated, frozen) + `DeviceEntry` / `PdoEntry` / `DiagnosticEntry` wire types, `DEVICES5_PROPERTY_KEYS` |
+| `src/dbus/v6.rs` + `src/dbus/v6/` | `org.usbeehive.Devices6`: `Entry`, `SECTION_BUILDERS`, `FEATURES`, one file per section |
+| `src/dbus/emit.rs` | Pure signal planning (`plan_v5`, `plan_v6`) and `send` |
+| `src/dbus/state.rs` | `State` shared by both interfaces (`Generation`, verdict `since`) |
 | `src/bin/usbeehived.rs` | D-Bus daemon entrypoint (zbus + hot-plug thread) |
 | `src/output.rs` | CLI text + JSON rendering |
 | `src/main.rs` | CLI parser + dispatch |
 | `tests/fixture_builder.rs` | Programmatic sysfs-tree builder |
 | `tests/golden.rs` + `tests/golden/` | Byte-for-byte golden output tests and their committed views |
+| `tests/dbus_v6_interface.rs` | Devices6 entries, sections, verdicts and signal plans on fixtures |
+| `scripts/dbus-smoke.sh` | Live-bus smoke test of both interfaces |
 
 ## Release
 
@@ -212,7 +265,7 @@ cargo test                                         # full suite (includes the go
 cargo test --no-default-features                   # pure-decoder build
 cargo test --no-default-features --features dbus   # daemon + DeviceChanged signal paths
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs)
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus.rs (CI: docs)
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus/ (CI: docs)
 cargo +1.85 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
 ```
 
@@ -221,7 +274,7 @@ job: a public doc comment linked to a private const, which neither clippy nor
 the test suite catches. CI's `docs` job now runs both rustdoc lines and the
 `msrv` job builds `--locked --all-features` on 1.85, so the daemon is covered
 there. CI's clippy still runs default features only: the all-features clippy
-line above is the only lint of `src/dbus.rs` and `usbeehived`.
+line above is the only lint of `src/dbus/` and `usbeehived`.
 
 If `cargo fmt --all --check` reports a diff, run `cargo fmt --all` and
 re-stage before committing.
