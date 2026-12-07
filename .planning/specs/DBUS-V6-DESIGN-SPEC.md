@@ -1044,13 +1044,14 @@ section 3; enum columns point at the table in section 4.
 | `cable.product_id` | `u` | Product VDO PID, bits 31:16 (FIX-06) | 1 | Phase 3 (WIRE-04); value Phase 1 (FIX-06) | existing | new | No cable identity |
 | `cable.vendor_source` | `s` | enum 4.38 | 1 | Phase 5 (LINK-07) | vendor source | new | `cable.vendor` absent |
 | `cable.emarker_read` | `b` | `true` when the cable's identity VDOs were read | 1 | Phase 3 (WIRE-04) | existing | `cable.no_emarker` input | Not read: "not visible" is not "missing" (UCSI may hide cable nodes), so `false` is never known and the key is absent instead (rule 5) |
+| `cable.vpd` | `b` | `true` when the SOP' identity is a VCONN-powered device, not a cable (FIX-07); then no `cable.speed`, `cable.current` or `cable.max_power_mw` | 1 | Phase 3 (WIRE-04); key Phase 1 (FIX-07) | existing | `cable.vpd` | No SOP' identity read |
 | `cable.emarker_chip_vendor` | `s` | e-marker chip maker name (CPS, VIA, Injoinic, Hynetek, Cypress, ...) | 1 | Phase 5 (LINK-06) | e-marker silicon | new | VID is not a chip maker |
 | `cable.fingerprint_name` | `s` | name from the user-fetched fingerprints file | 1 | Phase 5 (LINK-08) | vendor source | new | No fingerprints file, or no match |
 | `cable.epr_capable` | `b` | Cable VDO bit 17 | 1 | Phase 5 (LINK-04) | cable trust | new | No cable VDO |
 | `cable.plug_type` | `s` | enum 4.39 | 1 | Phase 5 (LINK-04) | cable trust | new | No cable VDO |
 | `cable.latency_max_ns` | `u` | ns, upper bound of the encoded latency bucket | 1 | Phase 5 (LINK-04) | cable trust | new | No cable VDO, reserved encoding, or the open-ended top bucket |
 | `trust.state` | `s` | enum 4.29 | 1 | Phase 5 (LINK-04, LINK-05) | cable trust | new | No cable attached |
-| `trust.flags` | `aa{sv}` | flags: `code` `s` (enum 4.30), `severity` `s` (enum 4.31), `kind` `s` (enum 4.32) | 1 | Phase 3 (existing flags); Phase 5 (LINK-04) | cable trust | `cable.trust.zero_vid`, `cable.trust.vid_unknown`, `cable.trust.reserved_bits` | No cable VDOs read (LINK-04: no flags then); an empty list means "read, nothing to flag" |
+| `trust.flags` | `aa{sv}` | flags: `code` `s` (enum 4.30), `severity` `s` (enum 4.31), `kind` `s` (enum 4.32) | 1 | Phase 3 (existing flags); Phase 5 (LINK-04) | cable trust | `cable.trust.zero_vid`, `cable.trust.vid_unknown`, `cable.trust.reserved_bits`, `cable.decode_warning` | No cable VDOs read (LINK-04: no flags then); an empty list means "read, nothing to flag" |
 | `battery.name` | `s` | kernel supply name, e.g. `BAT0` | 1 | Phase 4 (CHG-01) | battery and charging | new | No system battery (`type=Battery`, not `scope=Device`) |
 | `battery.status` | `s` | enum 4.26 | 1 | Phase 4 (CHG-01) | battery and charging | new | No system battery |
 | `battery.capacity_pct` | `u` | percent | 1 | Phase 4 (CHG-01) | battery and charging | new | No `capacity` |
@@ -1164,9 +1165,11 @@ Devices5 `DeviceEntry` is `(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)`.
 
 All 50 keys emitted at 2e0eb1d (30 from `DeviceSummary::from_usb_device`, 19
 from `DeviceSummary::from_typec_port`, `transport.usb4` from
-`src/sysfs/manager.rs`) plus Phase 1's `transport.dp_advertised` and
-`transport.tb_advertised` (01-CONTEXT D-14). `src/` showed no further Devices5
-key when this was written. Entries: `usb` = `UsbDevice` and `Hub`, `typec` =
+`src/sysfs/manager.rs`) plus the four keys Phase 1 adds: `transport.dp_advertised`
+and `transport.tb_advertised` (01-CONTEXT D-14), `cable.decode_warning` (plan
+01-04, FIX-04) and `cable.vpd` (plan 01-05, FIX-07). That makes 54 keys; the
+last two were added by plan 02-02 after reading the Phase 1 plans, which
+`src/` did not reflect yet. Entries: `usb` = `UsbDevice` and `Hub`, `typec` =
 `TypeCPort`.
 
 | Devices5 key | Entries | Devices5 value | Devices6 key | Devices6 type | Change |
@@ -1223,6 +1226,8 @@ key when this was written. Entries: `usb` = `UsbDevice` and `Hub`, `typec` =
 | `cable.no_emarker` | typec | `"true"` flag | dropped | | Duplicated `verdicts.charging` code `cable_no_emarker` (same conditions by construction in `src/summary.rs`); `cable.emarker_read` carries the fact itself |
 | `transport.dp_advertised` | typec | `"true"` flag (Phase 1) | `typec.dp_advertised` | `b` | Flag string becomes `b`, known `false` published |
 | `transport.tb_advertised` | typec | `"true"` flag (Phase 1) | `typec.tb_advertised` | `b` | Flag string becomes `b`, known `false` published |
+| `cable.decode_warning` | typec | comma-joined labels, e.g. `"reserved speed value 5, reserved current value 3"` (Phase 1, FIX-04) | `trust.flags` | `aa{sv}` | Each label becomes a flag element of `kind` `decode` with `code` `reserved_speed` or `reserved_current` (table 4.30) |
+| `cable.vpd` | typec | `"true"` flag (Phase 1, FIX-07): the SOP' identity is a VCONN-powered device, not a cable | `cable.vpd` | `b` | Flag string becomes `b`, known `false` published |
 
 ### 6.3 Methods, properties and signals
 
@@ -1627,3 +1632,143 @@ lists are derived (inferred).
 | `DataRateRestored` | `VerdictChanged` `family` `data_rate`, `change` `updated` or `cleared` | Same key (`id`) | `rate_restored` |
 | `ListPorts` | none (method dropped, D-06) | `ListDevices` filtered on `category` `typec_port`, reading `typec.port_number` | none (method) |
 | `Diagnose` | none (method dropped, D-06) | `GetDevice` on the `typec:` id, reading `verdicts.charging` | none (method) |
+
+## 9. Semantic-change ledger
+
+Per D-13 and WIRE-05: every key whose meaning or value domain changes in
+0.13.0, with the old and new meaning, how each interface carries it, and the
+one-line CHANGELOG text Phase 9 writes under the 0.13.0 heading. The Devices5
+carriers were found by reading `src/` at 2e0eb1d and the Phase 1 plans
+(01-04, 01-05, 01-06), not assumed. The first eleven rows are the bug fixes
+(FIX-01 to FIX-11), which reach both interfaces; the rows after them are
+Devices6-only renames, type, unit, sentinel and token changes from section 6,
+which leave Devices5 unchanged.
+
+Devices5 carriers named below: a positional `ListDevices` field, a
+`properties` key, a signal payload, or a `SnapshotJson` field (JSON paths
+relative to one serialized `DeviceSummary`).
+
+| Change | Requirement | Old meaning | New meaning | Devices5 carries it | Devices6 carries it | CHANGELOG entry |
+|---|---|---|---|---|---|---|
+| Cable max-VBUS encodings | FIX-01 | Cable VDO bits 10..9 encodings 1 and 2 read as 30 V and 40 V; the PD 2.0 layout (directionality bits) read as a PD 3.x field, so a PD 2.0 cable could claim 50 V | Encodings 1 and 2 are deprecated and read as 20 V, only 3 is 50 V; the decoder follows the cable's PD revision, and with an unknown revision and bits 8..7 set max VBUS is unknown | `properties` `cable_max_power` (`"60W"` style, VBUS times current); `charging_diag` (a `CableLimit` can appear or vanish, and its `detail` names the watts); `CapabilityDegraded` and `CapabilityRestored` timing; `SnapshotJson` `cable.max_watts` and the new `cable.max_vbus_volts` (`null` when unknown) | `cable.max_vbus_mv` (absent when unknown), `cable.max_power_mw`, `verdicts.charging` | **Cable VDO max VBUS follows the PD revision.** Encodings 1 and 2 are deprecated and read as 20 V, only encoding 3 is 50 V, and a PD 2.0 cable no longer reads as 50 V; `cable_max_power` and the charging diagnostic change accordingly. |
+| 240 W cap and EPR rule | FIX-02 | A 5 A, 50 V cable was rated 250 W | Delivery is capped at 48 V: 240 W only when the cable's EPR-capable bit is set, otherwise 100 W (inferred D-09 of Phase 1, awaiting the user) | `properties` `cable_max_power` (`"250W"` becomes `"240W"` or `"100W"`); `charging_diag` `CableLimit` and its `detail`; `CapabilityDegraded` payload; `SnapshotJson` `cable.max_watts` and the new `cable.epr_capable` | `cable.max_power_mw` (240000 or 100000), `cable.epr_capable`, `verdicts.charging` `cable_limit` facts `cable_max_mw` | **Cable power tops out at 240 W, and only for EPR-capable cables.** A 5 A cable without the EPR bit is rated 100 W (was 250 W for any 50 V, 5 A cable); a charger advertising more than 100 W on such a cable now gets a cable-limit diagnostic. |
+| VBUS-through-cable and the reserved-bits mask | FIX-03 | VBUS-through-cable (bit 4) was read for every cable; the reserved-bits trust flag fired on bit 3 for active cables too and on PD 2.0 layouts | VBUS-through-cable is read only for active cables and the PD 2.0 layout; the reserved-bits mask follows the cable type (bit 3 is the SOP'' controller field on active cables) and applies only to PD 3.x | `properties` `cable.trust.reserved_bits` (present on fewer cables); `SnapshotJson` `cable.trust.reserved_bits_set`. VBUS-through-cable is on no Devices5 field. | `trust.flags` element `code` `reserved_bits` (feeds `trust.state` and `verdicts.cable_trust`) | **The reserved-bits cable flag no longer fires on active cables or PD 2.0 cables.** `cable.trust.reserved_bits` now means reserved PD 3.x bits on a passive cable. |
+| Reserved speed and current values | FIX-04 | Cable speed encodings 5-7 read as USB 2.0, current encoding 3 as USB Default (0.9 A), silently | They read `Reserved`, raise a decode warning, contribute 0 W (power unknown) and never take part in a speed comparison | `properties` `cable_speed` (`"USB 2.0"` becomes the reserved label), `cable_max_current` (`"USB Default"` becomes the reserved label), `cable_max_power` (absent with a reserved current), `cable.data_speed_limit` (never names a reserved speed), new `cable.decode_warning`; `SnapshotJson` `cable.speed`, `cable.current_rating` (`Reserved` variants) and `cable.decode_warnings` | `cable.speed` and `cable.current` token `reserved`; `cable.speed_mbps`, `cable.max_current_ma` and `cable.max_power_mw` absent; `trust.flags` `reserved_speed`, `reserved_current` of `kind` `decode` | **Reserved cable speed and current values are shown as reserved, with a warning.** They used to read as USB 2.0 and USB Default; the new `cable.decode_warning` property names them. |
+| DFP product types and USB4 speed labels | FIX-05 | ID Header DFP product type 2 read as Peripheral and 3 as undefined; USB4 cable labels read `USB4 Gen 3 (20/40 Gbps)` and `USB4 Gen 4 (40/80 Gbps)` | DFP type 2 is Host and 3 is Power Brick; a partner with an undefined UFP type is named by its DFP type; the labels read `USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)` and `USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)` | Positional `subtitle` of `TypeCPort` entries (e.g. `Apple — Power Brick`, `Apple — USB Host`); `properties` `cable_speed` and `cable.data_speed_limit` (USB4 labels). `SnapshotJson` carries only the raw VDOs and enum names, which do not change. | `typec.partner_dfp_type` tokens `host`, `power_brick`; `cable.speed` tokens `usb4_gen3`, `usb4_gen4` (independent of labels); core `subtitle` | **USB-C hosts and power bricks are named correctly.** DFP product type 2 is a host and 3 a power brick (was mis-read as peripheral and unknown); USB4 cable speeds read "40 Gbps, Thunderbolt 4 class" and "80 Gbps, Thunderbolt 5 class". |
+| Type-C product ID | FIX-06 | `TypeCIdentity.product_id` held bits 15:0 of the Product VDO, the bcdDevice | It holds bits 31:16, the USB product ID; bcdDevice stays in the raw VDO | Not in the positional `product_id`: `from_typec_port` leaves it `0` on every `TypeCPort` entry (2e0eb1d, unchanged by plan 01-05), and USB entries already carry `idProduct`. It reaches Devices5 only through `SnapshotJson` `typec_port.partner.identity.product_id` and `typec_port.cable.identity.product_id`. | `identity.product_id` on `typec_port` entries (partner PID, absent when unknown instead of `0`), `cable.product_id` | **Type-C partner and cable product IDs are the real PID.** `SnapshotJson` `identity.product_id` of Type-C partners and cables was the bcdDevice (Product VDO bits 15:0); it is now bits 31:16. |
+| Active/passive cable classification | FIX-07 | The decoded VDO could downgrade a cable the kernel reports as active; any SOP' identity was decoded as a cable VDO | A kernel-active cable is never shown as passive; a passive-claiming PD 3.x VDO with bit 3 set counts as active; the cable VDO is decoded only when the ID Header says cable; a VCONN-powered device is decoded as one | `properties` `cable_type`, and through the cable kind `cable_max_power` and `cable.trust.reserved_bits`; new `cable.vpd` (no `cable_speed`, `cable_max_current` or `cable_max_power` for a VPD); `SnapshotJson` `cable.is_active`, `cable.is_passive`, new `cable.classification`, `cable.vpd` | `cable.type`, `cable.vpd`, and the cable keys that depend on the kind | **Active cables are never shown as passive.** The kernel's active flag wins, a VCONN-powered device on the cable path is shown as such (`cable.vpd`), and only a cable ID Header triggers a cable VDO decode. |
+| Active-only transport flags | FIX-08 | `transport.dp_altmode` and `transport.tb` were `"true"` when the partner advertised the altmode, entered or not | They are `"true"` only when the altmode is active; the advertised fact moves to `transport.dp_advertised` and `transport.tb_advertised` (Phase 1 names, 01-CONTEXT D-14) | `properties` `transport.dp_altmode`, `transport.tb`, new `transport.dp_advertised`, `transport.tb_advertised`; `DeviceChanged` now fires when an altmode is entered or left (the fingerprint covers `transport.*`) | `typec.dp_active`, `typec.tb_active`, `typec.dp_advertised`, `typec.tb_advertised` (all `b`, known `false` published) | **`transport.dp_altmode` and `transport.tb` mean active, not advertised.** The advertised facts moved to the new `transport.dp_advertised` and `transport.tb_advertised` keys; `DeviceChanged` fires when DisplayPort or Thunderbolt mode is entered or left. |
+| Text-output escaping | FIX-09 | The CLI printed device-supplied strings raw, including C0/C1 controls and bidi overrides | The CLI text output escapes them | No wire change: the daemon publishes strings raw on Devices5, and `SnapshotJson` and `--json` stay as they are; escaping is a terminal concern | No wire change (2.1: clients treat strings as untrusted plain text) | **The text output escapes control and bidi characters in device strings.** JSON and D-Bus values are unchanged. |
+| Zero-VID wording | FIX-10 | The CLI labeled a zero e-marker VID "likely counterfeit" | A hedged note ("vendor ID is zero; the e-marker may be unprogrammed") | No wire change: the wording is the CLI label of `cable.trust.zero_vid` (`src/output.rs`); the Devices5 key and its `"true"` value are unchanged | `trust.flags` `zero_vid` at severity `note` when the VDO is otherwise clean (LINK-04), with hedged `verdicts.cable_trust` text | **A zero cable vendor ID is no longer called likely counterfeit.** The CLI shows a hedged note; the D-Bus flag is unchanged. |
+| Hub-limited advice | FIX-11 | A device behind a hub at 480 Mbps or less was told to use a faster port or cable | The limit is attributed to the hub; when only the USB 2 companion of a dock enumerated, the advice points at the missing SuperSpeed link, cable or host port, not the hub | `DataRateDegraded` `detail` argument; `SnapshotJson` `data_rate.summary` and `data_rate.detail` (the `BelowCapability` text, which has no Devices5 property). `usb_link_verdict` and `usb_link_degraded` keep their values: the attribution changes, not the verdict (inferred). | `verdicts.data_rate` `culprit` `hub` with facts `limiting_hub_id`, or `unknown` with `companion_missing` | **Devices behind a slow hub are told the hub limits them.** The data-rate advice no longer says "use a faster port or cable" when a USB 2.0 hub is the bottleneck, and names the missing SuperSpeed link when only a dock's USB 2 half enumerated. |
+| Entry shape | WIRE-01 (D-02) | Positional `DeviceEntry` `(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)` | `(ssssssa{sv})`: six core strings plus typed sections | unchanged on Devices5 | `ListDevices() -> a(ssssssa{sv})`, `GetDevice` | **New `org.usbeehive.Devices6` interface** with a frozen six-string core and extensible typed sections, served next to Devices5 on the same object path. |
+| `category`, `status` tokens | WIRE-01 (D-05) | Rust `Debug` names (`UsbDevice`, `TypeCPort`, `Hub`; `Empty`, `Connected`, `Charging`, `Sourcing`) | lower_snake_case tokens (`usb_device`, `typec_port`, `hub`; `empty`, ...) plus new categories `thunderbolt_device`, `thunderbolt_peer`, `display` | unchanged on Devices5 | core `category`, `status` (tables 4.1, 4.2) | Devices6: every enum value is an explicit lower_snake_case token (`UsbDevice` is `usb_device`), never a Rust variant name. |
+| `device_class` | WIRE-01 (D-05) | `Debug` name; `Unknown` on Type-C ports | Token (table 4.3); absent on Type-C ports | unchanged on Devices5 | `identity.device_class` | Devices6: `identity.device_class` is a token and is absent on Type-C ports instead of `Unknown`. |
+| Empty-string sentinels | WIRE-01 (D-04) | `device_subclass`, `vendor`, `product`, `primary_driver`, `usb_version` sent `""` when unknown | The key is absent; `primary_driver` is renamed `identity.driver` | unchanged on Devices5 | `identity.device_subclass`, `identity.vendor`, `identity.product`, `identity.driver`, `link.usb_version` | Devices6: unknown text facts are absent, never `""`; `primary_driver` is `identity.driver`. |
+| `vendor_id`, `product_id` | WIRE-01 (D-04) | `q`, `0` when unknown | `u`, absent when unknown | unchanged on Devices5 | `identity.vendor_id`, `identity.product_id` | Devices6: vendor and product IDs are `u` and absent when unknown, never `0`. |
+| `port_number` | WIRE-01 (D-04) | `i`, `-1` on non-Type-C entries | `u`, absent when not a Type-C port | unchanged on Devices5 | `typec.port_number` | Devices6: the Type-C port number is `typec.port_number` (`u`), absent instead of `-1`. |
+| `link_speed_mbps` | WIRE-01 (D-04) | `0` when unknown | absent when unknown | unchanged on Devices5 | `link.speed_mbps` | Devices6: `link.speed_mbps` is absent when unknown instead of `0`. |
+| `power_in_mw` rename | WIRE-01 (D-13) | `power_in_mw`, the sink's requested operating power (UCSI RDO), `0` when not sinking; its name suggested a measured inflow | `power.requested_mw`, absent when not sinking | unchanged on Devices5 | `power.requested_mw` | Devices6: `power_in_mw` is `power.requested_mw`, named for what it is (the sink's request, never measured), and absent instead of `0`. |
+| `power_out_mw` rename | WIRE-01 (D-13) | `power_out_mw`, `0` when not sourcing | `power.sourcing_mw`, absent when not sourcing or unreported | unchanged on Devices5 | `power.sourcing_mw` | Devices6: `power_out_mw` is `power.sourcing_mw`, absent instead of `0`. |
+| `contract_mw` sentinel | WIRE-01 (D-04) | `0` when no active PDO | absent | unchanged on Devices5 | `power.contract_mw` | Devices6: `power.contract_mw` is absent when no active PDO is known. |
+| `power_role` tokens | WIRE-01 (D-05) | `Source`, `Sink`, `DualRole`, `Unknown` on every entry | `source`, `sink`, `dual_role`; absent on non-Type-C entries | unchanged on Devices5 | `power.role` (table 4.5) | Devices6: `power.role` uses tokens (`DualRole` is `dual_role`) and exists only on Type-C ports. |
+| Charging diagnostic | WIRE-01 (D-08) | `charging_diag (bsssb)`: `present`, `Debug` `bottleneck` (`CableNoEMarker`), prose with remedies, `is_warning` | `verdicts.charging` envelope: `code` token (`cable_no_emarker`), `severity`, `culprit`, typed `facts`, remedies left to the client | unchanged on Devices5 | `verdicts.charging` (7.2) | Devices6: the charging diagnostic is a `charging` verdict with a code, severity, culprit and typed facts; `is_warning` becomes severity `warning`. |
+| PDO list | WIRE-01 (D-02, D-05) | `pdo_list a(usuuuub)` with `kind` labels (`PPS`), `max_voltage_mv` `0` for fixed supplies, `is_active`; `active_pdo_index i` (`-1` when none) | `power.pdos` `aa{sv}` with `kind` tokens (`pps`), `max_voltage_mv` absent for fixed supplies, `active`; `active_pdo_index` dropped | unchanged on Devices5 | `power.pdos` | Devices6: PDOs are an `aa{sv}` list with tokenized kinds and an `active` flag; `active_pdo_index` is gone. |
+| Data-rate verdict | WIRE-01 (D-08, D-05) | `properties` `usb_link_verdict` `AtCapability`, `BelowCapability`, `Degraded`, plus the `usb_link_degraded` `"true"` flag | `verdicts.data_rate` with `code` `at_capability`, `below_capability`, `degraded` and severity `warning` for `degraded`; `usb_link_degraded` dropped | unchanged on Devices5 | `verdicts.data_rate` (7.2) | Devices6: the data-rate verdict is a `data_rate` verdict (`AtCapability` is `at_capability`); `usb_link_degraded` is replaced by severity `warning`. |
+| Flag strings | WIRE-01 (D-04) | `usb_bos_suppressed`, `transport.dp_altmode`, `transport.tb`, `transport.usb4`, `transport.dp_advertised`, `transport.tb_advertised`, `cable.vpd` were `"true"` strings present only when true | `b` values, `false` published when known | unchanged on Devices5 | `link.bos_suppressed`, `typec.dp_active`, `typec.tb_active`, `typec.usb4_active`, `typec.dp_advertised`, `typec.tb_advertised`, `cable.vpd` | Devices6: flags are booleans and a known `false` is published, so false and unknown differ. |
+| USB 2/3 transport flags | WIRE-01 | `transport.usb2`, `transport.usb3` flags derived from the speed | dropped | unchanged on Devices5 | derive from `link.speed_mbps` | Devices6: `transport.usb2` and `transport.usb3` are gone; read `link.speed_mbps`. |
+| Stringified integers | WIRE-01 (D-04) | `usb_max_power_ma`, `usb_capable_rx_lanes`, `usb_capable_tx_lanes`, `usb_capable_speed_mbps`, `usb_functional_floor_mbps`, `hub.ports_total`, `hub.ports_used`, `hub.power_budget_ma`, `hub.power_committed_ma` were decimal strings | `u` values; `usb_max_power_ma` renamed `power.declared_max_ma` | unchanged on Devices5 | `power.declared_max_ma`, `link.capable_rx_lanes`, `link.capable_tx_lanes`, `link.capable_speed_mbps`, `link.functional_floor_mbps`, `topology.hub_ports_total`, `topology.hub_ports_used`, `topology.hub_power_budget_ma`, `topology.hub_power_committed_ma` | Devices6: numbers are numbers; `usb_max_power_ma` is `power.declared_max_ma` (declared, never measured). |
+| Capability labels | WIRE-01 (D-05) | `usb_capable_speed` display label (`"SuperSpeed 5 Gbps"`); `usb_capable_gen` label (`"Gen 2x1"`) | `usb_capable_speed` dropped (clients format `link.capable_speed_mbps`); `link.capable_gen` token (`gen2x1`) | unchanged on Devices5 | `link.capable_gen` (table 4.22) | Devices6: the capability generation is a token (`Gen 2x1` is `gen2x1`) and the speed label is gone. |
+| Comma-joined lists | WIRE-01 (D-04) | `drivers` (only with two or more drivers), `kernel.quirks` (uppercase names), `usb_altmode_svids` (hex), `usb_altmode_failure` were comma-joined strings | `identity.drivers` `as` (always when bound), `kernel.quirks` `as` of lowercase tokens, `typec.billboard_altmodes` `aa{sv}`, `typec.billboard_failures` `as` | unchanged on Devices5 | `identity.drivers`, `kernel.quirks` (table 4.24), `typec.billboard_altmodes`, `typec.billboard_failures` (table 4.20) | Devices6: lists are lists (`as` or `aa{sv}`), never comma-joined strings; quirk names are lowercase tokens. |
+| Billboard state | WIRE-01 (D-05) | `usb_altmode_state` label (`NotAttempted`) | token (`not_attempted`) | unchanged on Devices5 | `typec.billboard_state` (table 4.19) | Devices6: the Billboard alt-mode state is a token. |
+| Moved keys | WIRE-01 (D-03) | Flat keys `serial`, `mount`, `product_db`, `usb_bos_container_id`, `port.id`, `port.peer_id`, `power.source`, `usb_device`, `pd_revision`, `data_role` | Same values inside sections: `identity.serial`, `identity.mount`, `identity.product_db`, `identity.container_id`, `topology.port_id`, `topology.peer_port_id`, `power.source`, `topology.usb_device_id`, `typec.pd_revision`, `typec.data_role` | unchanged on Devices5 | the listed section keys | Devices6: every former flat property lives in a named section (`port.id` is `topology.port_id`). |
+| Kernel-string tokens | WIRE-01 (D-05) | `port.peer_state` (`not attached`), `port.connect_type` (`not used`), `power_mode` (`1.5A`), `plug_orientation` | `topology.peer_port_state` (`not_attached`), `topology.connect_type` (`not_used`), `typec.power_op_mode` (`typec_1_5a`), `typec.orientation` | unchanged on Devices5 | tables 4.12, 4.13, 4.17, 4.18 | Devices6: kernel strings with spaces or leading digits become tokens (`not attached` is `not_attached`, `1.5A` is `typec_1_5a`). |
+| PD contract prose | WIRE-01 (D-04) | `pd_contract` `"9.0V @ 2.00A"` | `power.contract_mv` and `power.requested_ma` | unchanged on Devices5 | `power.contract_mv`, `power.requested_ma` | Devices6: the PD contract is two numbers (mV, mA), not a prose string. |
+| Cable speed and current labels | WIRE-01 (D-05) | `cable_speed` label (`"USB 3.2 Gen 2 (10 Gbps)"`), `cable_max_current` label (`"3A"`) | tokens `cable.speed` (`usb3_2_gen2`), `cable.current` (`three_amp`) plus `cable.speed_mbps`, `cable.max_current_ma` | unchanged on Devices5 | tables 4.10, 4.11 | Devices6: cable speed and current are tokens plus numbers (`3A` is `three_amp` and 3000 mA). |
+| Watt strings | WIRE-01 (D-04) | `cable_max_power` and `charger_max` were strings like `"65W"` | `u` milliwatts | unchanged on Devices5 | `cable.max_power_mw`, `power.charger_max_mw` | Devices6: power ratings are milliwatts (`"65W"` is `65000`). |
+| Cable type and vendor | WIRE-01 (D-05, LINK-06) | `cable_type`; `cable_vendor` also named e-marker chip makers | `cable.type` token; chip-maker VIDs move to `cable.emarker_chip_vendor` | unchanged on Devices5 | `cable.type`, `cable.vendor`, `cable.emarker_chip_vendor` | Devices6: an e-marker chip maker is `cable.emarker_chip_vendor`, not the cable vendor. |
+| Cable trust flags | WIRE-01 (LINK-04) | `cable.trust.zero_vid`, `cable.trust.vid_unknown`, `cable.trust.reserved_bits`, `cable.decode_warning` were flat flags and prose | `trust.flags` elements with `code`, `severity` (`note` or `warning`) and `kind`, graded into `trust.state` | unchanged on Devices5 | `trust.flags`, `trust.state`, `verdicts.cable_trust` | Devices6: cable trust is a graded `trust` section with note and warning flags and a `cable_trust` verdict. |
+| Dropped derived keys | WIRE-01 | `cable.data_speed_limit` (cable speed label), `cable.no_emarker` (`"true"`) | Replaced by `verdicts.data_link` `cable_limit` with both rates, and by `verdicts.charging` `cable_no_emarker` plus `cable.emarker_read` | unchanged on Devices5 | `verdicts.data_link`, `verdicts.charging`, `cable.emarker_read` | Devices6: `cable.data_speed_limit` and `cable.no_emarker` are replaced by verdicts. |
+| Charging signals keyed on the id | WIRE-01 (D-10) | `CapabilityDegraded (iss)` and `CapabilityRestored i` carried the Type-C port number | `VerdictChanged` carries the entry `id` (`typec:port0`) for every family | unchanged on Devices5 | `VerdictChanged` `id` | Devices6: verdict signals are keyed on the entry id for every family, including charging. |
+| Signal set | WIRE-01 (D-10, LIVE-01) | Seven signals: three per-device entry signals, two verdict pairs | `DevicesChanged` (grouped, with `reconnected`) and `VerdictChanged` | unchanged on Devices5 (per-device signals kept) | `DevicesChanged`, `VerdictChanged` (section 8) | **Devices6 signals: `DevicesChanged` and `VerdictChanged`.** One grouped event per dock per settle window, with `reconnected` pairing, and one verdict signal for every family. |
+| Methods | WIRE-01 (D-06) | `ListPorts`, `Diagnose`; `Refresh` returned the entry count | `ListPorts` and `Diagnose` dropped; `Refresh` returns the `Generation`; new `GetDevice`, `SchemaVersion`, `Generation`, `Features` | unchanged on Devices5 | 2.3 | Devices6: `ListPorts` and `Diagnose` are gone, `Refresh` returns the generation, and `GetDevice`, `SchemaVersion`, `Generation` and `Features` are new. |
+| Debounce | LIVE-01 | Hot-plug refresh debounce 500 ms | About 1.5 s settle window | Both interfaces: Devices5 signals arrive up to about 1 s later than before | `DevicesChanged` grouping window | **The daemon settles hot-plug events for about 1.5 s (was 500 ms)** before it refreshes, on both interfaces. |
+
+## 10. Serving decision
+
+Per D-12: `usbeehived` 0.13.0 serves `org.usbeehive.Devices5` and
+`org.usbeehive.Devices6` side by side on the one object path
+`/org/usbeehive/Devices` under the unchanged bus name `org.usbeehive.Devices`,
+for at least one release (0.13.0). Both interfaces are fed from one
+`DeviceManager` snapshot and one refresh, so they never disagree about what is
+attached, and both carry the corrected values of section 9 (PID, 240 W, DFP
+Host, active-only transport flags, hub-aware advice, and the rest). The
+`Generation` counter belongs to the one snapshot; Devices5 does not expose it.
+
+Devices5 signatures that stay byte-identical, copied from the `src/dbus.rs`
+module docs:
+
+| Member | Kind | Signature |
+|---|---|---|
+| `ListDevices` | method | `() -> a(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)` |
+| `ListPorts` | method | `() -> ai` |
+| `Diagnose` | method | `(i) -> (bsssb)` |
+| `SnapshotJson` | method | `() -> s` |
+| `Refresh` | method | `() -> u` (still the entry count on Devices5) |
+| `Version` | property | `s` |
+| `DeviceCount` | property | `u` |
+| `DeviceAdded` | signal | `(ss)` |
+| `DeviceRemoved` | signal | `s` |
+| `DeviceChanged` | signal | `s` |
+| `CapabilityDegraded` | signal | `(iss)` |
+| `CapabilityRestored` | signal | `i` |
+| `DataRateDegraded` | signal | `(sss)` |
+| `DataRateRestored` | signal | `s` |
+
+What Devices5 gets in 0.13.0:
+
+- **Value changes only from the bug fixes.** The FIX rows of section 9 change
+  values on Devices5; nothing else does.
+- **No new keys beyond those.** Phase 3 projects the Devices5 `properties`
+  bag through an allowlist of exactly the keys in section 6.2 (the 50 keys of
+  2e0eb1d plus the four Phase 1 adds: `transport.dp_advertised`,
+  `transport.tb_advertised`, `cable.decode_warning`, `cable.vpd`), so keys
+  added by Phases 3-9 never reach Devices5 (mechanism inferred). The
+  allowlist is a constant next to the Devices5 conversion, with a unit test
+  that fails when a key outside it reaches `DeviceEntry`.
+- **Per-device signals stay.** Devices5 keeps `DeviceAdded`,
+  `DeviceRemoved` and `DeviceChanged` per id, and its two verdict pairs, while
+  Devices6 groups (ROADMAP Phase 8 SC1). The Devices5 signals are derived from
+  the same generic diff as Devices6 (8.3).
+- **Timing shifts.** LIVE-01 lengthens the debounce from 500 ms to about
+  1.5 s for the one refresh loop, so the signals of both interfaces arrive
+  that much later after a hot-plug. This is the only Devices5 behavior change
+  that is not a value fix; section 9 records it.
+
+Test freeze point: `tests/dbus_interface.rs` and the `src/dbus.rs` unit tests
+as they stand after Phase 1 merges. Phase 1 updates assertions only where a
+bug-fix value really changes (01-CONTEXT; plan 01-04 leaves
+`tests/dbus_interface.rs` untouched). From Phase 3 on these tests stay frozen
+and pass unedited (ROADMAP Phase 3 SC4); Devices6 gets its own test file.
+
+Deprecation: the Devices5 interface element carries the annotation
+`org.freedesktop.DBus.Deprecated` set to `true` in introspection (section 11
+shows it). Phase 3 confirms that zbus can emit an interface-level
+annotation. If it cannot, Phase 3 records the alternative it uses, in this
+order of preference (inferred): a hand-written introspection override for
+the Devices5 element, else the deprecation stated in the `src/dbus.rs` module
+docs, the README and the CHANGELOG only.
+
+Removal: not before usbeehive 0.14.0, and only after usbee has shipped its
+Devices6 release; the user decides the date. Removing Devices5 is the one-way
+step D-12 names (it breaks installed usbee), so it needs the user's go-ahead
+even then.
+
+Clients during the transition:
+
+- **Old usbee** keeps working against 0.13.0. It reads `Version` on Devices5,
+  which succeeds, so its generation probe (which only triggers when `Version`
+  is unreadable) never fires, and it keeps using Devices5 with the corrected
+  values.
+- **New usbee** switches to Devices6 outright, raises its minimum daemon to
+  0.13.0, and needs no dual-interface code (consumer spec, plan 02-04).
