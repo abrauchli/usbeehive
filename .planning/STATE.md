@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-04-PLAN.md
-last_updated: "2026-12-07T22:40:37.250Z"
+stopped_at: Completed 03-05-PLAN.md
+last_updated: "2026-12-07T22:46:22.980Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-04 (watch::run_loop_with with a max-latency cap and timer wakes; daemon on DAEMON_SUBSYSTEMS)"
-state_head: 7d782e54a29d984ac359502d63051c33d9114566
+last_activity_desc: "Completed 03-05 (Topology and BuildContext two-pass build; topology.hub_depth_raw/external in CLI JSON)"
+state_head: df2e924cc2f318fddf58b260129573ba95073b84
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 15
+  completed_plans: 16
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 5 of 10
+Plan: 6 of 10
 Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-04 (watch::Debounce, WatchConfig, run_loop_with; RefreshReason::Timer, now #[non_exhaustive]; daemon on DAEMON_SUBSYSTEMS with 500 ms debounce and 5 s cap; zero golden diff; suites 375 / 210 / 357)
+Last activity: 2026-12-07 — Completed 03-05 (pure Topology index + BuildContext, from_usb_device_in / from_typec_port_in; Type-C joins, typec_port_for_usb and TB route tree in Topology; hub depth raw/external in json, model and list views of usb_behind_hub and hostile_strings; suites 388 / 223 / 370)
 
-Progress: [███████░░░] 71%
+Progress: [████████░░] 76%
 
 ## Performance Metrics
 
@@ -62,6 +62,7 @@ Progress: [███████░░░] 71%
 | Phase 03 P02 | 4min | 3 tasks | 5 files |
 | Phase 03 P03 | 2min | 2 tasks | 3 files |
 | Phase 03 P04 | 2min | 2 tasks | 3 files |
+| Phase 03 P05 | 15min | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,9 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-04: WatchConfig::default() is usb + typec, 500 ms, 5 s; a timer due when an event-driven refresh fires is absorbed by that Hotplug refresh (inferred, reversible)
 - [Phase 03]: 03-04: the refresh callback's returned wake replaces any earlier request; run_loop's wrapper always returns None
 - [Phase 03]: 03-04: poll timeout rounds up to the next millisecond so the watch loop no longer spins the final sub-millisecond
+- [Phase 03]: 03-05: BuildContext is #[non_exhaustive] with with_topology, so Phases 4-7 add fields without a semver break (inferred, reversible)
+- [Phase 03]: 03-05: hub_chain is root side first; a usb<N> parent ends the chain even if the root hub is not enumerated; any other missing parent leaves hub depth unpublished; hubs carry hub depth too (inferred)
+- [Phase 03]: 03-05: Thunderbolt routes parse as hex with one byte per hop, nearest hop lowest; tb_parent_route drops the highest non-zero byte [ASSUMED kernel encoding]
 
 ### Pending Todos
 
@@ -120,6 +124,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T22:40:37.130Z
-Stopped at: Completed 03-04-PLAN.md
+Last session: 2026-12-07T22:46:22.853Z
+Stopped at: Completed 03-05-PLAN.md
 Resume file: None
