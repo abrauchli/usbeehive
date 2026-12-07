@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use zbus::zvariant::{Array, Dict, OwnedValue, Type, Value};
 
-use super::{ov, SectionMap};
+use super::{append_or_report, ov, SectionMap};
 use crate::summary::DeviceSummary;
 use crate::verdict::{FactValue, Family, VerdictRef};
 
@@ -75,8 +75,7 @@ pub(super) fn verdicts_section(
             .copied()
             .unwrap_or(generation);
         if let Some(dict) = ov(Value::Dict(Dict::from(verdict_map(v, since)))) {
-            // The element signature is `a{sv}` by construction.
-            let _ = list.append(dict.into());
+            append_or_report(&mut list, dict.into(), "verdicts");
         }
     }
     ov(Value::Array(list))

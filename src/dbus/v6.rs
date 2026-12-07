@@ -87,10 +87,21 @@ pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Value<'a
 pub(crate) fn dict_list(items: Vec<SectionMap>) -> Option<OwnedValue> {
     let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
     for item in items {
-        // The element signature is `a{sv}` by construction.
-        let _ = list.append(Value::Dict(Dict::from(item)));
+        append_or_report(&mut list, Value::Dict(Dict::from(item)), "dict_list");
     }
     ov(Value::Array(list))
+}
+
+/// Append `element` to `list`. The element signature matches by
+/// construction, so a mismatch is a bug: it panics in debug builds and is
+/// logged (the element dropped) in release builds, never silently lost.
+pub(crate) fn append_or_report<'a>(list: &mut Array<'a>, element: Value<'a>, context: &str) {
+    if let Err(e) = list.append(element) {
+        if cfg!(debug_assertions) {
+            panic!("{context}: element does not match the array signature: {e}");
+        }
+        eprintln!("usbeehive: {context}: dropped an array element: {e}");
+    }
 }
 
 /// A section builder: the section name and its map, or `None` when the
@@ -363,6 +374,22 @@ impl Devices6Iface {
 mod tests {
     use super::*;
     use crate::usb::UsbDevice;
+
+    #[test]
+    fn append_or_report_appends_matching_elements() {
+        let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
+        append_or_report(&mut list, Value::Dict(Dict::from(SectionMap::new())), "t");
+        assert_eq!(list.len(), 1);
+    }
+
+    /// IN-07: a signature mismatch is loud, never a silently missing
+    /// element (tests run with debug assertions).
+    #[test]
+    #[should_panic(expected = "does not match the array signature")]
+    fn append_or_report_is_loud_on_a_signature_mismatch() {
+        let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
+        append_or_report(&mut list, Value::U32(7), "t");
+    }
 
     fn usb(bus_port: &str) -> DeviceSummary {
         DeviceSummary::from_usb_device(&UsbDevice {
