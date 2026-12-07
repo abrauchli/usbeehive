@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v0.13
 milestone_name: WhatCable sync
-current_phase: 1
-current_phase_name: Golden harness and decode fixes
-status: phase-1-verified-human-uat-pending
-stopped_at: Completed 01-07-PLAN.md
-last_updated: "2026-12-07T20:51:21.968Z"
+current_phase: 03
+current_phase_name: Model refactor and Devices6 skeleton
+status: executing
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-12-07T22:27:52.510Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 01-07 (docs consolidation and the Phase 1 release gate, all gates green)"
-state_head: "0bd93f5fe41963ad3feb2eb79d94a09043b9d50b"
+last_activity_desc: "Completed 03-01 (summary.rs split into summary/{mod,usb,typec}.rs, goldens unchanged)"
+state_head: a798b46bee4857528768c0bee8ed2d57eb0cb50c
 progress:
   total_phases: 9
   completed_phases: 1
-  total_plans: 11
-  completed_plans: 11
+  total_plans: 21
+  completed_plans: 12
 ---
 
 # Project State
@@ -24,16 +24,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-07)
 
 **Core value:** Tell the user, truthfully and in plain English, what is limiting a USB connection (cable, charger, host, device or hub) without ever blaming the wrong thing.
-**Current focus:** Phase 1: Golden harness and decode fixes (Phase 2: Devices6 interface design can run in parallel)
+**Current focus:** Phase 03 — Model refactor and Devices6 skeleton
 
 ## Current Position
 
-Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 7 of 7 in current phase
-Status: All plans executed; ready for phase verification
-Last activity: 2026-12-07 — Completed 01-07 (AGENTS/README golden, capture and MSRV docs; consolidated CHANGELOG [Unreleased] with the FIX-tagged wire ledger; Devices5 doc keys; full release gate green: 352 / 210 / 328 tests, 19 golden, 1.85 all-features build)
+Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
+Plan: 2 of 10
+Status: Executing Phase 03
+Last activity: 2026-12-07 — Completed 03-01 (summary.rs split into summary/{mod,usb,typec}.rs; 68 summary tests moved, goldens byte-identical; suites 359 / 210 / 332)
 
-Progress: [██████████] 100%
+Progress: [██████░░░░] 57%
 
 ## Performance Metrics
 
@@ -58,6 +58,7 @@ Progress: [██████████] 100%
 | Phase 01 P05 | 5min | 3 tasks | 39 files |
 | Phase 01 P06 | 6min | 3 tasks | 19 files |
 | Phase 01 P07 | 4min | 3 tasks | 12 files |
+| Phase 03 P01 | 12min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -85,6 +86,7 @@ Recent decisions affecting current work:
 - [Phase 01]: Zero-VID CLI note renders in the normal style; cable.trust.zero_vid key unchanged; other trust flags stay yellow (01-06)
 - [Phase 01]: Type-C summary product_id = partner identity PID, paired with the ID Header VID; Devices5 product_id value change for the Phase 2 ledger (01-06)
 - [Phase 01]: 01-07: CHANGELOG [Unreleased] opens with a FIX-tagged 'Wire and JSON-visible changes' ledger for Phase 2; golden harness and example fixes under a new Internal heading
+- [Phase 03]: 03-01: summary split needed no pub(super) helpers and no test_util module: no private helper or test fixture is shared between the USB and Type-C halves (inferred)
 
 ### Pending Todos
 
@@ -107,6 +109,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:51:21.808Z
-Stopped at: Completed 01-07-PLAN.md
+Last session: 2026-12-07T22:27:35.877Z
+Stopped at: Completed 03-01-PLAN.md
 Resume file: None
