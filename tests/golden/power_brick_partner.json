@@ -1,0 +1,92 @@
+[
+  {
+    "category": "typec",
+    "charging": {
+      "detail": "",
+      "isWarning": false,
+      "summary": "Charging at up to 60W"
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 60000,
+      "powerOutMW": 0,
+      "powerRole": "Sink"
+    },
+    "powerDelivery": {
+      "maxPowerMW": 60000,
+      "sourceCapabilities": [
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 15000,
+          "type": "Fixed",
+          "voltageMV": 5000
+        },
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 27000,
+          "type": "Fixed",
+          "voltageMV": 9000
+        },
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 45000,
+          "type": "Fixed",
+          "voltageMV": 15000
+        },
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 60000,
+          "type": "Fixed",
+          "voltageMV": 20000
+        }
+      ]
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "charger_max",
+        "60W"
+      ]
+    ],
+    "status": "Charging",
+    "subtitle": "Apple — Unknown",
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink"
+    },
+    "usbVersion": "",
+    "vendor": "Apple",
+    "vendorId": "0x05ac"
+  }
+]

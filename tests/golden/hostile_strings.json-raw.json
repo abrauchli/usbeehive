@@ -1,0 +1,138 @@
+[
+  {
+    "category": "typec",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink",
+      "raw": {
+        "data_role": "host [device]",
+        "orientation": "normal",
+        "port_type": "dual",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_power_delivery_revision": "3.1"
+      }
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  },
+  {
+    "category": "usb",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+    "icon": "drive-removable-media-usb",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "usbhid",
+    "product": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+    "productId": "0x1234",
+    "properties": [
+      [
+        "serial",
+        "SN⟦U+2066⟧123"
+      ],
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Apple · HID",
+    "usb": {
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "HID",
+          "driver": "usbhid"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m",
+      "maxPowerMA": 100,
+      "product": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+      "productId": "0x1234",
+      "raw": {
+        "bDeviceClass": "00",
+        "bMaxPower": "100mA",
+        "bNumInterfaces": "1",
+        "busnum": "1",
+        "devnum": "2",
+        "idProduct": "1234",
+        "idVendor": "05ac",
+        "manufacturer": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m",
+        "product": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+        "removable": "removable",
+        "serial": "SN⟦U+2066⟧123",
+        "speed": "480",
+        "version": "2.00"
+      },
+      "removable": "removable",
+      "serial": "SN⟦U+2066⟧123",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x05ac",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m",
+    "vendorId": "0x05ac"
+  }
+]

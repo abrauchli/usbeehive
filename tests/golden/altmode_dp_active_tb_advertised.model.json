@@ -1,0 +1,85 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB-C Port 0",
+    "subtitle": "Apple — USB Peripheral",
+    "icon": "plug",
+    "vendor": "Apple",
+    "product": "",
+    "vendor_id": 1452,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "DualRole"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port0",
+      "port_name": "port0",
+      "port_number": 0,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "dual",
+      "power_op_mode": "usb_power_delivery",
+      "orientation": "normal",
+      "pd_revision": "3.1",
+      "usb_typec_rev": "",
+      "power_supply": null,
+      "partner": {
+        "type": "device",
+        "pd_name": "",
+        "usb_name": "",
+        "identity": {
+          "vendor_id": 1452,
+          "product_id": 0,
+          "vdos": [
+            335545772
+          ]
+        },
+        "altmodes": [],
+        "raw_attributes": {
+          "type": "device"
+        }
+      },
+      "cable": null,
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "orientation": "normal",
+        "port_type": "dual",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_power_delivery_revision": "3.1"
+      }
+    },
+    "power_delivery": null,
+    "cable": null
+  }
+]

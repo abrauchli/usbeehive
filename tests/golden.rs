@@ -548,3 +548,266 @@ fn vpd_identity() {
     cable(r, "passive", VPD | APPLE_VID, 0x1200_451F, Some("3.0"));
     render_scenario("vpd_identity", r, false);
 }
+
+// --- Partner, altmode, hub and hostile-string scenarios -----------------
+
+/// ID header product type (bits 29..27): UFP peripheral.
+const UFP_PERIPHERAL: u32 = 2 << 27;
+/// ID header bit 26: the partner supports alternate modes.
+const MODAL_OPERATION: u32 = 1 << 26;
+/// ID header bit 31: USB communications capable as a USB host.
+const USB_HOST_CAPABLE: u32 = 1 << 31;
+/// ID header DFP product type (bits 25..23): 2 = Host, 3 = Power Brick.
+const DFP_HOST: u32 = 2 << 23;
+/// ID header DFP product type (bits 25..23): Power Brick.
+const DFP_POWER_BRICK: u32 = 3 << 23;
+
+/// A USB hub interface bound to the `hub` driver.
+const HUB_IFACE: &[InterfaceFixture] = &[InterfaceFixture {
+    number: 0,
+    class: 0x09,
+    sub_class: 0,
+    protocol: 0,
+    driver: "hub",
+}];
+
+/// A Linux root hub `usb<bus>` with the given link speed and USB version.
+fn root_hub(root: &Path, bus: u32, speed_mbps: u32, version: &str, product: u16) {
+    let bus_port = format!("usb{bus}");
+    UsbDeviceFixture {
+        bus_port: &bus_port,
+        vendor: 0x1D6B,
+        product,
+        product_name: "xHCI Host Controller",
+        manufacturer: "Linux xhci-hcd",
+        serial: "0000:00:14.0",
+        speed_mbps,
+        max_power_ma: 0,
+        version,
+        device_class: 0x09,
+        bus_num: bus,
+        dev_num: 1,
+        removable: "unknown",
+        interfaces: HUB_IFACE,
+    }
+    .write(root);
+}
+
+/// BOS blob of a "USB 10/100/1000 LAN" adapter that advertises SuperSpeed
+/// (copy of `BOS_LAN_SUPERSPEED` in `tests/usb_enumeration.rs`).
+const BOS_LAN_SUPERSPEED: &[u8] = &[
+    0x05, 0x0f, 0x16, 0x00, 0x02, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07,
+];
+
+/// A SuperSpeed-capable USB 3.2 Ethernet adapter stuck at 480 Mbps because
+/// it hangs off a USB 2.0 hub; the root port's SuperSpeed companion never
+/// trained. Pins today's advice for the hub-blind fix (FIX-11, Phase 3).
+#[test]
+fn usb_behind_hub() {
+    let root = TempRoot::new("golden-usb_behind_hub");
+    let r = root.path();
+
+    root_hub(r, 2, 480, " 2.00", 0x0002);
+    root_hub(r, 3, 5000, " 3.10", 0x0003);
+    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
+    let usb3_port1 = write_hub_port(
+        r,
+        "usb3",
+        "3-0:1.0",
+        "usb3-port1",
+        "not attached",
+        "hotplug",
+    );
+    link_port_peer(&usb2_port1, &usb3_port1);
+    link_port_peer(&usb3_port1, &usb2_port1);
+
+    UsbDeviceFixture {
+        bus_port: "2-1",
+        vendor: 0x0BDA,
+        product: 0x5411,
+        product_name: "4-Port USB 2.0 Hub",
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: " 2.10",
+        device_class: 0x09,
+        bus_num: 2,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    link_device_port(r, "2-1", &usb2_port1);
+    write_maxchild(r, "2-1", 4);
+    let hub_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
+    for n in 2..=4 {
+        write_hub_port(
+            r,
+            "2-1",
+            "2-1:1.0",
+            &format!("2-1-port{n}"),
+            "not attached",
+            "",
+        );
+    }
+
+    UsbDeviceFixture {
+        bus_port: "2-1.1",
+        vendor: 0x0B95,
+        product: 0x1790,
+        product_name: "AX88179A",
+        manufacturer: "ASIX",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 248,
+        version: " 3.20",
+        device_class: 0xFF,
+        bus_num: 2,
+        dev_num: 3,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0,
+            driver: "ax88179_178a",
+        }],
+    }
+    .write(r);
+    write_bos(r, "2-1.1", BOS_LAN_SUPERSPEED);
+    link_device_port(r, "2-1.1", &hub_port1);
+
+    render_scenario("usb_behind_hub", r, false);
+}
+
+/// A laptop attached as USB host (laptop-to-laptop): the partner's ID header
+/// says DFP Host, and its Product VDO carries PID 0x12A8 and bcdDevice 0x0001.
+#[test]
+fn dfp_host_partner() {
+    let root = TempRoot::new("golden-dfp_host_partner");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", USB_HOST_CAPABLE | DFP_HOST | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    render_scenario("dfp_host_partner", r, false);
+}
+
+/// An Apple USB-C power adapter: DFP product type Power Brick, UFP undefined,
+/// offering 5/9/15/20 V at 3 A.
+#[test]
+fn power_brick_partner() {
+    let root = TempRoot::new("golden-power_brick_partner");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", DFP_POWER_BRICK | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_pd_port(
+        r,
+        "pd0",
+        0,
+        &[
+            fixed(5000, 3000),
+            fixed(9000, 3000),
+            fixed(15_000, 3000),
+            fixed(20_000, 3000),
+        ],
+    );
+    render_scenario("power_brick_partner", r, false);
+}
+
+/// A dock with the VESA DisplayPort alt mode entered and Thunderbolt
+/// advertised but not entered. The altmodes sit where the kernel puts them,
+/// under the partner, so 0.12.1 shows no transport flag (FIX-08).
+#[test]
+fn altmode_dp_active_tb_advertised() {
+    let root = TempRoot::new("golden-altmode_dp_active_tb_advertised");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_altmode(r, "port0", 1, 0x8087, 1, false);
+    render_scenario("altmode_dp_active_tb_advertised", r, false);
+}
+
+/// A malicious USB device whose descriptor strings carry an OSC title escape,
+/// a clear-screen plus forged row, a C1 CSI and bidi overrides. The Type-C
+/// partner has no identity, so the port subtitle comes from these strings.
+#[test]
+fn hostile_strings() {
+    let root = TempRoot::new("golden-hostile_strings");
+    let r = root.path();
+    UsbDeviceFixture {
+        bus_port: "usb1",
+        vendor: 0x1D6B,
+        product: 0x0002,
+        product_name: "xHCI Host Controller",
+        manufacturer: "Linux xhci-hcd",
+        serial: "0000:00:14.0",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: " 2.00",
+        device_class: 0x09,
+        bus_num: 1,
+        dev_num: 1,
+        removable: "unknown",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x05AC,
+        product: 0x1234,
+        // C1 is written as valid UTF-8 (U+009B) because the reader decodes
+        // attributes with `read_to_string`.
+        product_name: "Evil\u{1b}]0;pwned\u{7}Cable\u{202E}gpj.exe",
+        manufacturer: "ACME\u{1b}[2J\r\nFAKE ROW\u{9b}31m",
+        serial: "SN\u{2066}123",
+        speed_mbps: 480,
+        max_power_ma: 100,
+        version: " 2.00",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x03,
+            sub_class: 0,
+            protocol: 0,
+            driver: "usbhid",
+        }],
+    }
+    .write(r);
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "1-1");
+    render_scenario("hostile_strings", r, true);
+}

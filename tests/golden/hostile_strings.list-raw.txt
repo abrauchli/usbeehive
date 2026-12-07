@@ -1,0 +1,42 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  ACME⟦U+001B⟧[2J⟦U+000D⟧
+FAKE ROW⟦U+009B⟧31m Evil⟦U+001B⟧]0;pwned⟦U+0007⟧Cable⟦U+202E⟧gpj.exe
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩Raw sysfs attributes:⟨/⟩
+    data_role = host [device]
+    orientation = normal
+    port_type = dual
+    power_operation_mode = usb_power_delivery
+    power_role = source [sink]
+    usb_power_delivery_revision = 3.1
+
+⟨bold⟩⟨green⟩Evil⟦U+001B⟧]0;pwned⟦U+0007⟧Cable⟦U+202E⟧gpj.exe⟨/⟩
+  Apple · HID
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
+  ⟨dim⟩• ⟨/⟩USB 2.0
+  ⟨dim⟩• ⟨/⟩VID:PID 05ac:1234
+  ⟨dim⟩• ⟨/⟩Driver: usbhid
+  ⟨dim⟩• ⟨/⟩Serial: SN⟦U+2066⟧123
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 100
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩Raw sysfs attributes:⟨/⟩
+    bDeviceClass = 00
+    bMaxPower = 100mA
+    bNumInterfaces = 1
+    busnum = 1
+    devnum = 2
+    idProduct = 1234
+    idVendor = 05ac
+    manufacturer = ACME⟦U+001B⟧[2J⟦U+000D⟧
+FAKE ROW⟦U+009B⟧31m
+    product = Evil⟦U+001B⟧]0;pwned⟦U+0007⟧Cable⟦U+202E⟧gpj.exe
+    removable = removable
+    serial = SN⟦U+2066⟧123
+    speed = 480
+    version = 2.00
+

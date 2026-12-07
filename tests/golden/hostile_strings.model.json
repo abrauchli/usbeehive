@@ -1,0 +1,187 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB-C Port 0",
+    "subtitle": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "DualRole"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port0",
+      "port_name": "port0",
+      "port_number": 0,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "dual",
+      "power_op_mode": "usb_power_delivery",
+      "orientation": "normal",
+      "pd_revision": "3.1",
+      "usb_typec_rev": "",
+      "power_supply": null,
+      "partner": {
+        "type": "device",
+        "pd_name": "",
+        "usb_name": "1-1",
+        "identity": null,
+        "altmodes": [],
+        "raw_attributes": {
+          "type": "device"
+        }
+      },
+      "cable": null,
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "orientation": "normal",
+        "port_type": "dual",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_power_delivery_revision": "3.1"
+      }
+    },
+    "power_delivery": null,
+    "cable": null
+  },
+  {
+    "category": "UsbDevice",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+    "subtitle": "Apple · HID",
+    "icon": "drive-removable-media-usb",
+    "vendor": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m",
+    "product": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+    "vendor_id": 1452,
+    "product_id": 4660,
+    "primary_driver": "usbhid",
+    "properties": [
+      [
+        "serial",
+        "SN⟦U+2066⟧123"
+      ],
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.0",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1",
+      "bus_port": "1-1",
+      "vendor_id": 1452,
+      "product_id": 4660,
+      "manufacturer": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m",
+      "product": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+      "serial": "SN⟦U+2066⟧123",
+      "version": "2.00",
+      "speed": 480,
+      "max_power_ma": 100,
+      "device_class": 0,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 3,
+          "sub_class": 0,
+          "protocol": 0,
+          "driver": "usbhid"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "00",
+        "bMaxPower": "100mA",
+        "bNumInterfaces": "1",
+        "busnum": "1",
+        "devnum": "2",
+        "idProduct": "1234",
+        "idVendor": "05ac",
+        "manufacturer": "ACME\u001b[2J\r\nFAKE ROW⟦U+009B⟧31m",
+        "product": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",
+        "removable": "removable",
+        "serial": "SN⟦U+2066⟧123",
+        "speed": "480",
+        "version": "2.00"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  }
+]
