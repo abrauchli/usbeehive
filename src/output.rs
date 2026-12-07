@@ -75,6 +75,10 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         "transport.usb4" => "USB4 link",
         "transport.dp_altmode" => "DisplayPort altmode",
         "transport.tb" => "Thunderbolt 3 altmode",
+        // Offered by the partner but not entered (the active keys above
+        // mean entered). Facts, not warnings — normal style.
+        "transport.dp_advertised" => "DisplayPort altmode advertised (not entered)",
+        "transport.tb_advertised" => "Thunderbolt 3 altmode advertised (not entered)",
         "cable.trust.zero_vid" => "Cable trust: zero VID (likely counterfeit)",
         "cable.trust.vid_unknown" => "Cable trust: unknown VID",
         "cable.trust.reserved_bits" => "Cable trust: reserved bits set",
@@ -689,6 +693,20 @@ mod tests {
 
         let out = render_property_string("transport.dp_altmode", "true");
         assert!(out.contains("DisplayPort altmode"), "{out}");
+
+        // Advertised-but-not-entered altmodes: their own labels, no yellow.
+        let out = render_property_string("transport.dp_advertised", "true");
+        assert!(
+            out.contains("DisplayPort altmode advertised (not entered)"),
+            "{out}"
+        );
+        assert!(!out.contains(YELLOW), "{out}");
+        let out = render_property_string("transport.tb_advertised", "true");
+        assert!(
+            out.contains("Thunderbolt 3 altmode advertised (not entered)"),
+            "{out}"
+        );
+        assert!(!out.contains(YELLOW), "{out}");
 
         let out = render_property_string("cable.trust.zero_vid", "true");
         assert!(out.contains("zero VID"), "{out}");

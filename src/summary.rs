@@ -966,18 +966,28 @@ impl DeviceSummary {
                 .push(("plug_orientation".into(), port.orientation.clone()));
         }
 
-        // Active-transport flags from partner altmodes. SVIDs:
+        // Transport flags from partner altmodes. SVIDs:
         //   0xFF01 — VESA DisplayPort
         //   0x8087 — Intel Thunderbolt 3
+        // Tri-state per SVID: the active key (`transport.dp_altmode` /
+        // `transport.tb`) when the kernel reports the mode entered, else the
+        // `*_advertised` key when the partner only offers it, else nothing.
+        // [inferred] `*_advertised` means "advertised but not entered", never
+        // both keys for one SVID; consumers asking "does it support DP" OR
+        // the two keys.
         if let Some(partner) = &port.partner {
-            let has_dp = partner.altmodes.iter().any(|a| a.svid == 0xFF01);
-            let has_tb = partner.altmodes.iter().any(|a| a.svid == 0x8087);
-            if has_dp {
-                s.properties
-                    .push(("transport.dp_altmode".into(), "true".into()));
-            }
-            if has_tb {
-                s.properties.push(("transport.tb".into(), "true".into()));
+            let flags: [(u16, &str, &str); 2] = [
+                (0xFF01, "transport.dp_altmode", "transport.dp_advertised"),
+                (0x8087, "transport.tb", "transport.tb_advertised"),
+            ];
+            for (svid, active_key, advertised_key) in flags {
+                let mut modes = partner.altmodes.iter().filter(|a| a.svid == svid);
+                let advertised = modes.clone().next().is_some();
+                if modes.any(|a| a.active) {
+                    s.properties.push((active_key.into(), "true".into()));
+                } else if advertised {
+                    s.properties.push((advertised_key.into(), "true".into()));
+                }
             }
         }
 
@@ -1869,37 +1879,70 @@ mod tests {
         assert!(!s.properties.iter().any(|(k, _)| k == "transport.usb3"));
     }
 
-    #[test]
-    fn transport_dp_and_tb_from_partner_altmodes() {
+    /// Transport keys a Type-C port with these `(svid, active)` partner
+    /// altmodes produces, in push order.
+    fn transport_keys_for(altmodes: &[(u16, bool)]) -> Vec<String> {
         use crate::typec::{TypeCAltMode, TypeCPartner};
         let port = TypeCPort {
             port_number: 0,
             partner: Some(TypeCPartner {
-                altmodes: vec![
-                    TypeCAltMode {
-                        svid: 0xFF01,
+                altmodes: altmodes
+                    .iter()
+                    .map(|&(svid, active)| TypeCAltMode {
+                        svid,
                         mode: 1,
-                        active: true,
-                    },
-                    TypeCAltMode {
-                        svid: 0x8087,
-                        mode: 1,
-                        active: false,
-                    },
-                ],
+                        active,
+                    })
+                    .collect(),
                 ..Default::default()
             }),
             ..Default::default()
         };
         let s = DeviceSummary::from_typec_port(&port, None, None, None);
-        assert!(s
-            .properties
+        s.properties
             .iter()
-            .any(|(k, v)| k == "transport.dp_altmode" && v == "true"));
-        assert!(s
-            .properties
-            .iter()
-            .any(|(k, v)| k == "transport.tb" && v == "true"));
+            .filter(|(k, _)| k.starts_with("transport."))
+            .inspect(|(_, v)| assert_eq!(v, "true"))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    #[test]
+    fn transport_dp_and_tb_from_partner_altmodes() {
+        // DP entered, TB only advertised: the inactive TB mode must not
+        // claim the active key.
+        assert_eq!(
+            transport_keys_for(&[(0xFF01, true), (0x8087, false)]),
+            vec!["transport.dp_altmode", "transport.tb_advertised"]
+        );
+    }
+
+    #[test]
+    fn transport_tb_active_only_pushes_active_key() {
+        assert_eq!(transport_keys_for(&[(0x8087, true)]), vec!["transport.tb"]);
+    }
+
+    #[test]
+    fn transport_any_active_entry_wins_for_its_svid() {
+        assert_eq!(
+            transport_keys_for(&[(0xFF01, false), (0xFF01, true)]),
+            vec!["transport.dp_altmode"]
+        );
+    }
+
+    #[test]
+    fn transport_dp_inactive_only_is_advertised() {
+        assert_eq!(
+            transport_keys_for(&[(0xFF01, false)]),
+            vec!["transport.dp_advertised"]
+        );
+    }
+
+    #[test]
+    fn transport_no_altmodes_pushes_no_altmode_key() {
+        assert!(transport_keys_for(&[]).is_empty());
+        // Unknown SVIDs map to nothing either.
+        assert!(transport_keys_for(&[(0x1234, true)]).is_empty());
     }
 
     #[test]

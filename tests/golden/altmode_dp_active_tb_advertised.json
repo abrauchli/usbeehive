@@ -31,6 +31,14 @@
       [
         "plug_orientation",
         "normal"
+      ],
+      [
+        "transport.dp_altmode",
+        "true"
+      ],
+      [
+        "transport.tb_advertised",
+        "true"
       ]
     ],
     "status": "Connected",

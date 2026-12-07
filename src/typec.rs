@@ -27,7 +27,9 @@ pub struct TypeCIdentity {
 
 /// One alternate-mode entry advertised by a Type-C partner or cable.
 ///
-/// Mirrors a `/sys/class/typec/<port>-{partner,cable}.<n>/` directory.
+/// Mirrors a `/sys/class/typec/<port>-partner/<port>-partner.<n>/`
+/// directory: alternate modes are child devices of the partner, not
+/// members of the typec class.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct TypeCAltMode {
     /// Standard or Vendor ID — e.g. `0xFF01` for VESA DisplayPort,
@@ -35,7 +37,8 @@ pub struct TypeCAltMode {
     pub svid: u16,
     /// Mode index within the SVID (the kernel exposes one row per mode).
     pub mode: u32,
-    /// `true` when the altmode has been entered (current contract).
+    /// The kernel's entered state (`active` attribute, `yes`/`no`): `true`
+    /// when the mode has been entered, `false` when it is only advertised.
     pub active: bool,
 }
 

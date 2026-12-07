@@ -207,26 +207,33 @@ pub(super) fn is_bus_port_name(s: &str) -> bool {
         .all(|seg| !seg.is_empty() && seg.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// Enumerate altmode sibling directories for a partner or cable.
+/// Enumerate the alternate modes of a partner (or cable plug) directory.
 ///
-/// The kernel exposes alternate modes as siblings of the partner/cable
-/// directory, named `<prefix>.<mode_index>` (e.g. `port0-partner.0`).
-/// Returns an empty vec when the port directory is unreadable or no
-/// altmodes are present.
-fn read_altmodes(port_dir: &Path, prefix: &str) -> Vec<TypeCAltMode> {
-    let Some(parent) = port_dir.parent() else {
+/// Alternate modes are child devices of the partner, not members of the
+/// typec class: Documentation/driver-api/usb/typec.rst says "the Alternate
+/// Mode devices will not be attached to the typec class" and that partner
+/// modes are presented under `/sys/class/typec/port0-partner/`. Each mode is
+/// a child directory named `<owner>.<index>` (e.g.
+/// `port0-partner/port0-partner.0/`). Per
+/// Documentation/ABI/testing/sysfs-bus-typec the kernel prints `svid` as
+/// hex and `active` as `yes`/`no`.
+///
+/// Entries are returned in index order. Returns an empty vec when the
+/// directory is unreadable or carries no altmodes.
+fn read_altmodes(owner_dir: &Path) -> Vec<TypeCAltMode> {
+    let Some(prefix) = owner_dir.file_name().and_then(|n| n.to_str()) else {
         return Vec::new();
     };
     let needle = format!("{prefix}.");
-    let mut out = Vec::new();
-    for sub in reader::subdirs(parent) {
+    let mut indexed: Vec<(u64, TypeCAltMode)> = Vec::new();
+    for sub in reader::subdirs(owner_dir) {
         let Some(name) = sub.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         let Some(tail) = name.strip_prefix(&needle) else {
             continue;
         };
-        if !tail.bytes().all(|b| b.is_ascii_digit()) {
+        if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
         let Some(svid) = reader::read_hex(sub.join("svid")) else {
@@ -236,13 +243,18 @@ fn read_altmodes(port_dir: &Path, prefix: &str) -> Vec<TypeCAltMode> {
         let active = reader::read_attr(sub.join("active"))
             .map(|s| matches!(s.as_str(), "yes" | "1"))
             .unwrap_or(false);
-        out.push(TypeCAltMode {
-            svid: (svid & 0xFFFF) as u16,
-            mode,
-            active,
-        });
+        indexed.push((
+            tail.parse().unwrap_or(u64::MAX),
+            TypeCAltMode {
+                svid: (svid & 0xFFFF) as u16,
+                mode,
+                active,
+            },
+        ));
     }
-    out
+    // `subdirs` sorts by name, which puts `.10` before `.2`.
+    indexed.sort_by_key(|(i, _)| *i);
+    indexed.into_iter().map(|(_, a)| a).collect()
 }
 
 fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
@@ -282,7 +294,7 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
             pd_name: partner_pd_name(&partner_path),
             usb_name: partner_usb_name(&partner_path),
             identity: read_identity(&partner_path),
-            altmodes: read_altmodes(path, &format!("{name}-partner")),
+            altmodes: read_altmodes(&partner_path),
             raw_attributes: reader::read_all_attrs(&partner_path),
         });
     }
@@ -416,5 +428,54 @@ mod tests {
         std::fs::create_dir_all(partner.join("port0-partner.0")).unwrap();
         std::fs::create_dir_all(partner.join("foo")).unwrap();
         assert_eq!(partner_usb_name(&partner), "");
+    }
+
+    fn write_altmode(dir: &Path, svid: &str, active: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("svid"), format!("{svid}\n")).unwrap();
+        std::fs::write(dir.join("mode"), "1\n").unwrap();
+        std::fs::write(dir.join("active"), format!("{active}\n")).unwrap();
+    }
+
+    #[test]
+    fn partner_altmodes_read_from_partner_children() {
+        let d = reader::tempdir_lite::TmpDir::new("typec-altmodes");
+        let typec = d.path().join("class/typec");
+        std::fs::create_dir_all(typec.join("port0")).unwrap();
+        let partner = typec.join("port0-partner");
+        // Kernel layout: altmodes are children of the partner device.
+        write_altmode(&partner.join("port0-partner.0"), "ff01", "yes");
+        write_altmode(&partner.join("port0-partner.1"), "8087", "no");
+        // Decoy: the sibling layout 0.12.1 scanned; no kernel produces it.
+        write_altmode(&typec.join("port0-partner.2"), "ff01", "yes");
+
+        let ports = enumerate_in(&typec, Path::new("/no/such/usbeehive/psy"));
+        assert_eq!(ports.len(), 1);
+        let partner = ports[0].partner.as_ref().expect("partner");
+        assert_eq!(
+            partner.altmodes,
+            vec![
+                TypeCAltMode {
+                    svid: 0xFF01,
+                    mode: 1,
+                    active: true,
+                },
+                TypeCAltMode {
+                    svid: 0x8087,
+                    mode: 1,
+                    active: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn partner_altmodes_sorted_by_numeric_index() {
+        let d = reader::tempdir_lite::TmpDir::new("typec-altmodes-order");
+        let partner = d.path().join("port0-partner");
+        write_altmode(&partner.join("port0-partner.10"), "8087", "no");
+        write_altmode(&partner.join("port0-partner.2"), "ff01", "no");
+        let svids: Vec<u16> = read_altmodes(&partner).iter().map(|a| a.svid).collect();
+        assert_eq!(svids, vec![0xFF01, 0x8087]);
     }
 }

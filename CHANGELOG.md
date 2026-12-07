@@ -21,7 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pd::VpdVdo`, `pd::decode_vpd_vdo`, `ProductType::Host`,
   `ProductType::PowerBrick`.
 
+- **`transport.dp_advertised` and `transport.tb_advertised` properties.**
+  Additive flags on Devices5, rendered as "DisplayPort altmode advertised
+  (not entered)" and "Thunderbolt 3 altmode advertised (not entered)". They
+  fire when the partner offers the DisplayPort (`0xFF01`) or Thunderbolt 3
+  (`0x8087`) altmode but none of its entries is active. One SVID never
+  carries both its active and its advertised key.
+
 ### Changed
+
+- **`transport.dp_altmode` and `transport.tb` mean "entered".** They now
+  fire only when the kernel reports that altmode `active`; an offered but
+  inactive mode raises the new `*_advertised` key instead. Devices5
+  consumers that want "the partner supports DisplayPort / Thunderbolt 3"
+  must OR the active key with its `*_advertised` key.
 
 - **Cable max power caps delivery at 48 V and shows 240W only for
   EPR-capable cables.** `cable_max_power` / "Cable max power" (and the JSON
@@ -134,6 +147,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Cable max power` and a reserved-bits trust flag. It is now decoded as a
   VPD VDO; the speed, current, power, decode-warning and trust lines are
   gone, and the `cable.vpd` line says what the device is.
+
+- **Partner altmodes are read where the kernel puts them.** Alternate modes
+  are child devices of the partner, `port{N}-partner/port{N}-partner.{M}/`
+  (Documentation/driver-api/usb/typec.rst). The 0.7.0 entry described
+  `port{N}-partner.{M}/` siblings in `/sys/class/typec/`, a layout no kernel
+  produces, so `TypeCPartner.altmodes` stayed empty and `transport.dp_altmode`
+  / `transport.tb` never fired on real hardware. Entries are now read from
+  the partner directory, in index order.
 
 ## [0.12.1] - 2026-09-17
 
