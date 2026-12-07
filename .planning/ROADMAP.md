@@ -86,13 +86,13 @@ Plans:
   3. Every USB device reports its hub depth, raw and external, in JSON and on Devices6, and the CLI tree still shows every hub.
   4. Introspecting the running daemon shows `org.usbeehive.Devices5` and `org.usbeehive.Devices6` on the same object path. Devices6 lists the existing charging and data-rate verdicts through the generic envelope and emits one verdict signal when a verdict appears or clears. The unedited Devices5 tests pass.
   5. Under a continuous stream of udev events the watch loop still refreshes within its maximum-latency cap. A requested timer wake triggers a refresh even with no udev event.
-**Plans**: 3/10 plans executed
+**Plans**: 4/10 plans executed
 
 Plans:
 - [x] 03-01-PLAN.md — Split `summary.rs` into `summary/{mod,usb,typec}.rs`, goldens unchanged (wave 1)
 - [x] 03-02-PLAN.md — Split `dbus.rs` into `dbus/{mod,state,v5,emit}.rs`, pure Devices5 emission plan, Devices5 property allowlist (wave 1)
 - [x] 03-03-PLAN.md — `read_bracketed` and `resolve_link` reader helpers; all USB and Type-C reads through the reader (wave 1)
-- [ ] 03-04-PLAN.md — `run_loop_with`: subsystem list, timer wake, 5 s max-latency cap; daemon on the new loop (wave 2)
+- [x] 03-04-PLAN.md — `run_loop_with`: subsystem list, timer wake, 5 s max-latency cap; daemon on the new loop (wave 2)
 - [ ] 03-05-PLAN.md — `Topology` and `BuildContext`, two-pass build, raw and external hub depth (wave 2)
 - [ ] 03-06-PLAN.md — Verdict envelope, charging/data_rate/hub_power producers, generic verdict diff channel (wave 3)
 - [ ] 03-07-PLAN.md — FIX-11: hub culprit and missing-SuperSpeed-companion attribution, two new golden scenarios (wave 4)
@@ -210,7 +210,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 |-------|----------------|--------|-----------|
 | 1. Golden harness and decode fixes | 7/7 | In Progress | - |
 | 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
-| 3. Model refactor and Devices6 skeleton | 3/10 | In Progress | - |
+| 3. Model refactor and Devices6 skeleton | 4/10 | In Progress | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
 | 6. Network adapters | 0/TBD | Not started | - |

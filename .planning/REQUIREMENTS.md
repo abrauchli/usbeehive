@@ -43,7 +43,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [ ] **MODEL-02**: A verdict envelope and one generic snapshot-diff channel serve all verdict families
 - [x] **MODEL-03**: `summary.rs` and `dbus.rs` are split into modules with no behavior change (goldens unchanged)
 - [x] **MODEL-04**: Sysfs reader gains `read_bracketed` and `resolve_link` helpers (all sysfs reads still go through `sysfs::reader`)
-- [ ] **MODEL-05**: `watch::run_loop` accepts a configurable subsystem list and a timer wake, and the debounce has a maximum-latency cap so chatty events cannot starve refresh
+- [x] **MODEL-05**: `watch::run_loop` accepts a configurable subsystem list and a timer wake, and the debounce has a maximum-latency cap so chatty events cannot starve refresh
 - [ ] **MODEL-06**: Hub depth ("via N hubs", raw and external) is exposed per device for consumers; the CLI keeps the full tree
 
 ### Battery-aware charging (CHG)
@@ -139,7 +139,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | MODEL-02 | Phase 3 | Pending |
 | MODEL-03 | Phase 3 | Complete |
 | MODEL-04 | Phase 3 | Complete |
-| MODEL-05 | Phase 3 | Pending |
+| MODEL-05 | Phase 3 | Complete |
 | MODEL-06 | Phase 3 | Pending |
 | CHG-01 | Phase 4 | Pending |
 | CHG-02 | Phase 4 | Pending |
