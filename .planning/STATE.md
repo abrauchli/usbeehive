@@ -71,6 +71,8 @@ Recent decisions affecting current work:
 - [Phase 01]: 01-03: Capture round trip is byte-identical only without a USB serial; serial fields are blanked in the replay by design
 - [Phase 01]: 01-03: Capture also strips Thunderbolt key and boot_acl, refuses a destination inside the source root, skips links resolving outside the capture
 
+- [Phase 2]: Devices6 design complete (specs DBUS-V6-DESIGN-SPEC.md, DBUS-V6-CONSUMER-SPEC.md): typed core `(ssssssa{sv})` plus sections, generic verdict envelope, `VerdictChanged` and `DevicesChanged` signals, Devices5 served side by side and frozen. Inferred items awaiting user review: `hub_power` family, `cable_trust` never `warning`, Devices5 removal date.
+
 ### Pending Todos
 
 None yet.

@@ -24,7 +24,7 @@ family to the CLI, JSON and Devices6, and can run in parallel. The last phase ad
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [ ] **Phase 1: Golden harness and decode fixes** - Pin 0.12.1 output in golden tests, then fix the verified VDO, PID, classification, transport, escaping and wording bugs as reviewed golden diffs
-- [ ] **Phase 2: Devices6 interface design** - Decide the Devices6 wire contract, the semantic-change ledger and the usbee consumer spec on paper, in parallel with Phase 1
+- [x] **Phase 2: Devices6 interface design** - Decide the Devices6 wire contract, the semantic-change ledger and the usbee consumer spec on paper, in parallel with Phase 1
 - [ ] **Phase 3: Model refactor and Devices6 skeleton** - Topology and BuildContext, verdict envelope, module splits, watch-loop timer wake, hub depth and hub-aware data-rate advice; the daemon serves Devices6 next to Devices5
 - [ ] **Phase 4: Battery-aware charging** - Charging verdicts that know battery state, charge limits and holds, plus the charger hold-back hint
 - [ ] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
@@ -69,10 +69,10 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-- [ ] 02-01-PLAN.md — Design spec sections 1-6: typed core plus sections, typing rules, enum tokens, key/type/since table, Devices5 to Devices6 mapping
-- [ ] 02-02-PLAN.md — Design spec sections 7-13: verdict envelope, VerdictChanged/DevicesChanged, semantic-change ledger, serving decision, introspection XML, worked example, hand-off
-- [ ] 02-03-PLAN.md — Consumer spec sections 1-7: usbee sources, required changes, deletions, ledger-key use, recursiveUnpack(), hub depth, Thunderbolt docks
-- [ ] 02-04-PLAN.md — Consumer spec sections 8-11: key map, v5/v6 transition, ordered usbee change list; cross-check of both specs
+- [x] 02-01-PLAN.md — Design spec sections 1-6: typed core plus sections, typing rules, enum tokens, key/type/since table, Devices5 to Devices6 mapping
+- [x] 02-02-PLAN.md — Design spec sections 7-13: verdict envelope, VerdictChanged/DevicesChanged, semantic-change ledger, serving decision, introspection XML, worked example, hand-off
+- [x] 02-03-PLAN.md — Consumer spec sections 1-7: usbee sources, required changes, deletions, ledger-key use, recursiveUnpack(), hub depth, Thunderbolt docks
+- [x] 02-04-PLAN.md — Consumer spec sections 8-11: key map, v5/v6 transition, ordered usbee change list; cross-check of both specs
 
 **UI hint**: no
 
@@ -197,7 +197,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Golden harness and decode fixes | 3/7 | In Progress | - |
-| 2. Devices6 interface design | 0/4 | Planned | - |
+| 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
 | 3. Model refactor and Devices6 skeleton | 0/TBD | Not started | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
