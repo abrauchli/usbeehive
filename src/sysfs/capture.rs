@@ -36,8 +36,10 @@
 //! made only of normal components. Entries whose canonical path leaves the
 //! source root are skipped. Absolute link targets inside the source root
 //! are rewritten as relative links inside the destination; links that would
-//! resolve outside it are skipped. Files are created with `create_new`, so
-//! nothing pre-existing is overwritten or followed.
+//! resolve outside it are skipped, and so is relative link text with a `..`
+//! after a normal component, which the lexical check cannot follow through
+//! another recreated link. Files are created with `create_new`, so nothing
+//! pre-existing is overwritten or followed.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -505,16 +507,30 @@ fn is_altmode_child(entry: &str, child: &str) -> bool {
 
 /// Resolve relative link text against the link's directory (both relative
 /// to the root) without touching the filesystem. `None` when the result
-/// would climb above the root or the text is not purely relative.
+/// would climb above the root, the text is not purely relative, or a `..`
+/// follows a normal component.
+///
+/// That last rule is what makes the lexical check sound. A leading `..`
+/// run climbs real directories (the link's parent is a mirrored canonical
+/// path), so it ends where the lexical walk says. A `..` after a normal
+/// component would climb out of whatever that component resolves to, and
+/// it can be another recreated link (`A/port -> ../B/port/../../..`) that
+/// leads elsewhere. Kernel links and [`relative_between`] only ever have a
+/// leading `..` run.
 fn resolve_lexically(base: &Path, text: &Path) -> Option<PathBuf> {
     let mut stack: Vec<OsString> = base
         .components()
         .map(|c| c.as_os_str().to_os_string())
         .collect();
+    let mut descended = false;
     for c in text.components() {
         match c {
-            Component::Normal(n) => stack.push(n.to_os_string()),
+            Component::Normal(n) => {
+                descended = true;
+                stack.push(n.to_os_string());
+            }
             Component::CurDir => {}
+            Component::ParentDir if descended => return None,
             Component::ParentDir => {
                 stack.pop()?;
             }
@@ -877,6 +893,51 @@ mod tests {
         assert_eq!(r.skipped, 2);
     }
 
+    /// Every symlink under `dir`, without following any.
+    fn all_links(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in reader::entries(dir) {
+            match e.kind {
+                EntryKind::Symlink => out.push(e.path),
+                EntryKind::Dir => out.extend(all_links(&e.path)),
+                EntryKind::File => {}
+            }
+        }
+        out
+    }
+
+    /// A chained escape the lexical check alone accepted: `1-2/port` leads
+    /// to the root (fine on its own), and `1-1/port -> ../1-2/port/../../..`
+    /// climbs three more levels from there, above the capture. A `..` after
+    /// a normal component is refused, so no recreated link resolves outside
+    /// the destination.
+    #[test]
+    fn chained_relative_link_cannot_escape_the_capture() {
+        let src = TmpDir::new("cap-src");
+        let out = TmpDir::new("cap-out");
+        let devs = src.path().join("bus/usb/devices");
+        w(&devs.join("1-1"), "idVendor", b"046d");
+        w(&devs.join("1-2"), "idVendor", b"046d");
+        symlink("../../../..", devs.join("1-2/port")).unwrap();
+        symlink("../1-2/port/../../..", devs.join("1-1/port")).unwrap();
+
+        let dest = dest_of(&out);
+        let r = capture(src.path(), &dest);
+        assert!(absent(&dest.join("bus/usb/devices/1-1/port")));
+        assert_eq!(
+            link_text(&dest.join("bus/usb/devices/1-2/port")),
+            Path::new("../../../..")
+        );
+        assert_eq!(r.skipped, 1);
+        let dest_canon = reader::canonicalize(&dest).unwrap();
+        let links = all_links(&dest);
+        assert_eq!(links.len(), 1);
+        for l in links {
+            let resolved = reader::canonicalize(&l).unwrap();
+            assert!(resolved.starts_with(&dest_canon), "{}", l.display());
+        }
+    }
+
     #[test]
     fn class_entry_escaping_root_is_skipped() {
         let src = TmpDir::new("cap-src");
@@ -998,6 +1059,14 @@ mod tests {
         );
         assert_eq!(
             resolve_lexically(Path::new("a"), Path::new("../../c")),
+            None
+        );
+        assert_eq!(
+            resolve_lexically(Path::new("a/b"), Path::new("../../.")),
+            Some(PathBuf::new())
+        );
+        assert_eq!(
+            resolve_lexically(Path::new("a/b/c"), Path::new("../d/../e")),
             None
         );
         assert_eq!(
