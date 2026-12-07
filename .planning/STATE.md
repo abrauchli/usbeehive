@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-05-PLAN.md
-last_updated: "2026-12-07T22:46:22.980Z"
+stopped_at: Completed 03-06-PLAN.md
+last_updated: "2026-12-07T22:54:39.825Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-05 (Topology and BuildContext two-pass build; topology.hub_depth_raw/external in CLI JSON)"
-state_head: df2e924cc2f318fddf58b260129573ba95073b84
+last_activity_desc: "Completed 03-06 (verdict envelope with charging, data_rate and hub_power producers; generic verdict diff channel, state_changed, has_generation_events)"
+state_head: 06d20865479fc9c5af58318bed5248ad96164ac3
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 16
+  completed_plans: 17
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 6 of 10
+Plan: 7 of 10
 Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-05 (pure Topology index + BuildContext, from_usb_device_in / from_typec_port_in; Type-C joins, typec_port_for_usb and TB route tree in Topology; hub depth raw/external in json, model and list views of usb_behind_hub and hostile_strings; suites 388 / 223 / 370)
+Last activity: 2026-12-07 — Completed 03-06 (src/verdict.rs: Family/Severity/Culprit tokens, VerdictRef, DeviceSummary::verdicts with charging, data_rate and hub_power producers; SnapshotDiff verdict_raised/updated/cleared, state_changed, has_generation_events; zero golden diff; suites 414 / 240 / 396)
 
-Progress: [████████░░] 76%
+Progress: [████████░░] 81%
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [████████░░] 76%
 | Phase 03 P03 | 2min | 2 tasks | 3 files |
 | Phase 03 P04 | 2min | 2 tasks | 3 files |
 | Phase 03 P05 | 15min | 3 tasks | 16 files |
+| Phase 03 P06 | 5min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -102,6 +103,10 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-05: BuildContext is #[non_exhaustive] with with_topology, so Phases 4-7 add fields without a semver break (inferred, reversible)
 - [Phase 03]: 03-05: hub_chain is root side first; a usb<N> parent ends the chain even if the root hub is not enumerated; any other missing parent leaves hub depth unpublished; hubs carry hub depth too (inferred)
 - [Phase 03]: 03-05: Thunderbolt routes parse as hex with one byte per hop, nearest hop lowest; tb_parent_route drops the highest non-zero byte [ASSUMED kernel encoding]
+- [Phase 03]: 03-06: SnapshotDiff stores VerdictChange { id, family, key: VerdictKey { code, severity, culprit } }, keeping SnapshotDiff: Eq; emitters re-derive the full envelope from the snapshot (inferred, reversible)
+- [Phase 03]: 03-06: a culprit-only change fires verdict_updated (D-10 fingerprint includes culprit) (inferred, reversible)
+- [Phase 03]: 03-06: hub_power publishes only when budget and committed are both known; committed 0 is a real figure; within_budget when committed <= budget (inferred, reversible)
+- [Phase 03]: 03-06: has_generation_events = added, removed, state_changed or any verdict transition; a usb_link_verdict-only changed does not advance Generation
 
 ### Pending Todos
 
@@ -124,6 +129,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T22:46:22.853Z
-Stopped at: Completed 03-05-PLAN.md
+Last session: 2026-12-07T22:54:39.704Z
+Stopped at: Completed 03-06-PLAN.md
 Resume file: None
