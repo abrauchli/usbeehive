@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 1
 current_phase_name: Golden harness and decode fixes
 status: executing
-stopped_at: Completed 01-03-PLAN.md
-last_updated: "2026-12-07T20:22:22.149Z"
+stopped_at: Completed 01-04-PLAN.md
+last_updated: "2026-12-07T20:30:35.918Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 01-03 (--capture-sysfs whitelist capture and replay round trip)"
-state_head: ffb534b999e209c87ffb6a035a9725006c2894cd
+last_activity_desc: Completed 01-04 (revision-aware Cable VDO decoder, 240/100 W rule, reserved-value warning)
+state_head: 1a42e595fc33b994f31b065940bf5fc210bb3492
 progress:
   total_phases: 9
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 11
-  completed_plans: 7
+  completed_plans: 8
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 3 of 7 in current phase
+Plan: 4 of 7 in current phase
 Status: In progress
-Last activity: 2026-12-07 — Completed 01-03 (--capture-sysfs: serial-free whitelist capture, reference JSON, fixture and live USB round trip)
+Last activity: 2026-12-07 — Completed 01-04 (FIX-01..04: revision-aware Cable VDO decoder, 48 V cap with 240 W only for EPR cables, reserved values with a decode warning)
 
-Progress: [██████░░░░] 64%
+Progress: [███████░░░] 73%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [██████░░░░] 64%
 | Phase 01 P01 | 4min | 3 tasks | 69 files |
 | Phase 01 P02 | 3min | 2 tasks | 3 files |
 | Phase 01 P03 | 7min | 2 tasks | 6 files |
+| Phase 01 P04 | 5min | 3 tasks | 46 files |
 
 ## Accumulated Context
 
@@ -70,6 +71,8 @@ Recent decisions affecting current work:
 - [Phase 01]: 01-02: resolver 3 + narrow cargo update -p of the zbus family (zbus 5.13.2, zvariant 5.9.2) instead of a 75-package plain update
 - [Phase 01]: 01-03: Capture round trip is byte-identical only without a USB serial; serial fields are blanked in the replay by design
 - [Phase 01]: 01-03: Capture also strips Thunderbolt key and boot_acl, refuses a destination inside the source root, skips links resolving outside the capture
+- [Phase 01]: 01-04: D-09 (inferred, AWAITING USER): 50 V cables rate 240 W only with the EPR bit, else 100 W; delivery capped at 48 V. Lives only in `pd::cable_max_watts` / `pd::MAX_PD_DELIVERY_VOLTS`
+- [Phase 01]: 01-04: Reserved cable current gives 0 W (unknown); `#[non_exhaustive]` on the decode types; PD 3.x passive bit 3 is `CableVdo.layout_contradiction` (01-05 classifies), never a trust flag (all inferred)
 
 - [Phase 2]: Devices6 design complete (specs DBUS-V6-DESIGN-SPEC.md, DBUS-V6-CONSUMER-SPEC.md): typed core `(ssssssa{sv})` plus sections, generic verdict envelope, `VerdictChanged` and `DevicesChanged` signals, Devices5 served side by side and frozen. Inferred items awaiting user review: `hub_power` family, `cable_trust` never `warning`, Devices5 removal date.
 
@@ -94,6 +97,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:22:22.100Z
-Stopped at: Completed 01-03-PLAN.md
+Last session: 2026-12-07T20:30:35.862Z
+Stopped at: Completed 01-04-PLAN.md
 Resume file: None

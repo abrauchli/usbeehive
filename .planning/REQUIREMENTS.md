@@ -17,10 +17,10 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Bug fixes (FIX)
 
-- [ ] **FIX-01**: Cable VDO max-VBUS decodes encodings 1 and 2 as deprecated (20 V) and only 3 as 50 V, and the decoder is PD-revision-aware (unknown revision reports max VBUS unknown when bits 8..7 are set)
-- [ ] **FIX-02**: Maximum cable power caps delivery at 48 V (240 W, not 250 W) everywhere it is baked in (`pd.rs`, `cable.rs`, `diagnostic.rs`, README, tests); 240 W is shown only when the EPR-capable bit is set, otherwise 100 W *(inferred, deviates from upstream)*
-- [ ] **FIX-03**: VBUS-through-cable is read only for active cables; the reserved-bits check follows the cable type (bit 3 is SOP'' controller on active cables, a contradiction on passive) and only for PD 3.x revisions
-- [ ] **FIX-04**: Reserved speed (5-7) and current (3) values stay visible as `Reserved` variants and produce a warning instead of mapping silently to USB 2.0 / default; the decoder signature changes once
+- [x] **FIX-01**: Cable VDO max-VBUS decodes encodings 1 and 2 as deprecated (20 V) and only 3 as 50 V, and the decoder is PD-revision-aware (unknown revision reports max VBUS unknown when bits 8..7 are set)
+- [x] **FIX-02**: Maximum cable power caps delivery at 48 V (240 W, not 250 W) everywhere it is baked in (`pd.rs`, `cable.rs`, `diagnostic.rs`, README, tests); 240 W is shown only when the EPR-capable bit is set, otherwise 100 W *(inferred, deviates from upstream)*
+- [x] **FIX-03**: VBUS-through-cable is read only for active cables; the reserved-bits check follows the cable type (bit 3 is SOP'' controller on active cables, a contradiction on passive) and only for PD 3.x revisions
+- [x] **FIX-04**: Reserved speed (5-7) and current (3) values stay visible as `Reserved` variants and produce a warning instead of mapping silently to USB 2.0 / default; the decoder signature changes once
 - [ ] **FIX-05**: DFP product type 2 = Host and 3 = Power Brick; the test at `pd.rs:308` asserts the right mapping; USB4 speed labels read "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)" and "USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)"
 - [ ] **FIX-06**: `product_id` is Product VDO bits 31:16 (not bcdDevice), with fixtures that distinguish the two
 - [ ] **FIX-07**: Active/passive classification never downgrades a cable the kernel reports as active; a passive-claiming VDO with bit 3 set counts as evidence of active; the cable VDO is decoded only when the ID header says cable; the VPD VDO decoder exists
@@ -119,10 +119,10 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | HARN-02 | Phase 1 | Complete |
 | HARN-03 | Phase 1 | Complete |
 | HARN-04 | Phase 1 | Complete |
-| FIX-01 | Phase 1 | Pending |
-| FIX-02 | Phase 1 | Pending |
-| FIX-03 | Phase 1 | Pending |
-| FIX-04 | Phase 1 | Pending |
+| FIX-01 | Phase 1 | Complete |
+| FIX-02 | Phase 1 | Complete |
+| FIX-03 | Phase 1 | Complete |
+| FIX-04 | Phase 1 | Complete |
 | FIX-05 | Phase 1 | Pending |
 | FIX-06 | Phase 1 | Pending |
 | FIX-07 | Phase 1 | Pending |
