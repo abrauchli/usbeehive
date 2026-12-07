@@ -64,17 +64,18 @@ pub(super) fn link(
 }
 
 /// Spec table 4.22, from the SuperSpeedPlus sublink rollup
-/// ([`crate::bos::BosDescriptors::gen_label`]). `None` for no capability
-/// and for a rollup outside the table.
+/// ([`crate::bos::BosDescriptors::gen_label`]). `None` for no capability;
+/// a rollup outside the table is the table's `unknown` row.
 pub(super) fn capable_gen_token(label: &str) -> Option<&'static str> {
     match label {
+        "" => None,
         "Gen 1x1" => Some("gen1x1"),
         "Gen 1x2" => Some("gen1x2"),
         "Gen 2x1" => Some("gen2x1"),
         "Gen 2x2" => Some("gen2x2"),
         "Gen 3x1" => Some("gen3x1"),
         "Gen 3x2" => Some("gen3x2"),
-        _ => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -152,7 +153,7 @@ mod tests {
         assert_eq!(capable_gen_token("Gen 2x2"), Some("gen2x2"));
         assert_eq!(capable_gen_token("Gen 3x2"), Some("gen3x2"));
         assert_eq!(capable_gen_token(""), None);
-        // Unmapped: no key, never the raw label.
-        assert_eq!(capable_gen_token("Gen 2x4"), None);
+        // Unmapped: the table's `unknown` row, never the raw label.
+        assert_eq!(capable_gen_token("Gen 2x4"), Some("unknown"));
     }
 }

@@ -104,8 +104,10 @@ fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
         .filter(|&v| v > 0)
 }
 
-/// Spec table 4.5. `None` for [`PowerRole::Unknown`]: no PD information
-/// publishes no key.
+/// Spec table 4.5. `None` for [`PowerRole::Unknown`]: it means "no PD
+/// information", an absent fact rather than an unmapped value, so it
+/// publishes no key (spec section 3, rule 4; an empty port keeps no
+/// `power` section). Every [`PowerRole`] variant is mapped.
 pub(super) fn power_role_token(r: PowerRole) -> Option<&'static str> {
     match r {
         PowerRole::Source => Some("source"),

@@ -11,7 +11,9 @@
 //! exist for it to point at. `tb_route` and `tb_depth` are Phase 5 too.
 //!
 //! Every enum goes through an explicit `match` to its section 4 token
-//! (tables 4.12, 4.13); an unmapped kernel string publishes no key.
+//! (tables 4.12, 4.13). An empty string (the kernel's own `unknown`
+//! connect type included) publishes no key; any other unmapped kernel
+//! string is the table's `unknown` row (spec section 4).
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
@@ -88,19 +90,20 @@ pub(super) fn topology(
 }
 
 /// Spec table 4.12, from the kernel port `connect_type`. `None` for the
-/// kernel's own `unknown` (the reader already maps it to `""`) and for a
-/// string outside the table.
+/// kernel's own `unknown` (the reader already maps it to `""`); any other
+/// string outside the table is the table's `unknown` row.
 pub(super) fn connect_type_token(kernel: &str) -> Option<&'static str> {
     match kernel {
+        "" | "unknown" => None,
         "hotplug" => Some("hotplug"),
         "hardwired" => Some("hardwired"),
         "not used" => Some("not_used"),
-        _ => None,
+        _ => Some("unknown"),
     }
 }
 
 /// Spec table 4.13, from the companion port's kernel `state`. `None` for an
-/// empty or unmapped string.
+/// empty string; an unmapped state is the table's `unknown` row.
 pub(super) fn peer_port_state_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "not attached" => Some("not_attached"),
@@ -112,7 +115,8 @@ pub(super) fn peer_port_state_token(kernel: &str) -> Option<&'static str> {
         "addressed" => Some("addressed"),
         "configured" => Some("configured"),
         "suspended" => Some("suspended"),
-        _ => None,
+        "" => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -265,12 +269,12 @@ mod tests {
         assert_eq!(connect_type_token("not used"), Some("not_used"));
         assert_eq!(connect_type_token("unknown"), None);
         assert_eq!(connect_type_token(""), None);
-        assert_eq!(connect_type_token("wireless"), None);
+        assert_eq!(connect_type_token("wireless"), Some("unknown"));
 
         assert_eq!(peer_port_state_token("not attached"), Some("not_attached"));
         assert_eq!(peer_port_state_token("configured"), Some("configured"));
         assert_eq!(peer_port_state_token("suspended"), Some("suspended"));
         assert_eq!(peer_port_state_token(""), None);
-        assert_eq!(peer_port_state_token("error"), None);
+        assert_eq!(peer_port_state_token("error"), Some("unknown"));
     }
 }

@@ -4,7 +4,10 @@
 //! alternate mode is (not) up.
 //!
 //! Every enum goes through an explicit `match` to its section 4 token
-//! (tables 4.15-4.20, 4.25); an unmapped kernel string publishes no key.
+//! (tables 4.15-4.20, 4.25). An empty kernel string (and the kernel's own
+//! `unknown` orientation, or an undefined product type) publishes no key;
+//! any other value outside a table is that table's `unknown` row (spec
+//! section 4).
 //! Flags known to be `false` are published (spec section 3, rule 5).
 //! `dp_lanes` and `dp_pin_assignment` are Phase 7.
 
@@ -137,8 +140,7 @@ fn billboard_keys(bb: &BillboardCapability) -> SectionMap {
     let failures: Vec<String> = bb
         .failure_reasons()
         .into_iter()
-        .filter_map(billboard_failure_token)
-        .map(str::to_string)
+        .map(|r| billboard_failure_token(r).to_string())
         .collect();
     put(&mut map, "billboard_failures", failures);
     map
@@ -149,7 +151,8 @@ pub(super) fn data_role_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "host" => Some("host"),
         "device" => Some("device"),
-        _ => None,
+        "" => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -158,7 +161,8 @@ pub(super) fn power_role_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "source" => Some("source"),
         "sink" => Some("sink"),
-        _ => None,
+        "" => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -168,7 +172,8 @@ pub(super) fn port_type_token(kernel: &str) -> Option<&'static str> {
         "source" => Some("source"),
         "sink" => Some("sink"),
         "dual" | "drp" => Some("dual_role"),
-        _ => None,
+        "" => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -179,7 +184,8 @@ pub(super) fn power_op_mode_token(kernel: &str) -> Option<&'static str> {
         "1.5A" => Some("typec_1_5a"),
         "3.0A" => Some("typec_3_0a"),
         "usb_power_delivery" => Some("usb_power_delivery"),
-        _ => None,
+        "" => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -189,7 +195,8 @@ pub(super) fn orientation_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "normal" => Some("normal"),
         "reverse" => Some("reverse"),
-        _ => None,
+        "" | "unknown" => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -203,12 +210,13 @@ pub(super) fn billboard_state_token(s: AltModeState) -> &'static str {
     }
 }
 
-/// Spec table 4.20, from [`BillboardCapability::failure_reasons`].
-pub(super) fn billboard_failure_token(reason: &str) -> Option<&'static str> {
+/// Spec table 4.20, from [`BillboardCapability::failure_reasons`]. An
+/// unmapped reason is the table's `unknown` row.
+pub(super) fn billboard_failure_token(reason: &str) -> &'static str {
     match reason {
-        "no_usb_pd" => Some("no_usb_pd"),
-        "no_battery" => Some("no_battery"),
-        _ => None,
+        "no_usb_pd" => "no_usb_pd",
+        "no_battery" => "no_battery",
+        _ => "unknown",
     }
 }
 
@@ -217,7 +225,8 @@ pub(super) fn billboard_failure_token(reason: &str) -> Option<&'static str> {
 /// The ID Header decoder shares one UFP table between SOP and SOP', so a
 /// partner's type 3 decodes as [`ProductType::PassiveCable`]: on SOP that
 /// value is a PSD (USB-PD R3.1 Table 6.30). Type 4 is reserved on SOP.
-/// `None` for an undefined field.
+/// `None` for an undefined field; a DFP-only type in the UFP field (or a
+/// future variant) is the table's `unknown` row.
 pub(super) fn partner_ufp_type_token(t: ProductType) -> Option<&'static str> {
     match t {
         ProductType::Hub => Some("hub"),
@@ -226,21 +235,24 @@ pub(super) fn partner_ufp_type_token(t: ProductType) -> Option<&'static str> {
         ProductType::Ama => Some("ama"),
         ProductType::Vpd => Some("vpd"),
         ProductType::ActiveCable | ProductType::Other => Some("other"),
-        ProductType::Host | ProductType::PowerBrick | ProductType::Undefined => None,
-        // `ProductType` is non-exhaustive: a future variant has no token.
+        ProductType::Undefined => None,
+        ProductType::Host | ProductType::PowerBrick => Some("unknown"),
+        // `ProductType` is non-exhaustive: a future variant has no token yet.
         #[allow(unreachable_patterns)]
-        _ => None,
+        _ => Some("unknown"),
     }
 }
 
-/// Spec table 4.25 for the partner's DFP product type (FIX-05).
+/// Spec table 4.25 for the partner's DFP product type (FIX-05). `None` for
+/// an undefined field; a UFP-only type in the DFP field is `unknown`.
 pub(super) fn partner_dfp_type_token(t: ProductType) -> Option<&'static str> {
     match t {
+        ProductType::Undefined => None,
         ProductType::Hub => Some("hub"),
         ProductType::Host => Some("host"),
         ProductType::PowerBrick => Some("power_brick"),
         ProductType::Other => Some("other"),
-        _ => None,
+        _ => Some("unknown"),
     }
 }
 
@@ -309,6 +321,27 @@ mod tests {
         ] {
             assert!(!map.contains_key(key), "{key} must be absent");
         }
+    }
+
+    #[test]
+    fn unmapped_kernel_values_publish_unknown_and_empty_ones_no_key() {
+        let odd = TypeCPort {
+            data_role: "[dual]".into(),
+            power_op_mode: "5.0A".into(),
+            orientation: "sideways".into(),
+            port_type: String::new(),
+            ..port(None)
+        };
+        let s = DeviceSummary::from_typec_port(&odd, None, None, None);
+        let (_, map) = typec(&s, &BuildContext::default()).unwrap();
+        // Spec section 4: a value the daemon cannot map is `unknown`, never
+        // the raw kernel string and never a missing key.
+        assert_eq!(get(&map, "data_role"), Some(&Value::from("unknown")));
+        assert_eq!(get(&map, "power_op_mode"), Some(&Value::from("unknown")));
+        assert_eq!(get(&map, "orientation"), Some(&Value::from("unknown")));
+        // An empty kernel attribute is an absent fact: no key.
+        assert!(!map.contains_key("port_type"), "{map:?}");
+        assert_eq!(get(&map, "power_role"), Some(&Value::from("sink")));
     }
 
     #[test]
@@ -427,18 +460,23 @@ mod tests {
     #[test]
     fn tokens_follow_tables_4_15_to_4_20_and_4_25() {
         assert_eq!(data_role_token("host"), Some("host"));
-        assert_eq!(data_role_token("dual"), None);
+        assert_eq!(data_role_token("dual"), Some("unknown"));
+        assert_eq!(data_role_token(""), None);
         assert_eq!(power_role_token("source"), Some("source"));
         assert_eq!(power_role_token(""), None);
+        assert_eq!(power_role_token("dual"), Some("unknown"));
         assert_eq!(port_type_token("drp"), Some("dual_role"));
         assert_eq!(port_type_token("sink"), Some("sink"));
-        assert_eq!(port_type_token("weird"), None);
+        assert_eq!(port_type_token("weird"), Some("unknown"));
         assert_eq!(power_op_mode_token("1.5A"), Some("typec_1_5a"));
         assert_eq!(power_op_mode_token("3.0A"), Some("typec_3_0a"));
         assert_eq!(power_op_mode_token("default"), Some("default"));
-        assert_eq!(power_op_mode_token("5A"), None);
+        assert_eq!(power_op_mode_token("5A"), Some("unknown"));
+        assert_eq!(power_op_mode_token(""), None);
         assert_eq!(orientation_token("reverse"), Some("reverse"));
         assert_eq!(orientation_token("unknown"), None);
+        assert_eq!(orientation_token(""), None);
+        assert_eq!(orientation_token("sideways"), Some("unknown"));
         assert_eq!(
             billboard_state_token(AltModeState::NotAttempted),
             "not_attempted"
@@ -447,15 +485,23 @@ mod tests {
             billboard_state_token(AltModeState::UnspecifiedError),
             "unspecified_error"
         );
-        assert_eq!(billboard_failure_token("no_battery"), Some("no_battery"));
-        assert_eq!(billboard_failure_token("other"), None);
+        assert_eq!(billboard_failure_token("no_battery"), "no_battery");
+        assert_eq!(billboard_failure_token("other"), "unknown");
         assert_eq!(partner_ufp_type_token(ProductType::Hub), Some("hub"));
         assert_eq!(
             partner_ufp_type_token(ProductType::PassiveCable),
             Some("psd")
         );
         assert_eq!(partner_ufp_type_token(ProductType::Undefined), None);
+        assert_eq!(
+            partner_ufp_type_token(ProductType::PowerBrick),
+            Some("unknown")
+        );
         assert_eq!(partner_dfp_type_token(ProductType::Host), Some("host"));
-        assert_eq!(partner_dfp_type_token(ProductType::Peripheral), None);
+        assert_eq!(
+            partner_dfp_type_token(ProductType::Peripheral),
+            Some("unknown")
+        );
+        assert_eq!(partner_dfp_type_token(ProductType::Undefined), None);
     }
 }

@@ -4,7 +4,8 @@
 //! `quirks` is an `as` of table 4.24 tokens, ascending by bit, from the
 //! same [`crate::usb::UsbDevice::quirk_names`] the CLI and Devices5 use.
 //! Every USB entry carries the key, an empty list when the kernel applied
-//! no quirk. A name outside the table is dropped, never sent raw. The
+//! no quirk. A name outside the table is the table's `unknown` row, never
+//! sent raw. The
 //! fault counters (`over_current_count`, `reenumeration_count`) are
 //! Phase 8 (LIVE-02).
 
@@ -20,7 +21,7 @@ pub(super) fn kernel(
     let quirks: Vec<String> = dev
         .quirk_names()
         .iter()
-        .filter_map(|name| quirk_token(name))
+        .map(|name| quirk_token(name))
         .collect();
     let mut map = SectionMap::new();
     put(&mut map, "quirks", quirks);
@@ -29,8 +30,8 @@ pub(super) fn kernel(
 
 /// Spec table 4.24, from a [`crate::usb::quirk_names`] name. A bit this
 /// build has no name for (`bit<N>`) becomes `bit_<N>`; anything else
-/// outside the table is `None`.
-pub(super) fn quirk_token(name: &str) -> Option<String> {
+/// outside the table is the table's `unknown` row.
+pub(super) fn quirk_token(name: &str) -> String {
     let token = match name {
         "STRING_FETCH_255" => "string_fetch_255",
         "RESET_RESUME" => "reset_resume",
@@ -52,11 +53,14 @@ pub(super) fn quirk_token(name: &str) -> Option<String> {
         "NO_BOS" => "no_bos",
         "FORCE_ONE_CONFIG" => "force_one_config",
         other => {
-            let bit: u32 = other.strip_prefix("bit")?.parse().ok()?;
-            return (bit < u32::BITS).then(|| format!("bit_{bit}"));
+            return other
+                .strip_prefix("bit")
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|&bit| bit < u32::BITS)
+                .map_or_else(|| "unknown".to_string(), |bit| format!("bit_{bit}"));
         }
     };
-    Some(token.to_string())
+    token.to_string()
 }
 
 #[cfg(test)]
@@ -97,18 +101,16 @@ mod tests {
     }
 
     #[test]
-    fn every_known_bit_has_a_token_and_unmapped_names_are_dropped() {
+    fn every_known_bit_has_a_token_and_unmapped_names_are_unknown() {
         for name in quirk_names(u32::MAX) {
-            let token = quirk_token(&name).unwrap_or_else(|| panic!("{name} unmapped"));
+            let token = quirk_token(&name);
+            assert_ne!(token, "unknown", "{name} unmapped");
             assert_eq!(token, token.to_ascii_lowercase());
         }
-        assert_eq!(
-            quirk_token("STRING_FETCH_255").as_deref(),
-            Some("string_fetch_255")
-        );
-        assert_eq!(quirk_token("bit31").as_deref(), Some("bit_31"));
-        assert_eq!(quirk_token("NEW_QUIRK"), None);
-        assert_eq!(quirk_token("bit"), None);
-        assert_eq!(quirk_token("bit99"), None);
+        assert_eq!(quirk_token("STRING_FETCH_255"), "string_fetch_255");
+        assert_eq!(quirk_token("bit31"), "bit_31");
+        assert_eq!(quirk_token("NEW_QUIRK"), "unknown");
+        assert_eq!(quirk_token("bit"), "unknown");
+        assert_eq!(quirk_token("bit99"), "unknown");
     }
 }
