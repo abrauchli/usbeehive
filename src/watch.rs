@@ -31,7 +31,45 @@
 //! }
 //! ```
 //!
-//! For a complete debounced render-loop, use [`run_loop`].
+//! For a complete debounced render-loop, use [`run_loop`], or
+//! [`run_loop_with`] to choose the subsystems, the debounce and its cap.
+//!
+//! # Refresh timing
+//!
+//! [`run_loop_with`] takes a [`WatchConfig`]:
+//!
+//! - **Debounce.** After a burst of uevents the callback runs once,
+//!   `debounce` after the last event.
+//! - **Max-latency cap.** Every event restarts the debounce, but never past
+//!   `max_latency` after the first pending event, so a device that keeps
+//!   emitting uevents (a flapping cable, a chatty battery) cannot starve
+//!   refreshes.
+//! - **Timer wakes.** The callback returns the next wake it wants
+//!   (`Some(instant)`), or `None` for none; each return replaces the
+//!   previous request. A due wake runs the callback with
+//!   [`RefreshReason::Timer`] with no uevent. A wake that is due when an
+//!   event-driven refresh fires is absorbed by that refresh.
+//!
+//! The timing logic is the pure [`Debounce`]; it takes the clock as an
+//! argument and is tested without udev.
+//!
+//! ```no_run
+//! use std::time::Duration;
+//! use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
+//!
+//! let config = WatchConfig {
+//!     debounce: Duration::from_millis(500),
+//!     max_latency: Duration::from_secs(5),
+//!     ..WatchConfig::default()
+//! };
+//! run_loop_with(config, |reason| {
+//!     if reason == RefreshReason::Timer {
+//!         println!("timer wake");
+//!     }
+//!     Ok(None)
+//! })
+//! .unwrap();
+//! ```
 
 #![allow(unsafe_code)]
 
@@ -463,6 +501,87 @@ mod tests {
             1
         );
         assert_eq!(poll_timeout_ms(Some(t0 + DEBOUNCE), t0), 500);
+    }
+
+    /// Feed an event every `DEBOUNCE / 2` from `start`, checking `due` at
+    /// each step as `run_loop_with` does, and return when it fired. The
+    /// deadline must never move past `start + MAX_LATENCY`.
+    fn stream_until_refresh(d: &mut Debounce, start: Instant) -> Instant {
+        let step = DEBOUNCE / 2;
+        let mut t = start;
+        while t <= start + MAX_LATENCY * 2 {
+            d.on_event(t);
+            let deadline = d.next_deadline().expect("an event is pending");
+            assert!(
+                deadline <= start + MAX_LATENCY,
+                "deadline {:?} past the cap",
+                deadline - start
+            );
+            if let Some(reason) = d.due(t) {
+                assert_eq!(reason, RefreshReason::Hotplug);
+                return t;
+            }
+            t += step;
+        }
+        panic!("a continuous event stream starved the refresh");
+    }
+
+    #[test]
+    fn debounce_continuous_events_refresh_at_the_max_latency_cap() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        let fired = stream_until_refresh(&mut d, t0);
+        // Steps are DEBOUNCE / 2 apart and divide MAX_LATENCY, so the
+        // first step at or after the cap is the cap itself.
+        assert_eq!(fired, t0 + MAX_LATENCY);
+        assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn debounce_next_event_after_a_refresh_starts_a_fresh_window() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        let fired = stream_until_refresh(&mut d, t0);
+
+        let e = fired + Duration::from_millis(100);
+        d.on_event(e);
+        assert_eq!(d.next_deadline(), Some(e + DEBOUNCE));
+        assert_eq!(d.due(e + DEBOUNCE), Some(RefreshReason::Hotplug));
+
+        // A new burst is capped from its own first event, not from t0.
+        let e2 = e + Duration::from_secs(1);
+        assert_eq!(stream_until_refresh(&mut d, e2), e2 + MAX_LATENCY);
+    }
+
+    #[test]
+    fn debounce_event_and_due_timer_coalesce_into_one_hotplug() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        d.on_event(t0);
+        d.set_timer(Some(t0 + Duration::from_millis(100)));
+        let now = t0 + DEBOUNCE;
+        assert_eq!(d.due(now), Some(RefreshReason::Hotplug));
+        assert_eq!(d.due(now), None);
+        assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn debounce_set_timer_none_cancels_the_wake() {
+        let t0 = Instant::now();
+        let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
+        d.set_timer(Some(t0 + Duration::from_secs(1)));
+        assert_eq!(d.next_deadline(), Some(t0 + Duration::from_secs(1)));
+        d.set_timer(None);
+        assert_eq!(d.next_deadline(), None);
+        assert_eq!(d.due(t0 + Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn watch_config_defaults() {
+        let cfg = WatchConfig::default();
+        assert_eq!(cfg.subsystems, vec!["usb".to_string(), "typec".to_string()]);
+        assert_eq!(cfg.debounce, Duration::from_millis(500));
+        assert_eq!(cfg.max_latency, Duration::from_secs(5));
     }
 
     // Real watcher construction needs libudev. Inside this repo's CI we have
