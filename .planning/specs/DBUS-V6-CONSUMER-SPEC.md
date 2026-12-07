@@ -34,7 +34,7 @@ Every usbee file below was read at `63a2b20`. File paths are relative to
 | `src/device-icon.js` | `DEVICE_CLASS_ICON` (19 Devices5 `DeviceClass` names), `iconForDevice` (`'TypeCPort'` shortcut) | A token-compare site the plan did not list (section 2, item 8) |
 | `dbus-iface.xml` | The single `org.usbeehive.Devices5` interface element (byte-compared against `IFACE_XML` by usbee's tests) | Section 2, item 1; the replacement XML is section 9.4 (plan 02-04) |
 | `schemas/org.gnome.shell.extensions.usbee.gschema.xml` | Keys `port-mutes` (`as`, stringified port numbers), `data-rate-mutes` (`a(ss)`, id and headline pairs), `device-change-notify-scope` (`all`, `power`, `off`) | The two mute lists that unify as `verdict-mutes` (section 3); the migration is section 9.2 (plan 02-04) |
-| `prefs.js` | The muted-rows builder reading `port-mutes` and `data-rate-mutes`, its `GLib.markup_escape_text` use | The mute lists have a second reader, in the preferences process (section 3) |
+| `prefs.js` | The muted-rows builder reading `port-mutes` and `data-rate-mutes`, its `GLib.markup_escape_text` use; `USBEEHIVE_IFACE_XML`, its own minimal proxy declaring only `Version` on `org.usbeehive.Devices5` | The mute lists have a second reader, in the preferences process (section 3); the preferences window gates the daemon version through a second interface declaration (section 9.1) |
 | `tests/dbus-client.test.js` | The proxy double (`ListDevicesRemote`, `connectSignal` recorder) and the source-grep checks for `connectSignal('DeviceChanged'`, `connectSignal('DataRateDegraded'`, `connectSignal('DataRateRestored'` | The signal-set change breaks these assertions on purpose (section 2, item 2; test impact is section 9.3, plan 02-04) |
 
 Searches run over `src/`, `prefs.js` and `extension.js` to establish what
@@ -56,7 +56,8 @@ dual-interface code (D-12, design section 10).
    (`org.usbeehive.Devices`) and `OBJECT_PATH` (`/org/usbeehive/Devices`)
    stay (D-01). `IFACE_XML` and `dbus-iface.xml` are replaced by the Devices6
    element of design section 11 (the exact usbee copy is section 9.4, plan
-   02-04). `ListPorts` and `Diagnose` are no longer declared (D-06; usbee
+   02-04), and `prefs.js` `USBEEHIVE_IFACE_XML` names the same interface.
+   `ListPorts` and `Diagnose` are no longer declared (D-06; usbee
    never called either). `Refresh` now returns the `Generation` (`u`), not
    the entry count; usbee declares it but calls it nowhere, so only the
    argument name changes.
@@ -900,3 +901,35 @@ changes" in its out-of-scope table ("Separate repo and GSD project") and
 the adoption as FUT-04 ("usbee adoption of Devices6 (belongs to the usbee
 repo)"). This spec is the input that project plans from; usbeehive ships
 none of it.
+
+Phase 2 success criteria (ROADMAP Phase 2), with the sections of the two
+specs that satisfy each ("design" is `DBUS-V6-DESIGN-SPEC.md`, "consumer"
+this file):
+
+- SC1 (typed core plus `a{sv}` sections; a key/type/since entry for every
+  milestone field; a published key never changes type; a missing key means
+  unknown): design 2.1 (core `(ssssssa{sv})`, D-02), 2.2 (sections, D-03),
+  3 (typing and evolution rules, D-04), 5 (key/type/since table: `battery`,
+  `link.host_max_mbps` and `verdicts.data_link` for the data link,
+  `link.tb_generation` and the other Thunderbolt link keys, `network`,
+  `trust` and `verdicts.cable_trust`, `cable.emarker_chip_vendor`,
+  `identity.vendor_source`, `identity.xid`, `topology.hub_depth_raw` and
+  `topology.hub_depth_external`, `typec.dp_lanes`, `display`,
+  `kernel.over_current_count` and `verdicts.fault`, `sources`).
+- SC2 (one generic verdict shape, one verdict signal, a grouped change event
+  with `reconnected`, replacing the per-family pairs): design 7.1 and 7.2
+  (D-08, D-09), 8.1 `VerdictChanged`, 8.2 `DevicesChanged` (D-10, D-11),
+  8.3 replaced Devices5 members; consumer 2 (items 2, 5, 6) and 3.
+- SC3 (semantic-change ledger with old meaning, new meaning, and how
+  Devices6 and the CHANGELOG carry it): design 9 (D-13); consumer 4 (usbee's
+  reader of every ledger row).
+- SC4 (serving decision: one object path, both interfaces with the corrected
+  values, Devices5 signatures byte-identical and its tests frozen): design
+  10 and 11 (D-12, the Devices5 deprecation annotation); consumer 9 (the
+  transition for usbee).
+- SC5 (consumer spec citing the usbee source, deletions, ledger-key uses,
+  `recursiveUnpack()`, hub depth, Thunderbolt docks with their own xHCI):
+  consumer 1 (sources at `63a2b20`: `notifier.js`, `dbus-client.js`,
+  `link-verdict.js` and `popover.js` verdict rendering), 3 (deletions,
+  D-15), 4 (ledger keys), 5 (`recursiveUnpack()`), 6 (hub depth, D-14), 7
+  (Thunderbolt docks), and 8-10 (key map, transition, ordered change list).
