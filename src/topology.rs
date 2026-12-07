@@ -116,8 +116,10 @@ impl<'a> Topology<'a> {
     /// missing from the index (an orphan), because the depth is then
     /// unknown.
     ///
-    /// The walk follows `parent_bus_port`, which is strictly shorter at
-    /// every step, so a crafted name cannot make it loop.
+    /// The walk follows `parent_bus_port`: every step either drops the part
+    /// after the last `.` or reaches a `usb<bus>` name, which has no parent,
+    /// so a crafted name cannot make it loop. (A step can lengthen the name:
+    /// `1-1` becomes `usb1`.)
     pub fn hub_chain(&self, bus_port: &str) -> Option<Vec<&'a UsbDevice>> {
         let dev = self.usb(bus_port)?;
         if dev.is_root_hub || is_root_hub_name(&dev.bus_port) {
@@ -330,6 +332,20 @@ mod tests {
 
     fn depth(raw: u32, external: u32) -> Option<HubDepth> {
         Some(HubDepth { raw, external })
+    }
+
+    #[test]
+    fn hub_chain_terminates_on_names_that_grow() {
+        // IN-05: `usb1-2` has the parent `usbusb1`, longer than itself and
+        // not a root-hub name; it has no parent, so the walk still ends.
+        let usb = [
+            hub("usb1-2", "", ""),
+            hub("usbusb1", "", ""),
+            dev("usb1-2.3"),
+        ];
+        let t = Topology::build(&usb, &[], &[], &[]);
+        assert_eq!(t.hub_chain("usb1-2.3"), None);
+        assert_eq!(t.hub_depth("usb1-2.3"), None);
     }
 
     #[test]
