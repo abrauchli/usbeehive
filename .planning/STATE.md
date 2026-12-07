@@ -4,17 +4,17 @@ milestone: v0.13
 milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
-status: executing
-stopped_at: Completed 03-09-PLAN.md
-last_updated: "2026-12-07T23:28:13.887Z"
+status: verifying
+stopped_at: Completed 03-10-PLAN.md
+last_updated: "2026-12-07T23:36:55.533Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-09 (Devices6 link, topology, power, typec, cable, trust and kernel sections; final Features)"
-state_head: f024100578fc7d65a5d612e1850c5e0b2e71fcdc
+last_activity_desc: "Completed 03-10 (live-bus smoke script, Phase 3 docs and Devices5 deprecation note, unknown for unmapped Devices6 tokens, release gate green)"
+state_head: db74e4f74231156869be984f788c5f7c9b1641d4
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 20
+  completed_plans: 21
 ---
 
 # Project State
@@ -30,10 +30,10 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
 Plan: 10 of 10
-Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-09 (Devices6 sections link, topology (hub depth, parent_id, typec_port_id / usb_device_id), power (pdos aa{sv}), typec (altmodes, Billboard), cable, trust (graded trust.flags), kernel (quirk tokens); Features lists 12 names; no golden diff; suites 432 / 256 / 490)
+Status: All 10 plans executed — ready for verification
+Last activity: 2026-12-07 — Completed 03-10 (scripts/dbus-smoke.sh proves Devices5 + Devices6 on a live private bus; unmapped Devices6 enum values publish `unknown`; CHANGELOG/README/AGENTS.md/dbus docs for Phase 3, Devices5 deprecated in docs only; nine-command release gate green; suites 432 / 256 / 491)
 
-Progress: [█████████░] 95%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -67,6 +67,7 @@ Progress: [█████████░] 95%
 | Phase 03 P07 | 6min | 3 tasks | 19 files |
 | Phase 03 P08 | 8min | 3 tasks | 10 files |
 | Phase 03 P09 | 20min | 3 tasks | 9 files |
+| Phase 03 P10 | 6min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -120,10 +121,16 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-09: unmapped values publish no key in the new Devices6 sections (plan rule); spec section 4 and 03-08 identity use `unknown`, so 03-10 reconciles (inferred)
 - [Phase 03]: 03-09: power.requested_mw is only the UCSI operating point, never the PDO estimate; typec.*_advertised means offered, entered or not (inferred)
 - [Phase 03]: 03-09: trust.flags grading: zero_vid note/trust, vid_unknown and reserved_bits warning/trust, reserved speed/current warning/decode; no trust section without read cable VDOs (inferred)
+- [Phase 03]: 03-10: unmapped Devices6 enum values publish unknown in every section (spec section 4, orchestrator decision); empty kernel attributes, kernel unknown connect type and orientation, undefined product types and PowerRole::Unknown stay absent (inferred)
+- [Phase 03]: 03-10: kernel.quirks maps a name outside table 4.24 to unknown instead of dropping it (inferred)
+- [Phase 03]: 03-10: dbus-smoke.sh asserts shapes and error names only; Devices6 signal delivery over a live bus stays pending UAT (inferred)
 
 ### Pending Todos
 
 - [Phase 03]: Human UAT for FIX-11 on a real dock: once with a USB 2.0 hub in the path (Limited by, culprit hub), once with only the USB 2 half enumerated (companion flag, culprit unknown). No dock on the dev box.
+- [Phase 03]: Human UAT: external hub depth on a laptop with an internal hub plus an external dock (hub_depth_raw vs hub_depth_external match the physical chain).
+- [Phase 03]: Human UAT: Devices6 DevicesChanged / VerdictChanged delivery over a live bus while plugging a device (`gdbus monitor`); emit::send is covered only by the pure plan tests, the smoke script cannot trigger a change.
+- [Phase 03]: Thunderbolt route-string parsing (one hex byte per hop, nearest hop lowest) is ASSUMED; confirm on real TB/USB4 hardware (Phase 5 consumes it).
 
 ### Blockers/Concerns
 
@@ -142,6 +149,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T23:28:13.760Z
-Stopped at: Completed 03-09-PLAN.md
+Last session: 2026-12-07T23:36:55.411Z
+Stopped at: Completed 03-10-PLAN.md
 Resume file: None

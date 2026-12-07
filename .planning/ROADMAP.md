@@ -86,7 +86,7 @@ Plans:
   3. Every USB device reports its hub depth, raw and external, in JSON and on Devices6, and the CLI tree still shows every hub.
   4. Introspecting the running daemon shows `org.usbeehive.Devices5` and `org.usbeehive.Devices6` on the same object path. Devices6 lists the existing charging and data-rate verdicts through the generic envelope and emits one verdict signal when a verdict appears or clears. The unedited Devices5 tests pass.
   5. Under a continuous stream of udev events the watch loop still refreshes within its maximum-latency cap. A requested timer wake triggers a refresh even with no udev event.
-**Plans**: 9/10 plans executed
+**Plans**: 10/10 plans executed
 
 Plans:
 - [x] 03-01-PLAN.md — Split `summary.rs` into `summary/{mod,usb,typec}.rs`, goldens unchanged (wave 1)
@@ -98,7 +98,7 @@ Plans:
 - [x] 03-07-PLAN.md — FIX-11: hub culprit and missing-SuperSpeed-companion attribution, two new golden scenarios (wave 4)
 - [x] 03-08-PLAN.md — Devices6 interface next to Devices5: core, identity and verdicts sections, Generation, both signals (wave 4)
 - [x] 03-09-PLAN.md — Devices6 link, topology, power, typec, cable, trust and kernel sections; final Features (wave 5)
-- [ ] 03-10-PLAN.md — Live-bus smoke script, docs and Devices5 deprecation note, phase release gate (wave 6)
+- [x] 03-10-PLAN.md — Live-bus smoke script, docs and Devices5 deprecation note, phase release gate (wave 6)
 
 ### Phase 4: Battery-aware charging
 **Goal**: Charging verdicts know the system battery state. A laptop at its charge limit, on hold or full is no longer reported as a charger, cable or sink problem.
@@ -210,7 +210,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 |-------|----------------|--------|-----------|
 | 1. Golden harness and decode fixes | 7/7 | In Progress | - |
 | 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
-| 3. Model refactor and Devices6 skeleton | 9/10 | In Progress | - |
+| 3. Model refactor and Devices6 skeleton | 10/10 | In Progress | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
 | 6. Network adapters | 0/TBD | Not started | - |
