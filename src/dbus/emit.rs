@@ -268,6 +268,9 @@ mod tests {
             summary: summary.into(),
             detail: detail.into(),
             is_warning: true,
+            culprit: crate::verdict::Culprit::Unknown,
+            limiting_hub_id: None,
+            companion_missing: false,
         }
     }
 

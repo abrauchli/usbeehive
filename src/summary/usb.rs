@@ -429,7 +429,13 @@ impl DeviceSummary {
         // Capability (BOS) vs negotiated link. Every key here is optional —
         // USB 2.0-only devices publish no BOS at all, which is normal, so
         // absence must never render as a fault.
-        let data_rate = dev.data_rate();
+        // `evaluate` compares the device against its own BOS only; the hub
+        // chain above it, when the context has a topology, then says who
+        // the shortfall points at (FIX-11).
+        let mut data_rate = dev.data_rate();
+        if let (Some(a), Some(topo)) = (data_rate.as_mut(), ctx.topology) {
+            crate::bos::attribute(a, dev, topo);
+        }
         if let Some(bos) = &dev.bos {
             if let Some(cid) = bos.container_id_string() {
                 properties.push(("usb_bos_container_id".into(), cid));

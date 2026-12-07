@@ -791,6 +791,13 @@ mod tests {
             summary: "rate summary".into(),
             detail: String::new(),
             is_warning: verdict == V::Degraded,
+            culprit: if verdict == V::AtCapability {
+                crate::verdict::Culprit::None
+            } else {
+                crate::verdict::Culprit::Unknown
+            },
+            limiting_hub_id: None,
+            companion_missing: false,
         }
     }
 

@@ -93,9 +93,11 @@
     "dataRate": {
       "capable_gen": "",
       "capable_mbps": 5000,
+      "culprit": "hub",
       "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
       "functional_floor_mbps": 480,
       "is_warning": false,
+      "limiting_hub_id": "usb:2-1",
       "negotiated_mbps": 480,
       "summary": "Linked at 480 Mbps of an advertised 5 Gbps",
       "verdict": "BelowCapability"

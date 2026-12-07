@@ -43,6 +43,10 @@
 
 use serde::Serialize;
 
+use crate::topology::Topology;
+use crate::usb::UsbDevice;
+use crate::verdict::Culprit;
+
 /// `bDescriptorType` of the BOS root descriptor.
 const DT_BOS: u8 = 0x0F;
 /// `bDescriptorType` of every Device Capability descriptor inside a BOS.
@@ -762,6 +766,21 @@ pub struct DataRateAssessment {
     /// design: a device that declares full functionality at the speed it
     /// negotiated is never a warning, even when it advertises more.
     pub is_warning: bool,
+    /// The party the shortfall points at. [`Culprit::None`] for
+    /// [`DataRateVerdict::AtCapability`], [`Culprit::Unknown`] otherwise,
+    /// until [`attribute`] names a USB 2.0 hub ([`Culprit::Hub`]).
+    pub culprit: Culprit,
+    /// Summary id (`usb:<bus_port>`) of the USB 2.0 hub that limits the
+    /// link, set by [`attribute`] together with [`Culprit::Hub`]. Absent
+    /// from JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limiting_hub_id: Option<String>,
+    /// `true` when the device sits behind the USB 2 half of a SuperSpeed hub
+    /// whose SuperSpeed half never enumerated: the SuperSpeed link (cable or
+    /// host port) is missing, not the hub. Set only by [`attribute`]; the
+    /// culprit stays [`Culprit::Unknown`]. Absent from JSON when `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub companion_missing: bool,
 }
 
 /// Render an Mbps figure the way the CLI and the D-Bus prose do.
@@ -795,6 +814,9 @@ impl DataRateAssessment {
             summary: String::new(),
             detail: String::new(),
             is_warning: false,
+            culprit: Culprit::Unknown,
+            limiting_hub_id: None,
+            companion_missing: false,
         };
 
         if capable == 0 || negotiated_mbps == 0 {
@@ -803,6 +825,7 @@ impl DataRateAssessment {
 
         if negotiated_mbps >= capable {
             a.verdict = DataRateVerdict::AtCapability;
+            a.culprit = Culprit::None;
             a.summary = format!("Running at its full {} capability", rate_str(capable));
             return a;
         }
@@ -847,6 +870,67 @@ impl DataRateAssessment {
             }
         }
         a
+    }
+}
+
+/// `true` when a hub shows evidence of being SuperSpeed-capable: its own
+/// BOS advertises at least 5 Gbps, or its `version` is 3.0 or higher. A
+/// SuperSpeed hub running at High Speed is the USB 2 half of a USB 3 hub.
+fn hub_has_superspeed_evidence(hub: &UsbDevice) -> bool {
+    let bos_ss = hub
+        .bos
+        .as_ref()
+        .is_some_and(|b| b.max_capable_mbps() >= 5_000);
+    let major = hub
+        .version
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|m| m.parse::<u32>().ok())
+        .unwrap_or(0);
+    bos_ss || major >= 3
+}
+
+/// Attribute a data-rate shortfall to the hub chain above `dev`.
+///
+/// Runs only when the verdict is [`DataRateVerdict::BelowCapability`] or
+/// [`DataRateVerdict::Degraded`], the device negotiated at most 480 Mbps
+/// and its BOS advertises at least 5 Gbps; otherwise `a` is left as is.
+///
+/// Walks [`Topology::hub_chain`] from the root side down and skips hubs
+/// faster than 480 Mbps (and hubs whose speed is unknown). The first hub at
+/// 480 Mbps or less decides:
+///
+/// - without SuperSpeed evidence (no BOS capability of 5 Gbps or more,
+///   `version` below 3.0) it is a USB 2.0 hub: `culprit` becomes
+///   [`Culprit::Hub`] and `limiting_hub_id` `usb:<bus_port>`;
+/// - with SuperSpeed evidence it is the USB 2 half of a SuperSpeed hub and
+///   the walk continues down the chain.
+///
+/// Uses only the kernel's parent chain and the devices' own descriptors.
+/// Firmware peer links (`port/peer`) never name a culprit (D-06).
+pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topology<'_>) {
+    if !matches!(
+        a.verdict,
+        DataRateVerdict::BelowCapability | DataRateVerdict::Degraded
+    ) || a.negotiated_mbps > 480
+        || a.capable_mbps < 5_000
+    {
+        return;
+    }
+    let Some(chain) = topology.hub_chain(&dev.bus_port) else {
+        return;
+    };
+    for hub in chain {
+        if !(1..=480).contains(&hub.speed) {
+            continue;
+        }
+        if hub_has_superspeed_evidence(hub) {
+            continue;
+        }
+        a.culprit = Culprit::Hub;
+        a.limiting_hub_id = Some(format!("usb:{}", hub.bus_port));
+        return;
     }
 }
 
@@ -1746,6 +1830,148 @@ mod tests {
         assert_eq!(rate_str(5_000), "5 Gbps");
         assert_eq!(rate_str(10_000), "10 Gbps");
         assert_eq!(rate_str(1_500), "1.5 Gbps");
+    }
+
+    #[test]
+    fn evaluate_sets_culprit_none_only_at_capability() {
+        let lan = parse(LAN_5_2_1_1).unwrap();
+        let root = parse(ROOT_HUB_USB2).unwrap();
+        let fs = parse(FS_ONLY_1_4).unwrap();
+        for (a, culprit) in [
+            (DataRateAssessment::evaluate(10_000, &root), Culprit::None),
+            (DataRateAssessment::evaluate(480, &lan), Culprit::Unknown),
+            (DataRateAssessment::evaluate(480, &root), Culprit::Unknown),
+            (DataRateAssessment::evaluate(12, &fs), Culprit::Unknown),
+        ] {
+            assert_eq!(a.culprit, culprit, "{a:?}");
+            assert_eq!(a.limiting_hub_id, None);
+            assert!(!a.companion_missing);
+        }
+        assert_eq!(
+            DataRateAssessment::evaluate(480, &root).verdict,
+            DataRateVerdict::Degraded
+        );
+    }
+
+    // ---- attribute --------------------------------------------------------
+
+    fn usb_dev(bus_port: &str, speed: u32, version: &str) -> UsbDevice {
+        UsbDevice {
+            bus_port: bus_port.into(),
+            speed,
+            version: version.into(),
+            ..Default::default()
+        }
+    }
+
+    fn usb_hub(bus_port: &str, speed: u32, version: &str) -> UsbDevice {
+        UsbDevice {
+            product: "4-Port USB 2.0 Hub".into(),
+            is_hub: true,
+            device_class: 0x09,
+            ..usb_dev(bus_port, speed, version)
+        }
+    }
+
+    /// A SuperSpeed-capable LAN adapter at `bus_port`, linked at `speed`.
+    fn lan(bus_port: &str, speed: u32) -> UsbDevice {
+        UsbDevice {
+            bos: parse(LAN_5_2_1_1),
+            ..usb_dev(bus_port, speed, "3.20")
+        }
+    }
+
+    /// Evaluate `devs[0]` and attribute it against a topology of `devs`.
+    fn attributed(devs: &[UsbDevice]) -> DataRateAssessment {
+        let topo = Topology::build(devs, &[], &[], &[]);
+        let mut a = devs[0].data_rate().unwrap();
+        attribute(&mut a, &devs[0], &topo);
+        a
+    }
+
+    #[test]
+    fn attribute_names_the_usb2_hub_above() {
+        let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "2.10")];
+        let a = attributed(&devs);
+        assert_eq!(a.verdict, DataRateVerdict::BelowCapability);
+        assert_eq!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_id.as_deref(), Some("usb:2-1"));
+        assert!(!a.companion_missing);
+    }
+
+    #[test]
+    fn attribute_leaves_fast_capped_and_at_capability_devices_alone() {
+        // Linked at 5 Gbps: at capability.
+        let devs = [lan("2-1.1", 5_000), usb_hub("2-1", 480, "2.10")];
+        let a = attributed(&devs);
+        assert_eq!(a.verdict, DataRateVerdict::AtCapability);
+        assert_eq!(a.culprit, Culprit::None);
+        assert_eq!(a.limiting_hub_id, None);
+
+        // Capability of only 480 Mbps: nothing a hub could be blamed for.
+        let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "2.10")];
+        let topo = Topology::build(&devs, &[], &[], &[]);
+        let mut a = devs[0].data_rate().unwrap();
+        a.capable_mbps = 480;
+        let before = a.clone();
+        attribute(&mut a, &devs[0], &topo);
+        assert_eq!(a, before);
+
+        // Negotiated above 480 Mbps but below capability.
+        let root = parse(ROOT_HUB_USB2).unwrap();
+        let mut a = DataRateAssessment::evaluate(5_000, &root);
+        let before = a.clone();
+        attribute(&mut a, &devs[0], &topo);
+        assert_eq!(a, before);
+    }
+
+    #[test]
+    fn attribute_never_blames_a_superspeed_capable_hub() {
+        // `version` 3.x is SuperSpeed evidence.
+        let devs = [lan("2-1.1", 480), usb_hub("2-1", 480, "3.20")];
+        let a = attributed(&devs);
+        assert_ne!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_id, None);
+
+        // So is a hub BOS advertising 5 Gbps.
+        let hub = UsbDevice {
+            bos: parse(HUB_5_2),
+            ..usb_hub("2-1", 480, "2.10")
+        };
+        let devs = [lan("2-1.1", 480), hub];
+        let a = attributed(&devs);
+        assert_ne!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_id, None);
+    }
+
+    #[test]
+    fn attribute_names_the_usb2_hub_nearest_the_root() {
+        let devs = [
+            lan("2-1.2.1", 480),
+            usb_hub("2-1", 480, "2.00"),
+            usb_hub("2-1.2", 480, "2.00"),
+        ];
+        let a = attributed(&devs);
+        assert_eq!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_id.as_deref(), Some("usb:2-1"));
+    }
+
+    #[test]
+    fn attribute_skips_fast_hubs_and_ignores_orphans() {
+        // A 5 Gbps hub on top, a USB 2.0 hub below it.
+        let devs = [
+            lan("2-1.2.1", 480),
+            usb_hub("2-1", 5_000, "3.20"),
+            usb_hub("2-1.2", 480, "2.00"),
+        ];
+        let a = attributed(&devs);
+        assert_eq!(a.limiting_hub_id.as_deref(), Some("usb:2-1.2"));
+
+        // Parent hub not enumerated: the chain is unknown, nothing is named.
+        let devs = [lan("2-1.1", 480)];
+        let a = attributed(&devs);
+        assert_eq!(a.culprit, Culprit::Unknown);
+        assert_eq!(a.limiting_hub_id, None);
     }
 
     #[test]

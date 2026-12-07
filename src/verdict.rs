@@ -279,10 +279,12 @@ impl Verdict for DataRateAssessment {
         }
     }
 
+    /// The culprit [`DataRateAssessment::evaluate`] set, or the hub
+    /// [`crate::bos::attribute`] named.
     fn culprit(&self) -> Culprit {
         match self.verdict {
-            DataRateVerdict::AtCapability | DataRateVerdict::Unknown => Culprit::None,
-            DataRateVerdict::BelowCapability | DataRateVerdict::Degraded => Culprit::Unknown,
+            DataRateVerdict::Unknown => Culprit::None,
+            _ => self.culprit,
         }
     }
 }
@@ -292,6 +294,15 @@ impl Verdict for DataRateAssessment {
 pub fn data_rate_v6_detail(a: &DataRateAssessment) -> String {
     match a.verdict {
         DataRateVerdict::AtCapability | DataRateVerdict::Unknown => String::new(),
+        DataRateVerdict::BelowCapability | DataRateVerdict::Degraded
+            if a.culprit == Culprit::Hub =>
+        {
+            format!(
+                "The device advertises up to {} but sits behind the USB 2.0 hub {}, which carries at most 480 Mbps",
+                rate_str(a.capable_mbps),
+                a.limiting_hub_id.as_deref().unwrap_or("above it")
+            )
+        }
         DataRateVerdict::BelowCapability => {
             if a.functional_floor_mbps > 0 {
                 format!(
@@ -392,6 +403,12 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     known_uint(&mut facts, "negotiated_mbps", a.negotiated_mbps);
     known_uint(&mut facts, "capable_mbps", a.capable_mbps);
     known_uint(&mut facts, "functional_floor_mbps", a.functional_floor_mbps);
+    if let Some(hub) = &a.limiting_hub_id {
+        facts.push(("limiting_hub_id".to_string(), FactValue::Str(hub.clone())));
+    }
+    if a.companion_missing {
+        facts.push(("companion_missing".to_string(), FactValue::Bool(true)));
+    }
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
 }
 
@@ -537,6 +554,12 @@ mod tests {
             summary: "Linked at some rate".into(),
             detail: "Devices5 text".into(),
             is_warning: warning,
+            culprit: match verdict {
+                DataRateVerdict::AtCapability => Culprit::None,
+                _ => Culprit::Unknown,
+            },
+            limiting_hub_id: None,
+            companion_missing: false,
         }
     }
 
@@ -675,6 +698,43 @@ mod tests {
             data_rate_v6_detail(&degraded),
             "The device advertises up to 10 Gbps (Gen 2x1)"
         );
+    }
+
+    #[test]
+    fn data_rate_hub_culprit_and_limiting_hub_fact() {
+        for verdict in [DataRateVerdict::BelowCapability, DataRateVerdict::Degraded] {
+            let mut a = assessment(verdict, 5_000);
+            a.culprit = Culprit::Hub;
+            a.limiting_hub_id = Some("usb:2-1".into());
+            let mut s = usb_summary();
+            s.data_rate = Some(a);
+            let v = &s.verdicts()[0];
+            assert_eq!(v.culprit, Culprit::Hub);
+            assert_eq!(
+                v.fact("limiting_hub_id"),
+                Some(&FactValue::Str("usb:2-1".into()))
+            );
+            assert!(v.fact("companion_missing").is_none());
+            assert!(v.detail.contains("usb:2-1"), "{}", v.detail);
+            assert!(v.detail.contains("480 Mbps"), "{}", v.detail);
+            assert_remedy_free(&v.detail);
+        }
+    }
+
+    #[test]
+    fn data_rate_companion_missing_fact_only_when_true() {
+        let mut a = assessment(DataRateVerdict::Degraded, 5_000);
+        a.companion_missing = true;
+        let mut s = usb_summary();
+        s.data_rate = Some(a);
+        let v = &s.verdicts()[0];
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert_eq!(v.fact("companion_missing"), Some(&FactValue::Bool(true)));
+        assert!(v.fact("limiting_hub_id").is_none());
+
+        s.data_rate = Some(assessment(DataRateVerdict::Degraded, 5_000));
+        let v = &s.verdicts()[0];
+        assert!(v.fact("companion_missing").is_none());
     }
 
     // ---- charging -------------------------------------------------------

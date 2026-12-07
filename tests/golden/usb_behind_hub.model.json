@@ -286,7 +286,9 @@
       "capable_gen": "",
       "summary": "Linked at 480 Mbps of an advertised 5 Gbps",
       "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
-      "is_warning": false
+      "is_warning": false,
+      "culprit": "hub",
+      "limiting_hub_id": "usb:2-1"
     },
     "usb_device": {
       "sysfs_path": "<ROOT>/bus/usb/devices/2-1.1",
