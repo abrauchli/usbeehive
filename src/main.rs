@@ -96,10 +96,21 @@ fn main() -> io::Result<()> {
 
 /// `--capture-sysfs DIR`: copy, then render the reference JSON **from the
 /// capture**, so `usbeehive --sysfs-root DIR --json` always equals the stored
-/// file. Any failure prints one line to stderr and exits with status 2.
+/// file. Any failure prints one line to stderr and exits with status 2; a
+/// failure that leaves files behind in a `DIR` that was missing or empty
+/// says so on a second line, since the next attempt refuses a non-empty
+/// `DIR`.
 fn run_capture(source: &Sysfs, dir: &Path) {
+    let is_empty = |d: &Path| std::fs::read_dir(d).is_ok_and(|mut it| it.next().is_none());
+    let pristine = !dir.exists() || is_empty(dir);
     let fail = |what: &str, e: io::Error| -> ! {
         eprintln!("usbeehive: {what} {}: {e}", dir.display());
+        if pristine && dir.is_dir() && !is_empty(dir) {
+            eprintln!(
+                "usbeehive: partial capture left in {}; remove it before retrying",
+                dir.display()
+            );
+        }
         std::process::exit(2);
     };
     let report = source

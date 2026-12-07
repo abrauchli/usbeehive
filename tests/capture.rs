@@ -534,8 +534,54 @@ fn second_capture_into_non_empty_dir_fails_and_changes_nothing() {
 
     let again = capture(src.path(), &dest);
     assert_eq!(again.status.code(), Some(2), "{again:?}");
-    assert!(String::from_utf8_lossy(&again.stderr).contains("not empty"));
+    let stderr = String::from_utf8_lossy(&again.stderr);
+    assert!(stderr.contains("not empty"));
+    // The refused DIR was not written by this run: no partial-capture hint.
+    assert!(!stderr.contains("partial capture"), "{stderr}");
     assert_eq!(snapshot(&dest), before);
+}
+
+/// A write failure mid-walk leaves the files written so far; the CLI says
+/// so, because the next attempt would refuse the non-empty DIR. The failure
+/// is forced with a destination so deep that the second device's directory
+/// path exceeds PATH_MAX while the first device still fits.
+#[test]
+fn mid_walk_failure_reports_the_partial_capture() {
+    const PATH_MAX: usize = 4096;
+    let src = TempRoot::new("capture-src");
+    let out = TempRoot::new("capture-out");
+    let devs = src.path().join("bus/usb/devices");
+    write_attr(&devs.join("1-1"), "idVendor", "046d");
+    let long_name = format!("2-{}", "1".repeat(60));
+    write_attr(&devs.join(&long_name), "idVendor", "046d");
+
+    // dest/bus/usb/devices/1-1/idVendor fits, dest/bus/usb/devices/2-111...
+    // does not.
+    let target = PATH_MAX - 30 - "/bus/usb/devices/1-1/idVendor".len();
+    let mut dest = out.path().to_path_buf();
+    while dest.as_os_str().len() + 201 < target {
+        dest.push("d".repeat(200));
+    }
+    let pad = target - dest.as_os_str().len() - 1;
+    dest.push("p".repeat(pad));
+    assert!(dest.join("bus/usb/devices/1-1/idVendor").as_os_str().len() < PATH_MAX);
+    assert!(
+        dest.join("bus/usb/devices")
+            .join(&long_name)
+            .as_os_str()
+            .len()
+            >= PATH_MAX
+    );
+
+    let r = capture(src.path(), &dest);
+    assert_eq!(r.status.code(), Some(2), "{r:?}");
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(stderr.contains("cannot capture into"), "{stderr}");
+    assert!(
+        stderr.contains("partial capture left in") && stderr.contains("remove it before retrying"),
+        "{stderr}"
+    );
+    assert!(dest.join("bus/usb/devices/1-1/idVendor").exists());
 }
 
 #[test]
