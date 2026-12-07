@@ -930,23 +930,26 @@ fn superspeed_twin_present(hub: &UsbDevice, topology: &Topology<'_>) -> bool {
 /// faster than 480 Mbps (and hubs whose speed is unknown). The first hub at
 /// 480 Mbps or less decides:
 ///
-/// - without SuperSpeed evidence (no BOS capability of 5 Gbps or more,
-///   `version` below 3.0) it is a USB 2.0 hub: `culprit` becomes
-///   [`Culprit::Hub`] and `limiting_hub_id` `usb:<bus_port>`;
-/// - with SuperSpeed evidence it is the USB 2 half of a SuperSpeed hub. If
-///   its SuperSpeed twin is missing (no other hub with its non-zero
-///   Container ID, upstream peer port not `configured` or `suspended`),
-///   `companion_missing` is set, the culprit stays [`Culprit::Unknown`] and
-///   the walk stops: the SuperSpeed link (cable or host port) is missing,
-///   not the hub. If the twin is present the hub is not the limit and the
-///   walk continues down the chain.
+/// - if its SuperSpeed twin is present (another hub on a different bus with
+///   its non-zero Container ID, or its upstream peer port `configured` or
+///   `suspended`) it is the USB 2 half of a SuperSpeed hub whose SuperSpeed
+///   half is up: the hub is not the limit and the walk continues down the
+///   chain. The twin counts whatever the hub's own BOS says;
+/// - otherwise, with SuperSpeed evidence (a BOS capability of 5 Gbps or
+///   more, or `version` 3.0 or higher) it is the USB 2 half of a SuperSpeed
+///   hub whose SuperSpeed half never enumerated: `companion_missing` is set,
+///   the culprit stays [`Culprit::Unknown`] and the walk stops: the
+///   SuperSpeed link (cable or host port) is missing, not the hub;
+/// - otherwise it is a USB 2.0 hub: `culprit` becomes [`Culprit::Hub`] and
+///   `limiting_hub_id` `usb:<bus_port>`.
 ///
 /// For [`DataRateVerdict::Degraded`] the hub and companion cases replace
 /// the port-or-cable advice in `detail` with the finding.
 ///
 /// [`Culprit::Hub`] comes only from the kernel's parent chain and the hub's
-/// own speed, BOS and `version`. The firmware peer link (`port/peer`) only
-/// ever sets or clears `companion_missing`; it never names a culprit (D-06).
+/// own speed, BOS and `version`. The firmware peer link (`port/peer`) may
+/// clear `companion_missing` or keep a hub from being named; it never names
+/// a culprit (D-06).
 pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topology<'_>) {
     if !matches!(
         a.verdict,
@@ -963,10 +966,14 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
         if !(1..=480).contains(&hub.speed) {
             continue;
         }
+        // An enumerated SuperSpeed twin proves this is the USB 2 half of a
+        // SuperSpeed hub whose SuperSpeed half is up, whatever its own BOS
+        // says (many such halves publish only a USB 2.0 Extension and a
+        // Container ID): the hub is not the limit.
+        if superspeed_twin_present(hub, topology) {
+            continue;
+        }
         if hub_has_superspeed_evidence(hub) {
-            if superspeed_twin_present(hub, topology) {
-                continue;
-            }
             a.culprit = Culprit::Unknown;
             a.companion_missing = true;
             if a.verdict == DataRateVerdict::Degraded {
@@ -2123,6 +2130,57 @@ mod tests {
         let a = attributed(&devs);
         assert_eq!(a.culprit, Culprit::Hub);
         assert_eq!(a.limiting_hub_id.as_deref(), Some("usb:2-1.4"));
+    }
+
+    /// BOS of a SuperSpeed hub's USB 2 half that publishes no SuperSpeed
+    /// capability: a USB 2.0 Extension and `HUB_5_2`'s Container ID only.
+    fn usb2_half_bos_without_ss_cap() -> Vec<u8> {
+        let ss = parse(HUB_5_2).unwrap();
+        let cid = ss.container_id().expect("HUB_5_2 has a Container ID");
+        let mut blob = vec![
+            0x05, 0x0f, 0x20, 0x00, 0x02, // BOS header, 2 caps
+            0x07, 0x10, 0x02, 0x1e, 0xf4, 0x00, 0x00, // USB 2.0 Extension
+            0x14, 0x10, 0x04, 0x00, // Container ID header + bReserved
+        ];
+        blob.extend_from_slice(&cid);
+        blob
+    }
+
+    #[test]
+    fn container_id_twin_counts_without_a_superspeed_capability() {
+        // CR-01: the USB 2 half (bcdUSB 2.10) shows no SuperSpeed evidence of
+        // its own, but its twin with the same Container ID is up on bus 3.
+        let half_bos = usb2_half_bos_without_ss_cap();
+        let half = UsbDevice {
+            product: "USB3.0 Hub".into(),
+            bos: parse(&half_bos),
+            ..usb_hub("2-1", 480, "2.10")
+        };
+        assert!(!hub_has_superspeed_evidence(&half));
+        let degraded = UsbDevice {
+            bos: parse(LAN_SS_FLOOR),
+            ..usb_dev("2-1.1", 480, "3.20")
+        };
+        let devs = [degraded, half, ss_hub_twin("3-1", HUB_5_2)];
+        let a = attributed(&devs);
+        assert_eq!(a.verdict, DataRateVerdict::Degraded);
+        assert_eq!(a.culprit, Culprit::Unknown);
+        assert_eq!(a.limiting_hub_id, None);
+        assert!(!a.companion_missing);
+        assert_eq!(a.detail, devs[0].data_rate().unwrap().detail);
+
+        // Without the twin the same half is a plain USB 2.0 hub.
+        let a = attributed(&devs[..2]);
+        assert_eq!(a.culprit, Culprit::Hub);
+        assert_eq!(a.limiting_hub_id.as_deref(), Some("usb:2-1"));
+
+        // An upstream peer `configured` keeps it from being named too.
+        let mut devs = devs[..2].to_vec();
+        devs[1].port_peer_state = "configured".into();
+        let a = attributed(&devs);
+        assert_eq!(a.culprit, Culprit::Unknown);
+        assert_eq!(a.limiting_hub_id, None);
+        assert!(!a.companion_missing);
     }
 
     #[test]

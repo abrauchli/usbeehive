@@ -97,6 +97,7 @@ const SCENARIOS: &[&str] = &[
     "usb_behind_hub",
     "ss_degraded_behind_usb2_hub",
     "dock_companion_only",
+    "ss_hub_twin_up_without_usb2_half_ss_cap",
     "dfp_host_partner",
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
@@ -811,6 +812,90 @@ fn dock_companion_only() {
     link_device_port(r, "2-1.1", &hub_port1);
 
     render_scenario("dock_companion_only", r, false);
+}
+
+/// BOS of the USB 2 half of a SuperSpeed hub that publishes no SuperSpeed
+/// capability: a USB 2.0 Extension and the Container ID of
+/// `BOS_HUB_SS_CONTAINER`.
+const BOS_HUB_USB2_HALF_CONTAINER: &[u8] = &[
+    0x05, 0x0f, 0x20, 0x00, 0x02, //
+    0x07, 0x10, 0x02, 0x1e, 0xf4, 0x00, 0x00, //
+    0x14, 0x10, 0x04, 0x00, //
+    0x5e, 0xb1, 0x0c, 0x4d, 0x0c, 0x4b, 0x4e, 0x11, 0x9a, 0x7d, 0x00, 0x03, 0x07, 0xd0, 0xc4, 0x01,
+];
+
+/// A USB 3 hub with both halves up: its USB 2 half `2-1` (bcdUSB 2.10, a BOS
+/// with only a USB 2.0 Extension and a Container ID) and its SuperSpeed half
+/// `3-1` with the same Container ID on the configured companion port. The
+/// Degraded adapter behind it is not blamed on the hub: its SuperSpeed half
+/// is up, so the shortfall lies between the hub and the adapter (CR-01).
+#[test]
+fn ss_hub_twin_up_without_usb2_half_ss_cap() {
+    let root = TempRoot::new("golden-ss_hub_twin_up_without_usb2_half_ss_cap");
+    let r = root.path();
+
+    root_hub(r, 2, 480, " 2.00", 0x0002);
+    root_hub(r, 3, 5000, " 3.10", 0x0003);
+    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
+    let usb3_port1 = write_hub_port(r, "usb3", "3-0:1.0", "usb3-port1", "configured", "hotplug");
+    link_port_peer(&usb2_port1, &usb3_port1);
+    link_port_peer(&usb3_port1, &usb2_port1);
+
+    for (bus_port, speed_mbps, version, bus_num, port) in [
+        ("2-1", 480, " 2.10", 2, &usb2_port1),
+        ("3-1", 5000, " 3.20", 3, &usb3_port1),
+    ] {
+        UsbDeviceFixture {
+            bus_port,
+            vendor: 0x0BDA,
+            product: if bus_num == 2 { 0x5411 } else { 0x0411 },
+            product_name: "USB3.0 Hub",
+            manufacturer: "Generic",
+            serial: "",
+            speed_mbps,
+            max_power_ma: 0,
+            version,
+            device_class: 0x09,
+            bus_num,
+            dev_num: 2,
+            removable: "removable",
+            interfaces: HUB_IFACE,
+        }
+        .write(r);
+        link_device_port(r, bus_port, port);
+        write_maxchild(r, bus_port, 4);
+    }
+    write_bos(r, "2-1", BOS_HUB_USB2_HALF_CONTAINER);
+    write_bos(r, "3-1", BOS_HUB_SS_CONTAINER);
+    let hub_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
+
+    UsbDeviceFixture {
+        bus_port: "2-1.1",
+        vendor: 0x0B95,
+        product: 0x1790,
+        product_name: "AX88179A",
+        manufacturer: "ASIX",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 248,
+        version: " 3.20",
+        device_class: 0xFF,
+        bus_num: 2,
+        dev_num: 3,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0,
+            driver: "ax88179_178a",
+        }],
+    }
+    .write(r);
+    write_bos(r, "2-1.1", BOS_LAN_SS_FLOOR);
+    link_device_port(r, "2-1.1", &hub_port1);
+
+    render_scenario("ss_hub_twin_up_without_usb2_half_ss_cap", r, false);
 }
 
 /// A laptop attached as USB host (laptop-to-laptop): the partner's ID header
