@@ -79,6 +79,9 @@ jobs:
       - name: Build with MSRV
         run: cargo build --locked
 
+      - name: Build with MSRV (all features)
+        run: cargo build --locked --all-features
+
   docs:
     runs-on: ubuntu-latest
 
@@ -96,3 +99,8 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps
+
+      - name: rustdoc (all features)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --all-features
