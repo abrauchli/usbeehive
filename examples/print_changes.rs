@@ -2,7 +2,7 @@
 //! subsystems emit a change.
 //!
 //! ```sh
-//! cargo run -p usbeehive-watch --example print_changes
+//! cargo run --example print_changes
 //! ```
 //!
 //! Plug or unplug a USB device to trigger output. Press `Ctrl-C` to exit.

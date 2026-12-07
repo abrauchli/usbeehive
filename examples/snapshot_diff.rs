@@ -3,7 +3,7 @@
 //! against a fixture tree.
 //!
 //! ```sh
-//! cargo run -p usbeehive-sysfs --example snapshot_diff -- /tmp/before /tmp/after
+//! cargo run --example snapshot_diff -- /tmp/before /tmp/after
 //! ```
 
 use std::collections::HashSet;

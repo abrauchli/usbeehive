@@ -7,7 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Wire and JSON-visible changes
+
+What a Devices5, `--json` or SnapshotJson consumer sees change. The D-Bus
+interface stays `org.usbeehive.Devices5`; every item is detailed below.
+
+- `cable_max_power` / `maxWatts` / `max_watts`: delivery capped at 48 V,
+  240W only with the e-marker's EPR bit, else 100W; PD 2.0 cables no longer
+  read 150W (FIX-01, FIX-02). An SPR cable on an EPR charger now raises the
+  `CableLimit` diagnostic (FIX-02).
+- `cable.trust.reserved_bits` fires only on PD 3.x passive bits 8..7;
+  active USB4 and PD 2.0 cables lose the false flag (FIX-03).
+- `cable_speed` / `cable_current` read `Reserved` for reserved encodings;
+  new value-bearing key `cable.decode_warning` (FIX-04).
+- `cable_speed` USB4 labels name the Thunderbolt class; `subtitle` names
+  `USB Host` / `Power Brick` partners (FIX-05).
+- Type-C `product_id` (Devices5, CLI JSON `productId`, model identities) is
+  the PD Product VDO PID, no longer bcdDevice or 0 (FIX-06).
+- Kernel-active cables stay active; VPDs no longer show cable ratings; new
+  flag key `cable.vpd` (FIX-07).
+- `transport.dp_altmode` / `transport.tb` fire only for an entered altmode;
+  new flag keys `transport.dp_advertised` / `transport.tb_advertised`;
+  `TypeCPartner.altmodes` is populated on real hardware (FIX-08).
+- Text output escapes control and bidi characters; JSON unchanged (FIX-09).
+- The `cable.trust.zero_vid` CLI line is a hedged note; key and value
+  unchanged (FIX-10).
+- New SnapshotJson fields: `TypeCCable.pd_revision`; `CableInfo`
+  `max_vbus_volts`, `epr_capable`, `vdo_layout`, `decode_warnings`,
+  `classification`, `vpd`; reserved speeds/currents serialize as
+  `{"Reserved": n}` (FIX-01, FIX-04, FIX-07).
+
 ### Added
+
+- **`--capture-sysfs <DIR>` records a machine as a replayable fixture.**
+  It copies the sysfs attributes usbeehive reads (USB devices and
+  interfaces, Type-C ports, partners, cables, identities and altmodes, USB
+  PD capabilities, power supplies, Thunderbolt) into `DIR`, recreating the
+  class and bus links, and writes `DIR/usbeehive-reference.json`, the
+  `--json` output rendered from the capture. USB `serial`, power-supply
+  serial numbers and the Thunderbolt `unique_id`, `key` and `boot_acl` are
+  stripped. Replay with `usbeehive --sysfs-root DIR`. `DIR` must be missing
+  or empty; the flag is rejected together with `--watch`, `--json`,
+  `--list`, `--tree` and `--raw`. Library: `Sysfs::capture_into` in
+  `usbeehive::sysfs::capture`.
 
 - **`cable.vpd` property.** An additive flag on Devices5 (the interface
   stays `org.usbeehive.Devices5`), rendered as "VCONN-powered device on the
@@ -168,6 +210,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   / `transport.tb` never fired on real hardware. Entries are now read from
   the partner directory, in index order.
 
+- **The MSRV build with all features works again.** `cargo +1.85 build
+  --locked --all-features` failed because the lock had drifted to a zbus
+  family that needs a newer compiler. `Cargo.toml` now sets
+  `resolver = "3"` (MSRV-aware resolution against `rust-version = "1.85"`)
+  and the lock resolves zbus / zbus_macros 5.13.2, zbus_names 4.3.1,
+  zvariant / zvariant_derive 5.9.2 and zvariant_utils 3.3.0 (adding
+  winnow 0.7.15 beside 1.0.3). CI's `msrv` job now builds
+  `--locked --all-features` on 1.85 and its `docs` job runs rustdoc with
+  all features, so the daemon and `src/dbus.rs` are covered.
+
 ### Security
 
 - **Text output escapes control and bidi characters in device strings.**
@@ -181,6 +233,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ranges upstream WhatCable's `TerminalFieldEncoder` uses. JSON output
   (`--json`, `--json --raw`, the D-Bus snapshot) is unchanged by design:
   serde already escapes C0, and JSON consumers render the strings themselves.
+
+### Internal
+
+- Golden output tests (`tests/golden.rs`, `tests/golden/`) pin the default
+  tree, `--list`, `--json` and the in-process model snapshot byte for byte
+  for 16 fixture scenarios, each modeling a real-world case. The 0.12.1
+  output was committed first, so every fix above landed as a reviewed golden
+  diff. Regenerate with `USBEEHIVE_UPDATE_GOLDEN=1 cargo test --test golden`.
+- `fixture_builder` gains `write_cable_pd_revision` and
+  `write_partner_altmode`; `tests/capture.rs` round-trips a fixture through
+  `--capture-sysfs`.
+- `examples/decode_cable_vdo.rs` takes an optional PD revision; the stale
+  `-p usbeehive-core` run lines in the examples are fixed.
 
 ## [0.12.1] - 2026-09-17
 

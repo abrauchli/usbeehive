@@ -4,8 +4,8 @@
 //! tree) as the first argument:
 //!
 //! ```sh
-//! cargo run -p usbeehive-sysfs --example list_devices
-//! cargo run -p usbeehive-sysfs --example list_devices -- /tmp/my-fixture
+//! cargo run --example list_devices
+//! cargo run --example list_devices -- /tmp/my-fixture
 //! ```
 
 use usbeehive::{DeviceManager, Sysfs};
