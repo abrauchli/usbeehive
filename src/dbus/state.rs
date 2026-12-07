@@ -64,17 +64,6 @@ impl State {
         advance_since(&mut self.verdict_since, &diff, self.generation);
         diff
     }
-
-    /// Headline for the summary identified by `id`, or `id` itself when no
-    /// matching summary is currently held.
-    pub fn headline_for(&self, id: &str) -> String {
-        self.manager
-            .devices()
-            .iter()
-            .find(|s| s.id() == id)
-            .map(|s| s.headline.clone())
-            .unwrap_or_else(|| id.to_string())
-    }
 }
 
 /// The generation after a refresh that produced `diff`, starting from

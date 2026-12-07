@@ -225,6 +225,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `verdict_raised`, `verdict_updated`, `verdict_cleared` and
   `state_changed` (or use `..Default::default()`).
 
+- **`dbus::State::headline_for` is removed (breaking, for 0.13).** The
+  daemon no longer calls it: `emit::plan_v5` looks headlines up itself.
+  Use `state.manager.devices()` and `DeviceSummary::id` / `headline`.
+
 - **The watch loop caps debounce latency at 5 s.** A steady stream of
   uevents used to postpone the refresh indefinitely; `run_loop` now
   refreshes at most 5 s after the first event of a burst (the debounce
