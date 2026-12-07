@@ -214,3 +214,246 @@ debounce and the suppression window go only because the daemon groups per
 settle window and never replays (design section 8, threat T-02-08), and
 notifications stay limited to severity `warning` with per-verdict muting
 (section 2, item 6).
+
+## 4. Ledger keys in usbee
+
+One row per row of the design section 9 semantic-change ledger, in ledger
+order for the eleven bug fixes, then the Devices6-only rows grouped by the
+usbee file that reads them. The first column repeats the ledger's "Change"
+cell so the two tables can be matched row for row. "Effect on today's usbee
+under 0.13.0 Devices5" is what an unmodified usbee 2.11.0 shows against a
+0.13.0 daemon (D-12: Devices5 carries the bug-fix values and nothing else);
+"Action under Devices6" is what usbee's Devices6 release does. Every
+Devices6-only row has no Devices5 effect, because Devices5 keeps its shape
+and values apart from the FIX rows (design section 10).
+
+Readers were found by searching `src/`, `prefs.js` and `extension.js` at
+`63a2b20` for each Devices5 key, positional field, enum string and signal
+name the ledger names.
+
+| Ledger entry | Requirement | usbee reads it in | Effect on today's usbee under 0.13.0 Devices5 | Action under Devices6 |
+|---|---|---|---|---|
+| Cable max-VBUS encodings | FIX-01 | `cable_max_power`: `label-table.js` `LABEL_SPECS` ("Cable max power"), rendered verbatim by the property loop in `popover.js` `populateDeviceRowMenu` (default tier in `property-policy.js` `KNOWN_KEYS`). The charging diagnostic: `device-store.js` `deriveTileText` Tier 0 and `hasIssue`, the Charging rows in `populateDeviceRowMenu`, `notifier.js` `_emitDegraded` (body is the daemon `detail`). `CapabilityDegraded` and `CapabilityRestored` in `dbus-client.js`. The new `SnapshotJson` cable field `max_vbus_volts` is not read by usbee (search `max_vbus`: no hits; `SnapshotJson`: comments only) | Values change with no code change: a PD 2.0 cable no longer reads as 50 V, so its "Cable max power" row drops; a cable-limit charging warning, its notification and the tile's "limited" Tier 0 can appear or vanish | Read `cable.max_power_mw` (`u`, formatted with `formatWatts(mw / 1000)`); `cable.max_vbus_mv` is new to usbee and renders as a technical row through `formatVolts` (inferred; key map in section 8); charging text from `charging` / `cable_limit` facts `cable_max_mw` and `charger_max_mw` (section 2, item 7) |
+| 240 W cap and EPR rule | FIX-02 | Same readers as FIX-01 | A "250W" value never appears again (now "240W" or "100W"); a charger above 100 W on a 5 A cable without the EPR bit now raises a `CapabilityDegraded` notification (still subject to `port-mutes`), an amber Charging issue row and the tile's "limited" tier | `cable.max_power_mw`; `cable.epr_capable` is new to usbee (technical row, inferred); the `charging` / `cable_limit` notification composes from facts `cable_max_mw` and `charger_max_mw` |
+| VBUS-through-cable and the reserved-bits mask | FIX-03 | `cable.trust.reserved_bits`: the cable-trust row in `popover.js` `populateDeviceRowMenu` ("reserved bits set in Cable VDO"), `DEDICATED_KEYS` in `property-policy.js`. VBUS-through-cable is on no Devices5 field | The amber "This cable looks unusual" row stops appearing for active and PD 2.0 cables; no code change | The trust row reads `trust.flags` (element `code` `reserved_bits`) and `trust.state`; the `cable_trust` verdict never reaches `warning`, so it never notifies (design 7.2) |
+| Reserved speed and current values | FIX-04 | `cable_speed`, `cable_max_current`, `cable_max_power`: verbatim rows through `label-table.js` (`cable_max_current` is `GATED_KEYS`); `cable.data_speed_limit`: default-tier row. `cable.decode_warning` is not read by usbee (search `decode_warning`: no hits): as a key outside `KNOWN_KEYS` it renders only under "Show technical details", labeled with its raw key (`propertyTier` returns `tech`) | The cable speed and current rows show the reserved label instead of "USB 2.0" and "USB Default"; the max power row disappears; with technical details on, a raw `cable.decode_warning` row appears | `cable.speed` and `cable.current` token `reserved` map to a gettext label in `label-table.js` (section 8); `cable.speed_mbps`, `cable.max_current_ma` and `cable.max_power_mw` are absent, so no row; the trust row lists `trust.flags` elements `reserved_speed` and `reserved_current` (kind `decode`) |
+| DFP product types and USB4 speed labels | FIX-05 | Positional `subtitle`: the Summary row in `populateDeviceRowMenu`; `cable_speed` and `cable.data_speed_limit`: verbatim rows | The Type-C port's Summary row names a power brick or host correctly; USB4 cable labels read "40 Gbps, Thunderbolt 4 class" and "80 Gbps, Thunderbolt 5 class"; no code change | Core `subtitle` keeps the Summary row; `cable.speed` tokens `usb4_gen3` and `usb4_gen4` map to gettext labels; `typec.partner_dfp_type` and `typec.partner_ufp_type` are new to usbee and optional (technical rows, inferred) |
+| Type-C product ID | FIX-06 | `link-verdict.js` `formatUsbId` and `usbIdRowText` read positional `vendor_id` and `product_id`; Type-C port entries carry `0`/`0` under Devices5 and the both-zero rule suppresses the USB ID row. The corrected PIDs reach only `SnapshotJson`, which usbee does not declare (search `SnapshotJson`: comments only) | None | `identity.vendor_id` and `identity.product_id` are present on `typec_port` entries with a PD partner identity and absent otherwise, so `usbIdRowText` starts showing an ID row on such ports; the label "USB ID" still fits (a USB-IF VID:PID, inferred); `formatUsbId` replaces its both-zero rule with an absence test. `cable.product_id` is new to usbee (technical row, inferred) |
+| Active/passive cable classification | FIX-07 | `cable_type` (`GATED_KEYS`, verbatim value); through the cable kind also `cable_max_power` and the `cable.trust.reserved_bits` trust row. `cable.vpd` is not read by usbee (search `cable\.vpd`: no hits): unknown key, technical tier, raw label | A kernel-active cable no longer shows as passive; a VCONN-powered device loses its cable speed, current and power rows; with technical details on, a raw `cable.vpd` row appears | `cable.type` token through `valueTable`; when `cable.vpd` is `true`, a gettext row ("powered device on the cable path", inferred wording) replaces the cable rows |
+| Active-only transport flags | FIX-08 | `transport.dp_altmode`, `transport.tb`: `popover.js` `buildTransportPillStrip` (`DEDICATED_KEYS`). `transport.dp_advertised` and `transport.tb_advertised` are not read by usbee (search `advertised`: comment hits only): unknown keys, technical tier, raw labels. `DeviceChanged` in `dbus-client.js` (refresh only) | The DisplayPort and Thunderbolt pills appear only while the mode is entered, so a partner that merely advertises it loses its pill; with technical details on, two raw `transport.*_advertised` rows appear; `DeviceChanged` now fires on mode entry and exit, costing one extra `ListDevices`, no toast | Pills from `typec.dp_active`, `typec.tb_active`, `typec.usb4_active` (`=== true`); `typec.dp_advertised` and `typec.tb_advertised` may add a dimmed "supported" pill (inferred); a mode change arrives as `DevicesChanged` `changed` and refetches by generation |
+| Text-output escaping | FIX-09 | Not read by usbee: no wire change (CLI text output only) | None | None; usbee keeps rendering device strings as plain text (section 2, item 10) |
+| Zero-VID wording | FIX-10 | `cable.trust.zero_vid`: the cable-trust row in `populateDeviceRowMenu` ("vendor ID is zero"), amber key label | None: the Devices5 key and its value are unchanged | `trust.flags` element `zero_vid` arrives at severity `note` when the VDO is otherwise clean; usbee renders note-severity flags without the amber warning style and only warning-severity flags with it (inferred, following LINK-04's grading) |
+| Hub-limited advice | FIX-11 | `notifier.js` `onDataRateDegraded` receives the `DataRateDegraded` `detail` and drops it unrendered (`_detail`); `usb_link_verdict` in `link-verdict.js` `deriveLinkInfo`, `deriveCapabilityTile`, `verdictStyleClass` | None visible: the changed `detail` is never rendered, `usb_link_verdict` keeps its values (the attribution changes, not the verdict), and the `BelowCapability` text is `SnapshotJson`-only | The `data_rate` verdict's `culprit` `hub` with fact `limiting_hub_id` lets usbee name the hub (its headline from the store) in the Link block and the notification body, replacing the "cable, port, or hub in between" candidate list; `companion_missing` selects a "SuperSpeed half did not connect" sentence (inferred wording); `deriveConnectorHint` goes (section 3) |
+| Entry shape | WIRE-01 | `dbus-client.js` `IFACE_XML`, `dbus-iface.xml`, `_snapshotImmediate`; `device-store.js` `unpackDeviceEntry`, `setDevices` | None (Devices5 unchanged) | Six-string core plus sections, unpacked once (sections 2 and 5) |
+| Methods | WIRE-01 | `dbus-client.js` `IFACE_XML` declares `ListPorts`, `Diagnose` and `Refresh`; none is called (search `RefreshRemote\|DiagnoseRemote\|ListPortsRemote`: no hits) | None | Drop `ListPorts` and `Diagnose`; `Refresh` returns `u` (`Generation`); add `GetDevice` (section 2, items 1 and 4) |
+| Signal set | WIRE-01 | `dbus-client.js` `_onAppeared` (seven `connectSignal` calls); `tests/dbus-client.test.js` source checks for the signal names | None | Two subscriptions, `VerdictChanged` and `DevicesChanged` (section 2, item 2) |
+| Charging signals keyed on the id | WIRE-01 | `dbus-client.js` `CapabilityDegraded` and `CapabilityRestored` handlers; `notifier.js` `onCapabilityDegraded`, `_emitDegraded` (title "USB-C Port %d — %s"), `_muteByPort`; `port-mutes`; `prefs.js` muted-port rows | None | Charging notifications keyed on the `typec:` id with the family; the title takes the port number from `typec.port_number` when present (inferred); mutes move to `verdict-mutes` (section 9.2, plan 02-04) |
+| Debounce | LIVE-01 | `dbus-client.js` `_scheduleRefresh` (150 ms, on top of the daemon's) and the toasts of `notifier.js` `_emitDeviceChange` | Connect and disconnect toasts and the post-plug refresh arrive up to about 1 s later than with 0.12.x; no code change | The daemon's settle window replaces usbee's debounce, which goes (section 3) |
+| `category`, `status` tokens | WIRE-01 | `device-store.js` `deriveTileText` (`'TypeCPort'`, `'Charging'`, `'Sourcing'`, `'Empty'`); `popover.js` `visibleDevices`, `populateDeviceRowMenu`, `buildTransportPillStrip`; `device-icon.js` `iconForDevice`; `notify-policy.js` `shouldToastDeviceChange` | None | Tokens from tables 4.1 and 4.2; the new categories `thunderbolt_device`, `thunderbolt_peer` and `display` fall to neutral rendering until usbee renders them (section 2, item 8) |
+| `power_in_mw` rename | WIRE-01 | `device-store.js` `deriveTileText` (Tier 0 watts, Tier 1 `inMw`, `sinkLimited`) | None | Read `power.requested_mw`; absent means not sinking or no operating point |
+| `power_out_mw` rename | WIRE-01 | `device-store.js` `deriveTileText` (Tier 0 and Tier 1 `outMw`) | None | Read `power.sourcing_mw` |
+| `contract_mw` sentinel | WIRE-01 | `device-store.js` `deriveTileText` (`sinkLimited`: `contract_mw \|\| 0`) | None | Read `power.contract_mw`; "up to" only when both it and `power.requested_mw` are present |
+| `power_role` tokens | WIRE-01 | `device-store.js` `deriveTileText` (`'Sink'`, `'Source'`) | None | Read `power.role` tokens `sink`, `source` (table 4.5) |
+| `port_number` | WIRE-01 | `device-store.js` `deriveTileText` (Tier 1 tie-break on `port_number`); `notifier.js` charging title and map key | None | Read `typec.port_number`; the tie-break treats an absent number as last (inferred) |
+| Charging diagnostic | WIRE-01 | `device-store.js` `deriveTileText` Tier 0 and `hasIssue` (`charging_diag.present`, `is_warning`); `popover.js` `populateDeviceRowMenu` Charging rows (`summary`, `detail`); `notifier.js` `_emitDegraded` | None | The `charging` verdict: `severity` `warning` replaces `is_warning`; row and notification text from `code` and `facts` (section 2, item 7) |
+| `device_class` | WIRE-01 | `device-icon.js` `DEVICE_CLASS_ICON` (19 names); `notify-policy.js` `shouldToastDeviceChange` (`'Phone'`, `'Storage'`); `dbus-client.js` `kindOf()` | None | Read `identity.device_class` tokens (table 4.3); absent on Type-C ports instead of `Unknown` |
+| `vendor_id`, `product_id` | WIRE-01 | `link-verdict.js` `formatUsbId` (both-zero rule), `usbIdRowText` | None | Read `identity.vendor_id`, `identity.product_id` (`u`, absent when unknown) |
+| `link_speed_mbps` | WIRE-01 | `link-verdict.js` `deriveLinkInfo`, `deriveCapabilityTile` (`Number.isFinite(...) ? ... : 0`) | None | Read `link.speed_mbps`; absence already falls through `Number.isFinite` |
+| Data-rate verdict | WIRE-01 | `link-verdict.js` `KNOWN_VERDICTS`, `VERDICT_STYLE_SUFFIXES`, `deriveLinkInfo`, `deriveShowCapability`, `deriveCapabilityTile`, `verdictStyleClass`, `verdictTileStyleClass`, `hasLinkIssue`; `popover.js` `buildLinkBlock`; `property-policy.js` (`usb_link_verdict` dedicated, `usb_link_degraded` hidden) | None | The `data_rate` verdict: `code` tokens `at_capability`, `below_capability`, `degraded`; `severity` replaces the flag (section 3) |
+| Stringified integers | WIRE-01 | `link-verdict.js` `intProp` (`usb_capable_speed_mbps`, `usb_functional_floor_mbps`, `hub.ports_total`, `hub.ports_used`, `hub.power_budget_ma`, `hub.power_committed_ma`); `label-table.js` `UNIT_BY_KEY` (`usb_max_power_ma`, `usb_functional_floor_mbps`) | None | Typed `link.capable_speed_mbps`, `link.functional_floor_mbps`, `topology.hub_ports_total`, `topology.hub_ports_used`, `topology.hub_power_budget_ma`, `topology.hub_power_committed_ma`, `power.declared_max_ma`; the unit suffix is appended to a number, not a string |
+| Capability labels | WIRE-01 | `link-verdict.js` `deriveLinkInfo` (`capableText` from `usb_capable_speed`, `capableGen` from `usb_capable_gen`), `deriveShowCapability`; `popover.js` `buildLinkBlock` (Capability row, "below the %s this device needs"); `label-table.js` ("Generation") | None | Format `link.capable_speed_mbps` with `formatRate` for the Capability row; `link.capable_gen` token mapped to a label (section 8) |
+| Billboard state | WIRE-01 | `link-verdict.js` `deriveAltMode` (`'Unsuccessful'`); `label-table.js` `valueTable` (`usb_altmode_state`) | None | Read `typec.billboard_state` tokens (table 4.19) |
+| Comma-joined lists | WIRE-01 | `link-verdict.js` `deriveAltMode` (`usb_altmode_svids`, `usb_altmode_failure`); `label-table.js` rows for `drivers` and `kernel.quirks` (verbatim comma strings) | None | `typec.billboard_altmodes`, `typec.billboard_failures`, `identity.drivers` and `kernel.quirks` arrive as arrays; usbee joins them with a gettext separator for display |
+| Kernel-string tokens | WIRE-01 | `link-verdict.js` `PEER_STATES_KNOWN` and `deriveLinkInfo` (`port.peer_state`); `dbus-client.js` `kindOf()` and `label-table.js` `valueTable` (`port.connect_type`, `'not used'`); `label-table.js` verbatim rows for `power_mode` and `plug_orientation` | None | `topology.peer_port_state` is no longer read (its only reader is deleted, section 3); `topology.connect_type`, `typec.power_op_mode`, `typec.orientation` tokens map to labels (tables 4.12, 4.17, 4.18) |
+| Empty-string sentinels | WIRE-01 | `popover.js` `populateDeviceRowMenu` ("Driver: not bound" when `primary_driver === ''`; Subclass row when `device_subclass` is non-empty); `link-verdict.js` `resolveHeadline` (`product`, `vendor`), `deriveLinkInfo` (`usb_version`) | None | Read `identity.driver`, `identity.device_subclass`, `identity.product`, `identity.vendor`, `link.usb_version`; the "not bound" row tests for an absent `identity.driver` on a `usb_device` or `hub` entry |
+| PDO list | WIRE-01 | `popover.js` `buildPdoListBlock` (`pdo_list`, `is_active`, `active_pdo_index`, kinds `'PPS'`, `'Fixed'`, `max_voltage_mv > voltage_mv`); `link-verdict.js` `maxPdoIndex`; the `charger_max` suppression in `populateDeviceRowMenu` | None | Read `power.pdos` (`active`, kind tokens `pps`, `fixed`, `max_voltage_mv` absent for fixed supplies) |
+| Flag strings | WIRE-01 | Every `=== 'true'` compare: `popover.js` trust row and `buildTransportPillStrip`; `link-verdict.js` `deriveLinkInfo` (`usb_bos_suppressed`); `label-table.js` `formatValueForKey` and `flagValueTable` | None | Booleans: `link.bos_suppressed`, `typec.dp_active`, `typec.tb_active`, `typec.usb4_active`, `typec.dp_advertised`, `typec.tb_advertised`, `cable.vpd`; test `=== true`, and a known `false` is a fact (design section 3, rule 5) |
+| USB 2/3 transport flags | WIRE-01 | `popover.js` `buildTransportPillStrip` (`transport.usb2`, `transport.usb3`) | None | Derive the USB 2 and USB 3 pills from `link.speed_mbps` (1-480 and 5000 or more) |
+| Cable trust flags | WIRE-01 | `popover.js` `populateDeviceRowMenu` cable-trust row (`cable.trust.zero_vid`, `cable.trust.vid_unknown`, `cable.trust.reserved_bits`); `property-policy.js` `DEDICATED_KEYS` | None | One row from `trust.state` and `trust.flags` (`code`, `severity`, `kind`) with gettext text per code; the `cable_trust` verdict feeds the popover only |
+| Moved keys | WIRE-01 | `label-table.js` and `property-policy.js` entries for `serial`, `mount`, `product_db`, `usb_bos_container_id`, `port.id`, `port.peer_id`, `power.source`, `usb_device`, `pd_revision`, `data_role`; `link-verdict.js` `isBuiltInDevice` (`mount === 'fixed'`) and `resolveHeadline` (`product_db`) | None | Same values under `identity.serial`, `identity.mount`, `identity.product_db`, `identity.container_id`, `topology.port_id`, `topology.peer_port_id`, `power.source`, `topology.usb_device_id`, `typec.pd_revision`, `typec.data_role` (section 8) |
+| PD contract prose | WIRE-01 | `label-table.js` ("PD contract"), default-tier verbatim row | None | Compose the row from `power.contract_mv` and `power.requested_ma` with `formatVolts` and `formatAmps` |
+| Cable speed and current labels | WIRE-01 | `label-table.js` verbatim rows for `cable_speed` and `cable_max_current` | None | Tokens `cable.speed` and `cable.current` mapped to gettext labels, numbers `cable.speed_mbps` and `cable.max_current_ma` formatted by usbee |
+| Watt strings | WIRE-01 | `label-table.js` verbatim rows for `cable_max_power` and `charger_max`; the `charger_max` suppression in `populateDeviceRowMenu` | None | `cable.max_power_mw` and `power.charger_max_mw` through `formatWatts(mw / 1000)` |
+| Cable type and vendor | WIRE-01 | `label-table.js` rows for `cable_type` (gated) and `cable_vendor` (default) | None | `cable.type` token; `cable.vendor`; `cable.emarker_chip_vendor` is new to usbee (technical row, inferred) |
+| Dropped derived keys | WIRE-01 | `label-table.js` (`cable.no_emarker` with its `flagValueTable` prose, `cable.data_speed_limit`), both default tier | None | The `charging` / `cable_no_emarker` verdict and `cable.emarker_read` replace the first; the `data_link` / `cable_limit` verdict with facts `active_mbps` and `cable_max_mbps` replaces the second |
+
+## 5. Unpacking: recursiveUnpack()
+
+What arrives. usbee's proxy comes from `Gio.DBusProxy.makeProxyWrapper`.
+The GJS Gio override behind it (read from `modules/core/overrides/Gio.js` in
+libgjs 1.88) hands every method reply, signal argument list and cached
+property through `GLib.Variant.deepUnpack()`. `deepUnpack()` unpacks
+containers recursively but stops at a `v`: a value inside an `a{sv}` comes
+out as the inner `GLib.Variant`, still boxed. So with Devices6 the six core
+strings arrive as JS strings, while each value of `sections`, each key of a
+verdict envelope, each key of its `facts` and each key of a `DevicesChanged`
+`detail` is a boxed `GLib.Variant`. `recursiveUnpack()` unpacks every level,
+`v` included, to plain JS values (available since GJS 1.64; usbee's minimum,
+GNOME 46, ships GJS 1.80). Checked with gjs 1.88: after `deepUnpack()` of a
+`(sa{sv})` the `power` section is a `GLib.Variant` of type `a{sv}` and its
+`requested_mw` again a `GLib.Variant`; `recursiveUnpack()` of a `verdicts`
+value gives `[{"family":"charging","facts":{"cable_max_mw":60000}}]`.
+
+Rule: no module outside the two boundaries below ever sees a
+`GLib.Variant`. Both boundaries use one helper that maps an object of boxed
+values to plain values by calling `recursiveUnpack()` once per value (a
+zero-import module shared by `dbus-client.js` and `device-store.js`, so
+bare-gjs CI can test it with real `GLib.Variant`s; inferred). That helper
+call is the single unpack of an entry's `sections` and of each signal
+`a{sv}` argument.
+
+| Call site | What arrives after `deepUnpack()` | Where usbee unpacks | Result |
+|---|---|---|---|
+| `ListDevices` (`ListDevicesRemote((result, error) => ...)` in `_snapshotImmediate`) | `result` is `[entries]`; each entry is a JS array of six strings and a `sections` object whose values are `GLib.Variant` | `device-store.js` `unpackDeviceEntry`, called from `setDevices`: one helper call on `sections` | `{id, category, status, headline, subtitle, icon, sections: {identity: {...}, power: {...}, verdicts: [...], ...}}` |
+| `GetDevice` (`GetDeviceRemote(id, (result, error) => ...)`) | `result` is `[entry]`, same entry shape | Same `unpackDeviceEntry` | One store entry |
+| `VerdictChanged` (`connectSignal` handler `(_proxy, _sender, [id, family, change, verdict])`) | `id`, `family`, `change` are strings; `verdict` is an object of `GLib.Variant` values (`facts` among them) | `dbus-client.js` handler: one helper call on `verdict`, before anything else touches it | A verdict object identical in shape to one element of `device.sections.verdicts` |
+| `DevicesChanged` (`connectSignal` handler `(_proxy, _sender, [generation, kind, rootId, members, detail])`) | `generation` a number, `kind` and `rootId` strings, `members` an array of `[id, headline]` string pairs (an `a(ss)` has no `v`), `detail` an object of `GLib.Variant` values | `dbus-client.js` handler: one helper call on `detail` | `detail.notable` boolean, `detail.reason` string, `detail.previous_ids` string array or `undefined` |
+
+JS shapes of the design section 3 types after `recursiveUnpack()`:
+
+| D-Bus type | JS value | Example |
+|---|---|---|
+| `s` | string | `typec.data_role` is `'host'` |
+| `u` | number (an integer below 2^32, exact in a JS number) | `power.requested_mw` is `15000` |
+| `i` | number | (allowed by design section 3; no key uses it at `SchemaVersion` 1) |
+| `d` | number | `display.max_refresh_hz` is `59.95` |
+| `b` | boolean | `typec.dp_active` is `false` |
+| `as` | array of strings | `kernel.quirks` is `['reset_resume']` |
+| `a{sv}` | plain object | a section, a verdict envelope, its `facts` |
+| `aa{sv}` | array of plain objects | `power.pdos`, `typec.altmodes`, `trust.flags`, the `verdicts` section |
+
+Absence. A key that is not in its section is `undefined` after unpacking,
+and a section that is not published is `undefined` too (design 2.2 never
+publishes an empty section), so readers use optional chaining
+(`device.sections.cable?.max_power_mw`). `undefined` means unknown, and
+usbee never defaults it to `0`, `false` or `''` (design section 3, rules 4
+and 5): `?? 0`, `|| 0` and `|| false` on a wire value are bugs, because they
+turn "the daemon does not know" into a claim. A flag is tested with
+`=== true` or `=== false`, never for truthiness. A `facts` key the daemon
+could not read is likewise left out, never sent as `0` (design 7.1).
+
+## 6. Hub depth
+
+Per D-14 and MODEL-06, from design section 5 (`topology` rows):
+
+- `topology.hub_depth_raw` (`u`) counts the hub ancestors of an entry,
+  excluding the root hub. A device on a root port is `0`; a device behind one
+  dock hub is `1`.
+- `topology.hub_depth_external` (`u`) counts the same ancestors, excluding
+  hubs built into the host (for example a rate-matching hub on the
+  mainboard). It is absent when built-in hubs cannot be told apart; the exact
+  derivation is Phase 3 research.
+- Both are absent on non-USB entries, and both restart at the top of a
+  separate xHCI tree (section 7).
+- `topology.parent_id` (`s`) is the entry id of the parent hub or router,
+  absent when the parent is a root hub or host router (neither is an entry).
+
+What usbee does today. usbee has no hub-chain concept: the popover is a flat,
+issue-first sorted list (`popover.js` `visibleDevices`), and the
+`show-hubs` setting hides hub rows unless `hasIssue()` holds. It parses no
+ids. A search of `src/`, `prefs.js` and `extension.js` for `usb:` and for
+`.split(` finds only comments (`dbus-client.js:308`, `notifier.js:82`,
+`notifier.js:148`, `notifier.js:395`, `notify-policy.js:17`,
+`notify-policy.js:20`), the version-string split in `daemon-status.js:161`
+(`isVersionAtLeast`) and the comma split in `link-verdict.js:488`
+(`deriveAltMode`). usbee uses ids only as opaque keys: the notification map,
+the `data-rate-mutes` entries and each row's `_usbeeDeviceId`. So
+`topology.parent_id` replaces no existing parsing; it is the only way usbee
+may learn a hub chain, and usbee must keep never parsing bus ports out of an
+id (inferred).
+
+How usbee uses depth (inferred, presentation only):
+
+- **Hubs hidden** (`show-hubs` off, the default): a device row whose
+  `topology.hub_depth_external` is `1` or more says so in its detail panel,
+  for example "Connected through 2 hubs", so hiding the hub rows does not hide
+  that hubs are in the path. When `topology.hub_depth_external` is absent,
+  usbee says nothing rather than falling back to `topology.hub_depth_raw`,
+  whose built-in hubs the user cannot see or act on.
+- **Hubs shown**: rows may be ordered parent before child and indented by
+  `topology.hub_depth_raw`, with the chain found through `topology.parent_id`.
+- **The limiting hub**: when the `data_rate` or `data_link` verdict names
+  culprit `hub`, its fact `limiting_hub_id` is an entry id; usbee shows that
+  entry's headline (from the store) in the device's Link block even when the
+  hub row itself is hidden.
+- The CLI keeps the full tree (`usbeehive` text output prints every hub);
+  collapsing is a usbee display choice and never changes what the daemon
+  publishes. A verdict for exceeding the USB tier limit is out of scope for
+  this milestone (02-CONTEXT deferred ideas).
+
+What `deriveHubInfo` and `buildHubBlock` change:
+
+- `link-verdict.js` `deriveHubInfo` stops calling `intProp` and returns the
+  typed `topology.hub_ports_used`, `topology.hub_ports_total`,
+  `topology.hub_power_budget_ma` and `topology.hub_power_committed_ma`
+  (absent stays `null`; `topology.hub_ports_used` of `0` is a real answer).
+  Its `overBudget` stops comparing the two figures and becomes "the
+  `hub_power` verdict's code is `over_budget`" (section 3).
+- `popover.js` `buildHubBlock` renders the same Ports and Bus power rows from
+  those keys and puts the amber key label on the Bus power row when the
+  `hub_power` code is `over_budget`.
+- `hub_power` / `over_budget` is a `notice`, not a `warning` (design 7.2:
+  the draw is declared, never measured). Today an over-budget hub feeds
+  `hasLinkIssue`, which also drives the tile's "Slow USB link" Tier 0, a
+  wrong label for a power budget. Under Devices6, usbee keeps the tile's
+  issue tier and the notification for severity `warning`, and gives a
+  `notice` the row-level treatment only: amber key label, issue-first sort,
+  and the escape hatch that keeps the hub visible when hubs are hidden
+  (inferred).
+
+## 7. Thunderbolt docks with their own xHCI
+
+ROADMAP Notes: "Thunderbolt docks with their own xHCI form a separate USB
+tree, which the consumer spec covers (WIRE-03)." Such a dock tunnels PCIe
+to an xHCI controller inside the dock, so its USB ports appear on a new bus
+with its own root hub, not below the laptop's Type-C port in the host's USB
+tree. Bus numbers carry no hint of where the dock is plugged in.
+
+What Devices6 publishes (D-14, design section 5 notes and `topology` rows):
+root hubs are not entries, so the dock tree's top-level USB entries (the
+devices and hubs on the dock xHCI's root ports) carry no
+`topology.parent_id`. They carry `topology.via`, the id of the
+`thunderbolt_device` entry (`tb:` id) the tree hangs off, or of the
+`typec:` port when no router is visible, whenever the daemon can resolve the
+join. Entries deeper in the dock tree carry `topology.parent_id` as usual,
+and `topology.hub_depth_raw` and `topology.hub_depth_external` restart at
+the dock tree's top, so a device on a dock port reads depth `0`. Chains of
+Thunderbolt routers (daisy-chained docks) are described by
+`topology.tb_route` and `topology.tb_depth` on the `tb:` entries, not by hub
+depth.
+
+How usbee groups such a tree (inferred where noted):
+
+- **Find the tree top**: follow `topology.parent_id` from an entry until an
+  entry has none. That top's `topology.via`, when present, is the group
+  anchor for every entry in the tree.
+- **Group under `topology.via`, never by bus number.** usbee shows the dock
+  tree under, or captioned with, the anchor entry's headline (the dock's
+  router, else the Type-C port), for example "Through: CalDigit TS4" in each
+  device's detail panel (inferred wording). usbee never derives a group from
+  the bus number inside an id; it parses no ids (section 6).
+- **When `topology.via` is absent** on the top, usbee shows the tree as its
+  own group without an anchor and guesses no port: not from the bus number,
+  not from `topology.peer_port_id` (usbee's own `link-verdict.js` comments
+  explain why the kernel's companion link is not a fact about a receptacle).
+  A built-in tree, whose top is on the host's own controller, also has no
+  `topology.via` and is simply the host.
+- **Plug and unplug** follow the `DevicesChanged` grouping of design 8.2:
+  one event per group per settle window, `root_id` the nearest changed
+  ancestor, `members` root first. usbee raises at most one toast per event
+  (section 2, item 6) and does not merge separate events itself: whether a
+  dock's router and its xHCI tree fold into one event is the daemon's
+  grouping job (LIVE-01, Phase 8) (inferred). usbee's minimum daemon is
+  0.13.0, which ships with that grouping (all Phases 3-9 ship in 0.13.0,
+  design section 5), so usbee never targets the ungrouped Phase 3 skeleton.
+- **A dock that comes back on a new bus number** arrives as `DevicesChanged`
+  `reconnected`, with `detail` `previous_ids` parallel to `members`. usbee
+  shows no toast, moves anything it keeps per id (an open notification, a
+  store entry awaiting refetch) from the previous id to the new one, and
+  carries verdict mutes across the same way; the mute migration is section
+  9.2 (plan 02-04) (inferred).
+- **New categories**: `thunderbolt_device` and `thunderbolt_peer` entries
+  render neutrally until usbee gives them an icon and rows (design section 3,
+  rule 8); their link facts (`link.tb_generation`, `link.tb_class`,
+  `link.rx_lanes`) and the `data_link` verdict are Phase 5 content, mapped in
+  section 8 (plan 02-04).
