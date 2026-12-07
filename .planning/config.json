@@ -1,0 +1,34 @@
+{
+  "workflow": {
+    "research": true,
+    "plan_check": true,
+    "verifier": true,
+    "pattern_mapper": true,
+    "nyquist_validation": true,
+    "ui_phase": true,
+    "ui_safety_gate": true,
+    "ai_integration_phase": true,
+    "tdd_mode": false,
+    "code_review": true,
+    "code_review_depth": "standard",
+    "ui_review": true,
+    "auto_advance": false,
+    "skip_discuss": false,
+    "use_worktrees": true,
+    "research_before_questions": true
+  },
+  "intel": {
+    "enabled": false
+  },
+  "graphify": {
+    "enabled": false
+  },
+  "git": {
+    "branching_strategy": "none"
+  },
+  "hooks": {
+    "context_warnings": true
+  },
+  "model_profile": "quality",
+  "commit_docs": true
+}
