@@ -45,12 +45,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A PD 3.x 50 V cable shows 240 W with the EPR bit set and 100 W without it, and max-VBUS encodings 1 and 2 read as deprecated (20 V). The PD 2.0 vector `0x00402FB2` shows no 50 V or EPR claim and no reserved-bit flag. VBUS-through-cable appears only on active cables, and an active cable with bit 3 set (SOP'' controller) raises no reserved-bit flag. Reserved speed and current values show as reserved with a warning, not as USB 2.0 or the default.
   4. DFP product type 2 reads Host and 3 reads Power Brick, and the `pd.rs` test asserts this. `product_id` is the PID from Product VDO bits 31:16, on a fixture where it differs from bcdDevice. A cable the kernel reports as active is never shown as passive, and an SOP' identity whose ID header is not a cable (VPD) is not decoded as a cable. USB4 speed labels read "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)" and "USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)".
   5. `transport.dp_altmode` and `transport.tb` are true only for an active altmode, and the advertised fact lives under its own key. Control characters and bidi overrides in device-supplied strings print escaped in text output while JSON stays unchanged. A zero vendor ID gets a hedged note, never "likely counterfeit".
-**Plans**: 2/7 plans executed
+**Plans**: 3/7 plans executed
 
 Plans:
 - [x] 01-01-PLAN.md — Golden harness plus the 0.12.1 goldens for all 16 scenarios, committed before any fix (wave 1)
 - [x] 01-02-PLAN.md — resolver 3, MSRV-compatible lock, CI msrv and docs jobs with all features (wave 1)
-- [ ] 01-03-PLAN.md — `--capture-sysfs` whitelist capture with serial stripping and replay round trip (wave 1)
+- [x] 01-03-PLAN.md — `--capture-sysfs` whitelist capture with serial stripping and replay round trip (wave 1)
 - [ ] 01-04-PLAN.md — FIX-01..04: revision-aware Cable VDO decoder, 240/100 W rule, reserved values and decode warning (wave 2)
 - [ ] 01-05-PLAN.md — FIX-05..07: DFP Host/Power Brick and USB4 labels, PID bits 31:16, cable classification and VPD decoder (wave 3)
 - [ ] 01-06-PLAN.md — FIX-08..10: partner altmode location and advertised keys, text escaping, hedged zero-VID note (wave 4)
@@ -196,7 +196,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Golden harness and decode fixes | 2/7 | In Progress | - |
+| 1. Golden harness and decode fixes | 3/7 | In Progress | - |
 | 2. Devices6 interface design | 0/4 | Planned | - |
 | 3. Model refactor and Devices6 skeleton | 0/TBD | Not started | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |

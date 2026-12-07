@@ -13,7 +13,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [x] **HARN-01**: Golden output tests render `tests/fixture_builder.rs` trees through text and JSON and compare byte for byte; an env var regenerates goldens and fails the run on purpose; the version string and fixture root are normalized and the vendor DB is injected
 - [x] **HARN-02**: Goldens capturing 0.12.1 behavior exist before any decode fix lands, so each fix appears as a reviewed diff
 - [x] **HARN-03**: `Cargo.toml` uses `resolver = "3"` and the lock resolves so `cargo +1.85 build --locked --all-features` passes; the CI MSRV job builds all features *(inferred: MSRV stays 1.85)*
-- [ ] **HARN-04**: A capture command dumps a replayable sysfs fixture tree (and the reference JSON) from a real machine, so laptops without PD identity still yield test data
+- [x] **HARN-04**: A capture command dumps a replayable sysfs fixture tree (and the reference JSON) from a real machine, so laptops without PD identity still yield test data
 
 ### Bug fixes (FIX)
 
@@ -118,7 +118,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | HARN-01 | Phase 1 | Complete |
 | HARN-02 | Phase 1 | Complete |
 | HARN-03 | Phase 1 | Complete |
-| HARN-04 | Phase 1 | Pending |
+| HARN-04 | Phase 1 | Complete |
 | FIX-01 | Phase 1 | Pending |
 | FIX-02 | Phase 1 | Pending |
 | FIX-03 | Phase 1 | Pending |

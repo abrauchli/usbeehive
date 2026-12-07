@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 1
 current_phase_name: Golden harness and decode fixes
 status: executing
-stopped_at: Completed 01-02-PLAN.md
-last_updated: "2026-12-07T20:10:58.569Z"
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-12-07T20:22:22.149Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 01-02 (resolver 3, MSRV 1.85 all-features lock and CI)"
-state_head: cffe747f9fedbaa66792524db6e6a7f90ebdef99
+last_activity_desc: "Completed 01-03 (--capture-sysfs whitelist capture and replay round trip)"
+state_head: ffb534b999e209c87ffb6a035a9725006c2894cd
 progress:
   total_phases: 9
   completed_phases: 0
   total_plans: 11
-  completed_plans: 5
+  completed_plans: 7
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 2 of 7 in current phase
+Plan: 3 of 7 in current phase
 Status: In progress
-Last activity: 2026-12-07 — Completed 01-02 (resolver 3, zbus family lock for MSRV 1.85, CI all-features msrv build and rustdoc)
+Last activity: 2026-12-07 — Completed 01-03 (--capture-sysfs: serial-free whitelist capture, reference JSON, fixture and live USB round trip)
 
-Progress: [█████░░░░░] 45%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
@@ -53,6 +53,7 @@ Progress: [█████░░░░░] 45%
 |------|----------|-------|-------|
 | Phase 01 P01 | 4min | 3 tasks | 69 files |
 | Phase 01 P02 | 3min | 2 tasks | 3 files |
+| Phase 01 P03 | 7min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -67,6 +68,8 @@ Recent decisions affecting current work:
 - [Roadmap]: Phase 8 depends only on Phase 3. Landing it after Phase 5, so grouping sees Thunderbolt ids, is a preference (inferred).
 - [Phase 01]: Golden normalizer keeps LF raw and marks every other C0/C1/bidi as ⟦U+XXXX⟧; 0.12.1 hostile_strings text views therefore pin a forged FAKE ROW line that FIX-09 must escape
 - [Phase 01]: 01-02: resolver 3 + narrow cargo update -p of the zbus family (zbus 5.13.2, zvariant 5.9.2) instead of a 75-package plain update
+- [Phase 01]: 01-03: Capture round trip is byte-identical only without a USB serial; serial fields are blanked in the replay by design
+- [Phase 01]: 01-03: Capture also strips Thunderbolt key and boot_acl, refuses a destination inside the source root, skips links resolving outside the capture
 
 ### Pending Todos
 
@@ -89,6 +92,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:10:58.488Z
-Stopped at: Completed 01-02-PLAN.md
+Last session: 2026-12-07T20:22:22.100Z
+Stopped at: Completed 01-03-PLAN.md
 Resume file: None
