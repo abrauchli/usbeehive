@@ -119,10 +119,15 @@ compares each byte for byte with `tests/golden/{scenario}.{view}`
 (`tree.txt`, `list.txt`, `json`, `model.json`; hostile-string scenarios also
 pin `list-raw.txt` and `json-raw.json`).
 
-Normalization keeps goldens host-independent: the CLI runs with a cleared
-environment and the pinned `tests/golden/usb.ids`; the fixture root becomes
-`<ROOT>`, the crate version `<VERSION>`; the formatter's own color codes
-become readable tags (`⟨yellow⟩`, `⟨/⟩`); any other control or bidi
+Goldens are host-independent because the CLI runs with a cleared
+environment and usbeehive reads no host database on a fixture root: vendor
+names come from the compiled-in `vendor.rs` table, and the udev hwdb lookup
+behind `product_db` fails on a non-`/sys` path (the `model.json` goldens pin
+it empty). The harness also sets `USBEEHIVE_USB_IDS` to the pinned
+`tests/golden/usb.ids`, which nothing reads yet: it is the pin for the
+planned `usb.ids` reader (LINK-07). Normalization then makes the fixture
+root `<ROOT>` and the crate version `<VERSION>`; the formatter's own color
+codes become readable tags (`⟨yellow⟩`, `⟨/⟩`); any other control or bidi
 character from a device becomes a visible `⟦U+XXXX⟧` marker.
 
 To regenerate after an intended output change:

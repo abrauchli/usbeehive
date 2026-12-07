@@ -20,9 +20,19 @@
 //!
 //! # Normalization
 //!
-//! The CLI child runs with a cleared environment and a pinned
-//! `USBEEHIVE_USB_IDS` (`tests/golden/usb.ids`), so no host database or
-//! variable can leak into a golden. Its output is then normalized:
+//! The CLI child runs with a cleared environment, so no host variable can
+//! leak into a golden. Host databases stay out because usbeehive reads
+//! none on a fixture root: vendor names come from the compiled-in
+//! `vendor.rs` table, and the udev hwdb lookup behind `product_db` fails on
+//! a non-`/sys` path (each USB device in a `model.json` golden pins
+//! `"product_db": ""`).
+//!
+//! The child also gets `USBEEHIVE_USB_IDS` pointing at the pinned
+//! `tests/golden/usb.ids`. Nothing reads that variable yet: it is a harness
+//! pin for the planned `usb.ids` reader (LINK-07), so the goldens stay
+//! host-independent once vendor names come from a `usb.ids` file.
+//!
+//! The output is then normalized:
 //!
 //! - the fixture root (and its canonical form) becomes `<ROOT>`;
 //! - the crate version becomes `<VERSION>`;
@@ -116,6 +126,7 @@ fn update_mode() -> bool {
 fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new(env!("CARGO_BIN_EXE_usbeehive"))
         .env_clear()
+        // Read by nothing yet: pinned for the future usb.ids reader (LINK-07).
         .env("USBEEHIVE_USB_IDS", golden_dir().join("usb.ids"))
         .args(args)
         .arg("--sysfs-root")
