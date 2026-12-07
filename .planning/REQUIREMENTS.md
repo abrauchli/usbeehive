@@ -34,13 +34,13 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [x] **WIRE-01**: A Devices6 wire design exists on paper: extensible `a{sv}`-style sections, a key/type/since table, a generic verdict shape (family, code, severity, culprit, facts), one `VerdictChanged`-style signal, grouped/"reconnected" change events, and a semantic-change ledger (PID, 240 W, DFP Host, active-only transport)
 - [x] **WIRE-02**: The design decides how Devices5 and Devices6 are served; default: both side by side for at least one release, Devices5 tests unedited and frozen *(inferred)*
 - [x] **WIRE-03**: `.planning/specs/DBUS-V6-CONSUMER-SPEC.md` is written after reading the usbee source (`notifier.js`, proxy, verdict rendering), states what usbee can delete (grouping, link-verdict logic) and the hub-depth/Thunderbolt-dock notes
-- [ ] **WIRE-04**: The daemon serves Devices6 (skeleton in the refactor phase, then every verdict family as it lands) next to Devices5 on one object path
+- [x] **WIRE-04**: The daemon serves Devices6 (skeleton in the refactor phase, then every verdict family as it lands) next to Devices5 on one object path
 - [ ] **WIRE-05**: CHANGELOG documents every wire value change and new signal
 
 ### Model refactor (MODEL)
 
 - [x] **MODEL-01**: Summaries are built in two passes from a pure `Topology` + `BuildContext` (ancestors, root hub, hub depth, TB route tree, Type-C/USB/DRM joins); old constructors remain as thin wrappers; firmware-derived joins attach facts but never alone name a culprit
-- [ ] **MODEL-02**: A verdict envelope and one generic snapshot-diff channel serve all verdict families
+- [x] **MODEL-02**: A verdict envelope and one generic snapshot-diff channel serve all verdict families
 - [x] **MODEL-03**: `summary.rs` and `dbus.rs` are split into modules with no behavior change (goldens unchanged)
 - [x] **MODEL-04**: Sysfs reader gains `read_bracketed` and `resolve_link` helpers (all sysfs reads still go through `sysfs::reader`)
 - [x] **MODEL-05**: `watch::run_loop` accepts a configurable subsystem list and a timer wake, and the debounce has a maximum-latency cap so chatty events cannot starve refresh
@@ -133,10 +133,10 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | WIRE-01 | Phase 2 | Complete |
 | WIRE-02 | Phase 2 | Complete |
 | WIRE-03 | Phase 2 | Complete |
-| WIRE-04 | Phase 3 | Pending |
+| WIRE-04 | Phase 3 | Complete |
 | WIRE-05 | Phase 9 | Pending |
 | MODEL-01 | Phase 3 | Complete |
-| MODEL-02 | Phase 3 | Pending |
+| MODEL-02 | Phase 3 | Complete |
 | MODEL-03 | Phase 3 | Complete |
 | MODEL-04 | Phase 3 | Complete |
 | MODEL-05 | Phase 3 | Complete |

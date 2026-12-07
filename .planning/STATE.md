@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
 status: executing
-stopped_at: Completed 03-07-PLAN.md
-last_updated: "2026-12-07T23:02:01.827Z"
+stopped_at: Completed 03-08-PLAN.md
+last_updated: "2026-12-07T23:15:10.426Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-07 (FIX-11: bos::attribute names the USB 2.0 hub culprit or flags a missing SuperSpeed companion; goldens ss_degraded_behind_usb2_hub and dock_companion_only)"
-state_head: 47da105ccbe6bf5e1ab4b536d180775c9b284c0c
+last_activity_desc: "Completed 03-08 (Devices6 served next to Devices5: typed core, identity and verdicts sections, Generation, DevicesChanged and VerdictChanged)"
+state_head: 19953e86542d0cc9fea322dc1948518cdb4c0965
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 21
-  completed_plans: 18
+  completed_plans: 19
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 8 of 10
+Plan: 9 of 10
 Status: Ready to execute
-Last activity: 2026-12-07 — Completed 03-07 (FIX-11: DataRateAssessment culprit/limiting_hub_id/companion_missing, bos::attribute over Topology::hub_chain, remedy-free hub and companion text, Limited by / companion list lines, goldens ss_degraded_behind_usb2_hub and dock_companion_only; suites 432 / 256 / 412)
+Last activity: 2026-12-07 — Completed 03-08 (org.usbeehive.Devices6 next to Devices5: Entry (ssssssa{sv}), SECTION_BUILDERS with identity, verdicts with since_generation, Generation, plan_v6 DevicesChanged/VerdictChanged from the watch loop and both Refresh methods; Devices5 introspection unchanged; suites 432 / 256 / 443)
 
-Progress: [█████████░] 86%
+Progress: [█████████░] 90%
 
 ## Performance Metrics
 
@@ -65,6 +65,7 @@ Progress: [█████████░] 86%
 | Phase 03 P05 | 15min | 3 tasks | 16 files |
 | Phase 03 P06 | 5min | 2 tasks | 5 files |
 | Phase 03 P07 | 6min | 3 tasks | 19 files |
+| Phase 03 P08 | 8min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -112,6 +113,9 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-07: SuperSpeed evidence = hub BOS >= 5 Gbps or version >= 3.0; twin present = same non-zero Container ID on another bus or upstream peer configured/suspended; peer state never names a culprit (inferred, reversible)
 - [Phase 03]: 03-07: Devices5 detail changes only for Degraded hub and companion cases; BelowCapability keeps its text (inferred)
 - [Phase 03]: 03-07: companion flag label reads 'the hub above' (renders on the downstream device)
+- [Phase 03]: 03-08: GetDevice returns (Entry,) so the wire carries one (ssssssa{sv}) struct; zbus flattens a bare struct reply into its fields (inferred, reversible)
+- [Phase 03]: 03-08: both Refresh methods plan nothing when they perform the first enumeration (generation 0 to 1), so a Refresh racing the Initial refresh never replays devices (inferred)
+- [Phase 03]: 03-08: Devices5 Refresh sends only the Devices6 plan (reason refresh), Devices6 Refresh sends the v5 then the v6 plan; DevicesChanged reason: Hotplug gives hotplug/state_change, Timer state_change, Method refresh (inferred)
 
 ### Pending Todos
 
@@ -134,6 +138,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T23:02:01.696Z
-Stopped at: Completed 03-07-PLAN.md
+Last session: 2026-12-07T23:15:10.305Z
+Stopped at: Completed 03-08-PLAN.md
 Resume file: None
