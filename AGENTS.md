@@ -161,7 +161,7 @@ Manual smoke tests:
    golden`.
 
 **From a real machine:** `usbeehive --capture-sysfs DIR` copies the sysfs
-attributes usbeehive reads (USB devices, Type-C, USB PD, power supply,
+attributes usbeehive reads (USB devices, Type-C, USB PD, UCSI power supply,
 Thunderbolt) into a replayable tree and writes `DIR/usbeehive-reference.json`
 next to it. Serial numbers and Thunderbolt identifiers are stripped; `DIR`
 must be missing or empty. Replay with `usbeehive --sysfs-root DIR`. The

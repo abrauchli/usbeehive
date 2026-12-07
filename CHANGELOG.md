@@ -42,9 +42,11 @@ interface stays `org.usbeehive.Devices5`; every item is detailed below.
 - **`--capture-sysfs <DIR>` records a machine as a replayable fixture.**
   It copies the sysfs attributes usbeehive reads (USB devices and
   interfaces, Type-C ports, partners, cables, identities and altmodes, USB
-  PD capabilities, power supplies, Thunderbolt) into `DIR`, recreating the
-  class and bus links, and writes `DIR/usbeehive-reference.json`, the
-  `--json` output rendered from the capture. USB `serial`, power-supply
+  PD capabilities, the UCSI source power supplies, Thunderbolt) into
+  `DIR`, recreating the class and bus links, and writes
+  `DIR/usbeehive-reference.json`, the `--json` output rendered from the
+  capture. Other power supplies (laptop batteries, the `hid-<MAC>-battery`
+  of Bluetooth peripherals) are left out. USB `serial`, power-supply
   serial numbers and the Thunderbolt `unique_id`, `key` and `boot_acl` are
   stripped. Replay with `usbeehive --sysfs-root DIR`. `DIR` must be missing
   or empty; the flag is rejected together with `--watch`, `--json`,

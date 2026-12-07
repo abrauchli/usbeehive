@@ -67,6 +67,10 @@ fn read_identity(path: &Path) -> Option<TypeCIdentity> {
     }
 }
 
+/// Name prefix of the UCSI source power supplies, the only
+/// `class/power_supply` entries usbeehive reads.
+pub(super) const UCSI_PSY_PREFIX: &str = "ucsi-source-psy-";
+
 fn read_ucsi_power_supply(
     port_path: &Path,
     port_number: i32,
@@ -78,7 +82,7 @@ fn read_ucsi_power_supply(
     let resolved = std::fs::canonicalize(port_path).ok()?;
     let s = resolved.to_string_lossy();
     let controller = ucsi_controller(&s)?;
-    let psy_path = psy_root.join(format!("ucsi-source-psy-{controller}{}", port_number + 1));
+    let psy_path = psy_root.join(format!("{UCSI_PSY_PREFIX}{controller}{}", port_number + 1));
     if !reader::path_exists(&psy_path) {
         return None;
     }

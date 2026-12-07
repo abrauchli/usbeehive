@@ -4,7 +4,10 @@
 //! enumerators in this module read, from the five trees usbeehive walks
 //! (`bus/usb/devices`, `class/typec`, `class/usb_power_delivery`,
 //! `class/power_supply`, `bus/thunderbolt/devices`), into a destination
-//! directory. Replay the result with `usbeehive --sysfs-root <DIR>` or
+//! directory. Of `class/power_supply` only the UCSI source supplies
+//! (`ucsi-source-psy-*`) are read, so only they are copied: laptop
+//! batteries and the `hid-<MAC>-battery` entries of Bluetooth peripherals
+//! stay out. Replay the result with `usbeehive --sysfs-root <DIR>` or
 //! [`Sysfs::with_root`].
 //!
 //! # Layout
@@ -42,7 +45,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::reader::{self, EntryKind, Sysfs};
-use super::typec::is_bus_port_name;
+use super::typec::{is_bus_port_name, UCSI_PSY_PREFIX};
 
 /// Counts reported by [`Sysfs::capture_into`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +299,12 @@ impl Walker {
         }
         self.mkdir(&crel)?;
         for e in reader::entries(&canon) {
+            // Entries no enumerator reads are left out entirely: no class
+            // link, no canonical device path (both can carry a Bluetooth
+            // MAC, `hid-<MAC>-battery`).
+            if kind == Kind::PowerSupply && !e.name.starts_with(UCSI_PSY_PREFIX) {
+                continue;
+            }
             let entry_rel = crel.join(&e.name);
             match e.kind {
                 EntryKind::File => {}
@@ -439,8 +448,8 @@ impl Walker {
         Ok(())
     }
 
-    /// Power supply: files minus `serial_number`, with the serial line
-    /// removed from `uevent`.
+    /// UCSI source power supply (the caller drops every other name): files
+    /// minus `serial_number`, with the serial line removed from `uevent`.
     fn power_supply(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         self.mkdir(rel)?;
         for e in reader::entries(src) {
@@ -660,13 +669,15 @@ mod tests {
     fn strips_power_supply_and_thunderbolt_identifiers() {
         let src = TmpDir::new("cap-src");
         let out = TmpDir::new("cap-out");
-        let bat = src.path().join("class/power_supply/BAT0");
+        let bat = src
+            .path()
+            .join("class/power_supply/ucsi-source-psy-USBC000:001");
         w(&bat, "model_name", b"5B10W51867");
         w(&bat, "serial_number", b"  410");
         w(
             &bat,
             "uevent",
-            b"POWER_SUPPLY_NAME=BAT0\nPOWER_SUPPLY_SERIAL_NUMBER=  410\nPOWER_SUPPLY_ONLINE=1\n",
+            b"POWER_SUPPLY_NAME=ucsi\nPOWER_SUPPLY_SERIAL_NUMBER=  410\nPOWER_SUPPLY_ONLINE=1\n",
         );
         let tb = src.path().join("bus/thunderbolt/devices/0-0");
         w(&tb, "generation", b"4");
@@ -675,7 +686,7 @@ mod tests {
         let dest = dest_of(&out);
         let r = capture(src.path(), &dest);
 
-        let cbat = dest.join("class/power_supply/BAT0");
+        let cbat = dest.join("class/power_supply/ucsi-source-psy-USBC000:001");
         assert!(!cbat.join("serial_number").exists());
         assert_eq!(
             reader::read_bytes(cbat.join("model_name")).unwrap(),
@@ -683,7 +694,7 @@ mod tests {
         );
         assert_eq!(
             reader::read_bytes(cbat.join("uevent")).unwrap(),
-            b"POWER_SUPPLY_NAME=BAT0\nPOWER_SUPPLY_ONLINE=1\n"
+            b"POWER_SUPPLY_NAME=ucsi\nPOWER_SUPPLY_ONLINE=1\n"
         );
         let ctb = dest.join("bus/thunderbolt/devices/0-0");
         assert!(!ctb.join("unique_id").exists());
@@ -691,6 +702,59 @@ mod tests {
         assert_eq!(reader::read_bytes(ctb.join("generation")).unwrap(), b"4");
         // serial_number + uevent line + unique_id + key
         assert_eq!(r.stripped, 4);
+    }
+
+    /// Only `ucsi-source-psy-*` is read, so only it is copied: a laptop
+    /// battery and a Bluetooth peripheral's `hid-<MAC>-battery` (kernel
+    /// shape: a class link into `devices/virtual/misc/uhid/...`) leave no
+    /// trace, neither the class link nor the canonical device directory.
+    #[test]
+    fn power_supply_copies_only_ucsi_source_supplies() {
+        const MAC: &str = "ec:3a:11:22:33:44";
+        let src = TmpDir::new("cap-src");
+        let out = TmpDir::new("cap-out");
+        let root = src.path();
+        let class = root.join("class/power_supply");
+        let hid_name = format!("hid-{MAC}-battery");
+        let hid = root
+            .join("devices/virtual/misc/uhid/0005:046D:B023.0001/power_supply")
+            .join(&hid_name);
+        w(&hid, "model_name", b"MX Keys");
+        w(&hid, "serial_number", MAC.as_bytes());
+        w(
+            &hid,
+            "uevent",
+            format!("POWER_SUPPLY_NAME={hid_name}\nPOWER_SUPPLY_SERIAL_NUMBER={MAC}\n").as_bytes(),
+        );
+        fs::create_dir_all(&class).unwrap();
+        symlink(
+            Path::new("../../devices/virtual/misc/uhid/0005:046D:B023.0001/power_supply")
+                .join(&hid_name),
+            class.join(&hid_name),
+        )
+        .unwrap();
+        w(&class.join("BAT0"), "model_name", b"5B10W51867");
+        w(&class.join("BAT0"), "capacity", b"80");
+        let ucsi = class.join("ucsi-source-psy-USBC000:001");
+        w(&ucsi, "online", b"1");
+
+        let dest = dest_of(&out);
+        let r = capture(root, &dest);
+        let names: Vec<String> = reader::entries(&dest.join("class/power_supply"))
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["ucsi-source-psy-USBC000:001"]);
+        assert_eq!(
+            reader::read_bytes(dest.join("class/power_supply/ucsi-source-psy-USBC000:001/online"))
+                .unwrap(),
+            b"1"
+        );
+        assert!(!dest.join("devices").exists(), "no uhid device path");
+        assert_eq!(r.files, 1);
+        assert_eq!(r.links, 0);
+        assert_eq!(r.skipped, 0);
+        assert_eq!(r.stripped, 0);
     }
 
     #[test]

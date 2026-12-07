@@ -411,6 +411,55 @@ fn capture_holds_no_serial_files_or_lines() {
     );
 }
 
+/// Bluetooth peripheral battery, kernel-shaped: the class entry links to a
+/// uhid device whose directory name and `uevent` carry the MAC address.
+const BT_MAC: &str = "ec:3a:11:22:33:44";
+
+fn write_bt_battery(root: &Path) {
+    let name = format!("hid-{BT_MAC}-battery");
+    let dev = Path::new("devices/virtual/misc/uhid/0005:046D:B023.0001/power_supply").join(&name);
+    let dir = root.join(&dev);
+    write_attr(&dir, "model_name", "MX Keys");
+    write_attr(&dir, "capacity", "70");
+    write_attr(
+        &dir,
+        "uevent",
+        &format!("POWER_SUPPLY_NAME={name}\nPOWER_SUPPLY_MODEL_NAME=MX Keys\n"),
+    );
+    std::os::unix::fs::symlink(
+        Path::new("../..").join(&dev),
+        root.join("class/power_supply").join(&name),
+    )
+    .unwrap();
+    let bat = root.join("class/power_supply/BAT0");
+    write_attr(&bat, "model_name", "5B10W51867");
+    write_attr(&bat, "manufacturer", "Sunwoda");
+}
+
+#[test]
+fn capture_leaves_out_non_ucsi_power_supplies() {
+    let src = TempRoot::new("capture-src");
+    let out = TempRoot::new("capture-out");
+    build_fixture(src.path(), "");
+    write_bt_battery(src.path());
+    let dest = out.path().join("c");
+    let cap = capture(src.path(), &dest);
+    assert!(cap.status.success(), "{cap:?}");
+
+    for (rel, content) in snapshot(&dest) {
+        let both = format!("{} {}", rel.display(), String::from_utf8_lossy(&content));
+        for secret in [BT_MAC, "uhid", "BAT0", "Sunwoda"] {
+            assert!(!both.contains(secret), "{} holds {secret}", rel.display());
+        }
+    }
+    // The UCSI supply the Type-C port reads is still there, and the replay
+    // matches the live output (nothing renders the skipped supplies).
+    assert!(dest
+        .join("class/power_supply/ucsi-source-psy-USBC000:001/online")
+        .exists());
+    assert_eq!(json_of(&dest), json_of(src.path()));
+}
+
 #[test]
 fn second_capture_into_non_empty_dir_fails_and_changes_nothing() {
     let src = TempRoot::new("capture-src");
