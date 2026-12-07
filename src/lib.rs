@@ -57,6 +57,7 @@ pub mod pd;
 pub mod power;
 pub mod summary;
 pub mod thunderbolt;
+pub mod topology;
 pub mod typec;
 pub mod usb;
 pub mod usbclass;

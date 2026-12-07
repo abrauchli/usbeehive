@@ -2,7 +2,7 @@
 //! [`DeviceSummary::from_usb_device`], plus the classification and
 //! naming helpers only they use.
 
-use super::{Category, DeviceClass, DeviceSummary, PowerSummary, Status};
+use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerSummary, Status};
 use crate::usb::{UsbDevice, UsbInterface};
 use crate::usbclass;
 use crate::vendor;
@@ -325,7 +325,16 @@ fn refine_audio_icon(class: DeviceClass, subclass: &str) -> &'static str {
 
 impl DeviceSummary {
     /// Build a summary for a [`UsbDevice`].
+    ///
+    /// Context-free: equivalent to [`Self::from_usb_device_in`] with an
+    /// empty [`BuildContext`], so no cross-device facts (hub depth) appear.
     pub fn from_usb_device(dev: &UsbDevice) -> DeviceSummary {
+        Self::from_usb_device_in(dev, &BuildContext::default())
+    }
+
+    /// Build a summary for a [`UsbDevice`], reading cross-device facts
+    /// from `ctx`.
+    pub fn from_usb_device_in(dev: &UsbDevice, _ctx: &BuildContext<'_>) -> DeviceSummary {
         let vendor_name = vendor::lookup(dev.vendor_id);
         let has_vendor = !vendor::is_hex_fallback(&vendor_name);
 

@@ -29,9 +29,11 @@ use crate::power::PowerDeliveryPort;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
 
+mod context;
 mod typec;
 mod usb;
 
+pub use context::BuildContext;
 pub use usb::classify_usb;
 
 /// High-level grouping a [`DeviceSummary`] belongs to.

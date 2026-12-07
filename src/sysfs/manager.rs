@@ -3,8 +3,10 @@
 
 use crate::cable::CableInfo;
 use crate::power::PowerDeliveryPort;
+use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
 use crate::thunderbolt::{self, ThunderboltRouter};
+use crate::topology::Topology;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
 
@@ -363,6 +365,10 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
+    // Pass 1: index the whole snapshot once. Pass 2: build every summary
+    // from its raw struct plus this shared, read-only context.
+    let topo = Topology::build(usb, ports, pd, tb);
+    let ctx = BuildContext::with_topology(&topo);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = thunderbolt::system_has_usb4_link(tb);
 
@@ -421,7 +427,7 @@ pub fn build_summaries(
         if d.is_root_hub {
             continue;
         }
-        out.push(DeviceSummary::from_usb_device(d));
+        out.push(DeviceSummary::from_usb_device_in(d, &ctx));
     }
 
     out
