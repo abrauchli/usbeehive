@@ -166,6 +166,7 @@
 //! category-based behaviour. Removing or renaming variants requires
 //! an interface bump.
 
+pub mod emit;
 mod state;
 mod v5;
 

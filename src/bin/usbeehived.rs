@@ -2,10 +2,11 @@
 //!
 //! Hosts `org.usbeehive.Devices5` on the session bus (see
 //! [`usbeehive::dbus`]). A background thread runs the libudev hot-plug
-//! loop, refreshes the [`DeviceManager`] under a mutex, and emits
-//! `DeviceAdded` / `DeviceRemoved` / `DeviceChanged` /
-//! `CapabilityDegraded` / `CapabilityRestored` signals as the snapshot
-//! changes.
+//! loop, refreshes the [`DeviceManager`] under a mutex, plans the
+//! Devices5 signals with [`usbeehive::dbus::emit::plan_v5`] and, after
+//! releasing the mutex, emits them (`DeviceAdded` / `DeviceRemoved` /
+//! `DeviceChanged` / `CapabilityDegraded` / `CapabilityRestored` /
+//! `DataRateDegraded` / `DataRateRestored`) as the snapshot changes.
 //!
 //! Run with `RUST_LOG=info` for connect/disconnect tracing on stderr.
 //!
@@ -31,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use usbeehive::dbus::{DevicesIface, State, BUS_NAME, OBJECT_PATH};
+use usbeehive::dbus::{emit, DevicesIface, State, BUS_NAME, OBJECT_PATH};
 use usbeehive::watch::{run_loop, RefreshReason};
 use usbeehive::DeviceManager;
 
@@ -123,17 +124,13 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     thread::spawn(move || {
         let result = run_loop(Duration::from_millis(500), |reason| {
-            // Snapshot diff under the lock, but don't hold it while we hop
-            // into D-Bus signal emission.
-            let (diff, headline_lookup): (usbeehive::SnapshotDiff, Vec<(String, String)>) = {
+            // Refresh and plan the signals under the lock, then drop the
+            // guard before any D-Bus call: a slow bus or a method call
+            // waiting on the same lock must never stall the refresh thread.
+            let signals = {
                 let mut guard = watcher_state.lock().expect("state mutex poisoned");
                 let diff = guard.refresh();
-                let headlines: Vec<(String, String)> = diff
-                    .added
-                    .iter()
-                    .map(|id| (id.clone(), guard.headline_for(id)))
-                    .collect();
-                (diff, headlines)
+                emit::plan_v5(guard.manager.devices(), &diff)
             };
 
             if matches!(reason, RefreshReason::Initial) {
@@ -142,7 +139,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
 
-            emit_signals(&watcher_conn, &diff, &headline_lookup, &watcher_state);
+            send_signals(&watcher_conn, &signals);
             let _ = io::stderr().flush();
             Ok(())
         });
@@ -160,12 +157,13 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn emit_signals(
-    connection: &zbus::blocking::Connection,
-    diff: &usbeehive::SnapshotDiff,
-    added_headlines: &[(String, String)],
-    state: &Arc<Mutex<State>>,
-) {
+/// Emit the planned Devices5 `signals` on the published interface.
+///
+/// Called without the state lock held.
+fn send_signals(connection: &zbus::blocking::Connection, signals: &[emit::Signal]) {
+    if signals.is_empty() {
+        return;
+    }
     let object_server = connection.object_server();
     let iface_ref = match object_server.interface::<_, DevicesIface>(OBJECT_PATH) {
         Ok(r) => r,
@@ -174,99 +172,7 @@ fn emit_signals(
             return;
         }
     };
-    let emitter = iface_ref.signal_emitter();
-
-    for (id, headline) in added_headlines {
-        eprintln!("usbeehived: + {id} ({headline})");
-        if let Err(e) = block_on(DevicesIface::device_added(
-            emitter,
-            id.clone(),
-            headline.clone(),
-        )) {
-            eprintln!("usbeehived: device_added emit failed: {e}");
-        }
-    }
-
-    for id in &diff.removed {
-        eprintln!("usbeehived: - {id}");
-        if let Err(e) = block_on(DevicesIface::device_removed(emitter, id.clone())) {
-            eprintln!("usbeehived: device_removed emit failed: {e}");
-        }
-    }
-
-    for id in &diff.changed {
-        eprintln!("usbeehived: ~ {id} changed");
-        if let Err(e) = block_on(DevicesIface::device_changed(emitter, id.clone())) {
-            eprintln!("usbeehived: device_changed emit failed: {e}");
-        }
-    }
-
-    // For degraded ports we want the diagnostic copy — fetch it from the
-    // current snapshot under the lock.
-    for &port in &diff.newly_degraded {
-        let (summary, detail) = {
-            let guard = state.lock().expect("state mutex poisoned");
-            guard
-                .manager
-                .devices()
-                .iter()
-                .find(|s| s.typec_port.as_ref().is_some_and(|p| p.port_number == port))
-                .and_then(|s| {
-                    s.charging_diag
-                        .as_ref()
-                        .map(|d| (d.summary.clone(), d.detail.clone()))
-                })
-                .unwrap_or_default()
-        };
-        eprintln!("usbeehived: ! port {port} degraded — {summary}");
-        if let Err(e) = block_on(DevicesIface::capability_degraded(
-            emitter, port, summary, detail,
-        )) {
-            eprintln!("usbeehived: capability_degraded emit failed: {e}");
-        }
-    }
-
-    for &port in &diff.resolved {
-        eprintln!("usbeehived: ✓ port {port} restored");
-        if let Err(e) = block_on(DevicesIface::capability_restored(emitter, port)) {
-            eprintln!("usbeehived: capability_restored emit failed: {e}");
-        }
-    }
-
-    // Data-rate warnings are keyed on the summary id, not a port number —
-    // the device is typically a plain USB device behind a hub.
-    for id in &diff.newly_rate_degraded {
-        let (summary, detail) = {
-            let guard = state.lock().expect("state mutex poisoned");
-            guard
-                .manager
-                .devices()
-                .iter()
-                .find(|s| &s.id() == id)
-                .and_then(|s| {
-                    s.data_rate
-                        .as_ref()
-                        .map(|d| (d.summary.clone(), d.detail.clone()))
-                })
-                .unwrap_or_default()
-        };
-        eprintln!("usbeehived: ! {id} data rate degraded — {summary}");
-        if let Err(e) = block_on(DevicesIface::data_rate_degraded(
-            emitter,
-            id.clone(),
-            summary,
-            detail,
-        )) {
-            eprintln!("usbeehived: data_rate_degraded emit failed: {e}");
-        }
-    }
-
-    for id in &diff.rate_restored {
-        eprintln!("usbeehived: ✓ {id} data rate restored");
-        if let Err(e) = block_on(DevicesIface::data_rate_restored(emitter, id.clone())) {
-            eprintln!("usbeehived: data_rate_restored emit failed: {e}");
-        }
-    }
+    block_on(emit::send(iface_ref.signal_emitter(), signals));
 }
 
 fn user_unit_dir() -> Result<PathBuf, String> {
