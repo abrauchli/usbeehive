@@ -411,6 +411,69 @@ fn capture_holds_no_serial_files_or_lines() {
     );
 }
 
+/// The BOS Container ID is a per-unit UUID: the capture zeroes it, so the
+/// replay drops the `usb_bos_container_id` property and nothing else.
+#[test]
+fn capture_zeroes_bos_container_id() {
+    const UUID: &str = "f1adf5ec-1150-0540-91ec-71ca7101b6a2";
+    let src = TempRoot::new("capture-src");
+    let out = TempRoot::new("capture-out");
+    build_fixture(src.path(), "");
+    // BOS header + SuperSpeed cap + Container ID cap (real hub layout).
+    let mut blob = vec![0x05, 0x0f, 0x23, 0x00, 0x02];
+    blob.extend_from_slice(&[0x0a, 0x10, 0x03, 0x00, 0x0e, 0x00, 0x01, 0x0a, 0xff, 0x07]);
+    blob.extend_from_slice(&[0x14, 0x10, 0x04, 0x00]);
+    let uuid_bytes: Vec<u8> = (0..16)
+        .map(|i| u8::from_str_radix(&UUID.replace('-', "")[2 * i..2 * i + 2], 16).unwrap())
+        .collect();
+    blob.extend_from_slice(&uuid_bytes);
+    write_bos(src.path(), "2-2.1", &blob);
+    let dest = out.path().join("c");
+    assert!(capture(src.path(), &dest).status.success());
+
+    let live_raw = json_of(src.path());
+    let replay_raw = json_of(&dest);
+    assert!(String::from_utf8_lossy(&live_raw).contains(UUID));
+    assert!(!String::from_utf8_lossy(&replay_raw).contains(UUID));
+    for (rel, content) in snapshot(&dest) {
+        assert!(
+            !content.windows(16).any(|w| w == uuid_bytes.as_slice()),
+            "{} holds the Container ID",
+            rel.display()
+        );
+    }
+
+    let mut live: Value = serde_json::from_slice(&live_raw).unwrap();
+    let replay: Value = serde_json::from_slice(&replay_raw).unwrap();
+    redact_container_id(&mut live);
+    assert_eq!(live, replay);
+}
+
+/// What the capture changes on purpose for a Container ID: the decoded
+/// `uuid` bytes become zero and the `usb_bos_container_id` property pair
+/// disappears.
+fn redact_container_id(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            for (k, val) in map.iter_mut() {
+                if k == "uuid" {
+                    *val = Value::Array(vec![Value::from(0); 16]);
+                } else {
+                    redact_container_id(val);
+                }
+            }
+        }
+        Value::Array(items) => {
+            items.retain(|item| {
+                !matches!(item.as_array().and_then(|a| a.first()),
+                    Some(Value::String(s)) if s == "usb_bos_container_id")
+            });
+            items.iter_mut().for_each(redact_container_id);
+        }
+        _ => {}
+    }
+}
+
 /// Bluetooth peripheral battery, kernel-shaped: the class entry links to a
 /// uhid device whose directory name and `uevent` carry the MAC address.
 const BT_MAC: &str = "ec:3a:11:22:33:44";

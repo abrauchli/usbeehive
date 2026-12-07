@@ -26,8 +26,9 @@
 //! descriptors never enter a capture. It drops USB `serial`, power-supply
 //! `serial_number` (and every `POWER_SUPPLY_SERIAL_NUMBER=` line of its
 //! `uevent`), and Thunderbolt `unique_id`, `key` and `boot_acl`. The USB BOS
-//! Container ID (a per-device UUID, not a serial) stays in
-//! `bos_descriptors`.
+//! Container ID is a UUID unique to one physical unit, so it is zeroed in
+//! the copied `bos_descriptors`; the replay then lacks
+//! `usb_bos_container_id`, the way it shows a blank USB serial.
 //!
 //! # Write safety
 //!
@@ -59,9 +60,13 @@ pub struct CaptureReport {
     pub skipped: usize,
     /// Identifying attributes removed: whole files (`serial`,
     /// `serial_number`, `unique_id`, ...) plus each
-    /// `POWER_SUPPLY_SERIAL_NUMBER=` line dropped from a `uevent`.
+    /// `POWER_SUPPLY_SERIAL_NUMBER=` line dropped from a `uevent` and each
+    /// Container ID zeroed in a `bos_descriptors`.
     pub stripped: usize,
 }
+
+/// Binary USB attribute whose Container ID is zeroed on copy.
+const BOS_DESCRIPTORS: &str = "bos_descriptors";
 
 /// USB device attributes that identify one physical unit.
 const USB_STRIP: &[&str] = &["serial"];
@@ -348,7 +353,8 @@ impl Walker {
         }
     }
 
-    /// Regular files of `src`, minus `strip`.
+    /// Regular files of `src`, minus `strip`, with the Container ID of a
+    /// `bos_descriptors` zeroed.
     fn files(&mut self, src: &Path, rel: &Path, strip: &[&str]) -> io::Result<()> {
         self.mkdir(rel)?;
         for e in reader::entries(src) {
@@ -359,13 +365,22 @@ impl Walker {
                 self.report.stripped += 1;
                 continue;
             }
-            self.copy_file(&e.path, &rel.join(&e.name))?;
+            let child = rel.join(&e.name);
+            if e.name == BOS_DESCRIPTORS {
+                if let Some(mut bos) = reader::read_bytes(&e.path) {
+                    self.report.stripped += crate::bos::zero_container_ids(&mut bos);
+                    self.write_file(&child, &bos)?;
+                }
+            } else {
+                self.copy_file(&e.path, &child)?;
+            }
         }
         Ok(())
     }
 
-    /// USB device: depth-0 files minus `serial`, the `port` link and every
-    /// interface directory. Child devices come through their own bus entry.
+    /// USB device: depth-0 files minus `serial` (with the BOS Container ID
+    /// zeroed), the `port` link and every interface directory. Child devices
+    /// come through their own bus entry.
     fn usb_device(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         self.files(src, rel, USB_STRIP)?;
         for e in reader::entries(src) {
@@ -702,6 +717,29 @@ mod tests {
         assert_eq!(reader::read_bytes(ctb.join("generation")).unwrap(), b"4");
         // serial_number + uevent line + unique_id + key
         assert_eq!(r.stripped, 4);
+    }
+
+    /// The BOS Container ID identifies one unit: its 16 UUID bytes are
+    /// zeroed, everything else in the blob is copied byte for byte.
+    #[test]
+    fn bos_container_id_is_zeroed() {
+        let src = TmpDir::new("cap-src");
+        let out = TmpDir::new("cap-out");
+        let uuid: Vec<u8> = (0xa0..0xb0).collect();
+        // BOS header (25 bytes total, 1 cap) + Container ID cap (20 bytes).
+        let mut blob = vec![0x05, 0x0f, 0x19, 0x00, 0x01, 0x14, 0x10, 0x04, 0x00];
+        blob.extend_from_slice(&uuid);
+        let d = src.path().join("bus/usb/devices/2-1");
+        w(&d, "idVendor", b"0bda");
+        w(&d, "bos_descriptors", &blob);
+        let dest = dest_of(&out);
+        let r = capture(src.path(), &dest);
+
+        let copied = reader::read_bytes(dest.join("bus/usb/devices/2-1/bos_descriptors")).unwrap();
+        assert_eq!(copied[..9], blob[..9]);
+        assert_eq!(copied[9..], [0u8; 16]);
+        assert_eq!(r.stripped, 1);
+        assert_eq!(r.files, 2);
     }
 
     /// Only `ucsi-source-psy-*` is read, so only it is copied: a laptop

@@ -920,6 +920,41 @@ pub fn parse(blob: &[u8]) -> Option<BosDescriptors> {
     Some(out)
 }
 
+/// Zero the UUID of every Container ID capability in a raw BOS blob, in
+/// place, and return how many non-zero UUIDs were cleared.
+///
+/// The Container ID identifies one physical unit, like a serial number, so
+/// `--capture-sysfs` clears it. The walk follows [`parse`]'s bounds (a
+/// non-BOS blob is left alone; the walk stops at the first malformed
+/// descriptor) without its capability cap. An all-zero UUID decodes as
+/// absent, so the replay lacks `usb_bos_container_id`.
+#[cfg(feature = "sysfs")]
+pub(crate) fn zero_container_ids(blob: &mut [u8]) -> usize {
+    if blob.len() < BOS_HEADER_LEN || blob[0] as usize != BOS_HEADER_LEN || blob[1] != DT_BOS {
+        return 0;
+    }
+    let end = usize::from(u16::from_le_bytes([blob[2], blob[3]])).min(blob.len());
+    let mut cleared = 0;
+    let mut off = BOS_HEADER_LEN;
+    while off + 3 <= end {
+        let len = blob[off] as usize;
+        if len < 3 || off + len > end || blob[off + 1] != DT_DEVICE_CAPABILITY {
+            break;
+        }
+        // bLength, bDescriptorType, bDevCapabilityType, bReserved, then the
+        // 16-byte UUID: the same bytes `decode_capability` reads.
+        if blob[off + 2] == CAP_CONTAINER_ID && len >= 20 {
+            let uuid = &mut blob[off + 4..off + 20];
+            if uuid.iter().any(|&b| b != 0) {
+                uuid.fill(0);
+                cleared += 1;
+            }
+        }
+        off += len;
+    }
+    cleared
+}
+
 /// Decode one capability body (everything after the 3-byte prefix).
 ///
 /// A body too short for its declared type falls back to
@@ -1134,6 +1169,35 @@ mod tests {
             b.container_id_string().as_deref(),
             Some("f1adf5ec-1150-0540-91ec-71ca7101b6a2")
         );
+    }
+
+    #[cfg(feature = "sysfs")]
+    #[test]
+    fn zero_container_ids_clears_only_the_uuid() {
+        let mut blob = HUB_5_2.to_vec();
+        assert_eq!(zero_container_ids(&mut blob), 1);
+        let before = parse(HUB_5_2).unwrap();
+        let after = parse(&blob).unwrap();
+        assert_eq!(after.container_id(), Some([0u8; 16]));
+        assert_eq!(after.container_id_string(), None);
+        // Every other capability decodes unchanged.
+        assert_eq!(after.usb2_extension(), before.usb2_extension());
+        assert_eq!(after.superspeed(), before.superspeed());
+        assert_eq!(after.truncated, before.truncated);
+        let changed = blob.iter().zip(HUB_5_2).filter(|(a, b)| a != b).count();
+        assert!(changed > 0 && changed <= 16);
+        // Idempotent: an all-zero UUID is not counted again.
+        assert_eq!(zero_container_ids(&mut blob), 0);
+        // Not a BOS, or a blob without a Container ID: untouched.
+        let mut other = vec![
+            0x05, 0x0f, 0x0c, 0x00, 0x01, 0x07, 0x10, 0x02, 0x1e, 0xf4, 0, 0,
+        ];
+        let copy = other.clone();
+        assert_eq!(zero_container_ids(&mut other), 0);
+        assert_eq!(other, copy);
+        let mut junk = vec![0xffu8; 40];
+        assert_eq!(zero_container_ids(&mut junk), 0);
+        assert_eq!(junk, vec![0xffu8; 40]);
     }
 
     #[test]

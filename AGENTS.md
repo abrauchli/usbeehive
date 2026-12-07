@@ -163,12 +163,12 @@ Manual smoke tests:
 **From a real machine:** `usbeehive --capture-sysfs DIR` copies the sysfs
 attributes usbeehive reads (USB devices, Type-C, USB PD, UCSI power supply,
 Thunderbolt) into a replayable tree and writes `DIR/usbeehive-reference.json`
-next to it. Serial numbers and Thunderbolt identifiers are stripped; `DIR`
-must be missing or empty. Replay with `usbeehive --sysfs-root DIR`. The
-replay lacks `product_db` model names (the udev hwdb only resolves real
-`/sys` paths) and shows blank USB serials. Review a capture for personal
-data (device names, unusual strings) before committing any of it as a
-fixture.
+next to it. Serial numbers and Thunderbolt identifiers are stripped and
+USB BOS Container IDs zeroed; `DIR` must be missing or empty. Replay with
+`usbeehive --sysfs-root DIR`. The replay lacks `product_db` model names
+(the udev hwdb only resolves real `/sys` paths), shows blank USB serials
+and has no `usb_bos_container_id`. Review a capture for personal data
+(device names, unusual strings) before committing any of it as a fixture.
 
 ## Key files
 

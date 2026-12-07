@@ -48,7 +48,8 @@ interface stays `org.usbeehive.Devices5`; every item is detailed below.
   capture. Other power supplies (laptop batteries, the `hid-<MAC>-battery`
   of Bluetooth peripherals) are left out. USB `serial`, power-supply
   serial numbers and the Thunderbolt `unique_id`, `key` and `boot_acl` are
-  stripped. Replay with `usbeehive --sysfs-root DIR`. `DIR` must be missing
+  stripped, and the USB BOS Container ID (a per-unit UUID) is zeroed, so
+  the replay lacks `usb_bos_container_id`. Replay with `usbeehive --sysfs-root DIR`. `DIR` must be missing
   or empty; the flag is rejected together with `--watch`, `--json`,
   `--list`, `--tree` and `--raw`. Library: `Sysfs::capture_into` in
   `usbeehive::sysfs::capture`.

@@ -46,7 +46,7 @@ struct Cli {
     sysfs_root: Option<std::path::PathBuf>,
 
     /// Copy the sysfs attributes usbeehive reads into DIR (serial numbers
-    /// stripped) and write DIR/usbeehive-reference.json; replay with
+    /// stripped, USB Container IDs zeroed) and write DIR/usbeehive-reference.json; replay with
     /// --sysfs-root DIR. Uses --sysfs-root as the source when given. DIR must
     /// be missing or empty.
     #[arg(

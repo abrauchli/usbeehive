@@ -113,8 +113,9 @@ usbeehive --help
 
 `--capture-sysfs DIR` copies only the attributes usbeehive reads and writes
 `DIR/usbeehive-reference.json` beside them; `DIR` must be missing or empty.
-Serial numbers and Thunderbolt identifiers are left out, but review a
-capture before sharing it.
+Serial numbers and Thunderbolt identifiers are left out and USB BOS
+Container IDs (a UUID unique to each device) are zeroed, so the replay
+shows no serial and no Container ID. Review a capture before sharing it.
 
 ## Library usage
 
