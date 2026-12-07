@@ -114,6 +114,14 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
             "  {DIM}• {RESET}{YELLOW}Cable limits data to {value}{RESET}"
         );
     }
+    // The e-marker uses reserved speed/current encodings: a yellow warning
+    // naming them (the ratings themselves read "Reserved").
+    if key == "cable.decode_warning" {
+        return writeln!(
+            w,
+            "  {DIM}• {RESET}{YELLOW}Cable e-marker warning: {value}{RESET}"
+        );
+    }
     writeln!(w, "  {DIM}• {RESET}{}: {value}", property_label(key))
 }
 
@@ -705,6 +713,16 @@ mod tests {
         // Value-bearing warning — prose form, yellow like cable.trust.*.
         let out = render_property_string("cable.data_speed_limit", "USB 2.0");
         assert!(out.contains("Cable limits data to USB 2.0"), "{out}");
+        assert!(out.contains(YELLOW), "{out}");
+    }
+
+    #[test]
+    fn decode_warning_renders_yellow_sentence() {
+        let out = render_property_string("cable.decode_warning", "reserved speed value 5");
+        assert!(
+            out.contains("Cable e-marker warning: reserved speed value 5"),
+            "{out}"
+        );
         assert!(out.contains(YELLOW), "{out}");
     }
 

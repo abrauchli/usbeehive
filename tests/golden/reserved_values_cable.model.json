@@ -44,6 +44,10 @@
       [
         "cable_vendor",
         "Apple"
+      ],
+      [
+        "cable.decode_warning",
+        "reserved speed value 5, reserved current value 3"
       ]
     ],
     "link_speed_mbps": 0,

@@ -63,6 +63,10 @@
       [
         "cable.trust.reserved_bits",
         "true"
+      ],
+      [
+        "cable.decode_warning",
+        "reserved speed value 7"
       ]
     ],
     "status": "Connected",

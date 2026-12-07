@@ -1016,6 +1016,17 @@ impl DeviceSummary {
                 s.properties
                     .push(("cable.trust.reserved_bits".into(), "true".into()));
             }
+            // Reserved speed/current encodings: one value-bearing warning
+            // naming each, so consumers see why the rating reads Reserved.
+            if !c.decode_warnings.is_empty() {
+                let labels: Vec<String> = c
+                    .decode_warnings
+                    .iter()
+                    .map(|&w| crate::pd::cable_decode_warning_label(w))
+                    .collect();
+                s.properties
+                    .push(("cable.decode_warning".into(), labels.join(", ")));
+            }
         }
 
         // Cable-vs-device data-speed cross-check: a Hub/Peripheral
@@ -1036,9 +1047,17 @@ impl DeviceSummary {
         // *advertised* capability there is no evidence the cable is implicated.
         // Specifically this guards the Pixel-7 case (no identity VDO) from
         // spuriously flagging the cable.
-        if let (Some(partner), Some(cable_speed)) =
-            (&port.partner, s.cable.as_ref().and_then(|c| c.speed))
-        {
+        //
+        // A reserved cable speed is not a speed: the derived `Ord` puts it
+        // above USB4, so it is filtered out before any comparison and never
+        // named as the limit.
+        if let (Some(partner), Some(cable_speed)) = (
+            &port.partner,
+            s.cable
+                .as_ref()
+                .and_then(|c| c.speed)
+                .filter(|sp| !matches!(sp, crate::pd::CableSpeed::Reserved(_))),
+        ) {
             let partner_speed = partner
                 .identity
                 .as_ref()
@@ -2157,6 +2176,79 @@ mod tests {
             .properties
             .iter()
             .any(|(k, _)| k == "cable.data_speed_limit"));
+    }
+
+    /// A reserved cable speed must never take part in the cable-vs-partner
+    /// comparison: not as "faster than USB4", and never named as the limit
+    /// (which would happen if `Reserved` sorted below the real speeds).
+    #[test]
+    fn reserved_cable_speed_never_limits_data() {
+        use crate::pd::CableSpeed;
+        for ufp_speed in 0u32..=4 {
+            let ufp_vdo = (0b011u32 << 29) | ufp_speed;
+            for n in 0u8..=7 {
+                let port = TypeCPort {
+                    port_number: 0,
+                    partner: Some(peripheral_partner_with_ufp_vdo(ufp_vdo)),
+                    ..Default::default()
+                };
+                let cable = CableInfo {
+                    speed: Some(CableSpeed::Reserved(n)),
+                    ..Default::default()
+                };
+                let usb = UsbDevice {
+                    speed: 480,
+                    ..Default::default()
+                };
+                let s = DeviceSummary::from_typec_port(&port, None, Some(cable), Some(&usb));
+                assert!(
+                    !s.properties
+                        .iter()
+                        .any(|(k, _)| k == "cable.data_speed_limit"),
+                    "Reserved({n}) vs UFP speed {ufp_speed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cable_decode_warning_joins_labels() {
+        use crate::pd::{CableCurrent, CableDecodeWarning, CableSpeed};
+        let port = TypeCPort {
+            port_number: 0,
+            partner: Some(crate::typec::TypeCPartner::default()),
+            ..Default::default()
+        };
+        let dirty = CableInfo {
+            speed: Some(CableSpeed::Reserved(5)),
+            current_rating: Some(CableCurrent::Reserved(3)),
+            decode_warnings: vec![
+                CableDecodeWarning::ReservedSpeed(5),
+                CableDecodeWarning::ReservedCurrent(3),
+            ],
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_typec_port(&port, None, Some(dirty), None);
+        let warnings: Vec<_> = s
+            .properties
+            .iter()
+            .filter(|(k, _)| k == "cable.decode_warning")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(
+            warnings,
+            vec!["reserved speed value 5, reserved current value 3"]
+        );
+
+        let clean = CableInfo {
+            speed: Some(CableSpeed::Usb32Gen2),
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_typec_port(&port, None, Some(clean), None);
+        assert!(!s
+            .properties
+            .iter()
+            .any(|(k, _)| k == "cable.decode_warning"));
     }
 
     // --- Task 3: negotiated-speed cable cross-check tests ---
