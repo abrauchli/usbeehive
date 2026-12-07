@@ -457,3 +457,147 @@ How usbee groups such a tree (inferred where noted):
   rule 8); their link facts (`link.tb_generation`, `link.tb_class`,
   `link.rx_lanes`) and the `data_link` verdict are Phase 5 content, mapped in
   section 8 (plan 02-04).
+
+## 8. Key map for property-policy.js and label-table.js
+
+Per D-15. One row per Devices5 `properties` key usbee knows at `63a2b20`:
+the 47 keys named in `src/property-policy.js` and `src/label-table.js` other
+than the transport family, plus `transport.usb2`, `transport.usb3` and
+`transport.usb4`, which `popover.js` `buildTransportPillStrip` renders
+through the `transport.` prefix (all three are also in `DEDICATED_KEYS`,
+which makes 50 known keys). The Devices6 key column copies design 6.2 for
+the same Devices5 key; `dropped` names the replacement design 6.2 gives.
+"usbee tier" is the `property-policy.js` set the key sits in today: hidden
+(`HIDDEN_KEYS`), dedicated (`DEDICATED_KEYS`), gated (`GATED_KEYS`, the
+`tech` tier) or known (the default tier of `KNOWN_KEYS`). "Type change"
+says what usbee's formatting code stops doing. "usbee action" is keep (same
+key string), rename (new key string, value handled as before), retype (new
+key string and new value handling) or delete (the key is gone; its reader
+moves to the replacement).
+
+| Devices5 key | usbee tier | usbee label and value formatting | Devices6 key | Type change | usbee action |
+|---|---|---|---|---|---|
+| `serial` | gated | "Serial", value verbatim | `identity.serial` | None: `s` stays a plain string | rename |
+| `mount` | known | "Mount", value verbatim; `link-verdict.js` `isBuiltInDevice` compares `'fixed'` | `identity.mount` | None for the two values in use (`removable`, `fixed`, table 4.23); an unknown token now means unmappable | rename |
+| `drivers` | gated | "Drivers", the comma-joined string verbatim | `identity.drivers` | Stops showing a daemon-joined string: the value is an `as` array that usbee joins with a gettext separator; now present for a single driver too | retype |
+| `data_role` | gated | "Data role", value verbatim | `typec.data_role` | Token 4.15 (`host`, `device`), mapped to a gettext label | rename |
+| `power_mode` | gated | "Power mode", the kernel string verbatim | `typec.power_op_mode` | Stops showing the kernel string (`1.5A`): token 4.17 (`typec_1_5a`, `typec_3_0a`, `default`, `usb_power_delivery`) mapped to a gettext label | retype |
+| `pd_revision` | gated | "PD revision", value verbatim | `typec.pd_revision` | None: still a string such as `"3.0"` | rename |
+| `plug_orientation` | gated | "Plug orientation", value verbatim | `typec.orientation` | Token 4.18 (`normal`, `reverse`) mapped to a gettext label | rename |
+| `pd_contract` | known | "PD contract", the daemon prose `"9.0V @ 2.00A"` verbatim | `power.contract_mv`, `power.requested_ma` | Stops showing daemon prose: one row composed from two `u` keys with `formatVolts(mv / 1000)` and `formatAmps(ma / 1000)` | retype (one row from two keys) |
+| `cable_speed` | known | "Cable speed", the daemon label verbatim | `cable.speed` | Stops showing the daemon label: token 4.10 mapped to a gettext label; the number is `cable.speed_mbps` (`formatRate`) | retype |
+| `cable_max_current` | gated | "Cable max current", `"3A"` verbatim | `cable.current` | Token 4.11 (`three_amp`, `five_amp`, `usb_default`, `reserved`) mapped to a gettext label; the number is `cable.max_current_ma` | retype |
+| `cable_max_power` | known | "Cable max power", `"60W"` verbatim | `cable.max_power_mw` | Stops showing a `"65W"`-style string: milliwatts `u` through `formatWatts(mw / 1000)` | retype |
+| `cable_type` | gated | "Cable type", value verbatim | `cable.type` | Token 4.9 (`active`, `passive`) mapped to a gettext label | rename |
+| `cable_vendor` | known | "Cable vendor", value verbatim (untrusted text) | `cable.vendor` | None; chip-maker VIDs now arrive as `cable.emarker_chip_vendor` instead | rename |
+| `cable.no_emarker` | known | "Cable e-marker", `flagValueTable` prose for `'true'` | dropped: `verdicts.charging` code `cable_no_emarker`; the fact itself is `cable.emarker_read` | Stops comparing to the string `"true"` | delete (label and flag prose go; the charging verdict row says it) |
+| `cable.data_speed_limit` | known | "Cable data limit", the cable speed label verbatim | dropped: `verdicts.data_link` code `cable_limit` with both rates in `facts` | Stops showing a daemon label | delete (the data-link verdict row says it) |
+| `usb_device` | known | "USB device", the `usb:` id verbatim | `topology.usb_device_id` | None: still an entry id, opaque to usbee | rename |
+| `charger_max` | known | "Charger max", `"65W"` verbatim; skipped by the property loop when `pdo_list` is non-empty | `power.charger_max_mw` | Stops showing a `"65W"` string: milliwatts through `formatWatts(mw / 1000)`; the skip tests `power.pdos` | retype |
+| `usb_max_power_ma` | known | "Max bus power", `UNIT_BY_KEY` appends `mA` to the string | `power.declared_max_ma` | The unit is appended to a number, not a string | retype |
+| `usb_capable_gen` | gated | "Generation", `"Gen 2x1"` verbatim; `deriveLinkInfo` `capableGen` | `link.capable_gen` | Token 4.22 (`gen2x1`) mapped to a label | retype |
+| `usb_functional_floor_mbps` | gated | "Needs at least", `UNIT_BY_KEY` `Mb/s`; `deriveLinkInfo` parses it with `intProp` | `link.functional_floor_mbps` | Stops `Number.parseInt`: a `u` | retype |
+| `usb_bos_suppressed` | gated | "Capability", `flagValueTable` prose for `'true'`; `deriveLinkInfo` compares `'true'` | `link.bos_suppressed` | Stops comparing to `"true"`: a `b` tested `=== true`; every USB entry carries it, so the row renders only for `true` | retype |
+| `usb_altmode_state` | gated | "Alt mode", `valueTable` (`NotAttempted`, `Successful`, `Unsuccessful`, `UnspecifiedError`); `deriveAltMode` compares `'Unsuccessful'` | `typec.billboard_state` | `valueTable` keys become tokens 4.19 (`not_attempted`, `successful`, `unsuccessful`, `unspecified_error`) | rename |
+| `usb_altmode_failure` | gated | "Alt mode failure", the comma string verbatim; `deriveAltMode` splits on `,` | `typec.billboard_failures` | Stops splitting a comma list: an `as` of tokens 4.20 | retype |
+| `port.id` | gated | "Port", value verbatim | `topology.port_id` | None | rename |
+| `port.connect_type` | gated | "Connector", `valueTable` (`hotplug`, `hardwired`, `not used`); `dbus-client.js` `kindOf()` | `topology.connect_type` | `valueTable` key `not used` becomes `not_used` (table 4.12) | rename (`kindOf()` and the hardwired gate go, section 3) |
+| `power.source` | gated | "Powered by", `valueTable` (`bus`, `self`) | `power.source` | None: same key string, now inside the `power` section, tokens 4.14 unchanged | keep |
+| `kernel.quirks` | gated | "Kernel workaround", the uppercase comma string verbatim, never value-mapped | `kernel.quirks` | Stops showing a comma string: an `as` of lowercase tokens 4.24 (`no_lpm`), joined for display, still not translated | retype |
+| `product_db` | gated | "Identified as", value verbatim; `resolveHeadline` reads it | `identity.product_db` | None | rename |
+| `usb_link_degraded` | hidden | No row; `deriveLinkInfo` compares `'true'` as a second warning flag | dropped: `verdicts.data_rate` severity `warning` | Stops comparing to `"true"` | delete |
+| `usb_bos_container_id` | hidden | No row | `identity.container_id` | None | rename (stays hidden) |
+| `usb_capable_speed_mbps` | hidden | No row; `deriveLinkInfo` and `deriveCapabilityTile` parse it with `intProp` | `link.capable_speed_mbps` | Stops `Number.parseInt`: a `u`; it also replaces `usb_capable_speed` as the Capability row's source (`formatRate`), so it moves to dedicated | retype |
+| `usb_capable_rx_lanes` | hidden | No row | `link.capable_rx_lanes` | A `u` instead of a decimal string | rename (stays hidden) |
+| `usb_capable_tx_lanes` | hidden | No row | `link.capable_tx_lanes` | A `u` instead of a decimal string | rename (stays hidden) |
+| `port.peer_id` | hidden | No row | `topology.peer_port_id` | None | rename (stays hidden) |
+| `cable.trust.zero_vid` | dedicated | Cable-trust row in `populateDeviceRowMenu` ("vendor ID is zero"), compares `'true'` | `trust.flags` | Stops comparing to `"true"`: finds the `trust.flags` element with `code` `zero_vid` and styles it by its `severity` | retype |
+| `cable.trust.vid_unknown` | dedicated | Cable-trust row, compares `'true'` | `trust.flags` | Finds the element with `code` `vid_unknown` | retype |
+| `cable.trust.reserved_bits` | dedicated | Cable-trust row ("reserved bits set in Cable VDO"), compares `'true'` | `trust.flags` | Finds the element with `code` `reserved_bits` | retype |
+| `transport.dp_altmode` | dedicated | DisplayPort pill, compares `'true'` | `typec.dp_active` | A `b` tested `=== true`; active only (FIX-08) | retype |
+| `transport.tb` | dedicated | Thunderbolt pill, compares `'true'` | `typec.tb_active` | A `b` tested `=== true`; active only (FIX-08) | retype |
+| `usb_link_verdict` | dedicated | Link row and its colors: `KNOWN_VERDICTS`, `VERDICT_STYLE_SUFFIXES`, `deriveLinkInfo`, `deriveCapabilityTile` compare `AtCapability`, `BelowCapability`, `Degraded` | `verdicts.data_rate` | Stops comparing Rust `Debug` names: reads the verdict's `code` (table 4.7) and `severity` | retype |
+| `usb_capable_speed` | dedicated | Link row capability text (`capableText`), the daemon label verbatim | dropped: derivable from `link.capable_speed_mbps` | Stops showing a daemon label: usbee formats the number with `formatRate` | delete |
+| `port.peer_state` | dedicated | Connector hint: `deriveLinkInfo` `peerState`, `PEER_STATES_KNOWN`, `deriveConnectorHint` | `topology.peer_port_state` | Token 4.13 (`not_attached`) instead of the kernel string; no reader remains | delete the reader (section 3); the key stays unread and hidden |
+| `hub.ports_total` | dedicated | Hub Ports row, `deriveHubInfo` parses it with `intProp` | `topology.hub_ports_total` | Stops `Number.parseInt`: a `u` | retype |
+| `hub.ports_used` | dedicated | Hub Ports row, `intProp`; `0` is a real answer | `topology.hub_ports_used` | A `u`; `0` stays a real answer, absence stays unknown | retype |
+| `hub.power_budget_ma` | dedicated | Bus power row, `intProp`, and the client-side over-budget compare | `topology.hub_power_budget_ma` | A `u`; the over-budget compare goes to `verdicts.hub_power` (section 3) | retype |
+| `hub.power_committed_ma` | dedicated | Bus power row, `intProp`, and the client-side over-budget compare | `topology.hub_power_committed_ma` | A `u`; the over-budget compare goes to `verdicts.hub_power` | retype |
+| `usb_altmode_svids` | dedicated | Alt-mode row label: `deriveAltMode` splits the comma list of 4-digit hex and names `ff01` and `8087` | `typec.billboard_altmodes` | Stops splitting and hex-parsing: an `aa{sv}` whose elements carry `svid` as a `u` (`0xff01`), `mode` and `state` | retype |
+| `transport.usb2` | dedicated | USB 2 pill, compares `'true'` | dropped: derivable from `link.speed_mbps` (1-480) | Stops comparing to `"true"`: the pill shows when `link.speed_mbps` is 1-480 | delete |
+| `transport.usb3` | dedicated | USB 3 pill, compares `'true'` | dropped: derivable from `link.speed_mbps` (5000 or more) | Stops comparing to `"true"`: the pill shows when `link.speed_mbps` is 5000 or more | delete |
+| `transport.usb4` | dedicated | USB 4 pill, compares `'true'` | `typec.usb4_active` | A `b` tested `=== true`; a known `false` is now published | retype |
+
+Not in the table because usbee does not know them: the four Phase 1 keys of
+design 6.2 (`transport.dp_advertised`, `transport.tb_advertised`,
+`cable.decode_warning`, `cable.vpd`). Section 4 maps their Devices6 keys
+(`typec.dp_advertised`, `typec.tb_advertised`, `trust.flags` elements of
+kind `decode`, `cable.vpd`). One observation from the pill strip: its
+`usb2 && device.category === 'TypeCPort'` branch is unreachable today,
+because the daemon emits `transport.usb2` only on USB entries
+(`src/summary.rs` `from_usb_device`); under Devices6 the same holds for
+`link.speed_mbps`, so the branch can go with the key (inferred).
+
+Second table: every tuple index `device-store.js` `unpackDeviceEntry` reads
+from the Devices5 entry `(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)`,
+with its Devices6 location from design 6.1. `17.0` means element 0 of the
+tuple at index 17; `19[].n` means element `n` of each PDO struct.
+
+| Tuple index | Devices5 field | Devices6 location |
+|---|---|---|
+| 0 | `id` | core `id` (core position 0) |
+| 1 | `category` | core `category` (core position 1), token 4.1 |
+| 2 | `device_class` | `identity.device_class` |
+| 3 | `device_subclass` | `identity.device_subclass` |
+| 4 | `status` | core `status` (core position 2, no longer 4), token 4.2 |
+| 5 | `headline` | core `headline` (core position 3) |
+| 6 | `subtitle` | core `subtitle` (core position 4) |
+| 7 | `icon` | core `icon` (core position 5) |
+| 8 | `vendor` | `identity.vendor` |
+| 9 | `product` | `identity.product` |
+| 10 | `vendor_id` | `identity.vendor_id` |
+| 11 | `product_id` | `identity.product_id` |
+| 12 | `primary_driver` | `identity.driver` |
+| 13 | `properties` | split across sections, per key as in the first table |
+| 14 | `port_number` | `typec.port_number` |
+| 15 | `link_speed_mbps` | `link.speed_mbps` |
+| 16 | `usb_version` | `link.usb_version` |
+| 17.0 | `power.power_in_mw` | `power.requested_mw` |
+| 17.1 | `power.power_out_mw` | `power.sourcing_mw` |
+| 17.2 | `power.contract_mw` | `power.contract_mw` |
+| 17.3 | `power.power_role` | `power.role` |
+| 18.0 | `charging_diag.present` | presence of `verdicts.charging` |
+| 18.1 | `charging_diag.bottleneck` | `verdicts.charging` `code` (token 4.8) |
+| 18.2 | `charging_diag.summary` | `verdicts.charging` `summary` |
+| 18.3 | `charging_diag.detail` | `verdicts.charging` `detail` |
+| 18.4 | `charging_diag.is_warning` | `verdicts.charging` `severity` `warning` |
+| 19[].0 | `pdo_list[].index` | `power.pdos[].index` |
+| 19[].1 | `pdo_list[].kind` | `power.pdos[].kind` (token 4.6) |
+| 19[].2 | `pdo_list[].voltage_mv` | `power.pdos[].voltage_mv` |
+| 19[].3 | `pdo_list[].max_voltage_mv` | `power.pdos[].max_voltage_mv` (absent for fixed supplies) |
+| 19[].4 | `pdo_list[].current_ma` | `power.pdos[].current_ma` |
+| 19[].5 | `pdo_list[].power_mw` | `power.pdos[].power_mw` |
+| 19[].6 | `pdo_list[].is_active` | `power.pdos[].active` |
+| 20 | `active_pdo_index` | dropped: the one `power.pdos` element with `active` true |
+
+The tier sets of `property-policy.js` (`HIDDEN_KEYS`, `DEDICATED_KEYS`,
+`GATED_KEYS`, `KNOWN_KEYS`) and `label-table.js` `LABEL_SPECS`, and so
+`LABELLED_KEYS`, become sets of `section.key` strings, and the generic
+property loop in `popover.js` `populateDeviceRowMenu` iterates the
+flattened `section.key` pairs of `device.sections` (leaving out the
+`verdicts` and `sources` sections, which are not rows, inferred) instead of
+`device.properties`. Because the former positional fields now live in
+sections too, the keys of the second table that other surfaces already show
+(`identity.vendor`, `identity.product`, `identity.vendor_id`,
+`identity.product_id`, `identity.driver`, `identity.device_class`,
+`identity.device_subclass`, `typec.port_number`, `link.speed_mbps`,
+`link.usb_version`, the `power` keys and `power.pdos`) join
+`DEDICATED_KEYS`, or the loop would print them a second time (inferred).
+Every Devices6 key usbee does not list keeps today's rule: technical tier,
+raw key as its label, never a throw or a log. `formatValueForKey` takes the
+typed value: numbers get the `UNIT_BY_KEY` suffix, booleans go through
+`flagValueTable` only when `true`, arrays are joined, and token values go
+through `valueTable`. `tests/forward-compat.test.js` keeps its KNOWN_KEYS
+versus LABELLED_KEYS comparison unchanged in shape: every renderable known
+key has a label and every labelled key is known. Its regex over
+`LABEL_SPECS` (`[a-z0-9_.]+`) already accepts `section.key` strings.
