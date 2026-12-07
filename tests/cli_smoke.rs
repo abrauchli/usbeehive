@@ -1,10 +1,10 @@
-#![cfg(feature = "cli")]
-
 //! End-to-end smoke tests for the `usbeehive` binary.
 //!
 //! Builds a tiny sysfs tree on disk, invokes the binary with `--sysfs-root`
 //! pointed at it, and asserts on the stdout. Lifts coverage from "code
 //! compiles" up to "the program runs and produces the right output".
+
+#![cfg(feature = "cli")]
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,5 +1,3 @@
-#![cfg(feature = "cli")]
-
 //! Golden output tests: every scenario's rendered output, byte for byte.
 //!
 //! Each scenario builds a sysfs tree with `fixture_builder` helpers and
@@ -41,6 +39,8 @@
 //! git diff tests/golden                                # review every change
 //! cargo test --test golden                             # must pass
 //! ```
+
+#![cfg(feature = "cli")]
 
 mod fixture_builder;
 use fixture_builder::*;

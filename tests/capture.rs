@@ -1,7 +1,7 @@
-#![cfg(feature = "cli")]
-
 //! `--capture-sysfs` end to end: capture a fixture tree with the real
 //! binary, replay the capture with `--sysfs-root`, and compare.
+
+#![cfg(feature = "cli")]
 
 mod fixture_builder;
 use fixture_builder::*;

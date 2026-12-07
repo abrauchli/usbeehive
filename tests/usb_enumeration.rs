@@ -1,6 +1,6 @@
-#![cfg(feature = "sysfs")]
-
 //! Integration tests: hand-crafted sysfs trees → DeviceManager snapshots.
+
+#![cfg(feature = "sysfs")]
 
 mod fixture_builder;
 use fixture_builder::*;

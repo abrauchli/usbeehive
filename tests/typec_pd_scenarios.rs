@@ -1,6 +1,6 @@
-#![cfg(feature = "sysfs")]
-
 //! Integration tests: hand-crafted Type-C / USB-PD scenarios.
+
+#![cfg(feature = "sysfs")]
 
 mod fixture_builder;
 use fixture_builder::*;
