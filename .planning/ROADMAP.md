@@ -45,7 +45,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A PD 3.x 50 V cable shows 240 W with the EPR bit set and 100 W without it, and max-VBUS encodings 1 and 2 read as deprecated (20 V). The PD 2.0 vector `0x00402FB2` shows no 50 V or EPR claim and no reserved-bit flag. VBUS-through-cable appears only on active cables, and an active cable with bit 3 set (SOP'' controller) raises no reserved-bit flag. Reserved speed and current values show as reserved with a warning, not as USB 2.0 or the default.
   4. DFP product type 2 reads Host and 3 reads Power Brick, and the `pd.rs` test asserts this. `product_id` is the PID from Product VDO bits 31:16, on a fixture where it differs from bcdDevice. A cable the kernel reports as active is never shown as passive, and an SOP' identity whose ID header is not a cable (VPD) is not decoded as a cable. USB4 speed labels read "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)" and "USB4 Gen 4 (80 Gbps, Thunderbolt 5 class)".
   5. `transport.dp_altmode` and `transport.tb` are true only for an active altmode, and the advertised fact lives under its own key. Control characters and bidi overrides in device-supplied strings print escaped in text output while JSON stays unchanged. A zero vendor ID gets a hedged note, never "likely counterfeit".
-**Plans**: 6/7 plans executed
+**Plans**: 7/7 plans executed
 
 Plans:
 - [x] 01-01-PLAN.md — Golden harness plus the 0.12.1 goldens for all 16 scenarios, committed before any fix (wave 1)
@@ -54,7 +54,7 @@ Plans:
 - [x] 01-04-PLAN.md — FIX-01..04: revision-aware Cable VDO decoder, 240/100 W rule, reserved values and decode warning (wave 2)
 - [x] 01-05-PLAN.md — FIX-05..07: DFP Host/Power Brick and USB4 labels, PID bits 31:16, cable classification and VPD decoder (wave 3)
 - [x] 01-06-PLAN.md — FIX-08..10: partner altmode location and advertised keys, text escaping, hedged zero-VID note (wave 4)
-- [ ] 01-07-PLAN.md — Docs consolidation (AGENTS, README, CHANGELOG, Devices5 doc) and the phase release gate (wave 5)
+- [x] 01-07-PLAN.md — Docs consolidation (AGENTS, README, CHANGELOG, Devices5 doc) and the phase release gate (wave 5)
 
 ### Phase 2: Devices6 interface design
 **Goal**: The Devices6 wire contract, the semantic-change ledger and the usbee consumer spec are decided on paper. Each later phase then puts its data on the wire in a shape chosen once, instead of reshaping the wire per feature.
@@ -196,7 +196,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Golden harness and decode fixes | 6/7 | In Progress | - |
+| 1. Golden harness and decode fixes | 7/7 | In Progress | - |
 | 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
 | 3. Model refactor and Devices6 skeleton | 0/TBD | Not started | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |

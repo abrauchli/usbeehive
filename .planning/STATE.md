@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 1
 current_phase_name: Golden harness and decode fixes
 status: executing
-stopped_at: Completed 01-06-PLAN.md
-last_updated: "2026-12-07T20:45:43.212Z"
+stopped_at: Completed 01-07-PLAN.md
+last_updated: "2026-12-07T20:51:21.968Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 01-06 (altmode location and advertised keys, text escaping, hedged zero-VID note, Type-C partner PID)"
-state_head: 24b8faa6b33ca69577106ed8773b81f9b4cfb7f8
+last_activity_desc: "Completed 01-07 (docs consolidation and the Phase 1 release gate, all gates green)"
+state_head: "0bd93f5fe41963ad3feb2eb79d94a09043b9d50b"
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 11
-  completed_plans: 10
+  completed_plans: 11
 ---
 
 # Project State
@@ -29,11 +29,11 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 1 of 9 (Golden harness and decode fixes)
-Plan: 6 of 7 in current phase
-Status: Ready to execute
-Last activity: 2026-12-07 — Completed 01-06 (FIX-08..10: partner altmodes from the partner directory with active vs advertised transport keys, term() escaping of device strings in text output, hedged zero-VID note; plus the Type-C partner PID)
+Plan: 7 of 7 in current phase
+Status: All plans executed; ready for phase verification
+Last activity: 2026-12-07 — Completed 01-07 (AGENTS/README golden, capture and MSRV docs; consolidated CHANGELOG [Unreleased] with the FIX-tagged wire ledger; Devices5 doc keys; full release gate green: 352 / 210 / 328 tests, 19 golden, 1.85 all-features build)
 
-Progress: [█████████░] 91%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -57,6 +57,7 @@ Progress: [█████████░] 91%
 | Phase 01 P04 | 5min | 3 tasks | 46 files |
 | Phase 01 P05 | 5min | 3 tasks | 39 files |
 | Phase 01 P06 | 6min | 3 tasks | 19 files |
+| Phase 01 P07 | 4min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -83,6 +84,7 @@ Recent decisions affecting current work:
 - [Phase 01]: [inferred] transport.*_advertised = advertised but not entered; transport.dp_altmode / transport.tb now mean entered; consumers wanting 'supports' OR the two keys (01-06)
 - [Phase 01]: Zero-VID CLI note renders in the normal style; cable.trust.zero_vid key unchanged; other trust flags stay yellow (01-06)
 - [Phase 01]: Type-C summary product_id = partner identity PID, paired with the ID Header VID; Devices5 product_id value change for the Phase 2 ledger (01-06)
+- [Phase 01]: 01-07: CHANGELOG [Unreleased] opens with a FIX-tagged 'Wire and JSON-visible changes' ledger for Phase 2; golden harness and example fixes under a new Internal heading
 
 ### Pending Todos
 
@@ -90,7 +92,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 1]: The `dbus` feature currently breaks MSRV 1.85 (zbus 5.15 needs 1.87). HARN-03 fixes this with `resolver = "3"`.
+- [Phase 1]: Resolved in 01-02: `resolver = "3"` and the zbus 5.13.2 lock make `cargo +1.85 build --locked --all-features` pass (re-verified in the 01-07 gate).
 - [Phases 4, 5, 7, 8]: The dev box has no Type-C, PD or Thunderbolt hardware, and the UCSI laptop exposes no cable or partner identity. Hardware UAT needs the user, and e-marker features are fixture-only.
 - [Phase 4]: CHG-05 may slip to v0.13.x if the VID/PID rating table isn't ready (inferred). Moving it is a scope change, so escalate first.
 - [All]: `yogi-charging*.json` captures stay untracked; never commit them.
@@ -105,6 +107,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:45:43.106Z
-Stopped at: Completed 01-06-PLAN.md
+Last session: 2026-12-07T20:51:21.808Z
+Stopped at: Completed 01-07-PLAN.md
 Resume file: None
