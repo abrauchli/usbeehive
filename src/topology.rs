@@ -55,6 +55,9 @@ pub struct HubDepth {
 #[derive(Debug, Clone)]
 pub struct Topology<'a> {
     usb_by_id: BTreeMap<&'a str, &'a UsbDevice>,
+    ports: &'a [TypeCPort],
+    pd: &'a [PowerDeliveryPort],
+    tb: &'a [ThunderboltRouter],
 }
 
 /// `true` for a kernel root-hub name: `usb` followed by one or more digits.
@@ -84,9 +87,12 @@ impl<'a> Topology<'a> {
         for d in usb {
             usb_by_id.entry(d.bus_port.as_str()).or_insert(d);
         }
-        // The Type-C, PD and Thunderbolt joins are not indexed yet.
-        let _ = (ports, pd, tb);
-        Topology { usb_by_id }
+        Topology {
+            usb_by_id,
+            ports,
+            pd,
+            tb,
+        }
     }
 
     // USB tree
@@ -169,6 +175,129 @@ impl<'a> Topology<'a> {
         }
         Some(format!("usb:{}", hub.bus_port))
     }
+
+    // Type-C, PD and USB joins
+
+    /// The USB-PD port that belongs to `port`.
+    ///
+    /// Pairing precedence:
+    ///   1. The partner's `usb_power_delivery` symlink — the kernel's
+    ///      canonical linkage; real `pdN` nodes carry no `parent_port*`
+    ///      attribute, so this is the only signal on live hardware.
+    ///   2. `parent_port_number` — the fixture convention; -1 ("not
+    ///      linked") never matches a real port number.
+    ///   3. Single-pd + single-port fallback.
+    pub fn pd_for_typec(&self, port: &TypeCPort) -> Option<&'a PowerDeliveryPort> {
+        let pd = self.pd;
+        pd.iter()
+            .find(|p| {
+                port.partner
+                    .as_ref()
+                    .is_some_and(|pa| !pa.pd_name.is_empty() && pa.pd_name == p.name)
+            })
+            .or_else(|| {
+                pd.iter()
+                    .find(|p| p.parent_port_number >= 0 && p.parent_port_number == port.port_number)
+            })
+            .or_else(|| {
+                if pd.len() == 1 && self.ports.len() == 1 {
+                    pd.first()
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// The USB device enumerated through `port`'s partner.
+    ///
+    /// Resolved via the partner's USB child directory (e.g. `2-2`) — the
+    /// kernel's canonical port↔USB-device linkage, same shape as the
+    /// `usb_power_delivery` symlink pairing. Chargers enumerate no USB
+    /// device, so `usb_name` is empty there and the lookup is a no-op.
+    pub fn usb_for_typec(&self, port: &TypeCPort) -> Option<&'a UsbDevice> {
+        port.partner
+            .as_ref()
+            .filter(|pa| !pa.usb_name.is_empty())
+            .and_then(|pa| self.usb(&pa.usb_name))
+    }
+
+    /// The Type-C port whose partner enumerated as the USB device
+    /// `bus_port`: the reverse of [`Self::usb_for_typec`]. `None` for a
+    /// device that is not directly behind a Type-C partner (most devices,
+    /// and everything behind a hub on the partner).
+    pub fn typec_port_for_usb(&self, bus_port: &str) -> Option<&'a TypeCPort> {
+        if bus_port.is_empty() {
+            return None;
+        }
+        self.ports
+            .iter()
+            .find(|p| p.partner.as_ref().is_some_and(|pa| pa.usb_name == bus_port))
+    }
+
+    /// `true` when a USB4 host and a USB4 device router are both present.
+    /// See [`crate::thunderbolt::system_has_usb4_link`] for why this is a
+    /// system-wide signal and not a per-port one.
+    pub fn system_has_usb4_link(&self) -> bool {
+        crate::thunderbolt::system_has_usb4_link(self.tb)
+    }
+
+    // Thunderbolt route tree
+
+    /// Route of the router one hop closer to the host than `route`
+    /// (`"0-301"` -> `"0-1"`, `"0-1"` -> `"0-0"`), or `None` for a host
+    /// router (`"<domain>-0"`) and for a name that is not
+    /// `<domain>-<hex route>`.
+    ///
+    /// \[ASSUMED: kernel route encoding\] The route is a hex number with one
+    /// byte per hop, the hop nearest the host in the lowest byte, so the
+    /// parent drops the highest non-zero byte.
+    pub fn tb_parent_route(route: &str) -> Option<String> {
+        let (domain, hops) = parse_tb_route(route)?;
+        let depth = route_depth(hops);
+        if depth == 0 {
+            return None;
+        }
+        let parent = hops & ((1u64 << (8 * (depth - 1))) - 1);
+        Some(format!("{domain}-{parent:x}"))
+    }
+
+    /// Hops between the host router and `route`: `0` for the host
+    /// (`"0-0"`), `1` for a router on a host port (`"0-1"`), `2` for one
+    /// behind it (`"0-301"`). `None` for an unparseable name. Same encoding
+    /// as [`Self::tb_parent_route`].
+    pub fn tb_depth(route: &str) -> Option<u32> {
+        parse_tb_route(route).map(|(_, hops)| route_depth(hops))
+    }
+
+    // DRM joins
+    //
+    // The DRM connector join (a DisplayPort or HDMI connector to the Type-C
+    // port or dock carrying it) is owned by Phase 7 (DISP-01). Its input is
+    // the DRM connector reader, which is a Phase 7 deliverable: no DRM struct
+    // exists before it, so this section has no accessor yet. Phase 7 adds the
+    // connector slice to `build` and its accessors here. Connector locations
+    // from ACPI `_PLD` are firmware facts and follow the module rule: they
+    // attach facts and never name a culprit.
+}
+
+/// Split a Thunderbolt router name `<domain>-<hex route>` into its domain
+/// and route. Checked parsing only: anything else gives `None`.
+fn parse_tb_route(name: &str) -> Option<(u32, u64)> {
+    let (domain, route) = name.split_once('-')?;
+    if domain.is_empty()
+        || !domain.bytes().all(|b| b.is_ascii_digit())
+        || route.is_empty()
+        || route.len() > 16
+        || !route.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some((domain.parse().ok()?, u64::from_str_radix(route, 16).ok()?))
+}
+
+/// Number of hops in a route: bytes up to the highest non-zero one.
+fn route_depth(hops: u64) -> u32 {
+    (64 - hops.leading_zeros()).div_ceil(8)
 }
 
 #[cfg(test)]
@@ -289,6 +418,112 @@ mod tests {
             t.root_hub("usb3").map(|d| d.bus_port.as_str()),
             Some("usb3")
         );
+    }
+
+    fn port(number: i32, pd_name: &str, usb_name: &str) -> TypeCPort {
+        TypeCPort {
+            port_number: number,
+            partner: Some(crate::typec::TypeCPartner {
+                pd_name: pd_name.into(),
+                usb_name: usb_name.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn pd(name: &str, parent: i32) -> PowerDeliveryPort {
+        PowerDeliveryPort {
+            name: name.into(),
+            parent_port_number: parent,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pd_for_typec_keeps_the_pairing_precedence() {
+        // 1. The partner's pd symlink beats a parent_port_number match.
+        let ports = [port(0, "pd1", ""), port(1, "", "")];
+        let pds = [pd("pd0", 0), pd("pd1", -1)];
+        let t = Topology::build(&[], &ports, &pds, &[]);
+        assert_eq!(
+            t.pd_for_typec(&ports[0]).map(|p| p.name.as_str()),
+            Some("pd1")
+        );
+        // 2. parent_port_number, never -1.
+        assert_eq!(t.pd_for_typec(&ports[1]), None);
+        let pds = [pd("pd0", 1)];
+        let t = Topology::build(&[], &ports, &pds, &[]);
+        assert_eq!(
+            t.pd_for_typec(&ports[1]).map(|p| p.name.as_str()),
+            Some("pd0")
+        );
+        // 3. Single PD and single port pair even without a link.
+        let one = [port(0, "", "")];
+        let pds = [pd("pd7", -1)];
+        let t = Topology::build(&[], &one, &pds, &[]);
+        assert_eq!(
+            t.pd_for_typec(&one[0]).map(|p| p.name.as_str()),
+            Some("pd7")
+        );
+    }
+
+    #[test]
+    fn usb_and_typec_join_both_ways() {
+        let usb = [dev("usb2"), dev("2-2")];
+        let ports = [port(0, "", "2-2"), port(1, "", "")];
+        let t = Topology::build(&usb, &ports, &[], &[]);
+        assert_eq!(
+            t.usb_for_typec(&ports[0]).map(|d| d.bus_port.as_str()),
+            Some("2-2")
+        );
+        // A charger enumerates no USB device.
+        assert_eq!(t.usb_for_typec(&ports[1]), None);
+        assert_eq!(t.typec_port_for_usb("2-2").map(|p| p.port_number), Some(0));
+        assert_eq!(t.typec_port_for_usb("2-3"), None);
+        assert_eq!(t.typec_port_for_usb(""), None);
+    }
+
+    #[test]
+    fn usb4_link_reads_the_stored_routers() {
+        let tb = [
+            ThunderboltRouter {
+                route: "0-0".into(),
+                is_host: true,
+                generation: 4,
+                ..Default::default()
+            },
+            ThunderboltRouter {
+                route: "0-1".into(),
+                generation: 4,
+                ..Default::default()
+            },
+        ];
+        assert!(Topology::build(&[], &[], &[], &tb).system_has_usb4_link());
+        assert!(!Topology::build(&[], &[], &[], &tb[..1]).system_has_usb4_link());
+    }
+
+    #[test]
+    fn thunderbolt_route_tree() {
+        assert_eq!(Topology::tb_depth("0-0"), Some(0));
+        assert_eq!(Topology::tb_depth("0-1"), Some(1));
+        assert_eq!(Topology::tb_depth("0-301"), Some(2));
+        assert_eq!(Topology::tb_parent_route("0-301").as_deref(), Some("0-1"));
+        assert_eq!(Topology::tb_parent_route("0-1").as_deref(), Some("0-0"));
+        assert_eq!(Topology::tb_parent_route("0-0"), None);
+        assert_eq!(Topology::tb_parent_route("1-503").as_deref(), Some("1-3"));
+        for bad in [
+            "x",
+            "0-",
+            "-1",
+            "0-1.1",
+            "0-0:1.1",
+            "0-+1",
+            "0-11111111111111111",
+        ] {
+            assert_eq!(Topology::tb_depth(bad), None, "{bad}");
+            assert_eq!(Topology::tb_parent_route(bad), None, "{bad}");
+        }
     }
 
     #[test]

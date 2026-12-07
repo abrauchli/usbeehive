@@ -5,7 +5,7 @@ use crate::cable::CableInfo;
 use crate::power::PowerDeliveryPort;
 use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
-use crate::thunderbolt::{self, ThunderboltRouter};
+use crate::thunderbolt::ThunderboltRouter;
 use crate::topology::Topology;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
@@ -370,47 +370,15 @@ pub fn build_summaries(
     let topo = Topology::build(usb, ports, pd, tb);
     let ctx = BuildContext::with_topology(&topo);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
-    let usb4_link = thunderbolt::system_has_usb4_link(tb);
+    let usb4_link = topo.system_has_usb4_link();
 
     for tc in ports {
-        // Pairing precedence:
-        //   1. The partner's `usb_power_delivery` symlink — the kernel's
-        //      canonical linkage; real `pdN` nodes carry no `parent_port*`
-        //      attribute, so this is the only signal on live hardware.
-        //   2. `parent_port_number` — the fixture convention; -1 ("not
-        //      linked") never matches a real port number.
-        //   3. Single-pd + single-port fallback.
-        let pd_match = pd
-            .iter()
-            .find(|p| {
-                tc.partner
-                    .as_ref()
-                    .is_some_and(|pa| !pa.pd_name.is_empty() && pa.pd_name == p.name)
-            })
-            .or_else(|| {
-                pd.iter()
-                    .find(|p| p.parent_port_number >= 0 && p.parent_port_number == tc.port_number)
-            })
-            .cloned()
-            .or_else(|| {
-                if pd.len() == 1 && ports.len() == 1 {
-                    Some(pd[0].clone())
-                } else {
-                    None
-                }
-            });
-        // Resolve the correlated USB device via the partner's USB child
-        // directory (e.g. `2-2`) — the kernel's canonical port↔USB-device
-        // linkage, same shape as the `usb_power_delivery` symlink pairing.
-        // Chargers enumerate no USB device, so `usb_name` is empty there
-        // and the lookup is a no-op.
-        let usb_match = tc
-            .partner
-            .as_ref()
-            .filter(|pa| !pa.usb_name.is_empty())
-            .and_then(|pa| usb.iter().find(|d| d.bus_port == pa.usb_name));
+        // Pairing precedence and the USB join are documented on
+        // `Topology::pd_for_typec` / `Topology::usb_for_typec`.
+        let pd_match = topo.pd_for_typec(tc).cloned();
+        let usb_match = topo.usb_for_typec(tc);
         let cable = tc.cable.as_ref().map(CableInfo::from_typec_cable);
-        let mut summary = DeviceSummary::from_typec_port(tc, pd_match, cable, usb_match);
+        let mut summary = DeviceSummary::from_typec_port_in(tc, pd_match, cable, usb_match, &ctx);
         // USB4 isn't an altmode — it's negotiated in PD enter-mode and only
         // surfaces through the `thunderbolt` subsystem. Fire `transport.usb4`
         // when the system has an active USB4 link AND this port has a

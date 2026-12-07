@@ -1,7 +1,7 @@
 //! Type-C port summaries: [`DeviceSummary::from_typec_port`] and the
 //! cable, partner and power helpers only it uses.
 
-use super::{Category, DeviceClass, DeviceSummary, PowerRole, PowerSummary, Status};
+use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerRole, PowerSummary, Status};
 use crate::cable::CableInfo;
 use crate::diagnostic::ChargingDiagnostic;
 use crate::pd::{decode_id_header, decode_ufp_vdo_highest_speed, product_type_label, ProductType};
@@ -41,11 +41,29 @@ impl DeviceSummary {
     /// Build a summary for a [`TypeCPort`], optionally enriched with the
     /// companion PD port, cable view, and the correlated USB device (matched
     /// via the partner's USB child node).
+    ///
+    /// Context-free: equivalent to [`Self::from_typec_port_in`] with an
+    /// empty [`BuildContext`].
     pub fn from_typec_port(
         port: &TypeCPort,
         pd: Option<PowerDeliveryPort>,
         cable_info: Option<CableInfo>,
         usb: Option<&UsbDevice>,
+    ) -> DeviceSummary {
+        Self::from_typec_port_in(port, pd, cable_info, usb, &BuildContext::default())
+    }
+
+    /// Build a summary for a [`TypeCPort`] like [`Self::from_typec_port`],
+    /// reading cross-device facts from `ctx`. The joins themselves (PD
+    /// port, USB device) are resolved by the caller, normally through
+    /// [`crate::topology::Topology::pd_for_typec`] and
+    /// [`crate::topology::Topology::usb_for_typec`].
+    pub fn from_typec_port_in(
+        port: &TypeCPort,
+        pd: Option<PowerDeliveryPort>,
+        cable_info: Option<CableInfo>,
+        usb: Option<&UsbDevice>,
+        _ctx: &BuildContext<'_>,
     ) -> DeviceSummary {
         let mut s = DeviceSummary {
             category: Category::TypeCPort,
