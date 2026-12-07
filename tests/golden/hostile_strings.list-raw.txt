@@ -23,6 +23,8 @@
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩Max bus power (mA): 100
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
   ⟨dim⟩Raw sysfs attributes:⟨/⟩
     bDeviceClass = 00
     bMaxPower = 100mA

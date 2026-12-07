@@ -38,6 +38,14 @@
         "hotplug"
       ],
       [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
         "hub.ports_total",
         "4"
       ],
@@ -251,6 +259,14 @@
       [
         "port.id",
         "2-1-port1"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
       ]
     ],
     "link_speed_mbps": 480,

@@ -83,6 +83,14 @@
       [
         "transport.usb2",
         "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
       ]
     ],
     "status": "Connected",

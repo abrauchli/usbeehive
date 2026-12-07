@@ -90,6 +90,9 @@ fn property_label(key: &str) -> String {
         "port.peer_id" => "Companion port".into(),
         "port.peer_state" => "Companion port state".into(),
         "port.connect_type" => "Connector".into(),
+        // Hub depth, root hub excluded (crate::topology::HubDepth).
+        "topology.hub_depth_raw" => "Hubs above".into(),
+        "topology.hub_depth_external" => "External hubs above".into(),
         "hub.ports_total" => "Hub ports".into(),
         "hub.ports_used" => "Hub ports in use".into(),
         // Power source / budget. Declared maxima, never measured draw.

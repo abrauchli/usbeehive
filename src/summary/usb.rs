@@ -334,7 +334,7 @@ impl DeviceSummary {
 
     /// Build a summary for a [`UsbDevice`], reading cross-device facts
     /// from `ctx`.
-    pub fn from_usb_device_in(dev: &UsbDevice, _ctx: &BuildContext<'_>) -> DeviceSummary {
+    pub fn from_usb_device_in(dev: &UsbDevice, ctx: &BuildContext<'_>) -> DeviceSummary {
         let vendor_name = vendor::lookup(dev.vendor_id);
         let has_vendor = !vendor::is_hex_fallback(&vendor_name);
 
@@ -513,6 +513,12 @@ impl DeviceSummary {
         }
         if !dev.port_connect_type.is_empty() {
             properties.push(("port.connect_type".into(), dev.port_connect_type.clone()));
+        }
+        // Hubs above this device, root hub excluded. Absent (not zero) when
+        // there is no topology or the parent chain is broken.
+        if let Some(d) = ctx.topology.and_then(|t| t.hub_depth(&dev.bus_port)) {
+            properties.push(("topology.hub_depth_raw".into(), d.raw.to_string()));
+            properties.push(("topology.hub_depth_external".into(), d.external.to_string()));
         }
         if dev.is_hub {
             if dev.max_child > 0 {
@@ -1015,6 +1021,48 @@ mod tests {
             "product_db",
         ] {
             assert!(prop(&s, absent).is_none(), "{absent} must be absent");
+        }
+    }
+
+    #[test]
+    fn hub_depth_keys_come_from_the_context_topology() {
+        let usb = [
+            UsbDevice {
+                bus_port: "usb2".into(),
+                is_root_hub: true,
+                ..Default::default()
+            },
+            UsbDevice {
+                bus_port: "2-1".into(),
+                is_hub: true,
+                removable: "removable".into(),
+                ..Default::default()
+            },
+            UsbDevice {
+                bus_port: "2-1.1".into(),
+                ..Default::default()
+            },
+            UsbDevice {
+                bus_port: "3-1.2".into(),
+                ..Default::default()
+            },
+        ];
+        let topo = crate::topology::Topology::build(&usb, &[], &[], &[]);
+        let ctx = BuildContext::with_topology(&topo);
+
+        let hub = DeviceSummary::from_usb_device_in(&usb[1], &ctx);
+        assert_eq!(prop(&hub, "topology.hub_depth_raw"), Some("0"));
+        assert_eq!(prop(&hub, "topology.hub_depth_external"), Some("0"));
+        let leaf = DeviceSummary::from_usb_device_in(&usb[2], &ctx);
+        assert_eq!(prop(&leaf, "topology.hub_depth_raw"), Some("1"));
+        assert_eq!(prop(&leaf, "topology.hub_depth_external"), Some("1"));
+
+        // Unresolved chain (orphan) and the context-free constructor: absent.
+        let orphan = DeviceSummary::from_usb_device_in(&usb[3], &ctx);
+        let bare = DeviceSummary::from_usb_device(&usb[2]);
+        for s in [&orphan, &bare] {
+            assert!(prop(s, "topology.hub_depth_raw").is_none());
+            assert!(prop(s, "topology.hub_depth_external").is_none());
         }
     }
 
