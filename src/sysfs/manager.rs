@@ -89,6 +89,13 @@ pub struct SnapshotDiff {
     /// verdicts with it and is never listed here. `key` is the last
     /// fingerprint before the verdict cleared.
     pub verdict_cleared: Vec<VerdictChange>,
+    /// Summary ids present in both snapshots whose curated state changed,
+    /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
+    /// `changed`, spec 8.2). A verdict-only change reaches Devices6 as a
+    /// verdict transition, not also as a `changed`. Always a subset of
+    /// [`Self::changed`], whose Devices5 fingerprint keeps
+    /// `usb_link_verdict`.
+    pub state_changed: Vec<String>,
 }
 
 impl SnapshotDiff {
@@ -105,6 +112,21 @@ impl SnapshotDiff {
             && self.verdict_raised.is_empty()
             && self.verdict_updated.is_empty()
             && self.verdict_cleared.is_empty()
+    }
+
+    /// `true` exactly for the refreshes that advance the Devices6
+    /// `Generation` (spec 2.3): an entry was added or removed, an entry's
+    /// verdict-free state changed ([`Self::state_changed`]), or a verdict
+    /// of any family was raised, updated or cleared. A `changed` caused only
+    /// by the Devices5 `usb_link_verdict` key, with no verdict transition,
+    /// does not count.
+    pub fn has_generation_events(&self) -> bool {
+        !self.added.is_empty()
+            || !self.removed.is_empty()
+            || !self.state_changed.is_empty()
+            || !self.verdict_raised.is_empty()
+            || !self.verdict_updated.is_empty()
+            || !self.verdict_cleared.is_empty()
     }
 }
 
@@ -159,30 +181,37 @@ impl Snapshot {
 
         // Compute `changed`: ids present in BOTH snapshots whose curated
         // state fingerprint differs. Excludes ids in `added` (new arrivals).
-        let prev_fingerprints: std::collections::HashMap<String, String> = previous
+        let prev_fingerprints: HashMap<String, (String, String)> = previous
             .summaries
             .iter()
-            .map(|s| (s.id(), state_fingerprint(s)))
+            .map(|s| {
+                (
+                    s.id(),
+                    (state_fingerprint(s), state_fingerprint_with(s, false)),
+                )
+            })
             .collect();
 
-        let changed: Vec<String> = self
-            .summaries
-            .iter()
-            .filter(|s| {
-                let id = s.id();
-                // Must be in both snapshots (not a new arrival).
-                prev_ids.contains(&id) && !added.contains(&id)
-            })
-            .filter_map(|s| {
-                let id = s.id();
-                let prev_fp = prev_fingerprints.get(&id)?;
-                if state_fingerprint(s) != *prev_fp {
-                    Some(id)
-                } else {
-                    None
+        // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`);
+        // `state_changed` drops the verdict for Devices6 (spec 8.2).
+        let mut changed = Vec::new();
+        let mut state_changed = Vec::new();
+        for s in &self.summaries {
+            let id = s.id();
+            // Must be in both snapshots (not a new arrival).
+            if added.contains(&id) {
+                continue;
+            }
+            let Some((prev_fp, prev_state_fp)) = prev_fingerprints.get(&id) else {
+                continue;
+            };
+            if state_fingerprint(s) != *prev_fp {
+                if state_fingerprint_with(s, false) != *prev_state_fp {
+                    state_changed.push(id.clone());
                 }
-            })
-            .collect();
+                changed.push(id);
+            }
+        }
 
         // Data-rate warnings, keyed on the summary id (see the field docs on
         // `newly_rate_degraded` for why this cannot reuse port numbers).
@@ -246,9 +275,14 @@ impl Snapshot {
             verdict_raised,
             verdict_updated,
             verdict_cleared,
+            state_changed,
         }
     }
 }
+
+/// The fingerprinted key that carries a verdict (the Devices5 data-rate
+/// verdict); left out of the Devices6 state fingerprint.
+const VERDICT_PROPERTY_KEY: &str = "usb_link_verdict";
 
 /// Property keys — besides the whole `transport.*` family — whose value is
 /// part of the curated state fingerprint.
@@ -284,6 +318,14 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
 /// `charger_max`, `usb_max_power_ma`, …) are deliberately excluded so that
 /// the daemon's ~500ms poll jitter does not wake consumers.
 fn state_fingerprint(s: &crate::summary::DeviceSummary) -> String {
+    state_fingerprint_with(s, true)
+}
+
+/// [`state_fingerprint`] with the data-rate verdict key
+/// (`usb_link_verdict`) included or left out. Devices5 `changed` includes
+/// it; Devices6 `changed` leaves it out, since a verdict-only change reaches
+/// Devices6 as a verdict transition (spec 8.2).
+fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bool) -> String {
     // Active PDO index: position of the active entry in source_capabilities.
     let active_pdo: i32 = s
         .power_delivery
@@ -300,6 +342,7 @@ fn state_fingerprint(s: &crate::summary::DeviceSummary) -> String {
         .filter(|(k, _)| {
             FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) || k.starts_with("transport.")
         })
+        .filter(|(k, _)| include_verdict || k != VERDICT_PROPERTY_KEY)
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     curated_props.sort_by_key(|(k, _)| *k);
@@ -869,6 +912,78 @@ mod tests {
         snap.summaries[1].data_rate = Some(rate(V::AtCapability));
         let diff = snap.diff(&snap.clone());
         assert!(diff.is_empty(), "{diff:?}");
+    }
+
+    #[test]
+    fn usb_link_verdict_only_change_is_changed_but_not_state_changed() {
+        let prev = usb_snapshot(&["1-1"]);
+        let mut cur = usb_snapshot(&["1-1"]);
+        cur.summaries[0]
+            .properties
+            .push(("usb_link_verdict".into(), "Degraded".into()));
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.changed, vec!["usb:1-1"]);
+        assert!(diff.state_changed.is_empty());
+        // No typed verdict moved, so nothing advances the Devices6 generation.
+        assert!(!diff.has_generation_events());
+        assert!(!diff.is_empty());
+    }
+
+    #[test]
+    fn data_role_change_is_changed_and_state_changed() {
+        let prev = usb_snapshot(&["1-1"]);
+        let mut cur = usb_snapshot(&["1-1"]);
+        cur.summaries[0]
+            .properties
+            .push(("data_role".into(), "host".into()));
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.changed, vec!["usb:1-1"]);
+        assert_eq!(diff.state_changed, vec!["usb:1-1"]);
+        assert!(diff.has_generation_events());
+    }
+
+    #[test]
+    fn has_generation_events_covers_entries_state_and_verdicts() {
+        use crate::bos::DataRateVerdict as V;
+        assert!(!SnapshotDiff::default().has_generation_events());
+        let one = |f: fn(&mut SnapshotDiff)| {
+            let mut d = SnapshotDiff::default();
+            f(&mut d);
+            d.has_generation_events()
+        };
+        assert!(one(|d| d.added.push("usb:1-1".into())));
+        assert!(one(|d| d.removed.push("usb:1-1".into())));
+        assert!(one(|d| d.state_changed.push("usb:1-1".into())));
+        assert!(one(|d| d
+            .verdict_raised
+            .push(data_rate_change("usb:1-1", "degraded"))));
+        assert!(one(|d| d
+            .verdict_updated
+            .push(data_rate_change("usb:1-1", "degraded"))));
+        assert!(one(|d| d
+            .verdict_cleared
+            .push(data_rate_change("usb:1-1", "degraded"))));
+        // Devices5-only channels do not advance the Devices6 generation.
+        assert!(!one(|d| d.changed.push("usb:1-1".into())));
+        assert!(!one(|d| d.newly_degraded.push(0)));
+
+        // End to end: a verdict-only transition (with its Devices5
+        // property) advances the generation through the verdict channel.
+        let mut prev = usb_snapshot(&["1-1"]);
+        prev.summaries[0].data_rate = Some(rate(V::AtCapability));
+        prev.summaries[0]
+            .properties
+            .push(("usb_link_verdict".into(), "AtCapability".into()));
+        let mut cur = usb_snapshot(&["1-1"]);
+        cur.summaries[0].data_rate = Some(rate(V::Degraded));
+        cur.summaries[0]
+            .properties
+            .push(("usb_link_verdict".into(), "Degraded".into()));
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.changed, vec!["usb:1-1"]);
+        assert!(diff.state_changed.is_empty());
+        assert_eq!(diff.verdict_updated.len(), 1);
+        assert!(diff.has_generation_events());
     }
 
     #[test]

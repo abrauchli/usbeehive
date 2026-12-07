@@ -22,6 +22,7 @@
 use serde::Serialize;
 
 use crate::bos::{rate_str, DataRateAssessment, DataRateVerdict};
+use crate::diagnostic::{Bottleneck, ChargingDiagnostic};
 use crate::summary::DeviceSummary;
 
 /// Verdict family (spec table 4.41). Families are added by later phases,
@@ -315,10 +316,47 @@ pub fn data_rate_v6_detail(a: &DataRateAssessment) -> String {
     }
 }
 
+impl Verdict for ChargingDiagnostic {
+    fn family(&self) -> Family {
+        Family::Charging
+    }
+
+    /// `no_charger` and `charger_limit` are reserved by the spec (D-09) and
+    /// never produced: `evaluate` emits neither today.
+    fn code(&self) -> Option<&'static str> {
+        match self.bottleneck {
+            Bottleneck::NoCharger | Bottleneck::ChargerLimit => None,
+            Bottleneck::CableLimit => Some("cable_limit"),
+            Bottleneck::CableNoEMarker => Some("cable_no_emarker"),
+            Bottleneck::DeviceLimit => Some("device_limit"),
+            Bottleneck::SinkLimit => Some("sink_limit"),
+            Bottleneck::Fine => Some("fine"),
+        }
+    }
+
+    fn severity(&self) -> Severity {
+        match self.bottleneck {
+            Bottleneck::CableLimit | Bottleneck::CableNoEMarker => Severity::Warning,
+            Bottleneck::DeviceLimit | Bottleneck::ChargerLimit => Severity::Notice,
+            Bottleneck::SinkLimit | Bottleneck::Fine | Bottleneck::NoCharger => Severity::Info,
+        }
+    }
+
+    fn culprit(&self) -> Culprit {
+        match self.bottleneck {
+            Bottleneck::CableLimit | Bottleneck::CableNoEMarker => Culprit::Cable,
+            Bottleneck::DeviceLimit => Culprit::Device,
+            Bottleneck::SinkLimit => Culprit::Sink,
+            Bottleneck::ChargerLimit => Culprit::Charger,
+            Bottleneck::Fine | Bottleneck::NoCharger => Culprit::None,
+        }
+    }
+}
+
 /// Every verdict producer, one per produced family. Each feature phase
 /// appends one line here (and one arm to [`Family`] if the family is new);
 /// the snapshot diff needs no change.
-const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[data_rate];
+const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[charging, data_rate, hub_power];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
 /// verdict.
@@ -355,6 +393,104 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     known_uint(&mut facts, "capable_mbps", a.capable_mbps);
     known_uint(&mut facts, "functional_floor_mbps", a.functional_floor_mbps);
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
+}
+
+/// `charging` producer (spec 7.2): from [`DeviceSummary::charging_diag`].
+///
+/// [`ChargingDiagnostic`] carries no figures, so the facts are recomputed
+/// from the same summary inputs `from_typec_port_in` hands to
+/// [`ChargingDiagnostic::evaluate`]: the cable's e-marker watts, the
+/// charger's highest source PDO, the active PDO (the contract) and the
+/// UCSI power-supply request. The diagnostic's own text states findings
+/// without remedies, so it is reused as is.
+fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
+    let d = s.charging_diag.as_ref()?;
+    let cable_max_mw = s
+        .cable
+        .as_ref()
+        .map_or(0, |c| c.max_watts.saturating_mul(1000));
+    let pd = s.power_delivery.as_ref();
+    let charger_max_mw = pd.map_or(0, |p| p.max_source_power_mw);
+    let contract_ma = pd
+        .and_then(|p| p.source_capabilities.iter().find(|o| o.is_active))
+        .map_or(0, |o| o.current_ma);
+    let psy = s.typec_port.as_ref().and_then(|p| p.power_supply.as_ref());
+    let requested_mw = psy
+        .and_then(|p| p.negotiated_power_mw())
+        .and_then(|mw| u32::try_from(mw).ok())
+        .unwrap_or(0);
+    let requested_ma = psy
+        .and_then(|p| p.current_now_ua)
+        .and_then(|ua| u32::try_from(ua / 1000).ok())
+        .unwrap_or(0);
+    let contract_mw = s.power.contract_mw;
+
+    let wanted: &[(&str, u32)] = match d.bottleneck {
+        Bottleneck::CableLimit => &[
+            ("cable_max_mw", cable_max_mw),
+            ("charger_max_mw", charger_max_mw),
+        ],
+        Bottleneck::CableNoEMarker => {
+            &[("contract_ma", contract_ma), ("requested_ma", requested_ma)]
+        }
+        Bottleneck::DeviceLimit => &[
+            ("contract_mw", contract_mw),
+            ("charger_max_mw", charger_max_mw),
+        ],
+        Bottleneck::SinkLimit => &[("requested_mw", requested_mw), ("contract_mw", contract_mw)],
+        Bottleneck::Fine => &[("contract_mw", contract_mw)],
+        Bottleneck::NoCharger | Bottleneck::ChargerLimit => &[],
+    };
+    let mut facts = Vec::new();
+    for (key, value) in wanted {
+        known_uint(&mut facts, key, *value);
+    }
+    envelope(d, d.summary.clone(), d.detail.clone(), facts)
+}
+
+/// `hub_power` producer (spec 7.2): a bus-powered hub's budget against the
+/// `bMaxPower` its children declare. Published only when both figures are
+/// known; the committed figure is a declared maximum, never a measured
+/// draw, which is why over budget is a `notice`.
+fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
+    let dev = s.usb_device.as_ref()?;
+    let budget = dev.hub_power_budget_ma()?;
+    let committed = dev.hub_power_committed_ma()?;
+    let (code, severity, culprit, summary, detail) = if committed <= budget {
+        (
+            "within_budget",
+            Severity::Info,
+            Culprit::None,
+            format!(
+                "Children declare {committed} mA of the {budget} mA this bus-powered hub can offer"
+            ),
+            String::new(),
+        )
+    } else {
+        (
+            "over_budget",
+            Severity::Notice,
+            Culprit::Hub,
+            format!(
+                "Children declare {committed} mA, more than the {budget} mA this bus-powered hub can offer"
+            ),
+            "The figures are declared maxima (bMaxPower), not a measured draw".to_string(),
+        )
+    };
+    Some(VerdictRef {
+        family: Family::HubPower,
+        code,
+        severity,
+        culprit,
+        summary,
+        detail,
+        // Both figures are known here; a committed 0 (only self-powered
+        // children) is a real value, not an unknown one.
+        facts: vec![
+            ("budget_ma".to_string(), FactValue::UInt(budget)),
+            ("committed_ma".to_string(), FactValue::UInt(committed)),
+        ],
+    })
 }
 
 impl DeviceSummary {
@@ -538,6 +674,261 @@ mod tests {
         assert_eq!(
             data_rate_v6_detail(&degraded),
             "The device advertises up to 10 Gbps (Gen 2x1)"
+        );
+    }
+
+    // ---- charging -------------------------------------------------------
+
+    use crate::cable::CableInfo;
+    use crate::power::{PdoType, PowerDataObject, PowerDeliveryPort};
+    use crate::typec::{TypeCPartner, TypeCPort, TypeCPowerSupply};
+
+    fn pdo(voltage_mv: u32, current_ma: u32, active: bool) -> PowerDataObject {
+        PowerDataObject {
+            r#type: PdoType::FixedSupply,
+            voltage_mv,
+            current_ma,
+            power_mw: voltage_mv * current_ma / 1000,
+            is_active: active,
+            ..Default::default()
+        }
+    }
+
+    fn charger(caps: Vec<PowerDataObject>) -> PowerDeliveryPort {
+        let max = caps.iter().map(|p| p.power_mw).max().unwrap_or(0);
+        PowerDeliveryPort {
+            source_capabilities: caps,
+            max_source_power_mw: max,
+            ..Default::default()
+        }
+    }
+
+    fn port(psy: Option<(i64, i64)>) -> TypeCPort {
+        TypeCPort {
+            port_number: 0,
+            partner: Some(TypeCPartner::default()),
+            power_supply: psy.map(|(uv, ua)| TypeCPowerSupply {
+                online: true,
+                voltage_now_uv: Some(uv),
+                current_now_ua: Some(ua),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// The single charging verdict of a Type-C summary built the way
+    /// `summary/typec.rs` tests build one.
+    fn charging_verdict(
+        psy: Option<(i64, i64)>,
+        pd: PowerDeliveryPort,
+        cable: Option<CableInfo>,
+    ) -> VerdictRef {
+        let s = DeviceSummary::from_typec_port(&port(psy), Some(pd), cable, None);
+        let v = s.verdicts();
+        assert_eq!(v.len(), 1, "one charging verdict expected");
+        assert_eq!(v[0].family, Family::Charging);
+        assert_remedy_free(&v[0].summary);
+        assert_remedy_free(&v[0].detail);
+        v[0].clone()
+    }
+
+    fn uint_facts(v: &VerdictRef) -> Vec<(&str, u32)> {
+        v.facts
+            .iter()
+            .map(|(k, f)| match f {
+                FactValue::UInt(n) => (k.as_str(), *n),
+                _ => panic!("charging facts are unsigned"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn charging_cable_limit() {
+        let cable = CableInfo {
+            max_watts: 60,
+            ..Default::default()
+        };
+        let v = charging_verdict(None, charger(vec![pdo(20_000, 5_000, true)]), Some(cable));
+        assert_eq!(v.key().code, "cable_limit");
+        assert_eq!(v.severity, Severity::Warning);
+        assert_eq!(v.culprit, Culprit::Cable);
+        assert_eq!(
+            uint_facts(&v),
+            [("cable_max_mw", 60_000), ("charger_max_mw", 100_000)]
+        );
+    }
+
+    #[test]
+    fn charging_cable_no_emarker() {
+        // 65 W charger, 20 V / 3.25 A contract, request pinned at 3.0 A,
+        // no cable node.
+        let v = charging_verdict(
+            Some((20_000_000, 3_000_000)),
+            charger(vec![pdo(20_000, 3_250, true)]),
+            None,
+        );
+        assert_eq!(v.code, "cable_no_emarker");
+        assert_eq!(v.severity, Severity::Warning);
+        assert_eq!(v.culprit, Culprit::Cable);
+        assert_eq!(
+            uint_facts(&v),
+            [("contract_ma", 3_250), ("requested_ma", 3_000)]
+        );
+    }
+
+    #[test]
+    fn charging_device_limit() {
+        let v = charging_verdict(
+            None,
+            charger(vec![pdo(20_000, 5_000, false), pdo(5_000, 3_000, true)]),
+            None,
+        );
+        assert_eq!(v.code, "device_limit");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(v.culprit, Culprit::Device);
+        assert_eq!(
+            uint_facts(&v),
+            [("contract_mw", 15_000), ("charger_max_mw", 100_000)]
+        );
+    }
+
+    #[test]
+    fn charging_sink_limit() {
+        // 65 W contract (inferred from the live 20 V), 0.75 A requested.
+        let v = charging_verdict(
+            Some((20_000_000, 750_000)),
+            charger(vec![pdo(20_000, 3_250, false)]),
+            None,
+        );
+        assert_eq!(v.code, "sink_limit");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::Sink);
+        assert_eq!(
+            uint_facts(&v),
+            [("requested_mw", 15_000), ("contract_mw", 65_000)]
+        );
+    }
+
+    #[test]
+    fn charging_fine() {
+        let v = charging_verdict(None, charger(vec![pdo(20_000, 3_000, true)]), None);
+        assert_eq!(v.code, "fine");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::None);
+        assert_eq!(uint_facts(&v), [("contract_mw", 60_000)]);
+    }
+
+    #[test]
+    fn charging_unknown_facts_are_omitted_not_zero() {
+        // No PDO is marked active and no power supply infers one: the
+        // contract is unknown, so `fine` carries no `contract_mw` at all.
+        let v = charging_verdict(None, charger(vec![pdo(20_000, 5_000, false)]), None);
+        assert_eq!(v.code, "fine");
+        assert!(v.facts.is_empty());
+
+        // Cable limit without a readable charger maximum keeps only the
+        // cable figure.
+        let mut s = DeviceSummary::from_typec_port(&port(None), None, None, None);
+        s.charging_diag = Some(ChargingDiagnostic {
+            bottleneck: Bottleneck::CableLimit,
+            summary: "Cable is limiting charging speed".into(),
+            detail: String::new(),
+            is_warning: true,
+        });
+        s.cable = Some(CableInfo {
+            max_watts: 60,
+            ..Default::default()
+        });
+        let v = &s.verdicts()[0];
+        assert_eq!(uint_facts(v), [("cable_max_mw", 60_000)]);
+        assert!(v.facts.iter().all(|(_, f)| *f != FactValue::UInt(0)));
+    }
+
+    #[test]
+    fn reserved_charging_codes_publish_nothing() {
+        for bottleneck in [Bottleneck::NoCharger, Bottleneck::ChargerLimit] {
+            let mut s = DeviceSummary::from_typec_port(&port(None), None, None, None);
+            s.charging_diag = Some(ChargingDiagnostic {
+                bottleneck,
+                summary: String::new(),
+                detail: String::new(),
+                is_warning: false,
+            });
+            assert!(s.verdicts().is_empty());
+        }
+    }
+
+    // ---- hub_power ------------------------------------------------------
+
+    fn hub(bm_attributes: u32, children_ma: &[u32]) -> DeviceSummary {
+        let children = children_ma
+            .iter()
+            .map(|ma| UsbDevice {
+                max_power_ma: *ma,
+                bm_attributes: 0xa0,
+                ..Default::default()
+            })
+            .collect();
+        DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            speed: 480,
+            is_hub: true,
+            bm_attributes,
+            children,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn hub_power_within_budget() {
+        let v = hub(0xa0, &[100, 148]).verdicts();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].family, Family::HubPower);
+        assert_eq!(v[0].code, "within_budget");
+        assert_eq!(v[0].severity, Severity::Info);
+        assert_eq!(v[0].culprit, Culprit::None);
+        assert_eq!(v[0].fact("budget_ma"), Some(&FactValue::UInt(500)));
+        assert_eq!(v[0].fact("committed_ma"), Some(&FactValue::UInt(248)));
+        assert!(v[0].summary.contains("declare"));
+    }
+
+    #[test]
+    fn hub_power_over_budget() {
+        let v = hub(0xa0, &[500, 100]).verdicts();
+        assert_eq!(v[0].code, "over_budget");
+        assert_eq!(v[0].severity, Severity::Notice);
+        assert_eq!(v[0].culprit, Culprit::Hub);
+        assert_eq!(v[0].fact("committed_ma"), Some(&FactValue::UInt(600)));
+        assert!(v[0].summary.contains("declare"));
+        assert_remedy_free(&v[0].summary);
+        assert_remedy_free(&v[0].detail);
+    }
+
+    #[test]
+    fn hub_power_needs_a_bus_powered_hub_with_children() {
+        // Self-powered: no budget.
+        assert!(hub(0xe0, &[100]).verdicts().is_empty());
+        // No children: nothing committed.
+        assert!(hub(0xa0, &[]).verdicts().is_empty());
+        // bmAttributes unread: power source unknown.
+        assert!(hub(0, &[100]).verdicts().is_empty());
+    }
+
+    #[test]
+    fn verdicts_follow_family_order() {
+        let mut s = hub(0xa0, &[100]);
+        s.data_rate = Some(assessment(DataRateVerdict::AtCapability, 0));
+        s.charging_diag = Some(ChargingDiagnostic {
+            bottleneck: Bottleneck::Fine,
+            summary: "Charging".into(),
+            detail: String::new(),
+            is_warning: false,
+        });
+        let families: Vec<Family> = s.verdicts().iter().map(|v| v.family).collect();
+        assert_eq!(
+            families,
+            [Family::Charging, Family::DataRate, Family::HubPower]
         );
     }
 }
