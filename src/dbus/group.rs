@@ -17,6 +17,14 @@
 //! and no entries any more). Anything ambiguous stays unpaired, so a client
 //! never maps a different device onto an old id.
 //!
+//! Known limitation: [`location_key`] exists only for USB and Type-C
+//! entries, so [`pair_groups`] never pairs an all-`tb:` or all-`drm:` group,
+//! and a Thunderbolt domain, DRM card or MST connector that comes back
+//! renumbered reads as `removed` plus `added`. The ids already name their
+//! location, so a key keeping the domain or card would equal the id and
+//! still never pair; USB dock pairing is unaffected, because `tb:` and
+//! `drm:` entries are never parents of USB entries.
+//!
 //! Like [`crate::topology`], this module does no I/O and owns no data
 //! beyond the id strings it returns: it reads the summary slices it is
 //! handed. A parent link here is a grouping fact only. It never names the
@@ -774,6 +782,30 @@ mod tests {
             },
             &crate::summary::BuildContext::default(),
         )
+    }
+
+    /// Known limitation (spec 8.2): `tb:` and `drm:` ids already name their
+    /// location, so they have no location key and never pair. A Thunderbolt
+    /// domain or DRM card that comes back renumbered reads as `removed` plus
+    /// `added`.
+    #[test]
+    fn tb_and_drm_groups_never_pair() {
+        assert_eq!(location_key(&tb("0-1")), None);
+        assert_eq!(location_key(&display("card0-DP-1", None)), None);
+
+        let prior = vec![tb("0-1")];
+        let current = vec![tb("1-1")];
+        assert_eq!(prior[0].headline, current[0].headline);
+        let removed = [group(&["tb:0-1"])];
+        let added = [group(&["tb:1-1"])];
+        assert!(pair_groups(&removed, &prior, &added, &current, &no_roots()).is_empty());
+
+        let prior = vec![display("card0-DP-1", None)];
+        let current = vec![display("card1-DP-1", None)];
+        assert_eq!(prior[0].headline, current[0].headline);
+        let removed = [group(&["drm:card0-DP-1"])];
+        let added = [group(&["drm:card1-DP-1"])];
+        assert!(pair_groups(&removed, &prior, &added, &current, &no_roots()).is_empty());
     }
 
     /// A USB Ethernet adapter behind the dock's hub is a plain USB entry

@@ -1594,7 +1594,7 @@ signature `ussa(ss)a{sv}`.
 
 | Key | Type | Meaning | Absent when |
 |---|---|---|---|
-| `notable` | `b` | Whether the event is worth surfacing to the user. `false` for a group whose root is hardwired (`topology.connect_type` `hardwired`), for suspend and resume re-enumeration (`reason` `resume`), and for every `changed` event, whose user-visible part arrives as `VerdictChanged` (inferred for `changed`). | Never |
+| `notable` | `b` | Whether the event is worth surfacing to the user. `false` for a group whose root is hardwired (`topology.connect_type` `hardwired`), for suspend and resume re-enumeration (`reason` `resume`), and for every `changed` and every `reconnected` event (`src/dbus/emit.rs`): a `changed` event's user-visible part arrives as `VerdictChanged` (inferred for `changed`), and a `reconnected` event's is the absence of a removed/added pair. | Never |
 | `previous_ids` | `as` | For `reconnected`: the id each member had before, parallel to `members` (same length, same order); equal to the member's id when the location kept its id, different when, for example, a Thunderbolt dock's own xHCI came back on a new bus number (inferred) | `kind` is not `reconnected` |
 | `reason` | `s` | Token from table 4.46: `hotplug`, `state_change`, `resume`, `refresh` | Never |
 
@@ -1604,6 +1604,13 @@ their nearest changed ancestor; a removal and an addition at the same
 location with the same name in one window pair into one `reconnected` event
 instead of a `removed` and an `added`. Unrelated groups in the same window
 produce separate events.
+
+Known limitation (Phase 9): pairing keys exist only for USB and Type-C
+entries. `tb:` and `drm:` ids already name their location, so a Thunderbolt
+domain or DRM card that comes back renumbered (and an MST connector renamed
+from `DP-5` to `DP-7`) reads as `removed` plus `added`. USB dock pairing is
+unaffected, because `tb:` and `drm:` entries are never parents of USB
+entries.
 
 `changed` uses the Devices5 fingerprint idea (curated state that is static
 for a connection or a transition worth a re-snapshot; raw power magnitudes
@@ -2082,7 +2089,7 @@ $ gdbus monitor --session --dest org.usbeehive.Devices
 /org/usbeehive/Devices: org.usbeehive.Devices6.DevicesChanged
   (uint32 17, 'reconnected', 'usb:5-2.1.1',
    [('usb:5-2.1.1', 'USB 10/100/1000 LAN')],
-   {'notable': <true>,
+   {'notable': <false>,
     'previous_ids': <['usb:5-2.1.1']>,
     'reason': <'hotplug'>})
 ```
@@ -2103,6 +2110,8 @@ Annotations:
   whose own xHCI comes back on a new bus number is the case where they differ.
   Devices5 fired `DeviceRemoved('usb:5-2.1.1')` then
   `DeviceAdded('usb:5-2.1.1', 'USB 10/100/1000 LAN')`.
+  `reconnected`, like `changed`, is never notable (8.2): the user-visible
+  part is the absence of a removed/added pair.
 - A client holding generation 16 sees 17, which is greater, and calls
   `ListDevices` (D-11). No `VerdictChanged` follows for the adapter: its
   `data_rate` verdict is unchanged across the reconnect (inferred: a

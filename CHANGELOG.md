@@ -778,6 +778,13 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   (`--json`, `--json --raw`, the D-Bus snapshot) is unchanged by design:
   serde already escapes C0, and JSON consumers render the strings themselves.
 
+### Known limitations
+
+- **Devices6 never pairs a Thunderbolt (`tb:`) or display (`drm:`) group as
+  `reconnected`.** A renumbered Thunderbolt domain, DRM card or MST
+  connector (`DP-5` back as `DP-7`) reads as `removed` plus `added`. USB
+  dock pairing is unaffected.
+
 ### Internal
 
 - Golden output tests (`tests/golden.rs`, `tests/golden/`) pin the default
@@ -799,6 +806,9 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `battery_on_hold`, `on_battery_with_charger`, `hid_battery_only`,
   `lenovo_ucsi_65w_pps`) and a scan of every golden view for "delivered"
   and "measured".
+- Design spec 12(c): the `reconnected` example now reads `notable` false,
+  and 8.2 lists `reconnected` with `changed` as never notable, matching
+  `src/dbus/emit.rs`.
 
 ## [0.12.1] - 2026-09-17
 
