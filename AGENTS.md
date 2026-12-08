@@ -138,7 +138,9 @@ cargo test --features drm                          # KMS live-mode code (layouts
 
 `tests/golden.rs` renders every fixture scenario through the real
 `usbeehive` binary (default tree, `--list`, `--json`) plus an in-process
-model snapshot (`mgr.devices()`, the D-Bus `SnapshotJson` payload), and
+model snapshot (`mgr.devices()` without display entries, the Devices5
+`SnapshotJson` payload; `cargo test --features dbus --test golden` checks
+it against the real Devices5 filter), and
 compares each byte for byte with `tests/golden/{scenario}.{view}`
 (`tree.txt`, `list.txt`, `json`, `model.json`; hostile-string scenarios also
 pin `list-raw.txt` and `json-raw.json`).

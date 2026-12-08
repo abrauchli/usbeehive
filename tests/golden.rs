@@ -8,7 +8,7 @@
 //! | `<scenario>.tree.txt` | `usbeehive --sysfs-root <root>` (default tree) |
 //! | `<scenario>.list.txt` | `usbeehive --list` |
 //! | `<scenario>.json` | `usbeehive --json` |
-//! | `<scenario>.model.json` | in-process `serde_json::to_string_pretty(mgr.devices())`, the D-Bus `SnapshotJson` payload |
+//! | `<scenario>.model.json` | in-process `mgr.devices()` without `display` entries, pretty-printed: the Devices5 `SnapshotJson` payload (a `dbus` build checks it against `DevicesIface::snapshot_json_string`) |
 //!
 //! Scenarios with hostile device strings also pin `<scenario>.list-raw.txt`
 //! (`--list --raw`) and `<scenario>.json-raw.json` (`--json --raw`). Each view
@@ -150,9 +150,11 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
     out.stdout
 }
 
-/// The in-process model snapshot: exactly what D-Bus `SnapshotJson` returns.
-/// Devices5 is frozen and never lists display entries (D-08), so neither
-/// does this view.
+/// The in-process model snapshot: what D-Bus `SnapshotJson` returns,
+/// pretty-printed. Devices5 is frozen and never lists display entries
+/// (D-08), so neither does this view. With the `dbus` feature the filter
+/// here is checked against the real one, so a regression in Devices5's own
+/// filter cannot hide behind this copy.
 fn model_json(root: &Path) -> Vec<u8> {
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
     mgr.refresh();
@@ -161,9 +163,29 @@ fn model_json(root: &Path) -> Vec<u8> {
         .iter()
         .filter(|s| s.category != usbeehive::Category::Display)
         .collect();
+    #[cfg(feature = "dbus")]
+    assert_eq!(
+        serde_json::to_string(&devices).expect("summaries serialize"),
+        devices5_snapshot_json(root),
+        "the model view must match Devices5 SnapshotJson"
+    );
     let mut s = serde_json::to_string_pretty(&devices).expect("summaries serialize");
     s.push('\n');
     s.into_bytes()
+}
+
+/// The real Devices5 `SnapshotJson` payload over `root`.
+#[cfg(feature = "dbus")]
+fn devices5_snapshot_json(root: &Path) -> String {
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    mgr.refresh();
+    let state = usbeehive::dbus::State::new(mgr);
+    let iface = usbeehive::dbus::DevicesIface {
+        state: std::sync::Arc::new(std::sync::Mutex::new(state)),
+    };
+    iface
+        .snapshot_json_string()
+        .expect("SnapshotJson serializes")
 }
 
 /// True for a scalar that must never appear raw in a golden: C0 except LF,
