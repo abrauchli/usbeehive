@@ -368,6 +368,13 @@ pub fn grade(
 /// speed: nothing else limits the link (`Fine`) or the cable is the floor
 /// (`CableLimit`), and the active rate is in the cable ceiling's tier or
 /// above it. `CableContradictsActive` and every other code prove nothing.
+///
+/// `cable` is the e-marker's own figure, never floored to the link. The
+/// only way a link runs above it without a contradiction is a live
+/// Thunderbolt link over a TBT3 cable the USB e-marker does not bind
+/// ([`crate::datalink::LinkPath::cable_may_exceed_emarker`]); there the link
+/// really carried the rate, so the proof stands with the e-marker figure
+/// reported next to it.
 fn proven_speed(v: &DataLinkVerdict) -> Option<(u32, u32)> {
     if !matches!(v.code, DataLinkCode::Fine | DataLinkCode::CableLimit) {
         return None;
@@ -820,6 +827,15 @@ mod tests {
         let r = graded_with_link(vdos.clone(), &link(DataLinkCode::Fine, 5000, Some(40_000)));
         assert_eq!(r.state, TrustState::Clean);
         assert_eq!(r.proven_speed_mbps, None);
+
+        // A live Thunderbolt link above the Gen 2 e-marker of a TBT3 cable
+        // proved the cable: the e-marker figure stays the reported rating.
+        let mut tbt3 = link(DataLinkCode::Fine, 40_000, Some(20_000));
+        tbt3.path.cable_may_exceed_emarker = true;
+        let r = graded_with_link(vdos.clone(), &tbt3);
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!(r.proven_speed_mbps, Some(40_000));
+        assert_eq!(r.cable_max_mbps, Some(20_000));
 
         // A link that contradicts the e-marker never proves it.
         let r = graded_with_link(

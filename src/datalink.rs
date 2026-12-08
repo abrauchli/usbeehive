@@ -65,6 +65,14 @@ pub struct Ceilings {
 pub struct LinkPath {
     /// A Thunderbolt / USB4 link is up and carried `active`.
     pub live_tb: bool,
+    /// The cable's USB e-marker figure is not authoritative for this live
+    /// Thunderbolt link: a Thunderbolt 3 cable reads USB 3.2 Gen 2 in its
+    /// e-marker yet carries 20 Gb/s per lane. [`classify`] then compares a
+    /// cable figure meaningfully below the link as the link's own rate
+    /// ([`effective_cable_mbps`]) instead of calling it a contradiction. Set
+    /// only for that explained case; any other cable below a live link
+    /// still contradicts it.
+    pub cable_may_exceed_emarker: bool,
     /// The device ceiling describes the end of a multi-hop chain, not the
     /// direct partner, so it may legitimately sit below `active`.
     pub multi_hop: bool,
@@ -160,8 +168,9 @@ pub struct DataLinkVerdict {
     /// The outcome.
     pub code: DataLinkCode,
     /// The ceilings the code was decided on: a host or direct-device ceiling
-    /// meaningfully below the active rate is dropped (`None`), and on a live
-    /// Thunderbolt link a cable figure below it is floored to it.
+    /// meaningfully below the active rate is dropped (`None`). The cable
+    /// figure is always the e-marker's own, never floored; see
+    /// [`LinkPath::cable_may_exceed_emarker`] and [`effective_cable_mbps`].
     pub ceilings: Ceilings,
     /// The path facts the code was decided on.
     pub path: LinkPath,
@@ -189,6 +198,21 @@ enum Party {
     Hub,
     Host,
     Cable,
+}
+
+/// The cable figure a verdict compares with the link: the e-marker's own
+/// figure, except that when [`LinkPath::cable_may_exceed_emarker`] says the
+/// USB e-marker does not bind this live Thunderbolt link (a TBT3 cable), a
+/// figure meaningfully below `active` stands for the rate the link
+/// demonstrably carried. The published ceiling stays the e-marker's.
+pub fn effective_cable_mbps(cable: Option<u32>, active: u32, p: &LinkPath) -> Option<u32> {
+    cable.filter(|&v| v > 0).map(|v| {
+        if p.cable_may_exceed_emarker && meaningfully_slower(v, active) {
+            active
+        } else {
+            v
+        }
+    })
 }
 
 /// Classify one link (rule order of upstream `DataLinkDiagnostic`).
@@ -220,13 +244,9 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
     let device = c
         .device
         .filter(|&d| d > 0 && (p.multi_hop || !meaningfully_slower(d, active)));
-    let cable = c.cable.filter(|&v| v > 0).map(|v| {
-        if p.live_tb && meaningfully_slower(v, active) {
-            active
-        } else {
-            v
-        }
-    });
+    let cable = c.cable.filter(|&v| v > 0);
+    // What the cable is compared as; see `effective_cable_mbps`.
+    let cable_cmp = effective_cable_mbps(cable, active, p);
     let hub = c.hub.filter(|&h| h > 0);
     let seen = Ceilings {
         active,
@@ -238,8 +258,8 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
 
     // 4. The link runs faster than the e-marker claims: one of the two
     //    readings is wrong.
-    if let Some(v) = cable {
-        if v < active && !same_tier(v, active) && !p.live_tb {
+    if let Some(v) = cable_cmp {
+        if v < active && !same_tier(v, active) {
             return done(DataLinkCode::CableContradictsActive, seen);
         }
     }
@@ -250,7 +270,7 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
         (Party::Device, device),
         (Party::Hub, hub.filter(|_| p.limiting_hub_id.is_some())),
         (Party::Host, host),
-        (Party::Cable, cable),
+        (Party::Cable, cable_cmp),
     ]
     .into_iter()
     .filter_map(|(party, v)| v.map(|v| (party, v)))
@@ -263,7 +283,7 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
     //    with a cable figure in hand, earns `degraded`.
     if meaningfully_slower(active, expected) {
         let device_exceeds = device.is_some_and(|d| meaningfully_slower(active, d));
-        let code = if !device_exceeds || cable.is_none() {
+        let code = if !device_exceeds || cable_cmp.is_none() {
             DataLinkCode::UnknownCable
         } else {
             DataLinkCode::Degraded
@@ -446,8 +466,11 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
 ///   - cable: the larger of the e-marker figure and the TBT3 cable-mode
 ///     figure of the Type-C port the router is joined to
 ///     ([`Topology::typec_port_for_router`]), `None` without a join;
-///   - a known active rate makes the link live, which floors the cable
-///     figure.
+///   - a known active rate makes the link live; a TBT3 cable that reads
+///     exactly USB 3.2 Gen 2 in its e-marker is compared as the link's own
+///     rate ([`LinkPath::cable_may_exceed_emarker`]), any other cable below
+///     a live link contradicts it. The published cable figure is the
+///     e-marker's, never floored.
 ///
 /// A generation 4 ceiling is known only when some router in the domain
 /// reports 40 Gb/s per lane (Pitfall 7).
@@ -497,19 +520,31 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
     // The e-marker's USB figure and the TBT3 cable-mode figure, the larger
     // one (D-10): a TB3 cable reads USB 3.2 Gen 2 in its e-marker but
     // carries 20 Gb/s per lane in Thunderbolt mode.
-    let cable = topo
+    let plug = topo
         .typec_port_for_router(&r.route)
-        .and_then(|p| p.cable.as_ref())
-        .and_then(|c| {
-            // Lanes unknown (0): the router's `rx_lanes` counts bonded
-            // Thunderbolt lanes, not the USB 3 lanes the e-marker rates, so
-            // the lanes are inferred from the link's rate.
-            let emarker = emarker_ceiling_mbps(c, active, 0);
-            let tbt3 = c.tbt3_mode_vdo.and_then(tbt3_cable_speed_mbps);
-            emarker.max(tbt3)
-        });
+        .and_then(|p| p.cable.as_ref());
+    let tbt3 = plug
+        .and_then(|c| c.tbt3_mode_vdo)
+        .and_then(tbt3_cable_speed_mbps);
+    let cable = plug.and_then(|c| {
+        // Lanes unknown (0): the router's `rx_lanes` counts bonded
+        // Thunderbolt lanes, not the USB 3 lanes the e-marker rates, so
+        // the lanes are inferred from the link's rate.
+        let emarker = emarker_ceiling_mbps(c, active, 0);
+        emarker.max(tbt3)
+    });
+    // The USB e-marker explains a TBT3 cable only when it reads exactly USB
+    // 3.2 Gen 2 (what TBT3 cables are marked with) and the plug's TBT3 mode
+    // VDO gave no figure of its own. Any other cable below the live link
+    // (USB 2.0, Gen 1, USB4 Gen 3 on an 80 Gbps link, a TBT3 figure below
+    // the link) contradicts it.
+    let cable_may_exceed_emarker = active > 0
+        && tbt3.is_none()
+        && plug
+            .is_some_and(|c| CableInfo::from_typec_cable(c).speed == Some(CableSpeed::Usb32Gen2));
     let path = LinkPath {
         live_tb: active > 0,
+        cable_may_exceed_emarker,
         multi_hop: end.route != r.route,
         lanes: r.rx_lanes,
         ..Default::default()
@@ -572,13 +607,24 @@ impl DataLinkVerdict {
         let c = &self.ceilings;
         let mut names = Vec::new();
         let mut capable: Option<u32> = None;
-        for (name, v) in [("host", c.host), ("cable", c.cable), ("device", c.device)] {
+        for (name, v) in [
+            ("host", c.host),
+            ("cable", self.cable_compared()),
+            ("device", c.device),
+        ] {
             if let Some(v) = v.filter(|&v| meaningfully_slower(floor, v)) {
                 names.push(name);
                 capable = Some(capable.map_or(v, |m| m.min(v)));
             }
         }
         (names, capable)
+    }
+
+    /// The cable figure the code was decided on ([`effective_cable_mbps`]):
+    /// the e-marker's own, or the link's rate for a TBT3 cable the e-marker
+    /// does not bind.
+    fn cable_compared(&self) -> Option<u32> {
+        effective_cable_mbps(self.ceilings.cable, self.ceilings.active, &self.path)
     }
 
     /// The finding in one clause, without the active rate and without a
@@ -609,7 +655,7 @@ impl DataLinkVerdict {
                 }
             }
             DataLinkCode::CableLimit => {
-                let v = c.cable.unwrap_or(c.active);
+                let v = self.cable_compared().unwrap_or(c.active);
                 format!(
                     "the cable's e-marker caps it at {}{}",
                     rate_str(v),
@@ -646,7 +692,10 @@ impl DataLinkVerdict {
                 }
             }
             DataLinkCode::Degraded => {
-                let floor = [c.host, c.cable, c.device].into_iter().flatten().min();
+                let floor = [c.host, self.cable_compared(), c.device]
+                    .into_iter()
+                    .flatten()
+                    .min();
                 let base = match floor {
                     Some(v) => format!("slower than the {} every known part supports", rate_str(v)),
                     None => "slower than every known part supports".to_string(),
@@ -745,7 +794,7 @@ pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
         DataLinkCode::Fine | DataLinkCode::BlockedBySecurity => &[],
         DataLinkCode::CableLimit => &[
             ("active_mbps", c.active),
-            ("cable_max_mbps", u(c.cable)),
+            ("cable_max_mbps", u(v.cable_compared())),
             ("host_max_mbps", u(c.host)),
             ("device_max_mbps", u(c.device)),
         ],
@@ -1099,14 +1148,25 @@ mod tests {
                 Culprit::None,
             ),
             row(
-                "a live Thunderbolt link floors the cable figure",
-                ceil(40_000, None, Some(10_000), None),
+                "a TBT3 cable the e-marker does not bind is compared as the live link",
+                ceil(40_000, None, Some(20_000), None),
                 LinkPath {
                     live_tb: true,
+                    cable_may_exceed_emarker: true,
                     ..Default::default()
                 },
                 Some(Fine),
                 Culprit::None,
+            ),
+            row(
+                "a live Thunderbolt link over any other slower cable contradicts it",
+                ceil(40_000, None, Some(20_000), None),
+                LinkPath {
+                    live_tb: true,
+                    ..Default::default()
+                },
+                Some(CableContradictsActive),
+                Culprit::Cable,
             ),
             row(
                 "blocked_by_security",
@@ -1247,15 +1307,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v.ceilings.host, None);
+        // The cable figure is never floored in the outcome: the e-marker's
+        // own number stays published even when it is compared as the link.
         let v = classify(
-            &ceil(40_000, None, Some(10_000), None),
+            &ceil(40_000, None, Some(20_000), None),
             &LinkPath {
                 live_tb: true,
+                cable_may_exceed_emarker: true,
                 ..Default::default()
             },
         )
         .unwrap();
-        assert_eq!(v.ceilings.cable, Some(40_000));
+        assert_eq!(v.ceilings.cable, Some(20_000));
+        assert_eq!(v.code, DataLinkCode::Fine);
     }
 
     #[test]
@@ -1515,15 +1579,35 @@ mod tests {
         assert_eq!(v.code, DataLinkCode::Fine);
 
         // Without the TBT3 mode the Gen 2 figure (20000) sits below the
-        // live link: floored, never cable_limit or a contradiction.
+        // live link. A Gen 2 e-marker is how TBT3 cables read, so the link
+        // is compared as the cable's rate (never cable_limit or a
+        // contradiction) while the e-marker's own figure stays published.
         let v = tb_on_port(20_000, emarked("passive", 3, 2 | (1 << 5), None));
-        assert_eq!(v.ceilings.cable, Some(40_000));
+        assert_eq!(v.ceilings.cable, Some(20_000));
+        assert!(v.path.cable_may_exceed_emarker);
         assert_eq!(v.code, DataLinkCode::Fine);
 
         // A TBT3 figure below the e-marker one does not lower it.
         let mut c = emarked("passive", 3, 3 | (1 << 5), None);
         c.tbt3_mode_vdo = Some(1 << 16);
         assert_eq!(tb_on_port(20_000, c).ceilings.cable, Some(40_000));
+
+        // Any other e-marker below the live link contradicts it (WR-01):
+        // USB 2.0, USB 3.2 Gen 1, and a TBT3 figure below the link.
+        for speed in [0, 1] {
+            let v = tb_on_port(20_000, emarked("passive", 3, speed | (1 << 5), None));
+            assert!(!v.path.cable_may_exceed_emarker, "speed {speed}");
+            assert_eq!(
+                v.code,
+                DataLinkCode::CableContradictsActive,
+                "speed {speed}"
+            );
+        }
+        let mut c = emarked("passive", 3, 2 | (1 << 5), None);
+        c.tbt3_mode_vdo = Some(1 << 16);
+        let v = tb_on_port(20_000, c);
+        assert_eq!(v.ceilings.cable, Some(20_000));
+        assert_eq!(v.code, DataLinkCode::CableContradictsActive);
 
         // A 10 Gb/s per lane link over a TBT3 speed-1 cable: the cable
         // figure (20000) meets the link, the host could do 40000.
