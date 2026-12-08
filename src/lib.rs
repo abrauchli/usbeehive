@@ -53,6 +53,7 @@
 pub mod bos;
 pub mod cable;
 pub mod diagnostic;
+pub mod fault;
 pub mod pd;
 pub mod power;
 pub mod summary;
@@ -73,6 +74,7 @@ pub mod watch;
 pub use bos::{BosCapability, BosDescriptors, DataRateAssessment, DataRateVerdict};
 pub use cable::CableInfo;
 pub use diagnostic::{Bottleneck, ChargingDiagnostic};
+pub use fault::{FaultHint, FaultTracker};
 pub use power::{PdoType, PowerDataObject, PowerDeliveryPort};
 pub use summary::{Category, DeviceSummary, Status};
 pub use thunderbolt::ThunderboltRouter;

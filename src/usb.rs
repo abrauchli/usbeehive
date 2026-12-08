@@ -133,6 +133,17 @@ pub struct UsbDevice {
     #[serde(default)]
     pub port_connect_type: String,
 
+    /// Lifetime `over_current_count` of the hub port this device hangs off
+    /// (`<dev>/port/over_current_count`): an unsigned 32-bit counter the
+    /// kernel bumps on every over-current change event of the port, which
+    /// wraps to 0. `None` without a port object or a readable file.
+    ///
+    /// A lifetime figure, not a per-device one: it may include events from
+    /// earlier devices on the same port. [`crate::fault::FaultTracker`] turns
+    /// it into a rise since the connection was first seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_current_count: Option<u32>,
+
     /// `maxchild` — number of downstream ports. Zero for non-hubs and when
     /// the attribute is unreadable.
     #[serde(default)]
