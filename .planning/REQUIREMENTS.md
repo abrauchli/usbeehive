@@ -35,7 +35,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [x] **WIRE-02**: The design decides how Devices5 and Devices6 are served; default: both side by side for at least one release, Devices5 tests unedited and frozen *(inferred)*
 - [x] **WIRE-03**: `.planning/specs/DBUS-V6-CONSUMER-SPEC.md` is written after reading the usbee source (`notifier.js`, proxy, verdict rendering), states what usbee can delete (grouping, link-verdict logic) and the hub-depth/Thunderbolt-dock notes
 - [x] **WIRE-04**: The daemon serves Devices6 (skeleton in the refactor phase, then every verdict family as it lands) next to Devices5 on one object path
-- [ ] **WIRE-05**: CHANGELOG documents every wire value change and new signal
+- [x] **WIRE-05**: CHANGELOG documents every wire value change and new signal
 
 ### Model refactor (MODEL)
 
@@ -86,7 +86,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 - [x] **OUT-01**: Output tags each fact by source (e-marker claim, charger claim, measured, database)
 - [x] **OUT-02**: `--report` prints a Markdown cable report and a pre-filled issue URL for usbeehive's own repo (code-fenced, percent-encoded, length-capped, serials stripped) plus an issue template
-- [ ] **OUT-03**: The release gate from `AGENTS.md` passes (fmt, clippy default and all-features, tests incl. `--features dbus`, rustdoc both ways), version 0.13.0, CHANGELOG moved from Unreleased
+- [x] **OUT-03**: The release gate from `AGENTS.md` passes (fmt, clippy default and all-features, tests incl. `--features dbus`, rustdoc both ways), version 0.13.0, CHANGELOG moved from Unreleased
 
 ## v2 Requirements
 
@@ -134,7 +134,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | WIRE-02 | Phase 2 | Complete |
 | WIRE-03 | Phase 2 | Complete |
 | WIRE-04 | Phase 3 | Complete |
-| WIRE-05 | Phase 9 | Pending |
+| WIRE-05 | Phase 9 | Complete |
 | MODEL-01 | Phase 3 | Complete |
 | MODEL-02 | Phase 3 | Complete |
 | MODEL-03 | Phase 3 | Complete |
@@ -164,7 +164,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | LIVE-02 | Phase 8 | Complete (hardware UAT pending) |
 | OUT-01 | Phase 9 | Complete |
 | OUT-02 | Phase 9 | Complete |
-| OUT-03 | Phase 9 | Pending |
+| OUT-03 | Phase 9 | Complete |
 
 ---
 *Requirements defined: 2026-12-07*

@@ -4,17 +4,17 @@ milestone: v0.13
 milestone_name: WhatCable sync
 current_phase: 09
 current_phase_name: Output polish and release
-status: executing
-stopped_at: Completed 09-06-PLAN.md
-last_updated: "2026-12-08T05:21:17.999Z"
+status: verifying
+stopped_at: Completed 09-07-PLAN.md
+last_updated: "2026-12-08T05:28:26.276Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 09 execution started
-state_head: 5baab75652af5aee27157226a8b12a61ac4bd4e4
+state_head: f506dfee9fa1710539f3b526f1fa7c93d9369ad8
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 51
-  completed_plans: 50
+  completed_plans: 51
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 
 Phase: 09 (Output polish and release) — EXECUTING
 Plan: 7 of 7
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-08 — Completed 09-01 (F6 no trailing blank line, 97 goldens; F3 shared HOTPLUG_SUBSYSTEMS; F4 spec reconnected notable false; F8 tb:/drm: pairing known limitation; plan suites, clippy, fmt, dbus-smoke green)
 
 Phase 07 detail (Display and DisplayPort lanes) — merged from branch `phase-7`; all 5 plans executed (07-01 LINK-09 DP lanes, 07-02/07-03 DISP-01 EDID parsers, 07-04 DISP-02 `drm:` entries, 07-05 DISP-03 display verdict and `drm` feature)
@@ -97,6 +97,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P04 | 7min | 3 tasks | 14 files |
 | Phase 09 P05 | 15min | 3 tasks | 175 files |
 | Phase 09 P06 | 7min | 3 tasks | 14 files |
+| Phase 09 P07 | 6min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -185,6 +186,8 @@ Recent decisions affecting current work:
 - [Phase 09]: OUT-01: text 'Charging in' uses power.requested_mw's source when published, else charger_claim
 - [Phase 09]: 09-06: report link truncation cuts only between lines outside a fenced block (never leaves a fence open)
 - [Phase 09]: 09-06: report facts table adds unlabeled Partner connected / Cable present rows (inferred)
+- [Phase 09]: Release commit subject uses the conventional chore(release): 0.13.0 form instead of AGENTS.md's 'Release X.Y.Z — <summary>' (inferred)
+- [Phase 09]: ethtool is documented as a Devices6 Features capability name, not a section (per the FEATURES doc comment)
 
 ### Pending Todos
 
@@ -210,6 +213,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T05:21:17.438Z
-Stopped at: Completed 09-06-PLAN.md
+Last session: 2026-12-08T05:28:25.724Z
+Stopped at: Completed 09-07-PLAN.md
 Resume file: None
