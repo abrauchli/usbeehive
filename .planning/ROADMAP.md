@@ -132,7 +132,12 @@ Plans:
   1. A USB Ethernet adapter shows speed, duplex, carrier and operstate next to its USB device. A 2.5 GbE adapter on a 480 Mbps link gets `usbLinkLimits` from sysfs alone, in the CLI, JSON and Devices6. A down interface (`speed` -1), wireless interfaces, and PCIe or Thunderbolt NICs get no USB verdict.
   2. With the optional `ethtool` feature, an adapter linked below its supported maximum gets `belowAdapterMaximum` without root, naming cable, switch and router together. The probe is skipped under `--sysfs-root`, and `--no-default-features --features cli,sysfs` still builds.
   3. A carrier or speed change reaches the daemon through the timer refresh, or the README documents how stale the network verdict can get.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 06-01-PLAN.md — NET-01 core: `NetAdapter` model, `class/net` USB join, `usb_link_limits` verdict, CLI tree/list/JSON, six `net_*` golden scenarios (wave 1)
+- [ ] 06-02-PLAN.md — Devices6 `network` section and `verdicts.network`, Devices6-only carrier/speed fingerprint, daemon `net` uevents and 5 s timer (wave 2)
+- [ ] 06-03-PLAN.md — NET-02 `ethtool` feature (rustix genetlink LINKMODES_GET, live-root gate), `below_adapter_maximum`, docs and phase release gate (wave 3)
 **UI hint**: no
 
 ### Phase 7: Display and DisplayPort lanes
