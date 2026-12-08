@@ -110,3 +110,5 @@ Design for parallel phases 4-8: after this phase, each feature adds (a) a pure m
 ---
 
 *Phase: 03-model-refactor-and-devices6-skeleton*
+
+> Post-review amendment (WR-02, 2026-12-07): only a change of verdict code or severity counts as a transition (spec 7.1/8.1); a culprit-only change does not fire `updated` nor move `since_generation`.

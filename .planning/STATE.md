@@ -4,8 +4,8 @@ milestone: v0.13
 milestone_name: WhatCable sync
 current_phase: 03
 current_phase_name: Model refactor and Devices6 skeleton
-status: verifying
-stopped_at: Completed 03-10-PLAN.md
+status: phase-3-verified-human-uat-pending
+stopped_at: Phase 3 verified (human_needed: hardware UAT)
 last_updated: "2026-12-07T23:36:55.533Z"
 last_activity: 2026-12-07
 last_activity_desc: "Completed 03-10 (live-bus smoke script, Phase 3 docs and Devices5 deprecation note, unknown for unmapped Devices6 tokens, release gate green)"

@@ -25,7 +25,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Golden harness and decode fixes** - Pin 0.12.1 output in golden tests, then fix the verified VDO, PID, classification, transport, escaping and wording bugs as reviewed golden diffs
 - [x] **Phase 2: Devices6 interface design** - Decide the Devices6 wire contract, the semantic-change ledger and the usbee consumer spec on paper, in parallel with Phase 1
-- [ ] **Phase 3: Model refactor and Devices6 skeleton** - Topology and BuildContext, verdict envelope, module splits, watch-loop timer wake, hub depth and hub-aware data-rate advice; the daemon serves Devices6 next to Devices5
+- [x] **Phase 3: Model refactor and Devices6 skeleton** - Topology and BuildContext, verdict envelope, module splits, watch-loop timer wake, hub depth and hub-aware data-rate advice; the daemon serves Devices6 next to Devices5
 - [ ] **Phase 4: Battery-aware charging** - Charging verdicts that know battery state, charge limits and holds, plus the charger hold-back hint
 - [ ] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
