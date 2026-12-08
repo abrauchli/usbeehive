@@ -301,6 +301,177 @@ impl PowerSupplies {
 mod tests {
     use super::*;
 
+    fn bat(
+        name: &str,
+        status: BatteryStatus,
+        capacity: Option<u8>,
+        end: Option<u8>,
+    ) -> BatteryState {
+        BatteryState {
+            name: name.into(),
+            status,
+            capacity_pct: capacity,
+            charge_end_threshold_pct: end,
+            ..Default::default()
+        }
+    }
+
+    fn aggregate(batteries: Vec<BatteryState>) -> Option<BatteryState> {
+        PowerSupplies {
+            batteries,
+            ac_online: None,
+        }
+        .battery_state()
+    }
+
+    #[test]
+    fn status_tokens_round_trip_from_kernel_strings() {
+        for (kernel, token) in [
+            ("Charging", "charging"),
+            ("Discharging", "discharging"),
+            ("Not charging", "not_charging"),
+            ("Full", "full"),
+            ("Unknown", "unknown"),
+        ] {
+            assert_eq!(BatteryStatus::from_kernel(kernel).wire_token(), token);
+        }
+        assert_eq!(
+            BatteryStatus::from_kernel(" Not charging\n"),
+            BatteryStatus::NotCharging
+        );
+        assert_eq!(
+            BatteryStatus::from_kernel("charging"),
+            BatteryStatus::Unknown
+        );
+        assert_eq!(
+            BatteryStatus::from_kernel("Not_charging"),
+            BatteryStatus::Unknown
+        );
+        assert_eq!(
+            BatteryStatus::from_kernel("\u{1b}[31m"),
+            BatteryStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn charge_behaviour_tokens_round_trip_and_hold() {
+        for (kernel, token, holds) in [
+            ("auto", "auto", false),
+            ("inhibit-charge", "inhibit_charge", true),
+            ("inhibit-charge-awake", "inhibit_charge_awake", true),
+            ("force-discharge", "force_discharge", true),
+            ("turbo", "unknown", false),
+        ] {
+            let b = ChargeBehaviour::from_kernel(kernel);
+            assert_eq!(b.wire_token(), token, "{kernel}");
+            assert_eq!(b.holds_charge(), holds, "{kernel}");
+        }
+    }
+
+    #[test]
+    fn charge_type_tokens_round_trip_and_na_is_absent() {
+        for (kernel, token) in [
+            ("Trickle", "trickle"),
+            ("Fast", "fast"),
+            ("Standard", "standard"),
+            ("Adaptive", "adaptive"),
+            ("Custom", "custom"),
+            ("Long_Life", "long_life"),
+            ("Long Life", "long_life"),
+            ("Bypass", "bypass"),
+            ("Unknown", "unknown"),
+            ("Turbo", "unknown"),
+        ] {
+            assert_eq!(
+                ChargeType::from_kernel(kernel).map(ChargeType::wire_token),
+                Some(token),
+                "{kernel}"
+            );
+        }
+        assert_eq!(ChargeType::from_kernel("N/A"), None);
+        assert_eq!(
+            ChargeType::from_kernel("Long_Life"),
+            Some(ChargeType::LongLife)
+        );
+        assert_eq!(
+            ChargeType::from_kernel("Long Life"),
+            Some(ChargeType::LongLife)
+        );
+    }
+
+    #[test]
+    fn supply_kinds_come_from_the_type() {
+        assert_eq!(SupplyKind::from_type("Battery"), Some(SupplyKind::Battery));
+        for t in [
+            "Mains",
+            "USB",
+            "USB_C",
+            "USB_PD",
+            "USB_PD_DRP",
+            "USB_DCP",
+            "USB_CDP",
+            "USB_ACA",
+            "BrickID",
+            "Wireless",
+        ] {
+            assert_eq!(SupplyKind::from_type(t), Some(SupplyKind::External), "{t}");
+        }
+        for t in ["UPS", "Unknown", "battery", ""] {
+            assert_eq!(SupplyKind::from_type(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn two_batteries_aggregate_into_one_state() {
+        let b = aggregate(vec![
+            bat("BAT0", BatteryStatus::Full, Some(100), Some(80)),
+            bat("BAT1", BatteryStatus::Discharging, Some(61), Some(75)),
+        ])
+        .unwrap();
+        assert_eq!(b.name, "BAT0");
+        assert_eq!(b.status, BatteryStatus::Discharging);
+        // (100 + 61) / 2 = 80.5, rounded half up.
+        assert_eq!(b.capacity_pct, Some(81));
+        assert_eq!(b.charge_end_threshold_pct, Some(75));
+    }
+
+    #[test]
+    fn status_precedence_and_unknown_capacities() {
+        let b = aggregate(vec![
+            bat("BAT0", BatteryStatus::Unknown, None, None),
+            bat("BAT1", BatteryStatus::Full, None, Some(90)),
+        ])
+        .unwrap();
+        assert_eq!(b.status, BatteryStatus::Full);
+        assert_eq!(b.capacity_pct, None);
+        assert_eq!(b.charge_end_threshold_pct, Some(90));
+        let b = aggregate(vec![
+            bat("BAT0", BatteryStatus::NotCharging, Some(70), None),
+            bat("BAT1", BatteryStatus::Charging, None, None),
+        ])
+        .unwrap();
+        assert_eq!(b.status, BatteryStatus::Charging);
+        assert_eq!(b.capacity_pct, Some(70), "only known capacities count");
+        let b = aggregate(vec![
+            bat("BAT0", BatteryStatus::Full, None, None),
+            bat("BAT1", BatteryStatus::NotCharging, None, None),
+        ])
+        .unwrap();
+        assert_eq!(b.status, BatteryStatus::NotCharging);
+    }
+
+    #[test]
+    fn first_known_behaviour_and_type_win() {
+        let mut b0 = bat("BAT0", BatteryStatus::Full, None, None);
+        b0.charge_type = Some(ChargeType::Standard);
+        let mut b1 = bat("BAT1", BatteryStatus::Full, None, None);
+        b1.charge_behaviour = Some(ChargeBehaviour::InhibitCharge);
+        b1.charge_type = Some(ChargeType::LongLife);
+        let b = aggregate(vec![b0, b1]).unwrap();
+        assert_eq!(b.charge_behaviour, Some(ChargeBehaviour::InhibitCharge));
+        assert_eq!(b.charge_type, Some(ChargeType::Standard));
+    }
+
     #[test]
     fn status_aggregation_prefers_discharging() {
         let supplies = PowerSupplies {

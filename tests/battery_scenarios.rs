@@ -9,7 +9,7 @@ use fixture_builder::*;
 
 use std::path::Path;
 
-use usbeehive::battery::{BatteryState, BatteryStatus, ChargeType};
+use usbeehive::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
 use usbeehive::summary::Category;
 use usbeehive::{DeviceManager, Sysfs};
 
@@ -114,6 +114,255 @@ fn usb_device_summaries_never_carry_the_battery() {
         .collect();
     assert!(!usb.is_empty(), "the USB device has a summary");
     assert!(usb.iter().all(|s| s.battery.is_none()));
+}
+
+// --- selection and parsing matrix (D-01, D-02, D-03, D-05) ---------------
+
+type Supply<'a> = (&'a str, &'a [(&'a str, &'a str)]);
+
+/// Refresh a fixture of `port0` plus `supplies` and return the port's
+/// `battery`.
+fn battery_with(label: &str, supplies: &[Supply<'_>]) -> Option<BatteryState> {
+    let root = TempRoot::new(label);
+    write_port0(root.path());
+    for (name, fields) in supplies {
+        write_power_supply(root.path(), name, fields);
+    }
+    port_battery(root.path())
+}
+
+/// The fields of a battery with only a `type` and a `status`.
+fn plain_battery(status: &str) -> [(&str, &str); 2] {
+    [("type", "Battery"), ("status", status)]
+}
+
+#[test]
+fn hid_device_scope_battery_is_never_the_system_battery() {
+    // A Bluetooth HID mouse: type Battery, scope Device, named after its MAC.
+    // Everything but `scope` says "a discharging battery"; it must not count.
+    let b = battery_with(
+        "bat-hid",
+        &[(
+            "hid-00:00:00:00:00:00-battery",
+            &[
+                ("scope", "Device"),
+                ("type", "Battery"),
+                ("status", "Discharging"),
+                ("capacity", "42"),
+            ],
+        )],
+    );
+    assert_eq!(b, None);
+}
+
+#[test]
+fn device_scope_usb_supply_is_not_ac() {
+    // An Apple MFi fast-charge peripheral: type USB, scope Device, online.
+    let b = battery_with(
+        "bat-mfi",
+        &[
+            ("BAT0", &plain_battery("Discharging")),
+            (
+                "apple_mfi_fastcharge",
+                &[("scope", "Device"), ("type", "USB"), ("online", "1")],
+            ),
+        ],
+    )
+    .expect("battery");
+    assert_eq!(b.ac_online, None);
+}
+
+#[test]
+fn system_unknown_and_absent_scope_keep_the_battery() {
+    // ACPI batteries publish `scope` inconsistently: absent, System or Unknown.
+    for (i, scope) in [None, Some("System"), Some("Unknown")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut fields = vec![("type", "Battery"), ("status", "Full")];
+        if let Some(scope) = scope {
+            fields.push(("scope", scope));
+        }
+        let b = battery_with(&format!("bat-scope-{i}"), &[("BAT0", &fields)]);
+        assert_eq!(b.map(|b| b.status), Some(BatteryStatus::Full), "{scope:?}");
+    }
+}
+
+#[test]
+fn acad_offline_on_battery() {
+    // An ACPI laptop whose adapter is called ACAD, unplugged.
+    let b = battery_with(
+        "bat-acad",
+        &[
+            ("ACAD", &[("type", "Mains"), ("online", "0")]),
+            ("BAT0", &plain_battery("Discharging")),
+        ],
+    )
+    .expect("battery");
+    assert_eq!(b.status, BatteryStatus::Discharging);
+    assert_eq!(b.ac_online, Some(false));
+}
+
+#[test]
+fn macsmc_battery_and_ac() {
+    // Apple silicon (Asahi): macsmc-battery and macsmc-ac.
+    let b = battery_with(
+        "bat-macsmc",
+        &[
+            ("macsmc-ac", &[("type", "Mains"), ("online", "1")]),
+            (
+                "macsmc-battery",
+                &[
+                    ("type", "Battery"),
+                    ("status", "Charging"),
+                    ("capacity", "55"),
+                ],
+            ),
+        ],
+    )
+    .expect("battery");
+    assert_eq!(b.name, "macsmc-battery");
+    assert_eq!(b.status, BatteryStatus::Charging);
+    assert_eq!(b.capacity_pct, Some(55));
+    assert_eq!(b.ac_online, Some(true));
+}
+
+#[test]
+fn two_battery_thinkpad_aggregates() {
+    // A ThinkPad with an internal BAT0 and a removable BAT1.
+    let b = battery_with(
+        "bat-two",
+        &[
+            (
+                "BAT1",
+                &[
+                    ("type", "Battery"),
+                    ("status", "Discharging"),
+                    ("capacity", "61"),
+                    ("charge_control_end_threshold", "75"),
+                ],
+            ),
+            (
+                "BAT0",
+                &[
+                    ("type", "Battery"),
+                    ("status", "Full"),
+                    ("capacity", "100"),
+                    ("charge_control_end_threshold", "80"),
+                ],
+            ),
+            ("AC", &[("type", "Mains"), ("online", "0")]),
+        ],
+    )
+    .expect("battery");
+    assert_eq!(b.name, "BAT0");
+    assert_eq!(b.status, BatteryStatus::Discharging);
+    assert_eq!(b.capacity_pct, Some(81));
+    assert_eq!(b.charge_end_threshold_pct, Some(75));
+    assert_eq!(b.ac_online, Some(false));
+}
+
+#[test]
+fn out_of_range_capacity_is_dropped() {
+    // A confused firmware reporting impossible percentages.
+    for (i, capacity) in ["101", "-1", "eighty"].into_iter().enumerate() {
+        let b = battery_with(
+            &format!("bat-cap-{i}"),
+            &[("BAT0", &[("type", "Battery"), ("capacity", capacity)])],
+        )
+        .expect("battery");
+        assert_eq!(b.capacity_pct, None, "{capacity}");
+    }
+}
+
+#[test]
+fn zero_end_threshold_is_kept() {
+    // A driver that reports 0 for an end threshold is a value, not absence.
+    let b = battery_with(
+        "bat-end0",
+        &[(
+            "BAT0",
+            &[("type", "Battery"), ("charge_control_end_threshold", "0")],
+        )],
+    )
+    .expect("battery");
+    assert_eq!(b.charge_end_threshold_pct, Some(0));
+}
+
+#[test]
+fn ideapad_conservation_mode_is_long_life() {
+    // Lenovo IdeaPad / Yoga (ideapad-laptop GBMD v2): `charge_types`.
+    let b = battery_with(
+        "bat-ideapad",
+        &[(
+            "BAT1",
+            &[
+                ("type", "Battery"),
+                ("charge_types", "Fast Standard [Long_Life]"),
+            ],
+        )],
+    )
+    .expect("battery");
+    assert_eq!(b.charge_type, Some(ChargeType::LongLife));
+}
+
+#[test]
+fn plain_charge_type_long_life_with_a_space() {
+    // An older kernel: no `charge_types`, plain `charge_type` "Long Life".
+    let b = battery_with(
+        "bat-chgtype",
+        &[("BAT0", &[("type", "Battery"), ("charge_type", "Long Life")])],
+    )
+    .expect("battery");
+    assert_eq!(b.charge_type, Some(ChargeType::LongLife));
+}
+
+#[test]
+fn charge_type_na_is_absent() {
+    // Most ACPI batteries: `charge_type` N/A.
+    let b = battery_with(
+        "bat-na",
+        &[("BAT0", &[("type", "Battery"), ("charge_type", "N/A")])],
+    )
+    .expect("battery");
+    assert_eq!(b.charge_type, None);
+}
+
+#[test]
+fn thinkpad_inhibit_charge_behaviour() {
+    // thinkpad_acpi with charging inhibited by the user.
+    let b = battery_with(
+        "bat-inhibit",
+        &[(
+            "BAT0",
+            &[
+                ("type", "Battery"),
+                ("status", "Not charging"),
+                ("charge_behaviour", "auto [inhibit-charge] force-discharge"),
+            ],
+        )],
+    )
+    .expect("battery");
+    assert_eq!(b.charge_behaviour, Some(ChargeBehaviour::InhibitCharge));
+    assert_eq!(b.status, BatteryStatus::NotCharging);
+}
+
+#[test]
+fn bare_battery_has_unknown_status_and_no_facts() {
+    // A minimal driver that publishes nothing but its type.
+    let b = battery_with("bat-bare", &[("BAT0", &[("type", "Battery")])]).expect("battery");
+    assert_eq!(
+        b,
+        BatteryState {
+            name: "BAT0".into(),
+            status: BatteryStatus::Unknown,
+            capacity_pct: None,
+            charge_end_threshold_pct: None,
+            charge_behaviour: None,
+            charge_type: None,
+            ac_online: None,
+        }
+    );
 }
 
 #[cfg(feature = "dbus")]
