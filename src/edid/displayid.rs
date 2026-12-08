@@ -55,6 +55,9 @@ pub(crate) struct DisplayIdResult {
     pub(crate) tiled_topology: Option<TiledTopology>,
     /// The first Type I or VII record with its preferred flag set.
     pub(crate) preferred: Option<EdidMode>,
+    /// Every Type I or VII record with its preferred flag set, in record
+    /// order (the first is also [`Self::preferred`]).
+    pub(crate) preferred_all: Vec<EdidMode>,
 }
 
 /// Record index as the mode source carries it.
@@ -122,9 +125,11 @@ fn data_block(
                 let Some(mode) = timing::type_i_or_vii(record, unit, block, idx(i), false) else {
                     continue;
                 };
-                if out.preferred.is_none() && timing::type_i_or_vii_preferred_flag(record, revision)
-                {
-                    out.preferred = Some(mode.clone());
+                if timing::type_i_or_vii_preferred_flag(record, revision) {
+                    if out.preferred.is_none() {
+                        out.preferred = Some(mode.clone());
+                    }
+                    out.preferred_all.push(mode.clone());
                 }
                 out.modes.push(mode);
             }

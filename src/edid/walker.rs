@@ -15,7 +15,9 @@
 //!
 //! After the walk: the base block's first DTD is the preferred mode, else
 //! the first DisplayID Type I / VII record flagged preferred; and a tiled
-//! topology adds the composite mode (see [`tiled_composite`]).
+//! topology adds the composite mode (see [`tiled_composite`]). Every flagged
+//! DisplayID record is also kept, and a topology of more than one tile
+//! records the tile's size (both feed [`super::EdidInfo::top_mode`]).
 
 use super::base_block::{self, BaseBlock};
 use super::cta;
@@ -35,6 +37,12 @@ pub(crate) struct Walked {
     pub(crate) modes: Vec<EdidMode>,
     /// One fact per complete extension block, in order.
     pub(crate) blocks: Vec<BlockFact>,
+    /// Every DisplayID Type I / VII record flagged preferred, in block order
+    /// then record order.
+    pub(crate) displayid_preferred: Vec<EdidMode>,
+    /// One tile's size, `(width, height)`, from the first tiled topology
+    /// when it has more than one tile.
+    pub(crate) tile_size: Option<(u32, u32)>,
 }
 
 /// Walk the whole buffer (upstream `EDIDBlockWalker.walk`). Never panics: a
@@ -45,6 +53,8 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
         modes: base.modes.clone(),
         base,
         blocks: Vec::new(),
+        displayid_preferred: Vec::new(),
+        tile_size: None,
     };
     if bytes.len() < BLOCK_LEN {
         return out;
@@ -75,6 +85,7 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
             0x70 => {
                 let d = displayid::parse(bytes, start, index);
                 out.modes.extend(d.modes);
+                out.displayid_preferred.extend(d.preferred_all);
                 displayid_preferred = displayid_preferred.or(d.preferred);
                 tiled_topology = tiled_topology.or(d.tiled_topology);
                 BlockKind::DisplayId {
@@ -99,6 +110,9 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
     if out.base.preferred.is_none() {
         out.base.preferred = displayid_preferred;
     }
+    out.tile_size = tiled_topology
+        .filter(|t| t.h_tiles.checked_mul(t.v_tiles).is_some_and(|n| n > 1))
+        .map(|t| (t.tile_width, t.tile_height));
     if let Some(composite) = tiled_topology.and_then(|t| tiled_composite(&out.modes, t)) {
         out.modes.push(composite);
     }

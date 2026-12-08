@@ -84,6 +84,15 @@ pub struct EdidInfo {
     /// detailed timing, else the first DisplayID Type I or VII record with
     /// its preferred flag set; `None` when it declares neither.
     pub preferred: Option<EdidMode>,
+    /// Every DisplayID Type I or VII record with its preferred flag set, in
+    /// block order then record order, whether or not a base DTD took
+    /// [`Self::preferred`]. Their sizes count as native in
+    /// [`Self::top_mode`].
+    pub displayid_preferred: Vec<EdidMode>,
+    /// One tile's picture, `(width, height)`, of a tiled display (the first
+    /// DisplayID Tiled Display Topology block); `None` for a single-tile or
+    /// untiled display.
+    pub tile_size: Option<(u32, u32)>,
     /// The base block's own checksum holds.
     pub base_checksum_ok: bool,
     /// One fact per complete extension block present in the buffer, in
@@ -234,13 +243,14 @@ impl EdidInfo {
     /// compares against.
     ///
     /// Candidates are modes with width, height, horizontal and vertical
-    /// totals above zero that are not YCbCr 4:2:0-only. When the EDID names
-    /// a [`Self::preferred`] mode, only candidates with its width and height
-    /// count; if none has them, every candidate does. The winner is the first
-    /// candidate no later one beats on upstream WhatCable's `isHigherPriority`
-    /// chain: picture pixels per second at the refresh rounded to whole hertz
-    /// (halved for interlaced), then picture area, rounded refresh, pixel
-    /// clock and exact refresh.
+    /// totals above zero that are not YCbCr 4:2:0-only. The native sizes are
+    /// the [`Self::preferred`] mode's width and height plus those of every
+    /// [`Self::displayid_preferred`] record (D-26); when the EDID names any,
+    /// only candidates of a native size count, and if none has one, every
+    /// candidate does. The winner is the first candidate no later one beats
+    /// on upstream WhatCable's `isHigherPriority` chain: picture pixels per
+    /// second at the refresh rounded to whole hertz (halved for interlaced),
+    /// then picture area, rounded refresh, pixel clock and exact refresh.
     ///
     /// Why not the whole list, as upstream ranks it: a CTA Video Data Block
     /// lists TV formats the monitor's scaler accepts. A 3440x1440 ultrawide
@@ -248,17 +258,29 @@ impl EdidInfo {
     /// native 3440x1440 at 100 Hz, so a user at native 100 Hz would read as
     /// below maximum. macOS drops such modes with the display node's own list;
     /// Linux has none, so the native picture is the filter (07-RESEARCH
-    /// Pitfall 1).
+    /// Pitfall 1). A CTA VIC never carries a preferred flag of DisplayID's
+    /// kind, so it never widens the native set.
+    ///
+    /// Why DisplayID-preferred sizes count: a monitor may keep a smaller
+    /// base-block DTD for older sources and flag its real picture in
+    /// DisplayID. The Apple Studio Display's base DTD is 3840x2160, its
+    /// DisplayID Type I record 5120x2880 flagged preferred; its top is
+    /// 5120x2880. A tiled display whose live mode is one tile
+    /// ([`Self::tile_size`]) is at its top all the same: the display verdict
+    /// checks that case.
     pub fn top_mode(&self) -> Option<&EdidMode> {
         let candidates = || {
             self.modes.iter().filter(|m| {
                 m.width > 0 && m.height > 0 && m.h_total > 0 && m.v_total > 0 && !m.ycbcr420_only
             })
         };
-        let native = self.preferred.as_ref().and_then(|p| {
-            rank(candidates().filter(|m| m.width == p.width && m.height == p.height))
-        });
-        native.or_else(|| rank(candidates()))
+        let is_native = |m: &EdidMode| {
+            self.preferred
+                .iter()
+                .chain(&self.displayid_preferred)
+                .any(|p| m.width == p.width && m.height == p.height)
+        };
+        rank(candidates().filter(|m| is_native(m))).or_else(|| rank(candidates()))
     }
 }
 
@@ -325,6 +347,8 @@ pub fn parse(bytes: &[u8]) -> Result<EdidInfo, EdidError> {
         monitor_name: walked.base.monitor_name,
         modes: walked.modes,
         preferred: walked.base.preferred,
+        displayid_preferred: walked.displayid_preferred,
+        tile_size: walked.tile_size,
         base_checksum_ok: walker::checksum_valid(base),
         blocks: walked.blocks,
         declared_extension_count: base.get(126).copied().unwrap_or(0),
@@ -687,6 +711,8 @@ mod tests {
             monitor_name: None,
             modes,
             preferred,
+            displayid_preferred: Vec::new(),
+            tile_size: None,
             base_checksum_ok: true,
             blocks: Vec::new(),
             declared_extension_count: 0,
@@ -1347,19 +1373,113 @@ mod tests {
     }
 
     /// Upstream `displayIDTiledTopologyStudioDisplay`: the 5120x2880 Type I
-    /// record tops the whole list. D-05a ranks only the preferred picture,
-    /// and this EDID's base DTD 0 is 3840x2160, so its top under D-05a is
-    /// 3840x2160: an under-report (07-RESEARCH A4, the safe direction),
-    /// pinned here so a change to the rule is a visible decision.
+    /// record tops the whole list, under upstream's ranking and under D-05a
+    /// as D-26 amends it. The base DTD 0 (3840x2160) stays `preferred`, but
+    /// the DisplayID Type I record flagged preferred puts 5120x2880 in the
+    /// native set. Two 5120x2880 at 60 Hz candidates qualify: the Type I
+    /// record (936 MHz) and the tiled composite (two 2560x2880 CTA DTD tiles,
+    /// 2 x 482.4 MHz). They tie on picture rate, area and rounded refresh, so
+    /// the chain's pixel-clock step picks the composite's higher 964.8 MHz.
     #[test]
-    fn studio_display_top_under_upstream_and_d05a() {
+    fn studio_display_top_is_the_5k_picture() {
         let info = parse(&hexv(test_vectors::STUDIO_DISPLAY)).unwrap();
         let up = upstream_top(&info.modes).unwrap();
         assert_eq!((up.width, up.height), (5120, 2880));
         let p = info.preferred.as_ref().unwrap();
         assert_eq!((p.width, p.height), (3840, 2160));
         let top = info.top_mode().unwrap();
-        assert_eq!((top.width, top.height), (3840, 2160));
+        assert_eq!((top.width, top.height), (5120, 2880));
+        assert_eq!(top.refresh_hz().round(), 60.0);
+        assert_eq!(top.pixel_clock_hz, 964_800_000);
+        assert_eq!(
+            top.source,
+            ModeSource::TiledComposite {
+                tiles: 2,
+                from: None
+            }
+        );
+    }
+
+    /// Every DisplayID Type I / VII record flagged preferred is listed, in
+    /// record order, whether or not a base DTD took `preferred`; unflagged
+    /// records are not.
+    #[test]
+    fn displayid_preferred_lists_every_flagged_record() {
+        let info = parse(&hexv(test_vectors::STUDIO_DISPLAY)).unwrap();
+        let sizes: Vec<(u32, u32)> = info
+            .displayid_preferred
+            .iter()
+            .map(|m| (m.width, m.height))
+            .collect();
+        assert_eq!(sizes, vec![(5120, 2880)]);
+        assert_eq!(info.displayid_preferred[0].pixel_clock_hz, 936_000_000);
+
+        // Three records: flagged 2560x2880, unflagged 2560x2880 (options
+        // byte 0x08), flagged 1280x2880.
+        let flagged = hexv("d0bc0088ff099f0007801f003f0b510000000700");
+        let unflagged = hexv("d0bc0008ff099f0007801f003f0b510000000700");
+        let narrow = hexv("d0bc0088ff049f0007801f003f0b510000000700");
+        let records = [flagged, unflagged, narrow].concat();
+        let ext = testutil::displayid_block(0x12, &[(0x03, 0x00, records)]);
+        let info = parse(&g34w_plus(ext)).unwrap();
+        let p = info.preferred.as_ref().unwrap();
+        assert_eq!((p.width, p.height), (3440, 1440));
+        let sizes: Vec<(u32, u32)> = info
+            .displayid_preferred
+            .iter()
+            .map(|m| (m.width, m.height))
+            .collect();
+        assert_eq!(sizes, vec![(2560, 2880), (1280, 2880)]);
+        // Flagged sizes are native: the base block alone names 3440x1440 at
+        // 60 Hz only, and the flagged 2560x2880 at 60 Hz out-rates it.
+        let top = info.top_mode().unwrap();
+        assert_eq!((top.width, top.height), (2560, 2880));
+    }
+
+    /// The Studio Display's 2x1 tiled topology gives one tile of 2560x2880.
+    #[test]
+    fn studio_display_tile_size_is_2560x2880() {
+        let info = parse(&hexv(test_vectors::STUDIO_DISPLAY)).unwrap();
+        assert_eq!(info.tile_size, Some((2560, 2880)));
+    }
+
+    /// No DisplayID block: nothing DisplayID-preferred, no tile, and the
+    /// G34w top stays its native 3440x1440 (VIC 97 is never
+    /// DisplayID-preferred).
+    #[test]
+    fn no_displayid_block_leaves_the_new_fields_empty() {
+        let info = parse(&g34w_full()).unwrap();
+        assert!(info.displayid_preferred.is_empty());
+        assert_eq!(info.tile_size, None);
+        let top = info.top_mode().unwrap();
+        assert_eq!((top.width, top.height), (3440, 1440));
+    }
+
+    /// A tiled topology of a single tile (1x1) is no tiled display.
+    #[test]
+    fn a_single_tile_topology_has_no_tile_size() {
+        let mut base = testutil::base_block((1, 4), (0, 0, 0), &[], &[]);
+        base[126] = 1;
+        let payload = [
+            vec![0x00, 0x00, 0x00, 0x00, 0xFF, 0x09, 0x9F, 0x05],
+            vec![0; 14],
+        ]
+        .concat();
+        let ext = testutil::displayid_block(0x12, &[(0x12, 0x00, payload)]);
+        let info = parse(&[testutil::with_checksum(base), ext].concat()).unwrap();
+        assert_eq!(info.tile_size, None);
+
+        // The same block with two tiles across does carry it.
+        let mut base = testutil::base_block((1, 4), (0, 0, 0), &[], &[]);
+        base[126] = 1;
+        let payload = [
+            vec![0x00, 0x10, 0x00, 0x00, 0xFF, 0x09, 0x9F, 0x05],
+            vec![0; 14],
+        ]
+        .concat();
+        let ext = testutil::displayid_block(0x12, &[(0x12, 0x00, payload)]);
+        let info = parse(&[testutil::with_checksum(base), ext].concat()).unwrap();
+        assert_eq!(info.tile_size, Some((2560, 1440)));
     }
 
     /// Upstream `displayIDVesaDMTBitmapPlanarIX2790`.
