@@ -139,6 +139,7 @@ pub const FEATURES: &[&str] = &[
     "verdicts",
     "verdict:charging",
     "verdict:data_rate",
+    "verdict:fault",
     "verdict:hub_power",
 ];
 
@@ -447,6 +448,7 @@ mod tests {
                 "verdicts",
                 "verdict:charging",
                 "verdict:data_rate",
+                "verdict:fault",
                 "verdict:hub_power",
             ]
         );

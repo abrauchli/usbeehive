@@ -423,6 +423,7 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
 pub struct DeviceManager {
     sysfs: Sysfs,
     snapshot: Snapshot,
+    fault: Option<crate::fault::FaultTracker>,
 }
 
 impl Default for Sysfs {
@@ -443,17 +444,51 @@ impl DeviceManager {
         DeviceManager {
             sysfs,
             snapshot: Snapshot::default(),
+            fault: None,
+        }
+    }
+
+    /// Track mid-session faults (LIVE-02) from the next refresh on: hub-port
+    /// over-current counter rises and re-enumerations under an attached
+    /// Type-C partner fill [`DeviceSummary::fault`]. The daemon enables it;
+    /// the one-shot CLI never does, so it shows no hint. Calling it again
+    /// keeps the existing tracker and what it has counted.
+    pub fn enable_fault_tracking(&mut self) {
+        if self.fault.is_none() {
+            self.fault = Some(crate::fault::FaultTracker::default());
+        }
+    }
+
+    /// Queue an `OVER_CURRENT_*` uevent for the next refresh. Without fault
+    /// tracking ([`DeviceManager::enable_fault_tracking`]) the note is
+    /// dropped.
+    pub fn note_over_current(&mut self, note: crate::fault::OverCurrentNote) {
+        if let Some(tracker) = self.fault.as_mut() {
+            tracker.note(note);
         }
     }
 
     /// Re-read every backing directory and rebuild [`Snapshot::summaries`].
     pub fn refresh(&mut self) {
+        self.refresh_with_resume(false);
+    }
+
+    /// [`DeviceManager::refresh`], telling the fault tracker whether this
+    /// refresh falls inside the suspend and resume window. With `resumed`
+    /// set, fault baselines are rebased and nothing is counted, so a device
+    /// the system re-enumerated on resume raises no hint. Without fault
+    /// tracking the flag has no effect.
+    pub fn refresh_with_resume(&mut self, resumed: bool) {
         let usb_devices = self.sysfs.usb_devices();
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let summaries =
+        let mut summaries =
             build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
+        if let Some(tracker) = self.fault.as_mut() {
+            tracker.observe(&summaries, resumed);
+            tracker.apply(&mut summaries);
+        }
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,

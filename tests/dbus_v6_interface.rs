@@ -1103,6 +1103,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "verdicts",
             "verdict:charging",
             "verdict:data_rate",
+            "verdict:fault",
             "verdict:hub_power",
         ]
     );
@@ -1111,5 +1112,75 @@ fn features_lists_exactly_the_populated_sections_and_families() {
         for name in e.sections.keys() {
             assert!(features.contains(&name.as_str()), "{name} not in Features");
         }
+    }
+}
+
+// --- mid-session fault hints (LIVE-02) -----------------------------------
+
+/// `facts` of a verdict, unpacked.
+fn facts_of(v: &HashMap<String, OwnedValue>) -> HashMap<String, OwnedValue> {
+    dict(&v["facts"])
+}
+
+/// A hub port whose over-current counter rises mid-session: the device
+/// behind it carries a `fault` `over_current` warning and the counter in
+/// `kernel.over_current_count`. Tracking off (the one-shot CLI path) shows
+/// nothing.
+#[test]
+fn over_current_rise_raises_a_fault_warning_and_the_kernel_count() {
+    use usbeehive::verdict::Family;
+
+    let root = TempRoot::new("dbus6-fault-oc");
+    write_adapter_behind_usb2_hub(root.path());
+    // The port object of `2-1.1` (hub `2-1`, port 1).
+    let port = root.path().join("bus/usb/devices/2-1/2-1:1.0/2-1-port1");
+    write_attr(&port, "over_current_count", "0");
+
+    let state = make_state(root.path());
+    {
+        let mut guard = state.lock().unwrap();
+        guard.manager.enable_fault_tracking();
+        guard.refresh();
+    }
+    let iface = Devices6Iface {
+        state: state.clone(),
+    };
+    let kernel = |id: &str| section(&entry_by_id(&iface, id), "kernel");
+
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    assert_eq!(uint(&kernel("usb:2-1.1")["over_current_count"]), 0);
+    assert!(verdict_of_opt(&adapter, "fault").is_none());
+    // `usb2-port1` has no counter file: no key on the hub.
+    assert!(!kernel("usb:2-1").contains_key("over_current_count"));
+
+    write_attr(&port, "over_current_count", "2");
+    let diff = state.lock().unwrap().refresh();
+    assert!(
+        diff.verdict_raised
+            .iter()
+            .any(|c| c.id == "usb:2-1.1" && c.family == Family::Fault),
+        "{diff:?}"
+    );
+    let adapter = entry_by_id(&iface, "usb:2-1.1");
+    let v = verdict_of(&adapter, "fault").expect("fault verdict");
+    assert_eq!(string(&v["code"]), "over_current");
+    assert_eq!(string(&v["severity"]), "warning");
+    assert_eq!(string(&v["culprit"]), "unknown");
+    assert_eq!(uint(&facts_of(&v)["over_current_count"]), 2);
+    assert_eq!(uint(&kernel("usb:2-1.1")["over_current_count"]), 2);
+
+    // Tracking off: a bare manager over the same root never shows a hint.
+    write_attr(&port, "over_current_count", "0");
+    let mut bare = DeviceManager::with_sysfs(Sysfs::with_root(root.path()));
+    bare.refresh();
+    write_attr(&port, "over_current_count", "5");
+    bare.refresh();
+    for s in bare.devices() {
+        assert_eq!(s.fault, None, "{}", s.id());
+        assert!(
+            s.verdicts().iter().all(|v| v.family != Family::Fault),
+            "{}",
+            s.id()
+        );
     }
 }

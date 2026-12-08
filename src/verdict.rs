@@ -42,8 +42,9 @@ pub enum Family {
     Network,
     /// External monitor mode. No producer yet: Phase 7 adds it.
     Display,
-    /// Mid-session fault hints, raised only. No producer yet: Phase 8 adds
-    /// it.
+    /// Mid-session fault hints (LIVE-02): hub-port over-current and
+    /// re-enumeration under an attached Type-C partner. Raised only: never
+    /// `cleared` ([`Family::is_raised_only`]).
     Fault,
     /// Bus-powered hub budget against the children's declared draw.
     HubPower,
@@ -394,7 +395,8 @@ impl Verdict for ChargingDiagnostic {
 /// Every verdict producer, one per produced family. Each feature phase
 /// appends one line here (and one arm to [`Family`] if the family is new);
 /// the snapshot diff needs no change.
-const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[charging, data_rate, hub_power];
+const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] =
+    &[charging, data_rate, fault, hub_power];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
 /// verdict.
@@ -437,6 +439,30 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
         facts.push(("companion_missing".to_string(), FactValue::Bool(true)));
     }
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
+}
+
+/// `fault` producer (spec 7.2): from [`DeviceSummary::fault`], which only
+/// fault tracking fills (the daemon, never the one-shot CLI). Raised only
+/// ([`Family::is_raised_only`]). The wording is hedged (ROADMAP Phase 8
+/// SC3): it reports what the kernel counted during this session, names no
+/// cause, suggests no remedy and states no number (the count is a fact).
+fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
+    let hint = s.fault.as_ref()?;
+    match hint.over_current_count {
+        Some(n) if n > 0 => Some(VerdictRef {
+            family: Family::Fault,
+            code: "over_current",
+            severity: Severity::Warning,
+            culprit: Culprit::Unknown,
+            summary: "The hub port reported an over-current condition during this session"
+                .to_string(),
+            detail: "Read from the kernel's over-current counter for this hub port since the \
+                     connection was first seen"
+                .to_string(),
+            facts: vec![("over_current_count".to_string(), FactValue::UInt(n))],
+        }),
+        _ => None,
+    }
 }
 
 /// `charging` producer (spec 7.2): from [`DeviceSummary::charging_diag`].
@@ -1039,6 +1065,39 @@ mod tests {
             families,
             [Family::Charging, Family::DataRate, Family::HubPower]
         );
+    }
+
+    fn usb_with_fault(hint: Option<crate::fault::FaultHint>) -> DeviceSummary {
+        let mut s = usb_summary();
+        s.fault = hint;
+        s
+    }
+
+    fn fault_verdict(s: &DeviceSummary) -> Option<VerdictRef> {
+        s.verdicts().into_iter().find(|v| v.family == Family::Fault)
+    }
+
+    #[test]
+    fn fault_over_current_is_a_warning_with_an_unknown_culprit() {
+        let s = usb_with_fault(Some(crate::fault::FaultHint {
+            over_current_count: Some(2),
+            reenumeration_count: 0,
+        }));
+        let v = fault_verdict(&s).expect("fault verdict");
+        assert_eq!(v.code, "over_current");
+        assert_eq!(v.severity, Severity::Warning);
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert_eq!(v.fact("over_current_count"), Some(&FactValue::UInt(2)));
+    }
+
+    #[test]
+    fn fault_publishes_nothing_without_a_rise() {
+        assert!(fault_verdict(&usb_with_fault(None)).is_none());
+        let quiet = usb_with_fault(Some(crate::fault::FaultHint {
+            over_current_count: Some(0),
+            reenumeration_count: 0,
+        }));
+        assert!(fault_verdict(&quiet).is_none());
     }
 
     #[test]

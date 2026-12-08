@@ -5,9 +5,13 @@
 //! same [`crate::usb::UsbDevice::quirk_names`] the CLI and Devices5 use.
 //! Every USB entry carries the key, an empty list when the kernel applied
 //! no quirk. A name outside the table is the table's `unknown` row, never
-//! sent raw. The
-//! fault counters (`over_current_count`, `reenumeration_count`) are
-//! Phase 8 (LIVE-02).
+//! sent raw.
+//!
+//! `over_current_count` (`u`) is the number of over-current events the
+//! USB entry's hub port reported since the connection was first seen,
+//! published on USB entries whose hub port counter is readable (0
+//! included). It comes from [`DeviceSummary::fault`], so it is present only
+//! where fault tracking runs (the daemon).
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
@@ -25,6 +29,9 @@ pub(super) fn kernel(
         .collect();
     let mut map = SectionMap::new();
     put(&mut map, "quirks", quirks);
+    if let Some(n) = s.fault.and_then(|f| f.over_current_count) {
+        put(&mut map, "over_current_count", n);
+    }
     Some(("kernel", map))
 }
 
@@ -66,6 +73,7 @@ pub(super) fn quirk_token(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fault::FaultHint;
     use crate::typec::TypeCPort;
     use crate::usb::{quirk_names, UsbDevice, USB_QUIRK_NO_BOS, USB_QUIRK_NO_LPM};
     use zbus::zvariant::Value;
@@ -98,6 +106,41 @@ mod tests {
         assert_eq!(quirks_of(0), strings(&[]));
         let port = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
         assert!(kernel(&port, &BuildContext::default()).is_none());
+    }
+
+    fn usb_with_fault(hint: Option<FaultHint>) -> DeviceSummary {
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            ..Default::default()
+        });
+        s.fault = hint;
+        s
+    }
+
+    #[test]
+    fn over_current_count_is_published_only_with_a_readable_counter() {
+        let s = usb_with_fault(Some(FaultHint {
+            over_current_count: Some(3),
+            reenumeration_count: 0,
+        }));
+        let (_, map) = kernel(&s, &BuildContext::default()).unwrap();
+        assert!(map.contains_key("quirks"));
+        assert_eq!(
+            u32::try_from(map["over_current_count"].try_clone().unwrap()).unwrap(),
+            3
+        );
+
+        for hint in [
+            None,
+            Some(FaultHint {
+                over_current_count: None,
+                reenumeration_count: 0,
+            }),
+        ] {
+            let (_, map) = kernel(&usb_with_fault(hint), &BuildContext::default()).unwrap();
+            assert!(map.contains_key("quirks"));
+            assert!(!map.contains_key("over_current_count"), "{hint:?}");
+        }
     }
 
     #[test]
