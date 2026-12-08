@@ -103,8 +103,14 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
             let explicit_power = read_pdo_int(p.join("maximum_power")).map(|v| v as u32);
             // Range APDOs offer their maximum current up to the maximum
             // voltage; `voltage_mv` stays the minimum, which range
-            // matching in `infer_active_source_pdo` relies on.
-            let rating_mv = if r#type != PdoType::FixedSupply && max_voltage_mv > 0 {
+            // matching in `infer_active_source_pdo` relies on. Only the
+            // known range types: an unknown PDO type (an AVS directory name
+            // the parser does not know) keeps its low end.
+            let range = matches!(
+                r#type,
+                PdoType::Pps | PdoType::VariableSupply | PdoType::Battery
+            );
+            let rating_mv = if range && max_voltage_mv > 0 {
                 max_voltage_mv
             } else {
                 voltage_mv
@@ -376,6 +382,34 @@ mod tests {
             ],
         );
         assert_eq!(parse_pdos(&d.caps())[0].power_mw, 68_250);
+    }
+
+    #[test]
+    fn unknown_pdo_type_is_not_rated_at_its_maximum_voltage() {
+        // IN-04: only PPS, variable and battery APDOs are rated at their
+        // maximum voltage; an unknown type keeps its low end.
+        let d = PdDir::new("unknown");
+        d.pdo(
+            "1:adjustable_voltage_supply",
+            &[
+                ("minimum_voltage", "15000mV"),
+                ("maximum_voltage", "28000mV"),
+                ("maximum_current", "5000mA"),
+            ],
+        );
+        d.pdo(
+            "2:variable_supply",
+            &[
+                ("minimum_voltage", "5000mV"),
+                ("maximum_voltage", "12000mV"),
+                ("maximum_current", "2000mA"),
+            ],
+        );
+        let pdos = parse_pdos(&d.caps());
+        assert_eq!(pdos[0].r#type, PdoType::Unknown);
+        assert_eq!(pdos[0].power_mw, 75_000, "15 V x 5 A, not 28 V x 5 A");
+        assert_eq!(pdos[1].r#type, PdoType::VariableSupply);
+        assert_eq!(pdos[1].power_mw, 24_000, "variable: 12 V x 2 A");
     }
 
     #[test]
