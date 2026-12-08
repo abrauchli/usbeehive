@@ -122,7 +122,14 @@ Plans:
   3. The cable trust report shows graded note and warning flags: zero VID with a clean VDO is a note, and no flags appear when no VDOs were read. It shows decode warnings, plug type, EPR capability and latency, and says "known vendor", not "registered". The green "proven" state appears only after the data-link verdict or the PD contract showed the cable meeting its rating, worded as negotiated and never as delivered. There is no red tier.
   4. A cable whose VID belongs to an e-marker chip maker reads "e-marker chip by X". Vendor names come from the system `usb.ids` (`$USBEEHIVE_USB_IDS`, `XDG_DATA_DIRS`, `/usr/share/hwdata`, `/usr/share/misc`) with the static table as fallback, and goldens stay independent of the host. The `cert_stat` XID is shown as the cable's claim.
   5. When a user-fetched cable fingerprints file is present, matching cables are named from it. The crate bundles nothing from USB-IF.
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [ ] 05-01-PLAN.md — Thunderbolt routers and XDomain peers as `tb:` entries, Devices6 link/chain keys, Devices5 filter (wave 1)
+- [ ] 05-02-PLAN.md — `datalink.rs` classifier and the USB per-port data-link verdict, per-code goldens (wave 2)
+- [ ] 05-03-PLAN.md — `usb4_portN` port join, `topology.via`, Thunderbolt data link, TBT3 cable VDO, security and host-to-host codes (wave 3)
+- [ ] 05-04-PLAN.md — Graded cable trust (`trust.rs`), conformance decode warnings, e-marker silicon, evidence-only "proven" (wave 4)
+- [ ] 05-05-PLAN.md — `usb.ids` names, XID claims, user-fetched fingerprints, docs and release gate (wave 5)
 
 ### Phase 6: Network adapters
 **Goal**: USB Ethernet adapters report whether the USB link is what limits their throughput.
