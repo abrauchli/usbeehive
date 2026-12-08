@@ -17,11 +17,19 @@
 //! USB-IF registration) raises nothing; any other VID no vendor table knows
 //! is a warning.
 //!
+//! [`TrustState::Proven`] needs evidence (LINK-05, D-15): the port's data
+//! link ran at the cable's rated speed with nothing else holding it back,
+//! or the negotiated PD contract reached the cable's rated power. It is the
+//! controller's negotiated figure, never a measurement, so the text says
+//! "negotiated". A link that contradicts the e-marker, or an EPR claim with
+//! a 20 V maximum, never proves a cable. Precedence (inferred, research A5):
+//! EPR contradiction, then proven, warned, noted, clean.
+//!
 //! The `cable_trust` verdict (spec 7.2) is derived from the stored report by
 //! [`producer`]; it lives on the Type-C port entry.
 
 use crate::cable::CableInfo;
-use crate::datalink::DataLinkVerdict;
+use crate::datalink::{rate_label, same_tier, DataLinkCode, DataLinkVerdict};
 use crate::pd::{decode_id_header, CableDecodeWarning, ProductType};
 use crate::summary::{Category, DeviceSummary};
 use crate::typec::TypeCPort;
@@ -272,7 +280,17 @@ impl TrustReport {
             return "the EPR claim contradicts the 20 V maximum".into();
         }
         match self.state {
-            TrustState::Proven => "proven".into(),
+            TrustState::Proven => match (self.proven_speed_mbps, self.proven_power_mw) {
+                (Some(mbps), _) => format!(
+                    "proven, negotiated {} over this cable meets its rating",
+                    rate_label(mbps)
+                ),
+                (None, Some(mw)) => format!(
+                    "proven, negotiated {} W over this cable meets its rating",
+                    mw / 1000
+                ),
+                (None, None) => "proven".into(),
+            },
             TrustState::Clean => "clean, no flags".into(),
             TrustState::Noted => "noted".into(),
             TrustState::Warned => "warned".into(),
@@ -299,7 +317,6 @@ pub fn grade(
     data_link: Option<&DataLinkVerdict>,
     vendor_name: impl Fn(u16) -> Option<String>,
 ) -> TrustReport {
-    let _ = data_link;
     let mut report = TrustReport {
         state: TrustState::NotRead,
         flags: Vec::new(),
@@ -325,7 +342,48 @@ pub fn grade(
     } else {
         TrustState::Clean
     };
+    // A VPD or other non-cable identity has no cable rating to meet.
+    if report.epr_contradiction() || cable.vpd.is_some() {
+        return report;
+    }
+    if let Some((active, rated)) = data_link.and_then(proven_speed) {
+        report.proven_speed_mbps = Some(active);
+        report.cable_max_mbps = Some(rated);
+    }
+    if let Some(mw) = proven_power_mw(port, cable) {
+        report.proven_power_mw = Some(mw);
+    }
+    if report.proven_speed_mbps.is_some() || report.proven_power_mw.is_some() {
+        // A power proof still names the cable's data ceiling when known.
+        report.cable_max_mbps = report
+            .cable_max_mbps
+            .or_else(|| data_link.and_then(|v| v.ceilings.cable));
+        report.state = TrustState::Proven;
+    }
     report
+}
+
+/// `(active, cable)` Mbps when the data link shows the cable at its rated
+/// speed: nothing else limits the link (`Fine`) or the cable is the floor
+/// (`CableLimit`), and the active rate is in the cable ceiling's tier or
+/// above it. `CableContradictsActive` and every other code prove nothing.
+fn proven_speed(v: &DataLinkVerdict) -> Option<(u32, u32)> {
+    if !matches!(v.code, DataLinkCode::Fine | DataLinkCode::CableLimit) {
+        return None;
+    }
+    let active = v.ceilings.active;
+    let rated = v.ceilings.cable?;
+    (active > 0 && (same_tier(active, rated) || active >= rated)).then_some((active, rated))
+}
+
+/// The negotiated PD power in mW when it meets the cable's rated power
+/// (`max_watts`, which must be known): from the port's online UCSI power
+/// supply, the controller's request, not a measurement.
+fn proven_power_mw(port: &TypeCPort, cable: &CableInfo) -> Option<u32> {
+    let psy = port.power_supply.as_ref().filter(|p| p.online)?;
+    let rated_mw = i64::from(cable.max_watts) * 1000;
+    let negotiated = psy.negotiated_power_mw()?;
+    (rated_mw > 0 && negotiated >= rated_mw).then(|| u32::try_from(negotiated).unwrap_or(u32::MAX))
 }
 
 /// Every flag of a cable whose identity was read: `vid` and `id_header`
@@ -464,7 +522,29 @@ pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
         "The cable's e-marker claims EPR but a 20 V maximum".to_string()
     } else {
         match r.state {
-            TrustState::Proven => "The cable met its rating".to_string(),
+            TrustState::Proven => {
+                match (r.proven_speed_mbps, r.proven_power_mw) {
+                    (Some(mbps), _) => {
+                        facts.push(("proven_speed_mbps".into(), FactValue::UInt(mbps)))
+                    }
+                    (None, Some(mw)) => facts.push(("proven_power_mw".into(), FactValue::UInt(mw))),
+                    (None, None) => {}
+                }
+                if let Some(c) = r.cable_max_mbps {
+                    facts.push(("cable_max_mbps".into(), FactValue::UInt(c)));
+                }
+                match (r.proven_speed_mbps, r.proven_power_mw) {
+                    (Some(mbps), _) => format!(
+                        "The link negotiated {} over the cable, meeting its rating",
+                        rate_label(mbps)
+                    ),
+                    (None, Some(mw)) => format!(
+                        "The PD contract negotiated {} W over the cable, meeting its rating",
+                        mw / 1000
+                    ),
+                    (None, None) => "The cable met its rating".to_string(),
+                }
+            }
             TrustState::Clean => {
                 facts.push(("notes_count".into(), FactValue::UInt(0)));
                 facts.push(("warnings_count".into(), FactValue::UInt(0)));
@@ -669,6 +749,156 @@ mod tests {
         let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
         assert!(!r.epr_contradiction());
         assert_eq!(r.state, TrustState::Clean);
+    }
+
+    fn link(code: DataLinkCode, active: u32, cable: Option<u32>) -> DataLinkVerdict {
+        DataLinkVerdict {
+            code,
+            ceilings: crate::datalink::Ceilings {
+                active,
+                cable,
+                ..Default::default()
+            },
+            path: Default::default(),
+        }
+    }
+
+    fn graded_with_link(vdos: Vec<u32>, v: &DataLinkVerdict) -> TrustReport {
+        let (p, c) = port(Some(vdos), None);
+        grade(&p, &c, Some(v), builtin_vendor_name)
+    }
+
+    /// Port 0 with an online UCSI supply negotiating `mw` and a passive
+    /// 20 V cable rated by `vdo`.
+    fn graded_with_power(vdo: u32, volts: i64, amps: i64) -> TrustReport {
+        let (mut p, c) = port(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
+        p.power_supply = Some(crate::typec::TypeCPowerSupply {
+            online: true,
+            voltage_now_uv: Some(volts * 1_000_000),
+            current_now_ua: Some(amps * 1_000_000),
+            ..Default::default()
+        });
+        grade(&p, &c, None, builtin_vendor_name)
+    }
+
+    #[test]
+    fn proven_by_a_link_at_the_rated_speed() {
+        let vdos = vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO];
+        let r = graded_with_link(
+            vdos.clone(),
+            &link(DataLinkCode::Fine, 20_000, Some(20_000)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!(r.proven_speed_mbps, Some(20_000));
+        assert_eq!(r.cable_max_mbps, Some(20_000));
+
+        let r = graded_with_link(
+            vdos.clone(),
+            &link(DataLinkCode::CableLimit, 5000, Some(5000)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+
+        // The cable is faster than everything on the path: not proven.
+        let r = graded_with_link(vdos.clone(), &link(DataLinkCode::Fine, 5000, Some(40_000)));
+        assert_eq!(r.state, TrustState::Clean);
+        assert_eq!(r.proven_speed_mbps, None);
+
+        // A link that contradicts the e-marker never proves it.
+        let r = graded_with_link(
+            vdos.clone(),
+            &link(DataLinkCode::CableContradictsActive, 10_000, Some(5000)),
+        );
+        assert_ne!(r.state, TrustState::Proven);
+        // Nor does an unknown cable ceiling.
+        let r = graded_with_link(vdos, &link(DataLinkCode::Fine, 10_000, None));
+        assert_eq!(r.state, TrustState::Clean);
+    }
+
+    #[test]
+    fn proven_by_the_negotiated_contract_at_the_rated_power() {
+        // 5 A, 20 V cable: 100 W.
+        let vdo = 2 | (2 << 5) | (1 << 13);
+        let r = graded_with_power(vdo, 20, 5);
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!(r.proven_power_mw, Some(100_000));
+        // 60 W of a 100 W cable proves nothing.
+        let r = graded_with_power(vdo, 20, 3);
+        assert_eq!(r.state, TrustState::Clean);
+        // Reserved current: max_watts unknown, nothing to meet.
+        let r = graded_with_power(2 | (3 << 5) | (1 << 13), 20, 5);
+        assert_ne!(r.state, TrustState::Proven);
+        // An offline supply proves nothing.
+        let (mut p, c) = port(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
+        p.power_supply = Some(crate::typec::TypeCPowerSupply {
+            online: false,
+            voltage_now_uv: Some(20_000_000),
+            current_now_ua: Some(5_000_000),
+            ..Default::default()
+        });
+        assert_eq!(
+            grade(&p, &c, None, builtin_vendor_name).state,
+            TrustState::Clean
+        );
+    }
+
+    #[test]
+    fn epr_contradiction_wins_over_proven_and_proven_keeps_its_flags() {
+        let r = graded_with_link(
+            vec![PASSIVE_HDR | APPLE, 0, 0, EPR_20V_VDO],
+            &link(DataLinkCode::Fine, 10_000, Some(10_000)),
+        );
+        assert_ne!(r.state, TrustState::Proven);
+        assert_eq!(r.code(), "epr_contradiction");
+
+        // Zero VID on a clean VDO is a note; the link proves the cable and
+        // the flag stays listed. With the reserved latency 0 it is a warning.
+        let r = graded_with_link(
+            vec![PASSIVE_HDR, 0, 0, CLEAN_VDO],
+            &link(DataLinkCode::Fine, 10_000, Some(10_000)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!(codes(&r), [("zero_vid", "note", "trust")]);
+        let r = graded_with_link(
+            vec![PASSIVE_HDR, 0, 0, 2 | (1 << 5)],
+            &link(DataLinkCode::Fine, 10_000, Some(10_000)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!(r.flags[0].severity, FlagSeverity::Warning);
+        assert_eq!(r.warnings(), 2, "zero_vid and reserved_latency kept");
+    }
+
+    #[test]
+    fn proven_producer_and_wording() {
+        let r = graded_with_link(
+            vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO],
+            &link(DataLinkCode::Fine, 10_000, Some(10_000)),
+        );
+        assert!(r.state_sentence().contains("negotiated"));
+        let v = producer(&summary_with(r)).unwrap();
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("proven", Severity::Info, Culprit::None)
+        );
+        assert_eq!(
+            v.facts,
+            [
+                ("proven_speed_mbps".into(), FactValue::UInt(10_000)),
+                ("cable_max_mbps".into(), FactValue::UInt(10_000)),
+            ]
+        );
+        assert!(v.summary.contains("negotiated"), "{}", v.summary);
+
+        let r = graded_with_power(2 | (2 << 5) | (1 << 13), 20, 5);
+        let text = r.state_sentence();
+        assert!(text.contains("negotiated 100 W"), "{text}");
+        let v = producer(&summary_with(r)).unwrap();
+        assert_eq!(
+            v.facts,
+            [("proven_power_mw".into(), FactValue::UInt(100_000))]
+        );
+        for t in [text, v.summary, v.detail] {
+            assert!(!t.to_lowercase().contains("delivered"), "{t}");
+        }
     }
 
     fn summary_with(report: TrustReport) -> DeviceSummary {

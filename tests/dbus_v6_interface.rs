@@ -1223,6 +1223,74 @@ fn cable_trust_states_and_flags() {
     assert!(!cable.contains_key("vendor"));
     assert_eq!(string(&section(&port, "trust")["state"]), "clean");
     assert!(trust_flags(&port).is_empty());
+
+    // Golden `cable_proven_by_contract`: 20 V at 5 A negotiated through a
+    // 100 W cable proves it.
+    let root = TempRoot::new("dbus6-trust-proven");
+    let iface = iface_over(&root, |r| {
+        let controller = "USBC000:00";
+        write_typec_port_under_ucsi(
+            r,
+            controller,
+            "port0",
+            &[
+                ("data_role", "host [device]"),
+                ("power_role", "source [sink]"),
+                ("port_type", "dual"),
+                ("orientation", "normal"),
+                ("usb_power_delivery_revision", "3.1"),
+                ("power_operation_mode", "usb_power_delivery"),
+            ],
+        );
+        write_typec_partner(r, "port0", "device", &[]);
+        write_ucsi_source_psy(
+            r,
+            controller,
+            1,
+            &[
+                ("online", "1"),
+                ("voltage_now", "20000000"),
+                ("current_now", "5000000"),
+            ],
+        );
+        let vdo = 2 | (2 << 5) | (1 << 13) | (2 << 18);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, vdo, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "proven");
+    assert!(trust_flags(&port).is_empty());
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("proven", "info", "none"),
+            vec![("proven_power_mw".into(), 100_000)]
+        )
+    );
+    let v = verdict_of(&port, "cable_trust").unwrap();
+    let summary = string(&v["summary"]);
+    assert!(summary.contains("negotiated"), "{summary}");
+    assert!(!summary.contains("delivered"), "{summary}");
+
+    // Golden `usb_cable_limit_gen1_cable`: the link runs at the cable's
+    // 5 Gbps rating, which proves it; its reserved-latency flag stays.
+    let root = TempRoot::new("dbus6-trust-proven-link");
+    let iface = iface_over(&root, write_cable_limit);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "proven");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("reserved_latency", "warning", "decode")]
+    );
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("proven", "info", "none"),
+            vec![
+                ("cable_max_mbps".into(), 5000),
+                ("proven_speed_mbps".into(), 5000)
+            ]
+        )
+    );
 }
 
 #[test]

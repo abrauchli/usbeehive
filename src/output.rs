@@ -9,7 +9,7 @@ use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::thunderbolt::ThunderboltRouter;
 use usbeehive::topology::Topology;
-use usbeehive::trust::{FlagSeverity, TrustReport};
+use usbeehive::trust::{FlagSeverity, TrustReport, TrustState};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
 use usbeehive::{DeviceManager, LinkSpeed};
@@ -411,8 +411,9 @@ fn graded_elsewhere(dev: &DeviceSummary, key: &str) -> bool {
 
 /// The graded cable trust under a Type-C port (D-15): "e-marker chip by X"
 /// when the VID is a chip maker's (D-16), then "Cable trust: {state}" and
-/// one indented line per flag. Warnings, and a warned state, are yellow;
-/// notes use the normal style.
+/// one indented line per flag. Warnings, a warned state and an EPR
+/// contradiction are yellow, a proven state green; notes use the normal
+/// style.
 fn write_trust<W: Write>(
     w: &mut W,
     r: &TrustReport,
@@ -421,8 +422,17 @@ fn write_trust<W: Write>(
     if let Some(chip) = cable.and_then(|c| c.emarker_chip_vendor) {
         writeln!(w, "  {DIM}• {RESET}e-marker chip by {chip}")?;
     }
-    let yellow = r.warnings() > 0;
-    let (color, reset) = if yellow { (YELLOW, RESET) } else { ("", "") };
+    // LINK-05: a green "proven"; a warned state or an EPR contradiction is
+    // yellow (no red tier). The flags below keep their own colors.
+    let (color, reset) = if r.epr_contradiction() {
+        (YELLOW, RESET)
+    } else {
+        match r.state {
+            TrustState::Proven => (GREEN, RESET),
+            TrustState::Warned => (YELLOW, RESET),
+            TrustState::Clean | TrustState::Noted | TrustState::NotRead => ("", ""),
+        }
+    };
     writeln!(
         w,
         "  {DIM}• {RESET}{color}Cable trust: {}{reset}",
@@ -461,7 +471,7 @@ fn trust_json(r: &TrustReport) -> Value {
         })
         .collect();
     // Not read: no flag is possible, so no list (like Devices6).
-    if r.state != usbeehive::trust::TrustState::NotRead {
+    if r.state != TrustState::NotRead {
         o.insert("flags".into(), Value::Array(flags));
     }
     for (k, x) in [

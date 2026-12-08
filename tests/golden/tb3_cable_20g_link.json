@@ -76,7 +76,8 @@
     "status": "Connected",
     "subtitle": "Device connected",
     "trust": {
-      "code": "warned",
+      "cableMaxMbps": 40000,
+      "code": "proven",
       "flags": [
         {
           "code": "reserved_latency",
@@ -84,7 +85,8 @@
           "severity": "warning"
         }
       ],
-      "state": "warned"
+      "provenSpeedMbps": 40000,
+      "state": "proven"
     },
     "typec": {
       "connected": true,

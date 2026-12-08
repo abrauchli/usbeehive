@@ -76,7 +76,8 @@
     "status": "Connected",
     "subtitle": "Samsung Portable SSD",
     "trust": {
-      "code": "warned",
+      "cableMaxMbps": 20000,
+      "code": "proven",
       "flags": [
         {
           "code": "reserved_latency",
@@ -84,7 +85,8 @@
           "severity": "warning"
         }
       ],
-      "state": "warned"
+      "provenSpeedMbps": 20000,
+      "state": "proven"
     },
     "typec": {
       "connected": true,

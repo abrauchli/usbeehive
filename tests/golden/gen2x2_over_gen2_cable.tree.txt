@@ -10,7 +10,7 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, negotiated 20 Gbps over this cable meets its rating⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
   ⟨dim⟩• ⟨/⟩Data link: 20 Gbps — at the full rate of the host, cable and device
 

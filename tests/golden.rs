@@ -122,6 +122,7 @@ const SCENARIOS: &[&str] = &[
     "epr_with_20v_max",
     "zero_vid_clean_cable",
     "emarker_silicon_cps",
+    "cable_proven_by_contract",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -619,6 +620,55 @@ fn emarker_silicon_cps() {
     let vdo = 2 | (1 << 5) | LATENCY_1M | PLUG_TYPE_C;
     cable(r, "passive", PASSIVE_CABLE | 0x315C, vdo, Some("3.1"));
     render_scenario("emarker_silicon_cps", r, false);
+}
+
+/// A laptop sinking 100 W (20 V, 5 A, the UCSI supply's negotiated operating
+/// point) from a charger through a passive PD 3.x cable rated 5 A at 20 V:
+/// the negotiated contract meets the cable's rating, so the cable is proven
+/// (LINK-05). No data link is up, so the proof is the contract alone.
+#[test]
+fn cable_proven_by_contract() {
+    let root = TempRoot::new("golden-cable_proven_by_contract");
+    let r = root.path();
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        r,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(r, "port0", "device", &[]);
+    write_ucsi_source_psy(
+        r,
+        controller,
+        1,
+        &[
+            ("online", "1"),
+            ("voltage_now", "20000000"),
+            ("current_now", "5000000"),
+        ],
+    );
+    write_pd_port(
+        r,
+        "pd0",
+        0,
+        &[
+            fixed(5000, 3000),
+            fixed(9000, 3000),
+            fixed(15_000, 3000),
+            fixed(20_000, 5000),
+        ],
+    );
+    let vdo = 2 | (2 << 5) | LATENCY_1M | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("cable_proven_by_contract", r, false);
 }
 
 /// A UCSI PPM reports the cable as active while its e-marker header says

@@ -9,7 +9,7 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, negotiated 40 Gbps over this cable meets its rating⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
   ⟨dim⟩• ⟨/⟩Thunderbolt route 0-1
   ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — at the full rate of the cable and device
