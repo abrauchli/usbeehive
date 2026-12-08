@@ -176,3 +176,22 @@ none pins a `Some`. The `< 1 s` bound is also a wall-clock assertion that can fl
 _Reviewed: 2026-12-07_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Fix report
+
+**Fixed:** 2026-12-07 · **Scope:** all 7 findings · **Status:** all fixed (WR-01 partially, by design)
+
+| Finding | Status | Commit | What changed |
+|---|---|---|---|
+| WR-01 | fixed (partial, documented) | `da97e67` | `SO_SNDTIMEO` (200 ms) set next to `SO_RCVTIMEO`. The "a probe never hangs" claim is gone: the module docs now say both timeouts bound only buffer and reply waits, that the generic-netlink handler (`rtnl_lock`, the driver's `get_link_ksettings`, possibly USB control transfers) runs inside `send()` where no socket option applies, and that the daemon refreshes under its state mutex, so such a stall delays its D-Bus replies. The off-thread probe with a deadline was not built (per the fix brief). |
+| WR-02 | fixed | `69eb9c6` | `DeviceManager::refresh` carries `adapter_max_mbps` and `advertised_max_mbps` forward from the previous snapshot for the same adapter (same `ifname` on the same `usb_bus_port`) when this round's probe gave neither; an adapter that leaves starts fresh. Tests: the pure helper, and an end-to-end refresh on a fixture that keeps `below_adapter_maximum` raised across probe-less refreshes (fails without the fix). |
+| IN-01 | fixed | `9e160fa` | `below_adapter_maximum` facts are now `net_speed_mbps`, `advertised_max_mbps`, `adapter_max_mbps` (the last when known); spec 7.1 fact table and 7.2 code row updated. |
+| IN-02 | fixed | `6be2088` | `net.ifname` joins `DEVICES6_NET_PROPERTY_KEYS` (Devices6 fingerprint only; Devices5 still reads no `net.*` key). `net.adapter_max_mbps` left out: it is probed in the same refresh that adds the adapter and no longer flaps (WR-02). CHANGELOG line updated. |
+| IN-03 | fixed | `59b8918` | `capture_into` docs state that `class/net` is not captured (D-20); `sysfs/net.rs` no longer claims captures work. |
+| IN-04 | fixed | `639e6cd` | Qualification takes the interface name from the `device` link's text and the bus from this root's `bus/usb/devices/<iface>/subsystem`, never following `device`. The fixture builder lists the interface there with a relative link, as `/sys` does. New tests: a relative `device` link qualifies; an interface the root's USB bus does not list is skipped. Goldens unchanged. |
+| IN-05 | fixed | `cc2ee1f` | Probe split into `open_socket` / `family_id`; a new test pins one full round trip (the ethtool family id resolves; skipped only where the host refuses a netlink socket). An `#[ignore]`d test probes every wired Ethernet interface on the host and expects link modes (passes here on `igb` and `r8152`). The < 1 s wall-clock assertion is removed. |
+
+Gate after the fixes: `cargo fmt --all --check`, both clippy lines, `cargo test` (496 passed),
+`--no-default-features` (280), `--no-default-features --features dbus` (559), `--features ethtool` (501 passed,
+1 ignored), both rustdoc lines and `scripts/dbus-smoke.sh` all pass. No golden file changed;
+`tests/dbus_interface.rs` is untouched.
