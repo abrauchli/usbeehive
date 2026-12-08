@@ -228,13 +228,136 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `[emarker claim]`; flag lines, verdicts and trust lines carry none
   (OUT-01).
 
+#### Devices6 compared with Devices5
+
+These are the Devices6-only rows of the design spec's semantic-change
+ledger (section 9); Devices5 keeps the old meaning unless a line says
+otherwise. Contract: `.planning/specs/DBUS-V6-DESIGN-SPEC.md`.
+
+- **New `org.usbeehive.Devices6` interface** with a frozen six-string core
+  and extensible typed sections, served next to Devices5 on the same object
+  path.
+- Devices6: every enum value is an explicit lower_snake_case token
+  (`UsbDevice` is `usb_device`), never a Rust variant name.
+- Devices6: `identity.device_class` is a token and is absent on Type-C ports
+  instead of `Unknown`.
+- Devices6: unknown text facts are absent, never `""`; `primary_driver` is
+  `identity.driver`.
+- Devices6: vendor and product IDs are `u` and absent when unknown, never
+  `0`.
+- Devices6: the Type-C port number is `typec.port_number` (`u`), absent
+  instead of `-1`.
+- Devices6: `link.speed_mbps` is absent when unknown instead of `0`.
+- Devices6: `power_in_mw` is `power.requested_mw`, named for what it is (the
+  sink's request, never measured), and absent instead of `0`.
+- Devices6: `power_out_mw` is `power.sourcing_mw`, absent instead of `0`.
+- Devices6: `power.contract_mw` is absent when no active PDO is known.
+- Devices6: `power.role` uses tokens (`DualRole` is `dual_role`) and exists
+  only on Type-C ports.
+- Devices6: the charging diagnostic is a `charging` verdict with a code,
+  severity, culprit and typed facts; `is_warning` becomes severity
+  `warning`.
+- Devices6: PDOs are an `aa{sv}` list with tokenized kinds and an `active`
+  flag; `active_pdo_index` is gone.
+- Devices6: the data-rate verdict is a `data_rate` verdict (`AtCapability`
+  is `at_capability`); `usb_link_degraded` is replaced by severity
+  `warning`.
+- Devices6: flags are booleans and a known `false` is published, so false
+  and unknown differ.
+- Devices6: `transport.usb2` and `transport.usb3` are gone; read
+  `link.speed_mbps`.
+- Devices6: numbers are numbers; `usb_max_power_ma` is
+  `power.declared_max_ma` (declared, never measured).
+- Devices6: the capability generation is a token (`Gen 2x1` is `gen2x1`) and
+  the speed label is gone.
+- Devices6: lists are lists (`as` or `aa{sv}`), never comma-joined strings;
+  quirk names are lowercase tokens.
+- Devices6: the Billboard alt-mode state is a token.
+- Devices6: every former flat property lives in a named section (`port.id`
+  is `topology.port_id`).
+- Devices6: kernel strings with spaces or leading digits become tokens
+  (`not attached` is `not_attached`, `1.5A` is `typec_1_5a`).
+- Devices6: the PD contract is two numbers (mV, mA), not a prose string.
+- Devices6: cable speed and current are tokens plus numbers (`3A` is
+  `three_amp` and 3000 mA).
+- Devices6: power ratings are milliwatts (`"65W"` is `65000`).
+- Devices6: an e-marker chip maker is `cable.emarker_chip_vendor`, not the
+  cable vendor.
+- Devices6: cable trust is a graded `trust` section with note and warning
+  flags and a `cable_trust` verdict.
+- Devices6: `cable.data_speed_limit` and `cable.no_emarker` are replaced by
+  verdicts.
+- Devices6: verdict signals are keyed on the entry id for every family,
+  including charging.
+- **Devices6 signals: `DevicesChanged` and `VerdictChanged`.** One grouped
+  event per dock per settle window, with `reconnected` pairing, and one
+  verdict signal for every family.
+- Devices6: `ListPorts` and `Diagnose` are gone, `Refresh` returns the
+  generation, and `GetDevice`, `SchemaVersion`, `Generation` and `Features`
+  are new.
+- **The daemon settles hot-plug events for about 1.5 s (was 500 ms)** before
+  it refreshes, on both interfaces.
+
+Devices6 keys the ledger names only by their Devices5 source (spec
+section 4 tables):
+
+- `link.capable_speed_mbps` (`u`, the BOS maximum in Mbps, absent without a
+  speed-bearing BOS capability), `link.capable_gen` (`s`, table 4.22 token
+  such as `gen2x1`, absent without a SuperSpeedPlus capability),
+  `link.capable_rx_lanes` and `link.capable_tx_lanes` (`u`, absent when not
+  declared) and `link.functional_floor_mbps` (`u`, the vendor's
+  `bFunctionalitySupport`, absent when undeclared or self-contradictory).
+  Devices5 sends the same facts as the strings `usb_capable_*` and
+  `usb_functional_floor_mbps`.
+- `typec.dp_active`, `typec.tb_active` and `typec.usb4_active` (`b`: the
+  DisplayPort or Thunderbolt altmode, or a USB4 link, is active on this
+  port) and `typec.dp_advertised`, `typec.tb_advertised` (`b`: the partner
+  advertises it); all absent without a partner. Devices5: the
+  `transport.*` flags.
+- `typec.partner_ufp_type` and `typec.partner_dfp_type` (`s`, table 4.25:
+  `hub`, `peripheral`, `host`, `power_brick`, `psd`, `ama`, `vpd`,
+  `other`), from the partner's ID Header; absent without one or when the
+  field is undefined. Devices5 only folds them into `subtitle`.
+- `cable.speed` and `cable.current` (`s`, tables 4.10 and 4.11, `reserved`
+  for a reserved encoding) and `cable.max_power_mw` (`u`, mW: 240000 only
+  for an EPR-capable cable, absent when the current or VBUS is unknown),
+  all absent without a cable VDO. `cable.max_vbus_mv` (`u`, mV as decoded
+  after FIX-01), absent when the encoding is unknown for the cable's PD
+  revision; `cable.max_current_ma` (`u`, 900, 3000 or 5000) and
+  `cable.speed_mbps` (`u`) are absent when the value is reserved.
+- `cable.emarker_read` (`b`): `true` when the cable's identity VDOs were
+  read. It is never published `false`, because UCSI may hide cable nodes
+  ("not visible" is not "missing"); the key is absent instead.
+- `topology.peer_port_id` (`s`, the companion hub-port name such as
+  `usb6-port2`, Devices5 `port.peer_id`), absent on a hub-internal port
+  without a companion.
+- `verdicts.hub_power` codes `within_budget` (`info`, culprit `none`) and
+  `over_budget` (`notice`, culprit `hub`), facts `budget_ma` and
+  `committed_ma`, on `hub` entries whose `power.source` is `bus`. The draw
+  is the children's declared `bMaxPower`, never measured, so over budget is
+  a notice. Devices5 has no equivalent: clients compared
+  `hub.power_committed_ma` with `hub.power_budget_ma` themselves.
+- The `display` section on `drm:` entries: `display.connector` (`s`, e.g.
+  `DP-1`) and `display.connector_type` (`s`, table 4.36), always present;
+  `display.pnp_id` (`s`, the EDID three-letter manufacturer code) and
+  `display.edid_version` (`s`, `"1.3"`, `"1.4"`), absent when the EDID is
+  unreadable; `display.max_width_px`, `display.max_height_px` (`u`) and
+  `display.max_refresh_hz` (`d`), the monitor's top mode, absent when no
+  mode parses; `display.live_width_px`, `display.live_height_px` (`u`) and
+  `display.live_refresh_hz` (`d`), present only when
+  `display.live_mode_status` is `read`; `display.live_mode_status` (`s`,
+  table 4.35: `read`, `feature_disabled`, `not_permitted`, `not_driven`,
+  `not_live`, `unknown`), always present.
+
 ### Added
 
 - **`org.usbeehive.Devices6` D-Bus interface (WIRE-04).** Served by
   `usbeehived` beside Devices5 on the same path. Entries are a typed core
   `(ssssssa{sv})` (id, category, status, headline, subtitle, icon) plus
   named sections: `identity`, `link`, `topology`, `power`, `typec`,
-  `cable`, `trust`, `kernel` and `verdicts`. Every enum is a
+  `cable`, `trust`, `network`, `kernel`, `battery`, `display`, `verdicts`,
+  `sources`, plus `ethtool` in builds with the `ethtool` feature (the
+  `Features` order). Every enum is a
   lower_snake_case token from an explicit table (an unmapped value is
   `unknown`), absent keys mean unknown, and flags known to be false are
   published as `false`. Methods `ListDevices`, `GetDevice` (error
@@ -242,7 +365,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `Generation`) and `SnapshotJson`; properties `Version`, `DeviceCount`,
   `SchemaVersion` (1), `Generation` and `Features`; signals
   `DevicesChanged (ussa(ss)a{sv})` and `VerdictChanged`. Verdicts
-  (`data_rate`, `charging`, `hub_power`) travel in one generic envelope
+  (`data_rate`, `charging`, `data_link`, `cable_trust`, `network`,
+  `display`, `fault`, `hub_power`) travel in one generic envelope
   with `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
   `facts` and `since_generation`. Contract: `.planning/specs/DBUS-V6-DESIGN-SPEC.md`.
 
