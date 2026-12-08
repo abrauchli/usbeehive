@@ -955,6 +955,48 @@ fn a_distrusted_ucsi_reading_stays_distrusted_while_it_reads_the_same() {
     assert_eq!(active_pdo(&port(&mgr)), Some(0), "fresh 9 W reading");
 }
 
+/// WR-02: the latched distrust must reach the Devices6 `charging` facts.
+/// The battery charges at 29 W (latching the distrust of the 5 V reading),
+/// then discharges at 50 %: the summary still rejects the 5 V × 3 A
+/// reading, so the verdict must not publish it as `requested_mw`.
+#[test]
+fn a_distrusted_ucsi_reading_never_reaches_the_verdict_facts() {
+    let root = TempRoot::new("lenovo-facts");
+    let r = root.path();
+    lenovo_ucsi_65w_pps(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    write_bat0(r, &[("status", "Discharging"), ("capacity", "50")]);
+    mgr.refresh();
+
+    let s = port_of(&mgr);
+    assert_eq!(active_pdo(s), None, "still distrusted");
+    assert_eq!(s.power.power_in_mw, 65_000);
+    let v = s
+        .verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Charging)
+        .expect("charging verdict");
+    assert_eq!(v.code, "on_battery_with_charger");
+    assert_eq!(v.fact("charger_max_mw"), Some(&FactValue::UInt(65_000)));
+    assert_eq!(v.fact("requested_mw"), None, "{:?}", v.facts);
+    assert_eq!(v.fact("requested_ma"), None, "{:?}", v.facts);
+
+    // A trusted reading still publishes its request.
+    let root = TempRoot::new("lenovo-facts-trusted");
+    let r = root.path();
+    lenovo_with_bat0(r, "Discharging", "0");
+    let s = port_summary(r);
+    assert_eq!(active_pdo(&s), Some(0));
+    let v = s
+        .verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Charging)
+        .unwrap();
+    assert_eq!(v.code, "on_battery_with_charger");
+    assert_eq!(v.fact("requested_mw"), Some(&FactValue::UInt(15_000)));
+}
+
 #[test]
 fn lenovo_without_a_battery_is_unchanged() {
     let root = TempRoot::new("lenovo-nobat");

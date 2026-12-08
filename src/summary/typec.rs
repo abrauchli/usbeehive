@@ -580,8 +580,9 @@ impl DeviceSummary {
 /// than that PDO can supply. `None` for any other summary.
 ///
 /// The manager feeds these back through
-/// [`BuildContext::ucsi_distrusted`] on its next refresh.
-#[cfg_attr(not(feature = "sysfs"), allow(dead_code))]
+/// [`BuildContext::ucsi_distrusted`] on its next refresh, and the
+/// `charging` verdict leaves the distrusted request figures out of its
+/// facts.
 pub(crate) fn distrusted_ucsi_reading(s: &DeviceSummary) -> Option<(i32, u32)> {
     let port = s.typec_port.as_ref()?;
     let psy = port.power_supply.as_ref().filter(|p| p.online)?;

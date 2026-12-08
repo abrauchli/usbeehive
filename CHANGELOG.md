@@ -348,8 +348,9 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   power (`power_now`, or `current_now` × `voltage_now`) than the PDO the
   UCSI voltage points at, that reading is impossible: no PDO is marked
   active, the contract is unknown, the UCSI `pd_contract` and its operating
-  power are dropped, and the charging verdict falls back to the charger's
-  highest offer. A battery charging within the inferred PDO, or one that is
+  power are dropped (the Devices6 `charging` verdict publishes no
+  `requested_mw` / `requested_ma` from it either), and the charging verdict
+  falls back to the charger's highest offer. A battery charging within the inferred PDO, or one that is
   discharging or full, keeps the inference as before. In `usbeehived`,
   `--watch` and any `DeviceManager` refreshed repeatedly, a distrusted
   reading stays distrusted while the port reads the same voltage, so a

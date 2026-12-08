@@ -463,7 +463,8 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
 /// from the same summary inputs `from_typec_port_in` hands to
 /// [`ChargingDiagnostic::evaluate_with_battery`]: the cable's e-marker
 /// watts, the charger's highest source PDO, the active PDO (the contract),
-/// the UCSI power-supply request and [`DeviceSummary::battery`]. The
+/// the UCSI power-supply request (none while the summary distrusts that
+/// UCSI reading) and [`DeviceSummary::battery`]. The
 /// diagnostic's own text states findings without remedies, so it is reused
 /// as is.
 fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
@@ -477,7 +478,13 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
     let contract_ma = pd
         .and_then(|p| p.source_capabilities.iter().find(|o| o.is_active))
         .map_or(0, |o| o.current_ma);
-    let psy = s.typec_port.as_ref().and_then(|p| p.power_supply.as_ref());
+    // A UCSI reading the summary distrusted (a charging battery proved it
+    // wrong) gives no request figures either, as in `from_typec_port_in`.
+    let psy = s
+        .typec_port
+        .as_ref()
+        .and_then(|p| p.power_supply.as_ref())
+        .filter(|_| crate::summary::distrusted_ucsi_reading(s).is_none());
     let requested_mw = psy
         .and_then(|p| p.negotiated_power_mw())
         .and_then(|mw| u32::try_from(mw).ok())
