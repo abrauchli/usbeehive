@@ -993,8 +993,11 @@ section 4 tables):
   controls (`U+0000`-`U+001F`, `U+007F`-`U+009F`) and the bidi marks and
   overrides (`U+061C`, `U+200E`-`U+200F`, `U+202A`-`U+202E`,
   `U+2066`-`U+2069`) in every device-supplied string as `\u{HEX}` text, the
-  ranges upstream WhatCable's `TerminalFieldEncoder` uses. JSON output
-  (`--json`, `--json --raw`, the D-Bus snapshot) is unchanged by design:
+  ranges upstream WhatCable's `TerminalFieldEncoder` uses. Beyond upstream,
+  the line and paragraph separators (`U+2028`-`U+2029`) and the invisible
+  `U+200B`, `U+2060`-`U+2064` and `U+FEFF` are escaped too, in the text
+  views and the `--report` output, since they can split or hide text. JSON
+  output (`--json`, `--json --raw`, the D-Bus snapshot) is unchanged by design:
   serde already escapes C0, and JSON consumers render the strings themselves.
 
 ### Known limitations

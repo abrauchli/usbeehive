@@ -15,8 +15,15 @@ use std::borrow::Cow;
 /// (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`) become
 /// `\u{HEX}` text (uppercase, unpadded), so a device string can neither
 /// change terminal state, forge an output line nor reverse the text around
-/// it. Zero-width joiners stay raw on purpose: emoji sequences need them and
-/// they cannot reorder or hide text.
+/// it.
+///
+/// Beyond upstream, which leaves them raw, the line and paragraph separators
+/// (`U+2028..=U+2029`) and the invisible format characters `U+200B` (zero
+/// width space), `U+2060..=U+2064` (word joiner, invisible operators) and
+/// `U+FEFF` (byte order mark) are escaped too: they cannot change terminal
+/// state, but they can split a line or hide text in the cable report, a
+/// public issue body. Zero-width joiners and non-joiners stay raw on purpose:
+/// emoji and script shaping need them and they cannot reorder or hide text.
 ///
 /// Apply it to the device string only, never to the caller's own formatting
 /// (color codes, line ends). A string with nothing to escape is returned
@@ -36,9 +43,12 @@ pub fn escape_controls(s: &str) -> Cow<'_, str> {
             0x00..=0x1F
                 | 0x7F..=0x9F
                 | 0x061C
+                | 0x200B
                 | 0x200E..=0x200F
-                | 0x202A..=0x202E
+                | 0x2028..=0x202E
+                | 0x2060..=0x2064
                 | 0x2066..=0x2069
+                | 0xFEFF
         )
     }
     if !s.chars().any(needs_escape) {
@@ -78,6 +88,29 @@ mod tests {
             escape_controls("Evil\u{1b}]0;x\u{7}Cable"),
             "Evil\\u{1B}]0;x\\u{7}Cable"
         );
+    }
+
+    #[test]
+    fn escape_controls_escapes_separators_and_invisible_format_characters() {
+        // IN-04: beyond upstream WhatCable.
+        for (c, escaped) in [
+            ('\u{200b}', "\\u{200B}"),
+            ('\u{2028}', "\\u{2028}"),
+            ('\u{2029}', "\\u{2029}"),
+            ('\u{2060}', "\\u{2060}"),
+            ('\u{2064}', "\\u{2064}"),
+            ('\u{feff}', "\\u{FEFF}"),
+        ] {
+            assert_eq!(escape_controls(&c.to_string()), escaped, "{c:?}");
+        }
+        assert_eq!(
+            escape_controls("Ca\u{2028}ble\u{feff}"),
+            "Ca\\u{2028}ble\\u{FEFF}"
+        );
+        // Neighbors stay raw: U+2027, U+205F, U+2065 (unassigned), U+FEFE.
+        for s in ["\u{2027}", "\u{205f}", "\u{2065}", "\u{fefe}"] {
+            assert!(matches!(escape_controls(s), Cow::Borrowed(_)), "{s:?}");
+        }
     }
 
     #[test]
