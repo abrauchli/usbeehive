@@ -64,6 +64,7 @@ pub mod trust;
 pub mod typec;
 pub mod usb;
 pub mod usbclass;
+pub mod usbids;
 pub mod vendor;
 pub mod verdict;
 
@@ -86,7 +87,7 @@ pub use verdict::{Culprit, Family, Severity, VerdictRef};
 #[cfg(feature = "sysfs")]
 pub use sysfs::{
     error::{Error, Result},
-    manager::{build_summaries, DeviceManager, Snapshot, SnapshotDiff},
+    manager::{build_summaries, build_summaries_with, DeviceManager, Snapshot, SnapshotDiff},
     reader::Sysfs,
     typec::ucsi_controller,
 };

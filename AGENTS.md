@@ -133,13 +133,17 @@ compares each byte for byte with `tests/golden/{scenario}.{view}`
 (`tree.txt`, `list.txt`, `json`, `model.json`; hostile-string scenarios also
 pin `list-raw.txt` and `json-raw.json`).
 
-Goldens are host-independent because the CLI runs with a cleared
-environment and usbeehive reads no host database on a fixture root: vendor
-names come from the compiled-in `vendor.rs` table, and the udev hwdb lookup
-behind `product_db` fails on a non-`/sys` path (the `model.json` goldens pin
-it empty). The harness also sets `USBEEHIVE_USB_IDS` to the pinned
-`tests/golden/usb.ids`, which nothing reads yet: it is the pin for the
-planned `usb.ids` reader (LINK-07). Normalization then makes the fixture
+Goldens are host-independent because no view reads a host database. The
+CLI runs with a cleared environment and `USBEEHIVE_USB_IDS` set to the
+pinned `tests/golden/usb.ids`, so its `usb.ids` reader (`src/usbids.rs`)
+finds that file and never the host's; the in-process model snapshot gets the
+same file through `DeviceManager::with_usb_ids` (the library default,
+`DeviceManager::with_sysfs`, reads no name file at all). Names missing from
+the pinned file come from the compiled-in `vendor.rs` table, and the udev
+hwdb lookup behind `product_db` fails on a non-`/sys` path (the `model.json`
+goldens pin it empty). `model.json` is the Devices5 `SnapshotJson` payload:
+Devices5 entries only (Thunderbolt `tb:` entries are filtered out) and
+Devices5 strings only, so `usb.ids` names never reach it. Normalization then makes the fixture
 root `<ROOT>` and the crate version `<VERSION>`; the formatter's own color
 codes become readable tags (`⟨yellow⟩`, `⟨/⟩`); any other control or bidi
 character from a device becomes a visible `⟦U+XXXX⟧` marker.

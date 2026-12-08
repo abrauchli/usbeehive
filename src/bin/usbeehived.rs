@@ -114,7 +114,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     // Manager + state are shared between dispatch thread (zbus) and the
     // background hot-plug thread.
-    let manager = DeviceManager::new();
+    let manager = DeviceManager::new().with_system_names();
     let state = Arc::new(Mutex::new(State::new(manager)));
     let iface = DevicesIface {
         state: state.clone(),

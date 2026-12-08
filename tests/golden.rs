@@ -150,7 +150,7 @@ fn update_mode() -> bool {
 fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new(env!("CARGO_BIN_EXE_usbeehive"))
         .env_clear()
-        // Read by nothing yet: pinned for the future usb.ids reader (LINK-07).
+        // Pins the usb.ids reader to the fixture file (LINK-07).
         .env("USBEEHIVE_USB_IDS", golden_dir().join("usb.ids"))
         .args(args)
         .arg("--sysfs-root")
@@ -169,7 +169,8 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
 /// The in-process model snapshot: exactly what Devices5 `SnapshotJson`
 /// returns (the summaries on Devices5, so no `tb:` entry).
 fn model_json(root: &Path) -> Vec<u8> {
-    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root))
+        .with_usb_ids(&golden_dir().join("usb.ids"));
     mgr.refresh();
     let devices5: Vec<_> = mgr
         .devices()

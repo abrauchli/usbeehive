@@ -7,6 +7,7 @@
 
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerSummary, Status};
 use crate::thunderbolt::ThunderboltRouter;
+use crate::usbids::{VendorName, VendorSource};
 
 impl DeviceSummary {
     /// Build the entry for a non-host Thunderbolt router or an XDomain peer.
@@ -60,6 +61,10 @@ impl DeviceSummary {
                 .and_then(|t| crate::datalink::assess_router(r, t)),
             tb_route: None,
             trust: None,
+            vendor_db: (!r.vendor_name.is_empty()).then(|| VendorName {
+                name: r.vendor_name.clone(),
+                source: VendorSource::Kernel,
+            }),
         }
     }
 }

@@ -268,6 +268,14 @@ pub struct DeviceSummary {
     /// `SnapshotJson` stays byte-identical.
     #[serde(skip)]
     pub trust: Option<crate::trust::TrustReport>,
+    /// The vendor name with its source ([`crate::usbids`]): the
+    /// iManufacturer string, the system `usb.ids`, the built-in table or a
+    /// kernel name. Devices6 `identity.vendor` / `identity.vendor_source`
+    /// and the CLI read it; [`Self::vendor`] and [`Self::subtitle`] keep
+    /// the Devices5 strings. Not serialized: Devices5 `SnapshotJson` stays
+    /// byte-identical.
+    #[serde(skip)]
+    pub vendor_db: Option<crate::usbids::VendorName>,
 }
 
 impl DeviceSummary {

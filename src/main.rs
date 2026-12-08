@@ -70,7 +70,7 @@ fn main() -> io::Result<()> {
         run_capture(&sysfs, dir);
         return Ok(());
     }
-    let mut mgr = DeviceManager::with_sysfs(sysfs);
+    let mut mgr = DeviceManager::with_sysfs(sysfs).with_system_names();
 
     let use_list = cli.list;
     if cli.watch {

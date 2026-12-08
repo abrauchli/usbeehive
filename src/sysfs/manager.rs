@@ -9,9 +9,11 @@ use crate::thunderbolt::ThunderboltRouter;
 use crate::topology::Topology;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
+use crate::usbids::{self, NameDb};
 use crate::verdict::{Family, VerdictChange, VerdictRef};
 
 use super::reader::Sysfs;
+use std::path::Path;
 
 /// Bundle of structured data captured by one [`DeviceManager::refresh`].
 #[derive(Debug, Clone, Default)]
@@ -383,6 +385,7 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
 pub struct DeviceManager {
     sysfs: Sysfs,
     snapshot: Snapshot,
+    names: NameDb,
 }
 
 impl Default for Sysfs {
@@ -403,7 +406,32 @@ impl DeviceManager {
         DeviceManager {
             sysfs,
             snapshot: Snapshot::default(),
+            names: NameDb::default(),
         }
+    }
+
+    /// Name vendors from the `usb.ids` file at `path` (LINK-07). A missing,
+    /// non-regular or oversized file leaves the manager on the built-in
+    /// vendor table. Takes effect at the next [`Self::refresh`].
+    pub fn with_usb_ids(mut self, path: &Path) -> Self {
+        self.names.set_usb_ids(usbids::load(path));
+        self
+    }
+
+    /// Load the system name databases the environment points at: the
+    /// `usb.ids` found by [`usbids::usb_ids_path`]. [`Self::new`] and
+    /// [`Self::with_sysfs`] read no name file; the CLI and the daemon call
+    /// this.
+    pub fn with_system_names(self) -> Self {
+        match usbids::usb_ids_path(|k| std::env::var(k).ok(), Path::is_file) {
+            Some(p) => self.with_usb_ids(&p),
+            None => self,
+        }
+    }
+
+    /// The name databases this manager builds summaries with.
+    pub fn names(&self) -> &NameDb {
+        &self.names
     }
 
     /// Re-read every backing directory and rebuild [`Snapshot::summaries`].
@@ -412,8 +440,13 @@ impl DeviceManager {
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let summaries =
-            build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
+        let summaries = build_summaries_with(
+            &self.names,
+            &usb_devices,
+            &typec_ports,
+            &pd_ports,
+            &thunderbolt_routers,
+        );
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,
@@ -472,10 +505,23 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
+    build_summaries_with(&NameDb::default(), usb, ports, pd, tb)
+}
+
+/// [`build_summaries`] with name databases: vendor names come from `names`
+/// (system `usb.ids` first, then the built-in table).
+pub fn build_summaries_with(
+    names: &NameDb,
+    usb: &[UsbDevice],
+    ports: &[TypeCPort],
+    pd: &[PowerDeliveryPort],
+    tb: &[ThunderboltRouter],
+) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo);
+    let mut ctx = BuildContext::with_topology(&topo);
+    ctx.names = Some(names);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 

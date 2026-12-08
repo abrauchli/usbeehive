@@ -100,6 +100,7 @@ impl DeviceSummary {
                 .and_then(|t| t.router_for_typec(port))
                 .map(|r| r.route.clone()),
             trust: None,
+            vendor_db: None,
         };
         // Graded once, after the data link it may be proven by (D-15).
         if port.cable.is_some() {
@@ -138,6 +139,7 @@ impl DeviceSummary {
                     .unwrap_or(ProductType::Undefined);
                 let product_label = product_type_label(product_type);
                 let vendor_label = vendor::lookup(hdr.vendor_id);
+                s.vendor_db = ctx.vendor_name(hdr.vendor_id);
                 s.vendor_id = hdr.vendor_id;
                 // The PID pairs with the ID Header VID: Product VDO bits
                 // 31:16 (see `sysfs::typec::read_identity`).

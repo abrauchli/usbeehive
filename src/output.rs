@@ -12,6 +12,7 @@ use usbeehive::topology::Topology;
 use usbeehive::trust::{FlagSeverity, TrustReport, TrustState};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
+use usbeehive::usbids::VendorSource;
 use usbeehive::{DeviceManager, LinkSpeed};
 
 /// Escape a device-supplied string for the terminal.
@@ -246,9 +247,15 @@ fn print_text_iter<W: Write>(
             writeln!(w, "  {DIM}• {RESET}USB {}", term(&dev.usb_version))?;
         }
         if dev.vendor_id != 0 || dev.product_id != 0 {
+            // A usb.ids name (D-24) follows the IDs; the built-in table's
+            // name is already in the subtitle.
+            let db_name = match &dev.vendor_db {
+                Some(v) if v.source == VendorSource::UsbIds => format!(" ({})", term(&v.name)),
+                _ => String::new(),
+            };
             writeln!(
                 w,
-                "  {DIM}• {RESET}VID:PID {:04x}:{:04x}",
+                "  {DIM}• {RESET}VID:PID {:04x}:{:04x}{db_name}",
                 dev.vendor_id, dev.product_id
             )?;
         }

@@ -1,6 +1,7 @@
 //! The shared, read-only input every summary builder receives.
 
 use crate::topology::Topology;
+use crate::usbids::NameDb;
 
 /// Context for [`super::DeviceSummary::from_usb_device_in`] and
 /// [`super::DeviceSummary::from_typec_port_in`].
@@ -24,6 +25,9 @@ pub struct BuildContext<'a> {
     /// Index over the whole snapshot. `None` builds without any
     /// cross-device facts (no hub depth, for one).
     pub topology: Option<&'a Topology<'a>>,
+    /// Name databases (system `usb.ids`). `None` names vendors from the
+    /// built-in table only.
+    pub names: Option<&'a NameDb>,
 }
 
 impl<'a> BuildContext<'a> {
@@ -31,6 +35,16 @@ impl<'a> BuildContext<'a> {
     pub fn with_topology(topology: &'a Topology<'a>) -> Self {
         BuildContext {
             topology: Some(topology),
+            names: None,
+        }
+    }
+
+    /// The vendor name for `vid` from [`Self::names`], or from the
+    /// built-in table when no database is attached.
+    pub fn vendor_name(&self, vid: u16) -> Option<crate::usbids::VendorName> {
+        match self.names {
+            Some(n) => n.vendor_name(vid),
+            None => NameDb::default().vendor_name(vid),
         }
     }
 }

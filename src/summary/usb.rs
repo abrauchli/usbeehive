@@ -5,6 +5,7 @@
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerSummary, Status};
 use crate::usb::{UsbDevice, UsbInterface};
 use crate::usbclass;
+use crate::usbids::{VendorName, VendorSource};
 use crate::vendor;
 
 /// `true` when a hardware-database model name carries no information the
@@ -368,6 +369,14 @@ impl DeviceSummary {
         let (device_class, device_subclass) = classify_usb(dev);
         let icon = refine_audio_icon(device_class, &device_subclass).to_string();
 
+        let vendor_db = if dev.manufacturer.is_empty() {
+            ctx.vendor_name(dev.vendor_id)
+        } else {
+            Some(VendorName {
+                name: dev.manufacturer.clone(),
+                source: VendorSource::Descriptor,
+            })
+        };
         let vendor_display = if !dev.manufacturer.is_empty() {
             dev.manufacturer.clone()
         } else if has_vendor {
@@ -622,6 +631,7 @@ impl DeviceSummary {
             data_link,
             tb_route: None,
             trust: None,
+            vendor_db,
         }
     }
 }

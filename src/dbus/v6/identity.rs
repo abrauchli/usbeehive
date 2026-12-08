@@ -9,13 +9,15 @@ use zbus::zvariant::Value;
 
 use super::{ov, SectionMap};
 use crate::summary::{BuildContext, Category, DeviceClass, DeviceSummary};
+use crate::usbids::VendorSource;
 
 /// Build the `identity` section of `s`.
 ///
-/// Keys published today: `device_class`, `device_subclass`, `vendor`,
+/// Keys: `device_class`, `device_subclass`, `vendor`, `vendor_source`,
 /// `product`, `vendor_id`, `product_id`, `driver`, `drivers`, `serial`,
-/// `mount`, `product_db`, `container_id`. Later phases add `vendor_source`
-/// and `xid` (Phase 5).
+/// `mount`, `product_db`, `container_id`. `vendor` follows the source order
+/// of spec 4.38 (iManufacturer, system `usb.ids`, built-in table, kernel)
+/// and `vendor_source` names the one that answered.
 pub(super) fn identity(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -36,8 +38,13 @@ pub(super) fn identity(
     if let Some(sub) = device_subclass_token(&s.device_subclass) {
         put("device_subclass", sub.into());
     }
-    if !s.vendor.is_empty() {
-        put("vendor", s.vendor.clone().into());
+    match &s.vendor_db {
+        Some(v) if !v.name.is_empty() => {
+            put("vendor", v.name.clone().into());
+            put("vendor_source", vendor_source_token(v.source).into());
+        }
+        _ if !s.vendor.is_empty() => put("vendor", s.vendor.clone().into()),
+        _ => {}
     }
     if !s.product.is_empty() {
         put("product", s.product.clone().into());
@@ -84,6 +91,16 @@ pub(super) fn identity(
     }
 
     Some(("identity", map))
+}
+
+/// Spec table 4.38.
+pub(super) fn vendor_source_token(src: VendorSource) -> &'static str {
+    match src {
+        VendorSource::Descriptor => "descriptor",
+        VendorSource::UsbIds => "usb_ids",
+        VendorSource::BuiltinTable => "builtin_table",
+        VendorSource::Kernel => "kernel",
+    }
 }
 
 /// Spec table 4.3.
@@ -215,6 +232,62 @@ mod tests {
         for key in ["device_class", "driver", "drivers", "serial", "mount"] {
             assert!(!map.contains_key(key), "{key} must be absent");
         }
+    }
+
+    #[test]
+    fn vendor_source_follows_the_name_source() {
+        // iManufacturer wins.
+        let mut dev = UsbDevice {
+            bus_port: "1-1".into(),
+            manufacturer: "Acme".into(),
+            vendor_id: 0x05AC,
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_usb_device(&dev);
+        let (_, map) = identity(&s, &BuildContext::default()).unwrap();
+        assert_eq!(get(&map, "vendor"), Some(&Value::from("Acme")));
+        assert_eq!(get(&map, "vendor_source"), Some(&Value::from("descriptor")));
+
+        // No iManufacturer, no usb.ids: the built-in table.
+        dev.manufacturer.clear();
+        let s = DeviceSummary::from_usb_device(&dev);
+        let (_, map) = identity(&s, &BuildContext::default()).unwrap();
+        assert_eq!(get(&map, "vendor"), Some(&Value::from("Apple")));
+        assert_eq!(
+            get(&map, "vendor_source"),
+            Some(&Value::from("builtin_table"))
+        );
+
+        // usb.ids attached: its name; Devices5 `vendor` keeps the table's.
+        let names =
+            crate::usbids::NameDb::with_usb_ids(crate::usbids::parse("05ac  Apple, Inc.\n"));
+        let ctx = BuildContext {
+            names: Some(&names),
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_usb_device_in(&dev, &ctx);
+        assert_eq!(s.vendor, "Apple");
+        let (_, map) = identity(&s, &ctx).unwrap();
+        assert_eq!(get(&map, "vendor"), Some(&Value::from("Apple, Inc.")));
+        assert_eq!(get(&map, "vendor_source"), Some(&Value::from("usb_ids")));
+
+        // Unknown everywhere: neither key.
+        dev.vendor_id = 0xDEAD;
+        let s = DeviceSummary::from_usb_device_in(&dev, &ctx);
+        let (_, map) = identity(&s, &ctx).unwrap();
+        assert!(!map.contains_key("vendor"));
+        assert!(!map.contains_key("vendor_source"));
+
+        // A Thunderbolt router names its vendor through the kernel.
+        let r = crate::thunderbolt::ThunderboltRouter {
+            route: "0-1".into(),
+            vendor_name: "Intel".into(),
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_thunderbolt_router_in(&r, &BuildContext::default());
+        let (_, map) = identity(&s, &BuildContext::default()).unwrap();
+        assert_eq!(get(&map, "vendor_source"), Some(&Value::from("kernel")));
+        assert_eq!(vendor_source_token(VendorSource::UsbIds), "usb_ids");
     }
 
     #[test]
