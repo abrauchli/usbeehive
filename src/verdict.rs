@@ -595,9 +595,9 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
             Some(t),
         ) => {
             let live_words = mode_words(width_px, height_px, refresh_hz);
-            let at_top = u64::from(width_px) * u64::from(height_px)
-                >= u64::from(t.width_px) * u64::from(t.height_px)
-                && refresh_hz >= t.refresh_hz - 1.0;
+            let top_pixels = u64::from(width_px) * u64::from(height_px)
+                >= u64::from(t.width_px) * u64::from(t.height_px);
+            let at_top = top_pixels && refresh_hz >= t.refresh_hz - 1.0;
             if !at_top {
                 push_top(&mut facts);
             }
@@ -616,10 +616,21 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
                 if let Some(lanes) = d.dp_lanes {
                     facts.push(("dp_lanes".to_string(), FactValue::UInt(lanes)));
                 }
-                let summary = format!(
-                    "Running {live_words}; the monitor reports up to {}",
-                    mode_words(t.width_px, t.height_px, t.refresh_hz)
-                );
+                // At least the top mode's pixels but a lower refresh: the
+                // shortfall is the refresh, and "up to" a smaller picture
+                // would be false.
+                let summary = if top_pixels {
+                    format!(
+                        "Running {live_words}; the monitor's native picture runs {}×{} at up \
+                         to {:.0} Hz",
+                        t.width_px, t.height_px, t.refresh_hz
+                    )
+                } else {
+                    format!(
+                        "Running {live_words}; the monitor reports up to {}",
+                        mode_words(t.width_px, t.height_px, t.refresh_hz)
+                    )
+                };
                 if d.dp_lanes == Some(2)
                     && d.typec_join == Some(crate::display::DisplayJoin::KernelLink)
                     && t.pixel_clock_hz as f64 * 24.0 > TWO_LANE_HBR3_BPS
@@ -1346,6 +1357,31 @@ mod tests {
         let v = display_verdict(&s);
         assert_eq!(v.code, "below_monitor_maximum");
         assert_eq!(v.fact("dp_lanes"), Some(&FactValue::UInt(2)));
+    }
+
+    #[test]
+    fn display_refresh_shortfall_never_claims_a_smaller_maximum() {
+        // More pixels than the top mode, lower refresh (the Samsung's VIC 97).
+        let s = display_summary(Some(SAMSUNG_TOP), read(3840, 2160, 60.0), None);
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "below_monitor_maximum");
+        assert_eq!(
+            v.summary,
+            "Running 3840×2160 at 60 Hz; the monitor's native picture runs 3440×1440 at up \
+             to 100 Hz"
+        );
+        // The same pixels at a lower refresh.
+        let s = display_summary(Some(SAMSUNG_TOP), read(3440, 1440, 60.0), None);
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "below_monitor_maximum");
+        assert_eq!(
+            v.summary,
+            "Running 3440×1440 at 60 Hz; the monitor's native picture runs 3440×1440 at up \
+             to 100 Hz"
+        );
+        // More pixels at the top refresh is still fine.
+        let s = display_summary(Some(SAMSUNG_TOP), read(3840, 2160, 100.0), None);
+        assert_eq!(display_verdict(&s).code, "fine");
     }
 
     #[test]
