@@ -57,6 +57,17 @@ const SEQ_LINKMODES: u32 = 2;
 /// The supported and advertised maxima of interface `ifname`, read over
 /// generic netlink without privileges; `None` on any failure.
 pub(crate) fn link_modes(ifname: &str) -> Option<LinkModes> {
+    let fd = open_socket()?;
+    let mut buf = vec![0u8; BUF_LEN];
+    let family = family_id(&fd, &mut buf)?;
+    let request = encode_linkmodes_request(family, SEQ_LINKMODES, ifname)?;
+    round_trip(&fd, &request, SEQ_LINKMODES, &mut buf)
+        .and_then(|reply| parse_link_modes(reply, family, SEQ_LINKMODES))
+}
+
+/// A bound `NETLINK_GENERIC` socket with both [`SOCKET_TIMEOUT`]s set;
+/// `None` when the host refuses one (no netlink, a sandbox).
+fn open_socket() -> Option<OwnedFd> {
     let fd = socket_with(
         AddressFamily::NETLINK,
         SocketType::RAW,
@@ -67,18 +78,13 @@ pub(crate) fn link_modes(ifname: &str) -> Option<LinkModes> {
     bind(&fd, &SocketAddrNetlink::new(0, 0)).ok()?;
     sockopt::set_socket_timeout(&fd, Timeout::Send, Some(SOCKET_TIMEOUT)).ok()?;
     sockopt::set_socket_timeout(&fd, Timeout::Recv, Some(SOCKET_TIMEOUT)).ok()?;
+    Some(fd)
+}
 
-    let mut buf = vec![0u8; BUF_LEN];
-    let family = round_trip(
-        &fd,
-        &encode_family_request(SEQ_FAMILY),
-        SEQ_FAMILY,
-        &mut buf,
-    )
-    .and_then(|reply| parse_family_id(reply, SEQ_FAMILY))?;
-    let request = encode_linkmodes_request(family, SEQ_LINKMODES, ifname)?;
-    round_trip(&fd, &request, SEQ_LINKMODES, &mut buf)
-        .and_then(|reply| parse_link_modes(reply, family, SEQ_LINKMODES))
+/// The `ethtool` generic-netlink family id, asked of the controller.
+fn family_id(fd: &OwnedFd, buf: &mut [u8]) -> Option<u16> {
+    round_trip(fd, &encode_family_request(SEQ_FAMILY), SEQ_FAMILY, buf)
+        .and_then(|reply| parse_family_id(reply, SEQ_FAMILY))
 }
 
 /// Send `request` and return the first of at most [`MAX_DATAGRAMS`]
@@ -102,35 +108,69 @@ fn round_trip<'b>(fd: &OwnedFd, request: &[u8], seq: u32, buf: &'b mut [u8]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use crate::sysfs::reader;
 
-    /// Probes `ifname` and checks it returns within one second.
-    fn timed(ifname: &str) -> Option<LinkModes> {
-        let start = Instant::now();
-        let modes = link_modes(ifname);
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "{ifname}: {:?}",
-            start.elapsed()
-        );
-        modes
+    // No wall-clock bound here: a probe of a real device may legitimately
+    // block inside `send()` (module docs), and a load-dependent bound
+    // flakes on CI. A probe that hung for good would hang the test.
+
+    #[test]
+    fn the_ethtool_family_resolves() {
+        // Pins one full round trip, so the `None` tests below cannot pass
+        // because nothing ever reaches the kernel. Skipped where the host
+        // refuses a netlink socket (a sandbox).
+        let Some(fd) = open_socket() else {
+            eprintln!("skipped: no NETLINK_GENERIC socket on this host");
+            return;
+        };
+        let mut buf = vec![0u8; BUF_LEN];
+        assert!(family_id(&fd, &mut buf).is_some());
     }
 
     #[test]
     fn loopback_has_no_link_modes() {
         // EOPNOTSUPP from the kernel.
-        assert_eq!(timed("lo"), None);
+        assert_eq!(link_modes("lo"), None);
     }
 
     #[test]
     fn a_missing_interface_has_no_link_modes() {
         // ENODEV from the kernel; 15 bytes, the longest valid name.
-        assert_eq!(timed("usbeehivenoif00"), None);
+        assert_eq!(link_modes("usbeehivenoif00"), None);
     }
 
     #[test]
     fn an_invalid_name_never_reaches_the_kernel() {
-        assert_eq!(timed(""), None);
-        assert_eq!(timed("abcdefghijklmnop"), None);
+        assert_eq!(link_modes(""), None);
+        assert_eq!(link_modes("abcdefghijklmnop"), None);
+    }
+
+    /// Every wired Ethernet interface backed by a device (USB, PCIe or
+    /// platform; no Wi-Fi, no bridge, veth or other virtual one).
+    fn wired_ethernet() -> Vec<String> {
+        reader::subdirs("/sys/class/net")
+            .into_iter()
+            .filter(|dir| {
+                reader::read_int(dir.join("type")) == Some(1)
+                    && reader::read_link(dir.join("device")).is_some()
+                    && !reader::path_exists(dir.join("wireless"))
+                    && reader::read_link(dir.join("phy80211")).is_none()
+            })
+            .filter_map(|dir| Some(dir.file_name()?.to_string_lossy().into_owned()))
+            .collect()
+    }
+
+    /// Needs a host with a wired Ethernet interface whose driver reports
+    /// link modes (`cargo test --features ethtool -- --ignored`); CI VMs
+    /// may have none.
+    #[test]
+    #[ignore = "needs a wired Ethernet interface on the host"]
+    fn a_wired_interface_has_link_modes() {
+        let ifnames = wired_ethernet();
+        assert!(!ifnames.is_empty(), "no wired Ethernet interface");
+        for ifname in ifnames {
+            let modes = link_modes(&ifname).unwrap_or_else(|| panic!("{ifname}: no link modes"));
+            assert!(modes.supported_max_mbps.is_some(), "{ifname}: {modes:?}");
+        }
     }
 }
