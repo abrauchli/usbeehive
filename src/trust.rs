@@ -26,7 +26,8 @@
 //! EPR contradiction, then proven, warned, noted, clean.
 //!
 //! The `cable_trust` verdict (spec 7.2) is derived from the stored report by
-//! [`producer`]; it lives on the Type-C port entry.
+//! this module's producer in the verdict `PRODUCERS` table; it lives on the
+//! Type-C port entry ([`crate::DeviceSummary::verdicts`]).
 
 use crate::cable::CableInfo;
 use crate::datalink::{rate_label, same_tier, DataLinkCode, DataLinkVerdict};
