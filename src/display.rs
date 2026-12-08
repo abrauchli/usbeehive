@@ -131,6 +131,9 @@ pub struct DisplayInfo {
     /// Kernel connector type, e.g. `HDMI-A` ([`connector_type_token`] maps
     /// it).
     pub connector_type: String,
+    /// An EDID was read and parsed. `false` when the `edid` file is
+    /// missing, empty or unparseable (common behind KVMs and some adapters).
+    pub has_edid: bool,
     /// EDID three-letter manufacturer code, e.g. `SAM`.
     pub pnp_id: Option<String>,
     /// EDID version, e.g. `1.3`.
@@ -211,6 +214,7 @@ fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort
         drm_name: c.name.clone(),
         connector: c.connector.clone(),
         connector_type: c.connector_type.clone(),
+        has_edid: edid.is_some(),
         pnp_id: edid.and_then(|e| e.pnp_id.clone()),
         edid_version: edid.and_then(|e| e.edid_version.clone()),
         monitor_name: edid.and_then(|e| e.monitor_name.clone()),
@@ -437,6 +441,7 @@ mod tests {
         assert_eq!(prop(s, "display.live_mode"), None);
         let d = s.display.as_ref().unwrap();
         assert_eq!(d.drm_name, "card1-HDMI-A-1");
+        assert!(d.has_edid);
         assert_eq!(d.connector_type, "HDMI-A");
         let top = d.top_mode.unwrap();
         assert_eq!((top.width_px, top.height_px), (3440, 1440));
@@ -456,6 +461,7 @@ mod tests {
             vec![("display.connector".to_string(), "DP-2".to_string())]
         );
         let d = s.display.as_ref().unwrap();
+        assert!(!d.has_edid);
         assert_eq!((d.pnp_id.as_deref(), d.top_mode), (None, None));
     }
 

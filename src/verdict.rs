@@ -566,7 +566,9 @@ fn mode_words(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
 ///   mode for any other reason.
 /// - `unknown_mode` (`info`, culprit `unknown`): the live mode was not read
 ///   (no `drm` feature, no access, no pipe driving the monitor, a replayed
-///   tree) or the EDID declares no usable mode.
+///   tree), or no EDID was read, or the EDID declares no usable mode. It
+///   carries the `max_*` facts when the top mode is known and the `live_*`
+///   facts when the live mode was read.
 ///
 /// The cable is never named: link rate and DSC are not readable without
 /// root, so nothing here can prove it. The daemon refreshes the live mode on
@@ -671,14 +673,31 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
         }
         (live, top) => {
             push_top(&mut facts);
-            let summary = match top {
-                Some(t) => format!(
+            let summary = match (top, live) {
+                (Some(t), _) => format!(
                     "The monitor reports up to {}; the live mode is unknown",
                     mode_words(t.width_px, t.height_px, t.refresh_hz)
                 ),
-                None => "Display connected; its top mode is unknown".to_string(),
+                (
+                    None,
+                    LiveMode::Read {
+                        width_px,
+                        height_px,
+                        refresh_hz,
+                    },
+                ) => {
+                    facts.push(("live_width_px".to_string(), FactValue::UInt(width_px)));
+                    facts.push(("live_height_px".to_string(), FactValue::UInt(height_px)));
+                    facts.push(("live_refresh_hz".to_string(), FactValue::Float(refresh_hz)));
+                    format!(
+                        "Running {}; the monitor's top mode is unknown",
+                        mode_words(width_px, height_px, refresh_hz)
+                    )
+                }
+                (None, _) => "Display connected; its top mode is unknown".to_string(),
             };
             let detail = match (top, live) {
+                (None, _) if !d.has_edid => "No EDID was read from the monitor",
                 (None, _) => "The monitor's EDID declares no usable mode",
                 (_, LiveMode::FeatureDisabled) => {
                     "The live mode was not read (built without the drm feature)"
@@ -1404,13 +1423,41 @@ mod tests {
             );
             assert!(v.detail.contains(needle), "{live:?}: {}", v.detail);
         }
-        // No top mode: unknown_mode without facts, even with a live mode.
-        for live in [read(1920, 1080, 60.0), LiveMode::NotLive] {
-            let s = display_summary(None, live, None);
-            let v = display_verdict(&s);
-            assert_eq!(v.code, "unknown_mode");
-            assert!(v.facts.is_empty());
-            assert_eq!(v.detail, "The monitor's EDID declares no usable mode");
+        // No top mode and no live mode: unknown_mode without facts.
+        let s = display_summary(None, LiveMode::NotLive, None);
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "unknown_mode");
+        assert!(v.facts.is_empty());
+        assert_eq!(v.summary, "Display connected; its top mode is unknown");
+    }
+
+    #[test]
+    fn display_unknown_top_mode_keeps_a_read_live_mode() {
+        let s = display_summary(None, read(1920, 1080, 60.0), None);
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "unknown_mode");
+        assert_eq!(
+            fact_keys(&v),
+            ["live_width_px", "live_height_px", "live_refresh_hz"]
+        );
+        assert_eq!(v.fact("live_width_px"), Some(&FactValue::UInt(1920)));
+        assert_eq!(
+            v.summary,
+            "Running 1920×1080 at 60 Hz; the monitor's top mode is unknown"
+        );
+    }
+
+    #[test]
+    fn display_without_an_edid_says_so() {
+        for (has_edid, detail) in [
+            (false, "No EDID was read from the monitor"),
+            (true, "The monitor's EDID declares no usable mode"),
+        ] {
+            for live in [read(1920, 1080, 60.0), LiveMode::NotLive] {
+                let mut s = display_summary(None, live, None);
+                s.display.as_mut().unwrap().has_edid = has_edid;
+                assert_eq!(display_verdict(&s).detail, detail);
+            }
         }
     }
 
