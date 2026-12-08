@@ -184,7 +184,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   the top mode, `below_monitor_maximum` when it does not, `adapter_limit`
   when the port runs DisplayPort on 2 lanes (pin D) and the top mode needs
   more than 2 HBR3 lanes carry, `unknown_mode` when the live mode was not
-  read. No display verdict names the cable.
+  read. `adapter_limit` needs the kernel's `typec_connector` link (a guessed
+  join gives `below_monitor_maximum`), and its culprit is `adapter` only
+  when the partner declares itself an Alternate Mode Adapter, else
+  `unknown` (a USB-C monitor may pick pin D itself). No display verdict
+  names the cable.
 
 - **`drm` feature (off by default).** Reads the live mode with read-only
   KMS ioctls on `/dev/dri/cardN`: no root, DRM master dropped at once,

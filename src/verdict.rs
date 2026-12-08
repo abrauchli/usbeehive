@@ -554,9 +554,14 @@ fn mode_words(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
 ///
 /// - `fine` (`info`, culprit `none`): the live mode has at least the top
 ///   mode's pixels and its refresh within 1 Hz.
-/// - `adapter_limit` (`notice`, culprit `adapter`): below the top mode on a
-///   Type-C port whose DisplayPort runs on 2 lanes, and the top mode needs
-///   more than 2 HBR3 lanes carry ([`TWO_LANE_HBR3_BPS`]).
+/// - `adapter_limit` (`notice`): below the top mode on a Type-C port the
+///   kernel's `typec_connector` link joins ([`crate::display::DisplayJoin`];
+///   a heuristic join never raises it), whose DisplayPort runs on 2 lanes,
+///   and the top mode needs more than 2 HBR3 lanes carry
+///   ([`TWO_LANE_HBR3_BPS`]). Culprit `adapter` only when the port's
+///   partner declares itself an Alternate Mode Adapter; otherwise the pin
+///   assignment may be the monitor's own choice (a USB-C monitor with a USB
+///   hub), so the culprit is `unknown`.
 /// - `below_monitor_maximum` (`notice`, culprit `unknown`): below the top
 ///   mode for any other reason.
 /// - `unknown_mode` (`info`, culprit `unknown`): the live mode was not read
@@ -615,17 +620,29 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
                     "Running {live_words}; the monitor reports up to {}",
                     mode_words(t.width_px, t.height_px, t.refresh_hz)
                 );
-                if d.dp_lanes == Some(2) && t.pixel_clock_hz as f64 * 24.0 > TWO_LANE_HBR3_BPS {
+                if d.dp_lanes == Some(2)
+                    && d.typec_join == Some(crate::display::DisplayJoin::KernelLink)
+                    && t.pixel_clock_hz as f64 * 24.0 > TWO_LANE_HBR3_BPS
+                {
+                    let (culprit, chooser) = if d.dp_partner_is_adapter {
+                        (Culprit::Adapter, "the adapter on this USB-C port")
+                    } else {
+                        (
+                            Culprit::Unknown,
+                            "the device on this USB-C port, an adapter or the monitor itself,",
+                        )
+                    };
                     (
                         "adapter_limit",
                         Severity::Notice,
-                        Culprit::Adapter,
+                        culprit,
                         summary,
-                        "DisplayPort runs on 2 lanes here (pin assignment D, sharing the \
-                         connector with USB data); uncompressed at 8 bits per color the \
-                         monitor's top mode needs more than 2 lanes carry, so the adapter's \
-                         lane choice may be the limit"
-                            .to_string(),
+                        format!(
+                            "DisplayPort runs on 2 lanes here: {chooser} chose pin assignment \
+                             D, sharing the connector with USB data. Uncompressed at 8 bits \
+                             per color the monitor's top mode needs more than 2 lanes carry, \
+                             so that lane choice may be the limit"
+                        ),
                     )
                 } else {
                     (
@@ -1201,6 +1218,7 @@ mod tests {
         let d = s.display.as_mut().unwrap();
         d.top_mode = top;
         d.dp_lanes = dp_lanes;
+        d.typec_join = dp_lanes.map(|_| crate::display::DisplayJoin::KernelLink);
         s
     }
 
@@ -1248,11 +1266,17 @@ mod tests {
     #[test]
     fn display_adapter_limit_on_two_lanes() {
         // 543.5 MHz x 24 bit = 13.04 Gbit/s > 12.96 Gbit/s on 2 HBR3 lanes.
-        let s = display_summary(Some(SAMSUNG_TOP), read(2560, 1440, 59.95), Some(2));
+        let mut s = display_summary(Some(SAMSUNG_TOP), read(2560, 1440, 59.95), Some(2));
+        s.display.as_mut().unwrap().dp_partner_is_adapter = true;
         let v = display_verdict(&s);
         assert_eq!(v.code, "adapter_limit");
         assert_eq!(v.severity, Severity::Notice);
         assert_eq!(v.culprit, Culprit::Adapter);
+        assert!(
+            v.detail.contains("the adapter on this USB-C port"),
+            "{}",
+            v.detail
+        );
         assert_eq!(
             fact_keys(&v),
             [
@@ -1272,6 +1296,34 @@ mod tests {
             v.summary,
             "Running 2560×1440 at 60 Hz; the monitor reports up to 3440×1440 at 100 Hz"
         );
+    }
+
+    #[test]
+    fn display_adapter_limit_hedges_when_the_partner_is_no_adapter() {
+        // A USB-C monitor with a hub picks pin D itself: no adapter to name.
+        let s = display_summary(Some(SAMSUNG_TOP), read(2560, 1440, 59.95), Some(2));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "adapter_limit");
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert!(
+            v.detail.contains("an adapter or the monitor itself"),
+            "{}",
+            v.detail
+        );
+    }
+
+    #[test]
+    fn display_adapter_limit_needs_a_kernel_link() {
+        for adapter in [false, true] {
+            let mut s = display_summary(Some(SAMSUNG_TOP), read(2560, 1440, 59.95), Some(2));
+            let d = s.display.as_mut().unwrap();
+            d.typec_join = Some(crate::display::DisplayJoin::Heuristic);
+            d.dp_partner_is_adapter = adapter;
+            let v = display_verdict(&s);
+            assert_eq!(v.code, "below_monitor_maximum");
+            assert_eq!(v.culprit, Culprit::Unknown);
+            assert_eq!(v.fact("dp_lanes"), Some(&FactValue::UInt(2)));
+        }
     }
 
     #[test]
@@ -1339,8 +1391,15 @@ mod tests {
         ];
         for top in [Some(SAMSUNG_TOP), None] {
             for live in lives {
-                for lanes in [None, Some(2), Some(4)] {
-                    let v = display_verdict(&display_summary(top, live, lanes));
+                for (lanes, adapter) in [
+                    (None, false),
+                    (Some(2), false),
+                    (Some(2), true),
+                    (Some(4), false),
+                ] {
+                    let mut s = display_summary(top, live, lanes);
+                    s.display.as_mut().unwrap().dp_partner_is_adapter = adapter;
+                    let v = display_verdict(&s);
                     for text in [&v.summary, &v.detail] {
                         assert!(!text.to_lowercase().contains("cable"), "{text}");
                         assert_remedy_free(text);

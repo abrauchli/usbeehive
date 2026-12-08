@@ -26,6 +26,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::display::DisplayJoin;
 use crate::power::PowerDeliveryPort;
 use crate::thunderbolt::ThunderboltRouter;
 use crate::typec::TypeCPort;
@@ -324,15 +325,30 @@ fn route_depth(hops: u64) -> u32 {
 ///
 /// The heuristic can still mis-join a native DisplayPort monitor to a
 /// USB-C DisplayPort partner whose monitor is off when the kernel exposes
-/// no `hpd`; that is why a join only adds `topology.via` and the lane count
-/// to the display and no verdict ever names the port as a culprit.
+/// no `hpd`. A heuristic join therefore only adds `topology.via` and the
+/// lane count to the display; the `display` verdict's `adapter_limit` needs
+/// a kernel link ([`typec_join_for_display`] says which join it was), and no
+/// verdict names the port as a culprit.
 pub fn typec_port_for_display<'a>(
     connector: &crate::display::DrmConnector,
     all: &[crate::display::DrmConnector],
     ports: &'a [TypeCPort],
 ) -> Option<&'a TypeCPort> {
+    typec_join_for_display(connector, all, ports).map(|(port, _)| port)
+}
+
+/// [`typec_port_for_display`] with how the join was made: step 1 is
+/// [`DisplayJoin::KernelLink`], step 3 [`DisplayJoin::Heuristic`].
+pub fn typec_join_for_display<'a>(
+    connector: &crate::display::DrmConnector,
+    all: &[crate::display::DrmConnector],
+    ports: &'a [TypeCPort],
+) -> Option<(&'a TypeCPort, DisplayJoin)> {
     if let Some(link) = &connector.typec_link {
-        return ports.iter().find(|p| &p.port_name == link);
+        return ports
+            .iter()
+            .find(|p| &p.port_name == link)
+            .map(|p| (p, DisplayJoin::KernelLink));
     }
     if all.iter().any(|c| c.typec_link.is_some()) {
         return None;
@@ -347,7 +363,7 @@ pub fn typec_port_for_display<'a>(
             .is_some_and(|partner| partner.altmodes.iter().any(dp_entered_with_sink))
     });
     match (entered.next(), entered.next()) {
-        (Some(port), None) => Some(port),
+        (Some(port), None) => Some((port, DisplayJoin::Heuristic)),
         _ => None,
     }
 }
@@ -425,6 +441,10 @@ mod display_join_tests {
             port("port1", vec![dp_mode("source", Some(true))]),
         ];
         assert_eq!(joined(&all[0], &all, &ports), Some("port0"));
+        assert_eq!(
+            typec_join_for_display(&all[0], &all, &ports).map(|(_, j)| j),
+            Some(DisplayJoin::KernelLink)
+        );
         // A link to a port that does not exist joins nothing.
         let dangling = [conn("card0-DP-1", Some("port9"))];
         assert_eq!(joined(&dangling[0], &dangling, &ports), None);
@@ -448,6 +468,10 @@ mod display_join_tests {
             port("port1", vec![dp_mode("source", Some(true))]),
         ];
         assert_eq!(joined(&all[0], &all, &ports), Some("port1"));
+        assert_eq!(
+            typec_join_for_display(&all[0], &all, &ports).map(|(_, j)| j),
+            Some(DisplayJoin::Heuristic)
+        );
         // No hpd attribute is not "low".
         let ports = [port("port0", vec![dp_mode("source", None)])];
         assert_eq!(joined(&all[0], &all, &ports), Some("port0"));

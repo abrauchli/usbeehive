@@ -1490,7 +1490,7 @@ unless proven (DISP-03), so no code here names `cable`.
 |---|---|---|---|---|---|
 | `fine` | `info` | `none` | `live_width_px`, `live_height_px`, `live_refresh_hz` | Phase 7 (DISP-03) | none |
 | `below_monitor_maximum` | `notice` | `unknown` | `max_width_px`, `max_height_px`, `max_refresh_hz`, `live_width_px`, `live_height_px`, `live_refresh_hz`, `dp_lanes` | Phase 7 (DISP-03) | none |
-| `adapter_limit` | `notice` | `adapter` | as `below_monitor_maximum` | Phase 7 (DISP-03) | none |
+| `adapter_limit` | `notice` | `adapter` when the Type-C partner declares itself an Alternate Mode Adapter (ID Header), else `unknown` (a USB-C monitor may choose pin D itself) | as `below_monitor_maximum` | Phase 7 (DISP-03: DisplayPort on 2 lanes on a port the kernel's `typec_connector` link joins, never a heuristic join; the top mode needs more than 2 HBR3 lanes carry) | none |
 | `unknown_mode` | `info` | `unknown` | `max_width_px`, `max_height_px`, `max_refresh_hz` | Phase 7 (DISP-03: no `drm` feature, no access, or `--sysfs-root`) | none |
 
 #### `fault`

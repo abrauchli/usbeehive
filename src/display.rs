@@ -108,6 +108,18 @@ impl From<&EdidMode> for DisplayMode {
     }
 }
 
+/// How a display was joined to its Type-C port
+/// ([`crate::topology::typec_join_for_display`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayJoin {
+    /// The kernel's `typec_connector` link names the port.
+    KernelLink,
+    /// The unambiguous-case heuristic (one DP connector, one port with an
+    /// entered DisplayPort altmode); it can mis-join.
+    Heuristic,
+}
+
 /// Typed display facts on a [`DeviceSummary`] of [`Category::Display`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DisplayInfo {
@@ -134,6 +146,14 @@ pub struct DisplayInfo {
     pub typec_port_id: Option<String>,
     /// DisplayPort lanes on that Type-C port, when known.
     pub dp_lanes: Option<u32>,
+    /// How [`Self::typec_port_id`] was joined; `None` without a join.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typec_join: Option<DisplayJoin>,
+    /// The joined port's partner declares itself an Alternate Mode Adapter
+    /// (Discover Identity ID Header, UFP product type). `false` when it
+    /// declares anything else (a USB-C monitor usually says hub or
+    /// peripheral), no identity, or there is no join.
+    pub dp_partner_is_adapter: bool,
 }
 
 /// External connector types (spec table 4.36 minus eDP): every other
@@ -184,7 +204,9 @@ fn mode_property(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
 /// [`crate::topology::typec_port_for_display`] finds one.
 fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort]) -> DisplayInfo {
     let edid = c.edid.as_ref();
-    let port = crate::topology::typec_port_for_display(c, all, typec_ports);
+    let join = crate::topology::typec_join_for_display(c, all, typec_ports);
+    let port = join.map(|(p, _)| p);
+    let partner = port.and_then(|p| p.partner.as_ref());
     DisplayInfo {
         drm_name: c.name.clone(),
         connector: c.connector.clone(),
@@ -195,9 +217,15 @@ fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort
         top_mode: edid.and_then(EdidInfo::top_mode).map(DisplayMode::from),
         live: c.live,
         typec_port_id: port.map(|p| format!("typec:{}", p.port_name)),
-        dp_lanes: port
-            .and_then(|p| p.partner.as_ref())
-            .and_then(|partner| partner.altmodes.iter().find_map(|a| a.dp_lanes())),
+        dp_lanes: partner.and_then(|partner| partner.altmodes.iter().find_map(|a| a.dp_lanes())),
+        typec_join: join.map(|(_, j)| j),
+        dp_partner_is_adapter: partner
+            .and_then(|partner| partner.identity.as_ref())
+            .and_then(|id| id.vdos.first())
+            .is_some_and(|&header| {
+                crate::pd::decode_id_header(header).ufp_product_type
+                    == Some(crate::pd::ProductType::Ama)
+            }),
     }
 }
 
@@ -469,6 +497,8 @@ mod tests {
         let d = s.display.as_ref().unwrap();
         assert_eq!(d.typec_port_id.as_deref(), Some("typec:port0"));
         assert_eq!(d.dp_lanes, Some(4));
+        assert_eq!(d.typec_join, Some(DisplayJoin::KernelLink));
+        assert!(!d.dp_partner_is_adapter);
         assert_eq!(prop(s, "display.via"), Some("typec:port0"));
     }
 
@@ -480,6 +510,26 @@ mod tests {
         )[0];
         let d = s.display.as_ref().unwrap();
         assert_eq!((d.typec_port_id.as_deref(), d.dp_lanes), (None, None));
+        assert_eq!(d.typec_join, None);
         assert_eq!(prop(s, "display.via"), None);
+    }
+
+    #[test]
+    fn partner_adapter_comes_from_the_id_header() {
+        // ID Header UFP product type in bits 29..27: 0b101 is an Alternate
+        // Mode Adapter, 0b001 a hub (what a USB-C monitor usually says).
+        for (ufp, adapter) in [(0b101u32, true), (0b001, false)] {
+            let mut port = dp_port("D");
+            port.partner.as_mut().unwrap().identity = Some(crate::typec::TypeCIdentity {
+                vdos: vec![ufp << 27],
+                ..Default::default()
+            });
+            let mut c = connector("card0-DP-1", Some(SAMSUNG));
+            c.typec_link = Some("port0".into());
+            let s = &summaries(&[c], &[port])[0];
+            let d = s.display.as_ref().unwrap();
+            assert_eq!(d.dp_partner_is_adapter, adapter, "ufp {ufp:#b}");
+            assert_eq!(d.dp_lanes, Some(2));
+        }
     }
 }
