@@ -82,7 +82,10 @@ pub struct FaultHint {
     pub over_current_count: Option<u32>,
     /// Re-enumerations since the connection was first seen: the same device
     /// came back with a new device number while its Type-C partner stayed
-    /// attached. On a Type-C port entry, the sum over its partner's tree.
+    /// attached. On a Type-C port entry, the number of re-enumeration
+    /// events in its partner's trees: refreshes in which at least one of
+    /// their devices re-enumerated, so a dock whose devices all renumber
+    /// together counts once.
     pub reenumeration_count: u32,
 }
 
@@ -292,6 +295,10 @@ struct Session {
     seen: Seen,
     /// Re-enumerations counted per `bus_port`.
     counts: BTreeMap<String, u32>,
+    /// Re-enumeration events of the connection: observations in which at
+    /// least one device of the partner's trees was counted. A dock whose
+    /// devices all renumber together is one event, not one per device.
+    events: u32,
 }
 
 impl Session {
@@ -523,6 +530,7 @@ impl FaultTracker {
             .iter_mut()
             .map(|(name, s)| (name.clone(), std::mem::take(&mut s.seen)))
             .collect();
+        let mut counted: BTreeSet<String> = BTreeSet::new();
         for (loc, dev) in present {
             let Some((name, session)) = self.sessions.iter_mut().find(|(_, s)| s.covers(loc))
             else {
@@ -536,6 +544,12 @@ impl FaultTracker {
             if renumbered && same_device && !rebase_only {
                 let c = session.counts.entry((*loc).to_string()).or_default();
                 *c = c.saturating_add(1);
+                counted.insert(name.clone());
+            }
+        }
+        for name in &counted {
+            if let Some(session) = self.sessions.get_mut(name) {
+                session.events = session.events.saturating_add(1);
             }
         }
     }
@@ -548,13 +562,7 @@ impl FaultTracker {
             let reenumeration_count = self
                 .sessions
                 .get(&port.port_name)
-                .map(|session| {
-                    session
-                        .counts
-                        .values()
-                        .fold(0u32, |a, c| a.saturating_add(*c))
-                })
-                .unwrap_or(0);
+                .map_or(0, |session| session.events);
             return Some(FaultHint {
                 over_current_count: None,
                 reenumeration_count,
@@ -1136,6 +1144,38 @@ mod tests {
             (Some(1), Some(1))
         );
         assert_eq!(reenum(&t, &snap(p(), &dock(4)), "usb:2-1"), Some(0));
+    }
+
+    /// WR-05: the port counted one per renumbered device, so one dock
+    /// event with N devices read N.
+    #[test]
+    fn the_port_counts_events_not_devices() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        let dock = |n: u32| {
+            [
+                at("2-1", n, 0x2109),
+                at("2-1.1", n + 1, 0x0bda),
+                at("2-1.2", n + 2, 0x0781),
+            ]
+        };
+        obs(&mut t, p(), &dock(2), false, "2-1.1");
+        // The whole dock renumbers in one refresh: one event on the port,
+        // one count on each device.
+        let s = snap(p(), &dock(5));
+        t.observe(&s, false, Duration::ZERO);
+        assert_eq!(reenum(&t, &s, "typec:port0"), Some(1));
+        for id in ["usb:2-1", "usb:2-1.1", "usb:2-1.2"] {
+            assert_eq!(reenum(&t, &s, id), Some(1), "{id}");
+        }
+        // A later event of one device is the second event.
+        let mut later = dock(5);
+        later[2].dev_num = 9;
+        let s = snap(p(), &later);
+        t.observe(&s, false, Duration::ZERO);
+        assert_eq!(reenum(&t, &s, "typec:port0"), Some(2));
+        assert_eq!(reenum(&t, &s, "usb:2-1.2"), Some(2));
+        assert_eq!(reenum(&t, &s, "usb:2-1.1"), Some(1));
     }
 
     #[test]

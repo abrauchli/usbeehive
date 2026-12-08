@@ -13,10 +13,11 @@
 //! included). It comes from [`DeviceSummary::fault`], so it is present only
 //! where fault tracking runs (the daemon).
 //!
-//! `reenumeration_count` (`u`) is the number of times a device behind the
-//! port's partner came back with a new device number while the partner
-//! stayed attached, summed over the partner's tree. It is the only key a
-//! Type-C port carries, and only a port with a partner, while fault
+//! `reenumeration_count` (`u`) is the number of re-enumeration events
+//! while the port's partner stayed attached: refreshes in which at least
+//! one device behind the partner came back with a new device number (a
+//! dock whose devices all renumber together is one event). It is the only
+//! key a Type-C port carries, and only a port with a partner, while fault
 //! tracking runs (0 included); every other entry without a USB device has
 //! no `kernel` section.
 

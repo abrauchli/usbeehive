@@ -74,9 +74,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   verdict is only raised, never `cleared`: it goes with the entry, or with
   the partner on a Type-C port. New kernel keys `kernel.over_current_count`
   (USB entries whose hub port has a readable counter) and
-  `kernel.reenumeration_count` (Type-C ports with a partner); `Features`
-  lists `verdict:fault`. Fault hints appear only in the daemon; the one-shot
-  CLI and `--json` never show them.
+  `kernel.reenumeration_count` (Type-C ports with a partner, counting
+  re-enumeration events: a dock whose devices renumber together is one);
+  `Features` lists `verdict:fault`. Fault hints appear only in the daemon;
+  the one-shot CLI and `--json` never show them.
 - `usbeehived` waits about 1.5 s (was 500 ms) after the last uevent before it
   refreshes, so after a hot-plug its signals arrive about a second later. The
   5 s cap on a steady burst is unchanged; the library `WatchConfig` default
