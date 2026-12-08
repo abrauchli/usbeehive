@@ -96,14 +96,20 @@ pub struct SnapshotDiff {
     /// Summary ids present in both snapshots whose curated state changed,
     /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
     /// `changed`, spec 8.2). A verdict-only change reaches Devices6 as a
-    /// verdict transition, not also as a `changed`. Always a subset of
-    /// [`Self::changed`], whose Devices5 fingerprint keeps
-    /// `usb_link_verdict`.
+    /// verdict transition, not also as a `changed`.
+    ///
+    /// Its fingerprint also covers the system battery a Type-C entry
+    /// carries (status, end threshold, charge behaviour, charge type, AC
+    /// online), never the capacity or the charge power, so a 1 % tick or a
+    /// power reading alone changes nothing. A battery-only change is listed
+    /// here but not in [`Self::changed`], whose Devices5 fingerprint has no
+    /// battery and keeps `usb_link_verdict`: Devices5 sees nothing (D-17).
     pub state_changed: Vec<String>,
 }
 
 impl SnapshotDiff {
-    /// `true` when no entries appeared, disappeared, or changed, and no
+    /// `true` when no entries appeared, disappeared, or changed (on either
+    /// fingerprint, [`Self::changed`] or [`Self::state_changed`]), and no
     /// verdict transitioned.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty()
@@ -111,6 +117,7 @@ impl SnapshotDiff {
             && self.newly_degraded.is_empty()
             && self.resolved.is_empty()
             && self.changed.is_empty()
+            && self.state_changed.is_empty()
             && self.newly_rate_degraded.is_empty()
             && self.rate_restored.is_empty()
             && self.verdict_raised.is_empty()
@@ -188,16 +195,13 @@ impl Snapshot {
         let prev_fingerprints: HashMap<String, (String, String)> = previous
             .summaries
             .iter()
-            .map(|s| {
-                (
-                    s.id(),
-                    (state_fingerprint(s), state_fingerprint_with(s, false)),
-                )
-            })
+            .map(|s| (s.id(), (state_fingerprint(s), devices6_fingerprint(s))))
             .collect();
 
-        // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`);
-        // `state_changed` drops the verdict for Devices6 (spec 8.2).
+        // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`,
+        // without the battery); `state_changed` is judged on its own
+        // fingerprint, which drops the verdict and adds the battery for
+        // Devices6 (spec 8.2, D-12, D-17).
         let mut changed = Vec::new();
         let mut state_changed = Vec::new();
         for s in &self.summaries {
@@ -209,10 +213,10 @@ impl Snapshot {
             let Some((prev_fp, prev_state_fp)) = prev_fingerprints.get(&id) else {
                 continue;
             };
+            if devices6_fingerprint(s) != *prev_state_fp {
+                state_changed.push(id.clone());
+            }
             if state_fingerprint(s) != *prev_fp {
-                if state_fingerprint_with(s, false) != *prev_state_fp {
-                    state_changed.push(id.clone());
-                }
                 changed.push(id);
             }
         }
@@ -369,6 +373,38 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
         s.primary_driver,
         active_pdo,
         props_str,
+    )
+}
+
+/// The Devices6 state fingerprint: [`state_fingerprint_with`] without the
+/// verdict key, plus [`battery_fingerprint`].
+fn devices6_fingerprint(s: &DeviceSummary) -> String {
+    format!(
+        "{}|{}",
+        state_fingerprint_with(s, false),
+        battery_fingerprint(s)
+    )
+}
+
+/// The battery facts a Devices6 consumer re-reads on: the wire tokens of
+/// the status, charge behaviour and charge type, the end threshold and AC
+/// online, joined with `|`; empty without a battery (D-12).
+///
+/// Never the capacity or the charge power: both move while nobody touches
+/// the machine, and a `power_supply` uevent for a 1 % tick must not wake
+/// any consumer. They still show in whatever a real change renders.
+fn battery_fingerprint(s: &DeviceSummary) -> String {
+    let Some(b) = &s.battery else {
+        return String::new();
+    };
+    format!(
+        "{}|{}|{}|{}|{}",
+        b.status.wire_token(),
+        b.charge_behaviour.map_or("", |c| c.wire_token()),
+        b.charge_type.map_or("", |c| c.wire_token()),
+        b.charge_end_threshold_pct
+            .map_or(String::new(), |t| t.to_string()),
+        b.ac_online.map_or("", |on| if on { "1" } else { "0" }),
     )
 }
 

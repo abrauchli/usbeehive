@@ -1006,6 +1006,102 @@ fn no_condition_means_no_wake() {
     assert_eq!(charging_bottleneck(&mgr), Bottleneck::BatteryFull);
 }
 
+// --- change fingerprints: capacity-free, Devices6 only (D-12, D-17) --------
+
+/// Refresh `mgr`, change the tree with `change`, refresh again and return
+/// the diff of the second snapshot against the first.
+fn diff_after(
+    mgr: &mut DeviceManager,
+    change: impl FnOnce(),
+) -> usbeehive::sysfs::manager::SnapshotDiff {
+    mgr.refresh();
+    let before = mgr.snapshot().clone();
+    change();
+    mgr.refresh();
+    mgr.snapshot().diff(&before)
+}
+
+/// The 140 W charger port with BAT0 charging at 50 % on AC.
+fn write_charging_at_50(root: &Path) {
+    write_epr_charger_epr_cable(root);
+    write_bat0(root, &[("status", "Charging"), ("capacity", "50")]);
+    write_ac(root);
+}
+
+#[test]
+fn a_capacity_tick_alone_changes_nothing() {
+    let root = TempRoot::new("fp-capacity");
+    let r = root.path();
+    write_charging_at_50(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || {
+        write_bat0(r, &[("capacity", "51"), ("power_now", "20000000")])
+    });
+    assert!(diff.is_empty(), "{diff:?}");
+    assert!(!diff.has_generation_events());
+}
+
+#[test]
+fn a_battery_status_change_reaches_devices6_only() {
+    let root = TempRoot::new("fp-status");
+    let r = root.path();
+    write_charging_at_50(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || write_bat0(r, &[("status", "Not charging")]));
+    let port = "typec:port0".to_string();
+    assert_eq!(diff.state_changed, vec![port.clone()]);
+    assert!(
+        diff.changed.is_empty(),
+        "Devices5 changed: {:?}",
+        diff.changed
+    );
+    assert!(diff
+        .verdict_updated
+        .iter()
+        .any(|c| c.id == port && c.family == Family::Charging));
+    assert!(diff.newly_degraded.is_empty() && diff.resolved.is_empty());
+    assert!(diff.has_generation_events());
+}
+
+#[test]
+fn an_end_threshold_change_on_an_idle_port_is_a_devices6_state_change() {
+    let root = TempRoot::new("fp-threshold");
+    let r = root.path();
+    write_port0(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Discharging"),
+            ("capacity", "70"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || {
+        write_bat0(r, &[("charge_control_end_threshold", "60")])
+    });
+    assert_eq!(diff.state_changed, vec!["typec:port0".to_string()]);
+    assert!(diff.changed.is_empty());
+    assert!(diff.verdict_raised.is_empty());
+    assert!(diff.verdict_updated.is_empty());
+    assert!(diff.verdict_cleared.is_empty());
+    assert!(!diff.is_empty());
+}
+
+#[test]
+fn a_devices5_visible_change_is_in_both_lists() {
+    let root = TempRoot::new("fp-role");
+    let r = root.path();
+    write_charging_at_50(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || {
+        write_typec_port(r, "port0", &[("data_role", "[host] device")]);
+    });
+    let port = vec!["typec:port0".to_string()];
+    assert_eq!(diff.changed, port);
+    assert_eq!(diff.state_changed, port);
+}
+
 #[cfg(feature = "dbus")]
 mod devices6 {
     use super::*;
@@ -1137,6 +1233,17 @@ mod devices6 {
         state.refresh();
         assert_eq!(state.battery_wake, None);
         assert_eq!(charging_code(&state), "on_battery_with_charger");
+    }
+
+    #[test]
+    fn a_battery_status_change_plans_no_devices5_signal() {
+        let root = TempRoot::new("fp-status-v5");
+        let r = root.path();
+        write_charging_at_50(r);
+        let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+        let diff = diff_after(&mut mgr, || write_bat0(r, &[("status", "Not charging")]));
+        assert!(!diff.state_changed.is_empty());
+        assert!(usbeehive::dbus::emit::plan_v5(mgr.devices(), &diff).is_empty());
     }
 
     #[test]

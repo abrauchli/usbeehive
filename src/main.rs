@@ -140,6 +140,20 @@ fn run_capture(source: &Sysfs, dir: &Path) {
     );
 }
 
+/// udev subsystems `--watch` follows: the library default (`usb`, `typec`)
+/// plus `power_supply`, so battery and AC changes repaint (D-12). Kept next
+/// to the daemon's `DAEMON_SUBSYSTEMS`; the library `WatchConfig::default`
+/// stays `usb` and `typec`.
+#[cfg(feature = "watch")]
+const WATCH_SUBSYSTEMS: &[&str] = &["usb", "typec", "power_supply"];
+
+/// `--watch`: re-render on every debounced uevent burst and at the
+/// on-battery hold deadline (D-11), through its own `BatteryHold`.
+///
+/// A refresh repaints when it is the first one or a requested timer wake,
+/// or when the rendered output differs from what was painted last. A
+/// `power_supply` capacity tick renders the same output and paints
+/// nothing.
 #[cfg(feature = "watch")]
 fn run_watch(
     mgr: &mut DeviceManager,
@@ -147,27 +161,40 @@ fn run_watch(
     use_list: bool,
     show_raw: bool,
 ) -> io::Result<()> {
-    use std::time::Duration;
-    use usbeehive::watch::{run_loop, RefreshReason};
+    use std::time::{Duration, Instant};
+    use usbeehive::battery::BatteryHold;
+    use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
 
-    run_loop(Duration::from_millis(500), |reason| {
-        mgr.refresh();
-        let stdout = io::stdout();
-        let mut out = stdout.lock();
-        if !use_json {
-            // Clear screen + home cursor between renders so the latest snapshot
-            // is always visible at the top of the terminal.
-            if matches!(reason, RefreshReason::Hotplug | RefreshReason::Initial) {
+    let config = WatchConfig {
+        subsystems: WATCH_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
+        debounce: Duration::from_millis(500),
+        max_latency: Duration::from_secs(5),
+    };
+    let mut hold = BatteryHold::default();
+    let mut painted: Option<Vec<u8>> = None;
+    run_loop_with(config, |reason| {
+        let wake = mgr.refresh_with_hold(&mut hold, Instant::now());
+        let mut frame = Vec::new();
+        if use_json {
+            print_json(&mut frame, mgr, show_raw)?;
+        } else if use_list {
+            print_text(&mut frame, mgr, show_raw)?;
+        } else {
+            print_tree(&mut frame, mgr)?;
+        }
+        let forced = matches!(reason, RefreshReason::Initial | RefreshReason::Timer);
+        if forced || painted.as_deref() != Some(frame.as_slice()) {
+            let stdout = io::stdout();
+            let mut out = stdout.lock();
+            if !use_json {
+                // Clear screen + home cursor between renders so the latest
+                // snapshot is always visible at the top of the terminal.
                 write!(out, "\x1b[2J\x1b[H")?;
             }
-            if use_list {
-                print_text(&mut out, mgr, show_raw)?;
-            } else {
-                print_tree(&mut out, mgr)?;
-            }
-        } else {
-            print_json(&mut out, mgr, show_raw)?;
+            out.write_all(&frame)?;
+            out.flush()?;
+            painted = Some(frame);
         }
-        out.flush()
+        Ok(wake)
     })
 }
