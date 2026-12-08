@@ -110,7 +110,14 @@ Plans:
   3. "Charger connected but running on battery" appears in `usbeehived` and `--watch` only after the condition has held for 5 s, while one-shot `usbeehive` answers at once. A battery capacity change alone emits no change signal. Battery state and the new verdicts appear on Devices6.
   4. No output says UCSI power figures are "delivered" or "measured".
   5. The hedged "cable may be limiting charging" hint appears for a charger whose offers are all 3 A or less, whose partner VID/PID is in the rating table, and whose cable had no e-marker read.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 04-01-PLAN.md — CHG-01: power-supply reader by `type`/`scope`, `BatteryState` on Type-C summaries, Devices6 `battery` section and `FEATURES` entry, capture of batteries (wave 1)
+- [ ] 04-02-PLAN.md — CHG-02, CHG-04: battery-aware `charging` rule list and codes, "offers" wording with Devices5 byte-identical, six battery goldens and the delivered/measured scan (wave 2)
+- [ ] 04-03-PLAN.md — CHG-03: 5 s on-battery hold in `usbeehived` and `--watch`, `power_supply` subscriptions, capacity-free fingerprint, docs and the release gate (wave 3)
+
+CHG-05 (criterion 5) is not planned: pending user decision (D-16).
 
 ### Phase 5: Thunderbolt link, data-link verdict and cable trust
 **Goal**: Each USB-C and Thunderbolt port says which party limits its data link (host, cable, device or hub) and shows the numbers behind it. Each cable carries a graded, honestly worded trust report with real vendor and e-marker chip names.
