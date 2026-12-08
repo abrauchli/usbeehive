@@ -109,6 +109,7 @@ const SCENARIOS: &[&str] = &[
     "battery_on_hold",
     "on_battery_with_charger",
     "hid_battery_only",
+    "lenovo_ucsi_65w_pps",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -641,6 +642,18 @@ fn hid_battery_only() {
         ],
     );
     render_scenario("hid_battery_only", r, false);
+}
+
+/// The user's Lenovo (UCSI, kernel 7.0) on its 65 W USB-C charger with a
+/// power-limited 3.3-21 V × 3.25 A PPS APDO that publishes no
+/// `maximum_power`, and `BAT0` charging at 29 W while the UCSI supply reads
+/// 5 V × 3 A. Pins the PPS rating (65 W, not 11 W).
+#[test]
+fn lenovo_ucsi_65w_pps() {
+    let root = TempRoot::new("golden-lenovo_ucsi_65w_pps");
+    let r = root.path();
+    fixture_builder::lenovo_ucsi_65w_pps(r);
+    render_scenario("lenovo_ucsi_65w_pps", r, false);
 }
 
 /// The same 140 W charger with a 50 V 5 A cable that lacks the EPR bit, so it

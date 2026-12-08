@@ -451,3 +451,109 @@ pub fn write_pd_port(root: &Path, port_name: &str, parent_port: i32, source_pdos
         }
     }
 }
+
+/// Helper: write one extra attribute (e.g. `pps_power_limited`) into the
+/// `pdo_index`-th source PDO (1-based) of a port written by
+/// [`write_pd_port`].
+pub fn write_source_pdo_attr(root: &Path, pd_name: &str, pdo_index: u32, name: &str, value: &str) {
+    let entry = root
+        .join("class/usb_power_delivery")
+        .join(pd_name)
+        .join("source-capabilities")
+        .join(format!("{pdo_index}:fixed_supply"));
+    write_attr(&entry, name, value);
+}
+
+/// The user's Lenovo laptop (UCSI, kernel 7.0) on its 65 W USB-C charger,
+/// without the system battery: `port1` under UCSI controller `USBC000:00`
+/// sinking from a PD partner that publishes no identity and PD revision
+/// 0.0, linked to `pd2`. The charger offers fixed 5/9/12/15 V at 3 A, fixed
+/// 20 V at 3.25 A and a 3.3-21 V × 3.25 A PPS APDO with `pps_power_limited`
+/// set and no `maximum_power`. Its UCSI supply reads 5 V × 3 A (the
+/// untrustworthy reading); `AC` is online.
+///
+/// Values reproduced from a real capture, not copied from it.
+pub fn lenovo_ucsi_65w_pps_charger(root: &Path) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        root,
+        controller,
+        "port1",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("power_operation_mode", "usb_power_delivery"),
+            ("usb_power_delivery_revision", "2.0"),
+            ("usb_typec_revision", "1.0"),
+            ("vconn_source", "no"),
+            ("usb_capability", "usb2 [usb3]"),
+        ],
+    );
+    let partner = root.join("class/typec/port1-partner");
+    write_attr(&partner, "supports_usb_power_delivery", "yes");
+    write_attr(&partner, "usb_power_delivery_revision", "0.0");
+    write_attr(&partner, "accessory_mode", "none");
+    write_attr(&partner, "number_of_alternate_modes", "0");
+    link_partner_pd(root, "port1", "pd2");
+
+    let fixed = |voltage_mv, current_ma| PdoFixture {
+        voltage_mv,
+        current_ma,
+        power_mw: 0,
+        kind: "fixed_supply",
+        min_voltage_mv: 0,
+        max_voltage_mv: 0,
+    };
+    write_pd_port(
+        root,
+        "pd2",
+        -1,
+        &[
+            fixed(5_000, 3_000),
+            fixed(9_000, 3_000),
+            fixed(12_000, 3_000),
+            fixed(15_000, 3_000),
+            fixed(20_000, 3_250),
+            PdoFixture {
+                voltage_mv: 0,
+                current_ma: 3_250,
+                power_mw: 0,
+                kind: "programmable_supply",
+                min_voltage_mv: 3_300,
+                max_voltage_mv: 21_000,
+            },
+        ],
+    );
+    write_source_pdo_attr(root, "pd2", 6, "pps_power_limited", "1");
+
+    write_ucsi_source_psy(
+        root,
+        controller,
+        2,
+        &[
+            ("type", "USB"),
+            ("online", "1"),
+            ("voltage_now", "5000000"),
+            ("current_now", "3000000"),
+            ("voltage_max", "20000000"),
+            ("current_max", "3250000"),
+        ],
+    );
+    write_power_supply(root, "AC", &[("type", "Mains"), ("online", "1")]);
+}
+
+/// [`lenovo_ucsi_65w_pps_charger`] plus `BAT0` charging at 29.076 W
+/// (`power_now` 29076000 µW): more power than the 15 W contract the UCSI
+/// 5 V reading would imply.
+pub fn lenovo_ucsi_65w_pps(root: &Path) {
+    lenovo_ucsi_65w_pps_charger(root);
+    write_power_supply(
+        root,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Charging"),
+            ("power_now", "29076000"),
+        ],
+    );
+}

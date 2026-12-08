@@ -1,0 +1,117 @@
+[
+  {
+    "category": "typec",
+    "charging": {
+      "detail": "Negotiated 15W of the 65W the charger offers; the device sets its own draw",
+      "isWarning": false,
+      "summary": "Contract limited to 15W"
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 1",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 15000,
+      "powerInMW": 15000,
+      "powerOutMW": 0,
+      "powerRole": "Sink"
+    },
+    "powerDelivery": {
+      "maxPowerMW": 65000,
+      "sourceCapabilities": [
+        {
+          "active": true,
+          "currentMA": 3000,
+          "powerMW": 15000,
+          "type": "Fixed",
+          "voltageMV": 5000
+        },
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 27000,
+          "type": "Fixed",
+          "voltageMV": 9000
+        },
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 36000,
+          "type": "Fixed",
+          "voltageMV": 12000
+        },
+        {
+          "active": false,
+          "currentMA": 3000,
+          "powerMW": 45000,
+          "type": "Fixed",
+          "voltageMV": 15000
+        },
+        {
+          "active": false,
+          "currentMA": 3250,
+          "powerMW": 65000,
+          "type": "Fixed",
+          "voltageMV": 20000
+        },
+        {
+          "active": false,
+          "currentMA": 3250,
+          "powerMW": 65000,
+          "type": "PPS",
+          "voltageMV": 3300
+        }
+      ]
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_contract",
+        "5.0V @ 3.00A"
+      ],
+      [
+        "pd_revision",
+        "2.0"
+      ],
+      [
+        "charger_max",
+        "65W"
+      ]
+    ],
+    "status": "Charging",
+    "subtitle": "Device connected",
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 1,
+      "portType": "",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink",
+      "powerSupply": {
+        "chargeType": "",
+        "currentMaxUA": 3250000,
+        "currentNowUA": 3000000,
+        "name": "ucsi-source-psy-USBC000:002",
+        "negotiatedPowerMW": 15000,
+        "online": true,
+        "usbType": "",
+        "voltageMaxUV": 20000000,
+        "voltageNowUV": 5000000
+      }
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  }
+]

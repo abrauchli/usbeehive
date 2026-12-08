@@ -131,6 +131,9 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
             },
         ],
     );
+    // 21 V x 5 A would be 105 W, above the charger's 100 W: such an APDO
+    // is power limited, which caps it at the highest fixed PDO.
+    write_source_pdo_attr(root.path(), "pd0", 5, "pps_power_limited", "1");
 
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root.path()));
     mgr.refresh();
@@ -173,6 +176,7 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
     assert_eq!(pps.voltage_mv, 3300);
     assert_eq!(pps.max_voltage_mv, 21_000);
     assert_eq!(pps.voltage_label(), "3.3-21.0V");
+    assert_eq!(pps.power_mw, 100_000, "power-limited PPS capped at 100 W");
 
     // 4 fixed PDOs come back with the advertised wattage rounded to the watt
     let fixed: Vec<_> = pd

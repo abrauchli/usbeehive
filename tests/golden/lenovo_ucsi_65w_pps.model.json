@@ -1,0 +1,191 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Charging",
+    "headline": "USB-C Port 1",
+    "subtitle": "Device connected",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_contract",
+        "5.0V @ 3.00A"
+      ],
+      [
+        "pd_revision",
+        "2.0"
+      ],
+      [
+        "charger_max",
+        "65W"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 15000,
+      "power_out_mw": 0,
+      "contract_mw": 15000,
+      "power_role": "Sink"
+    },
+    "charging_diag": {
+      "bottleneck": "DeviceLimit",
+      "summary": "Contract limited to 15W",
+      "detail": "Negotiated 15W of the 65W the charger offers — often the device's own policy (battery charge limit or thermal)",
+      "is_warning": false
+    },
+    "charging": {
+      "bottleneck": "DeviceLimit",
+      "summary": "Contract limited to 15W",
+      "detail": "Negotiated 15W of the 65W the charger offers; the device sets its own draw",
+      "is_warning": false
+    },
+    "data_rate": null,
+    "battery": {
+      "name": "BAT0",
+      "status": "charging",
+      "capacity_pct": null,
+      "charge_end_threshold_pct": null,
+      "charge_behaviour": null,
+      "charge_type": null,
+      "ac_online": true
+    },
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port1",
+      "port_name": "port1",
+      "port_number": 1,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "",
+      "power_op_mode": "usb_power_delivery",
+      "orientation": "",
+      "pd_revision": "2.0",
+      "usb_typec_rev": "1.0",
+      "power_supply": {
+        "sysfs_path": "<ROOT>/class/power_supply/ucsi-source-psy-USBC000:002",
+        "name": "ucsi-source-psy-USBC000:002",
+        "online": true,
+        "voltage_now_uv": 5000000,
+        "current_now_ua": 3000000,
+        "current_max_ua": 3250000,
+        "voltage_min_uv": null,
+        "voltage_max_uv": 20000000,
+        "charge_type": "",
+        "usb_type": "",
+        "raw_attributes": {
+          "current_max": "3250000",
+          "current_now": "3000000",
+          "online": "1",
+          "type": "USB",
+          "voltage_max": "20000000",
+          "voltage_now": "5000000"
+        }
+      },
+      "partner": {
+        "type": "",
+        "pd_name": "pd2",
+        "usb_name": "",
+        "identity": null,
+        "altmodes": [],
+        "raw_attributes": {
+          "accessory_mode": "none",
+          "number_of_alternate_modes": "0",
+          "supports_usb_power_delivery": "yes",
+          "usb_power_delivery_revision": "0.0"
+        }
+      },
+      "cable": null,
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_capability": "usb2 [usb3]",
+        "usb_power_delivery_revision": "2.0",
+        "usb_typec_revision": "1.0",
+        "vconn_source": "no"
+      }
+    },
+    "power_delivery": {
+      "sysfs_path": "<ROOT>/class/usb_power_delivery/pd2",
+      "name": "pd2",
+      "parent_port_type": "",
+      "parent_port_number": -1,
+      "source_capabilities": [
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 5000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 15000,
+          "is_active": true,
+          "index": 1
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 9000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 27000,
+          "is_active": false,
+          "index": 2
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 12000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 36000,
+          "is_active": false,
+          "index": 3
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 15000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 45000,
+          "is_active": false,
+          "index": 4
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 20000,
+          "max_voltage_mv": 0,
+          "current_ma": 3250,
+          "power_mw": 65000,
+          "is_active": false,
+          "index": 5
+        },
+        {
+          "type": "Pps",
+          "voltage_mv": 3300,
+          "max_voltage_mv": 21000,
+          "current_ma": 3250,
+          "power_mw": 65000,
+          "is_active": false,
+          "index": 6
+        }
+      ],
+      "sink_capabilities": [],
+      "max_source_power_mw": 65000,
+      "active_source_pdo_index": 1,
+      "raw_attributes": {}
+    },
+    "cable": null
+  }
+]

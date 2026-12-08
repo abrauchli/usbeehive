@@ -1,0 +1,9 @@
+⟨bold⟩⟨cyan⟩USB-C Port 1⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Charging in: up to 15W
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD contract: 5.0V @ 3.00A
+  ⟨dim⟩• ⟨/⟩PD revision: 2.0
+  ⟨dim⟩• ⟨/⟩Charger max: 65W
+
