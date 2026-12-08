@@ -132,11 +132,11 @@ Plans:
   1. A USB Ethernet adapter shows speed, duplex, carrier and operstate next to its USB device. A 2.5 GbE adapter on a 480 Mbps link gets `usbLinkLimits` from sysfs alone, in the CLI, JSON and Devices6. A down interface (`speed` -1), wireless interfaces, and PCIe or Thunderbolt NICs get no USB verdict.
   2. With the optional `ethtool` feature, an adapter linked below its supported maximum gets `belowAdapterMaximum` without root, naming cable, switch and router together. The probe is skipped under `--sysfs-root`, and `--no-default-features --features cli,sysfs` still builds.
   3. A carrier or speed change reaches the daemon through the timer refresh, or the README documents how stale the network verdict can get.
-**Plans**: 1/3 plans executed
+**Plans**: 2/3 plans executed
 
 Plans:
 - [x] 06-01-PLAN.md — NET-01 core: `NetAdapter` model, `class/net` USB join, `usb_link_limits` verdict, CLI tree/list/JSON, six `net_*` golden scenarios (wave 1)
-- [ ] 06-02-PLAN.md — Devices6 `network` section and `verdicts.network`, Devices6-only carrier/speed fingerprint, daemon `net` uevents and 5 s timer (wave 2)
+- [x] 06-02-PLAN.md — Devices6 `network` section and `verdicts.network`, Devices6-only carrier/speed fingerprint, daemon `net` uevents and 5 s timer (wave 2)
 - [ ] 06-03-PLAN.md — NET-02 `ethtool` feature (rustix genetlink LINKMODES_GET, live-root gate), `below_adapter_maximum`, docs and phase release gate (wave 3)
 **UI hint**: no
 
@@ -218,7 +218,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 3. Model refactor and Devices6 skeleton | 10/10 | In Progress | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
-| 6. Network adapters | 1/3 | In Progress | - |
+| 6. Network adapters | 2/3 | In Progress | - |
 | 7. Display and DisplayPort lanes | 0/TBD | Not started | - |
 | 8. Live events | 0/TBD | Not started | - |
 | 9. Output polish and release | 0/TBD | Not started | - |

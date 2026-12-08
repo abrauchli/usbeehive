@@ -68,7 +68,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Network (NET)
 
-- [ ] **NET-01**: `/sys/class/net` adapters (speed, duplex, carrier, operstate, statistics) join to their USB interface and parent `speed`; verdict `usbLinkLimits` from sysfs alone
+- [x] **NET-01**: `/sys/class/net` adapters (speed, duplex, carrier, operstate, statistics) join to their USB interface and parent `speed`; verdict `usbLinkLimits` from sysfs alone
 - [ ] **NET-02**: Optional `ethtool` feature (genetlink `LINKMODES_GET`, no root) adds `belowAdapterMaximum`; skipped under `--sysfs-root`; the carrier-change staleness is handled by timer refresh or documented
 
 ### Display (DISP)
@@ -155,7 +155,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | LINK-07 | Phase 5 | Pending |
 | LINK-08 | Phase 5 | Pending |
 | LINK-09 | Phase 7 | Pending |
-| NET-01 | Phase 6 | Pending |
+| NET-01 | Phase 6 | Complete |
 | NET-02 | Phase 6 | Pending |
 | DISP-01 | Phase 7 | Pending |
 | DISP-02 | Phase 7 | Pending |

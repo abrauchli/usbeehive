@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 6
 current_phase_name: Network adapters
 status: executing
-stopped_at: Completed 06-01-PLAN.md
-last_updated: "2026-12-08T00:52:18.205Z"
+stopped_at: Completed 06-02-PLAN.md
+last_updated: "2026-12-08T00:57:21.017Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 6 execution started
-state_head: ce18c1e4d9eccddbb76eea3d86a7257a197374ff
+state_head: 4b9e751ded88d88a7d09438006865806e5d438fd
 progress:
   total_phases: 9
   completed_phases: 1
   total_plans: 24
-  completed_plans: 22
+  completed_plans: 23
   percent: 11
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 6 (Network adapters) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 6 execution started
 
@@ -70,6 +70,7 @@ Progress: [█░░░░░░░░░] 11%
 | Phase 03 P09 | 20min | 3 tasks | 9 files |
 | Phase 03 P10 | 6min | 3 tasks | 10 files |
 | Phase 06 P01 | 12min | 3 tasks | 38 files |
+| Phase 06 P02 | 6min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -129,6 +130,9 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-01: usb_link_limits text uses bos::rate_str (2.5 Gbps / 480 Mbps) (inferred)
 - [Phase 06]: 06-01: NetAdapter carries adapter_max_mbps/advertised_max_mbps, None until 06-03 (inferred)
 - [Phase 06]: 06-01: duplex folds to None without a known link speed (r8152 reports half with no cable)
+- [Phase 06]: 06-02: Devices6 fingerprints net.carrier and net.speed_mbps only; state_changed and changed are computed independently (D-20)
+- [Phase 06]: 06-02: daemon timer wake via pure net::next_refresh (5 s while a USB NIC exists); CLI --watch keeps no timer (inferred)
+- [Phase 06]: 06-02: network between trust and kernel, verdict:network between verdict:data_rate and verdict:hub_power (inferred)
 
 ### Pending Todos
 
@@ -154,6 +158,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T00:52:17.992Z
-Stopped at: Completed 06-01-PLAN.md
+Last session: 2026-12-08T00:57:20.828Z
+Stopped at: Completed 06-02-PLAN.md
 Resume file: None
