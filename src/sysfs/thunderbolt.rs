@@ -2,9 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::thunderbolt::ThunderboltRouter;
+use crate::thunderbolt::{parse_tb_lane_speed_mbps, ThunderboltRouter};
 
 use super::reader::{self, Sysfs};
+
+/// Router attributes that identify one unit or hold a secret: `key` is the
+/// secure-connect key, `unique_id` the stable unit id, `boot_acl` a list of
+/// `unique_id`s. They are never read into `raw_attributes` and never copied
+/// by `--capture-sysfs` (one list for both).
+pub(crate) const PRIVATE_ATTRS: &[&str] = &["unique_id", "key", "boot_acl"];
 
 impl Sysfs {
     /// Walk this sysfs root's Thunderbolt devices directory and return every
@@ -47,8 +53,29 @@ fn from_sysfs(path: &Path, name: &str) -> Option<ThunderboltRouter> {
         vendor_name: reader::read_attr(path.join("vendor_name")).unwrap_or_default(),
         device_name: reader::read_attr(path.join("device_name")).unwrap_or_default(),
         unique_id: reader::read_attr(path.join("unique_id")).unwrap_or_default(),
-        raw_attributes: reader::read_all_attrs(path),
+        // PRIVATE_ATTRS are skipped before reading: `key` is never opened.
+        raw_attributes: reader::read_all_attrs_except(path, PRIVATE_ATTRS),
+        rx_lane_speed_mbps: read_lane_speed(path, "rx_speed"),
+        tx_lane_speed_mbps: read_lane_speed(path, "tx_speed"),
+        rx_lanes: read_lanes(path, "rx_lanes"),
+        tx_lanes: read_lanes(path, "tx_lanes"),
+        authorized: reader::read_int(path.join("authorized")).map(|v| v != 0),
+        // Presence only: the key content is never read.
+        key_present: reader::path_exists(path.join("key")),
+        xdomain: false,
     })
+}
+
+/// Per-lane Mbps from `rx_speed` / `tx_speed`; `None` when absent or garbled.
+fn read_lane_speed(path: &Path, attr: &str) -> Option<u32> {
+    reader::read_attr(path.join(attr)).and_then(|s| parse_tb_lane_speed_mbps(&s))
+}
+
+/// Lane count from `rx_lanes` / `tx_lanes`, kept only when 1..=255.
+fn read_lanes(path: &Path, attr: &str) -> Option<u32> {
+    reader::read_int(path.join(attr))
+        .filter(|v| (1..=255).contains(v))
+        .map(|v| v as u32)
 }
 
 pub(crate) fn enumerate_in(base: &Path) -> Vec<ThunderboltRouter> {
@@ -133,6 +160,69 @@ mod tests {
         let nested = routers.iter().find(|r| r.route == "0-1-1").unwrap();
         assert!(!nested.is_host);
         assert_eq!(nested.generation, 3);
+    }
+
+    #[test]
+    fn key_content_is_never_in_raw_attributes() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("tb-key");
+        write_router(
+            d.path(),
+            "0-1",
+            3,
+            &[
+                ("key", "SECRET-KEY"),
+                ("unique_id", "SERIAL"),
+                ("boot_acl", "SERIAL,,"),
+                ("vendor_name", "Example"),
+            ],
+        );
+        let routers = enumerate_in(d.path());
+        let r = &routers[0];
+        for private in PRIVATE_ATTRS {
+            assert!(!r.raw_attributes.contains_key(*private), "{private}");
+        }
+        assert!(r.raw_attributes.values().all(|v| !v.contains("SECRET")));
+        assert!(r.key_present);
+        assert_eq!(
+            r.raw_attributes.get("vendor_name").map(String::as_str),
+            Some("Example")
+        );
+    }
+
+    #[test]
+    fn reads_lanes_speed_and_authorized() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("tb-link");
+        write_router(
+            d.path(),
+            "0-1",
+            3,
+            &[
+                ("rx_speed", "20.0 Gb/s\n"),
+                ("tx_speed", "20.0 Gb/s\n"),
+                ("rx_lanes", "2\n"),
+                ("tx_lanes", "2\n"),
+                ("authorized", "0\n"),
+            ],
+        );
+        write_router(
+            d.path(),
+            "0-3",
+            3,
+            &[("rx_speed", "fast"), ("rx_lanes", "0"), ("tx_lanes", "999")],
+        );
+        let routers = enumerate_in(d.path());
+        let a = routers.iter().find(|r| r.route == "0-1").unwrap();
+        assert_eq!(a.rx_lane_speed_mbps, Some(20_000));
+        assert_eq!(a.tx_lane_speed_mbps, Some(20_000));
+        assert_eq!((a.rx_lanes, a.tx_lanes), (Some(2), Some(2)));
+        assert_eq!(a.authorized, Some(false));
+        assert!(!a.key_present);
+        assert_eq!(a.link_mbps(), Some(40_000));
+        let b = routers.iter().find(|r| r.route == "0-3").unwrap();
+        assert_eq!(b.rx_lane_speed_mbps, None);
+        assert_eq!((b.rx_lanes, b.tx_lanes), (None, None));
+        // Absent `authorized` is not `false`.
+        assert_eq!(b.authorized, None);
     }
 
     #[test]

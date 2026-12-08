@@ -8,7 +8,7 @@
 //! | `<scenario>.tree.txt` | `usbeehive --sysfs-root <root>` (default tree) |
 //! | `<scenario>.list.txt` | `usbeehive --list` |
 //! | `<scenario>.json` | `usbeehive --json` |
-//! | `<scenario>.model.json` | in-process `serde_json::to_string_pretty(mgr.devices())`, the D-Bus `SnapshotJson` payload |
+//! | `<scenario>.model.json` | in-process `serde_json::to_string_pretty` of the Devices5 entries of `mgr.devices()`, the Devices5 `SnapshotJson` payload |
 //!
 //! Scenarios with hostile device strings also pin `<scenario>.list-raw.txt`
 //! (`--list --raw`) and `<scenario>.json-raw.json` (`--json --raw`). Each view
@@ -59,6 +59,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use usbeehive::summary::is_devices5_id;
 use usbeehive::{DeviceManager, Sysfs};
 
 /// Set to any value to rewrite the goldens instead of comparing (D-02).
@@ -103,6 +104,7 @@ const SCENARIOS: &[&str] = &[
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
     "hostile_strings",
+    "tb_dock_gen3_40g",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -146,11 +148,17 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
     out.stdout
 }
 
-/// The in-process model snapshot: exactly what D-Bus `SnapshotJson` returns.
+/// The in-process model snapshot: exactly what Devices5 `SnapshotJson`
+/// returns (the summaries on Devices5, so no `tb:` entry).
 fn model_json(root: &Path) -> Vec<u8> {
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
     mgr.refresh();
-    let mut s = serde_json::to_string_pretty(mgr.devices()).expect("summaries serialize");
+    let devices5: Vec<_> = mgr
+        .devices()
+        .iter()
+        .filter(|s| is_devices5_id(&s.id()))
+        .collect();
+    let mut s = serde_json::to_string_pretty(&devices5).expect("summaries serialize");
     s.push('\n');
     s.into_bytes()
 }
@@ -1041,4 +1049,36 @@ fn hostile_strings() {
     write_typec_partner(r, "port0", "device", &[]);
     link_partner_usb(r, "port0", "1-1");
     render_scenario("hostile_strings", r, true);
+}
+
+// --- Thunderbolt / USB4 scenarios ---------------------------------------
+
+/// A Thunderbolt 3 dock on a USB4 host port: host router `0-0` (generation 4)
+/// and the dock `0-1` (generation 3) linked at two lanes of 20 Gb/s. The dock
+/// is at the `secure` level, so it carries `key`, and its `unique_id` is
+/// set: neither may render, raw views included.
+#[test]
+fn tb_dock_gen3_40g() {
+    let root = TempRoot::new("golden-tb_dock_gen3_40g");
+    let r = root.path();
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor", "0x8086"),
+            ("device", "0x1234"),
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+            ("authorized", "1"),
+            ("unique_id", "SERIAL-SHOULD-NOT-SHOW"),
+            ("key", "KEY-SHOULD-NOT-SHOW"),
+        ],
+    );
+    render_scenario("tb_dock_gen3_40g", r, true);
 }

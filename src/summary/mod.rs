@@ -30,6 +30,7 @@ use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
 
 mod context;
+mod thunderbolt;
 mod typec;
 mod usb;
 
@@ -45,6 +46,12 @@ pub enum Category {
     TypeCPort,
     /// USB hub (`device_class == 0x09`).
     Hub,
+    /// Non-host Thunderbolt / USB4 router, id `tb:<route>` (spec 4.1
+    /// `thunderbolt_device`). Not published on Devices5.
+    ThunderboltDevice,
+    /// XDomain (host-to-host) Thunderbolt peer, id `tb:<route>` (spec 4.1
+    /// `thunderbolt_peer`). Not published on Devices5.
+    ThunderboltPeer,
 }
 
 /// Connection / power flow status surfaced to the UI layer.
@@ -238,6 +245,11 @@ pub struct DeviceSummary {
     pub power_delivery: Option<PowerDeliveryPort>,
     /// Decoded cable info attached to `typec_port`.
     pub cable: Option<CableInfo>,
+    /// Original Thunderbolt router or XDomain peer, if this summary
+    /// describes one. Not serialized: Devices5 `SnapshotJson` stays
+    /// byte-identical (TB entries are not on Devices5 at all).
+    #[serde(skip)]
+    pub tb_router: Option<crate::thunderbolt::ThunderboltRouter>,
 }
 
 impl DeviceSummary {
@@ -247,8 +259,19 @@ impl DeviceSummary {
             format!("typec:{}", p.port_name)
         } else if let Some(d) = &self.usb_device {
             format!("usb:{}", d.bus_port)
+        } else if let Some(r) = &self.tb_router {
+            format!("tb:{}", r.route)
         } else {
             String::new()
         }
     }
+}
+
+/// `true` when the entry with summary id `id` belongs on the deprecated,
+/// frozen Devices5 interface. The single Devices5 membership test: every
+/// Devices5 list, count, JSON snapshot and signal plan filters on it.
+/// Entry kinds added after Devices5 froze (`tb:` Thunderbolt entries) are
+/// Devices6-only.
+pub fn is_devices5_id(id: &str) -> bool {
+    !id.starts_with("tb:")
 }

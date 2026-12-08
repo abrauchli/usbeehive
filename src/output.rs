@@ -6,6 +6,8 @@ use std::io::{self, Write};
 use serde_json::{json, Map, Value};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
+use usbeehive::thunderbolt::ThunderboltRouter;
+use usbeehive::topology::Topology;
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
 use usbeehive::{DeviceManager, LinkSpeed};
@@ -223,14 +225,18 @@ fn print_text_iter<W: Write>(
             Category::TypeCPort => CYAN,
             Category::Hub => BLUE,
             Category::UsbDevice => GREEN,
+            Category::ThunderboltDevice | Category::ThunderboltPeer => MAGENTA,
         };
         writeln!(w, "{BOLD}{color}{}{RESET}", term(&dev.headline))?;
         if !dev.subtitle.is_empty() {
             writeln!(w, "  {}", term(&dev.subtitle))?;
         }
         // Render the typed top-level fields first — link speed, version,
-        // VID:PID — then the looser properties bag.
-        if dev.link_speed_mbps > 0 {
+        // VID:PID — then the looser properties bag. A Thunderbolt entry
+        // shows its lanes and class instead of a USB speed tier.
+        if let Some(r) = &dev.tb_router {
+            write_tb_lines(w, r)?;
+        } else if dev.link_speed_mbps > 0 {
             let label = usbeehive::usb::link_speed_tier(dev.link_speed_mbps).label();
             writeln!(w, "  {DIM}• {RESET}{label}")?;
         }
@@ -288,7 +294,8 @@ fn print_text_iter<W: Write>(
                 .usb_device
                 .as_ref()
                 .map(|u| &u.raw_attributes)
-                .or_else(|| dev.typec_port.as_ref().map(|t| &t.raw_attributes));
+                .or_else(|| dev.typec_port.as_ref().map(|t| &t.raw_attributes))
+                .or_else(|| dev.tb_router.as_ref().map(|r| &r.raw_attributes));
             if let Some(attrs) = attrs {
                 if !attrs.is_empty() {
                     writeln!(w, "  {DIM}Raw sysfs attributes:{RESET}")?;
@@ -313,6 +320,12 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     for s in mgr.devices() {
         if s.category == Category::TypeCPort {
             print_typec_summary(w, s)?;
+            printed_anything = true;
+        }
+    }
+    for s in mgr.devices() {
+        if let Some(r) = &s.tb_router {
+            print_tb_summary(w, s, r)?;
             printed_anything = true;
         }
     }
@@ -353,6 +366,54 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     write_power_lines(w, &dev.power)?;
     for (key, value) in &dev.properties {
         write_property(w, key, value)?;
+    }
+    Ok(())
+}
+
+/// A Thunderbolt router or XDomain peer entry in the tree view.
+fn print_tb_summary<W: Write>(
+    w: &mut W,
+    dev: &DeviceSummary,
+    r: &ThunderboltRouter,
+) -> io::Result<()> {
+    writeln!(w, "{BOLD}{MAGENTA}{}{RESET}", term(&dev.headline))?;
+    if !dev.subtitle.is_empty() {
+        writeln!(w, "  {}", term(&dev.subtitle))?;
+    }
+    write_tb_lines(w, r)
+}
+
+/// Gb/s text for a per-lane rate in Mbps: `20000` gives `"20"`, `12500`
+/// gives `"12.5"`.
+fn gbps_text(mbps: u32) -> String {
+    if mbps % 1000 == 0 {
+        format!("{}", mbps / 1000)
+    } else {
+        format!("{:.1}", f64::from(mbps) / 1000.0)
+    }
+}
+
+/// The Thunderbolt bullets shared by the list and tree views: the link
+/// (lanes, per-lane rate and class), the chain position from the route, and
+/// the host-to-host marker of an XDomain peer.
+fn write_tb_lines<W: Write>(w: &mut W, r: &ThunderboltRouter) -> io::Result<()> {
+    if let (Some(lanes), Some(lane_mbps)) = (r.rx_lanes, r.rx_lane_speed_mbps) {
+        let class = r
+            .class()
+            .map(|c| format!(" ({})", c.label()))
+            .unwrap_or_default();
+        writeln!(
+            w,
+            "  {DIM}• {RESET}Thunderbolt link: {lanes} × {} Gb/s{class}",
+            gbps_text(lane_mbps)
+        )?;
+    }
+    match Topology::tb_depth(&r.route) {
+        Some(depth) => writeln!(w, "  {DIM}• {RESET}Route {}, depth {depth}", term(&r.route))?,
+        None => writeln!(w, "  {DIM}• {RESET}Route {}", term(&r.route))?,
+    }
+    if r.xdomain {
+        writeln!(w, "  {DIM}• {RESET}Host-to-host (XDomain) link")?;
     }
     Ok(())
 }
@@ -512,11 +573,45 @@ fn raw_to_value(map: &std::collections::BTreeMap<String, String>) -> Value {
     Value::Object(out)
 }
 
+/// The `thunderbolt` object of a router or XDomain peer entry. An absent
+/// fact is an absent key; `raw` never carries `key`, `unique_id` or
+/// `boot_acl` (they are not read into `raw_attributes`).
+fn tb_json(r: &ThunderboltRouter, show_raw: bool) -> Value {
+    let mut t = Map::new();
+    t.insert("route".into(), Value::String(r.route.clone()));
+    if let Some(depth) = Topology::tb_depth(&r.route) {
+        t.insert("depth".into(), Value::Number(depth.into()));
+    }
+    if r.generation > 0 {
+        t.insert("generation".into(), Value::Number(r.generation.into()));
+    }
+    for (k, v) in [
+        ("rxLanes", r.rx_lanes),
+        ("txLanes", r.tx_lanes),
+        ("rxLaneSpeedMbps", r.rx_lane_speed_mbps),
+        ("txLaneSpeedMbps", r.tx_lane_speed_mbps),
+    ] {
+        if let Some(v) = v {
+            t.insert(k.into(), Value::Number(v.into()));
+        }
+    }
+    if let Some(c) = r.class() {
+        t.insert("class".into(), Value::String(c.label().into()));
+    }
+    t.insert("xdomain".into(), Value::Bool(r.xdomain));
+    if show_raw {
+        t.insert("raw".into(), raw_to_value(&r.raw_attributes));
+    }
+    Value::Object(t)
+}
+
 pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     let category = match dev.category {
         Category::TypeCPort => "typec",
         Category::Hub => "hub",
         Category::UsbDevice => "usb",
+        Category::ThunderboltDevice => "thunderbolt",
+        Category::ThunderboltPeer => "thunderbolt_peer",
     };
     let mut obj = Map::new();
     obj.insert("category".into(), Value::String(category.into()));
@@ -626,6 +721,10 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         if let Ok(v) = serde_json::to_value(a) {
             obj.insert("dataRate".into(), v);
         }
+    }
+
+    if let Some(r) = &dev.tb_router {
+        obj.insert("thunderbolt".into(), tb_json(r, show_raw));
     }
 
     if let Some(tc) = &dev.typec_port {

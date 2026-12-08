@@ -74,9 +74,6 @@ const BOS_DESCRIPTORS: &str = "bos_descriptors";
 const USB_STRIP: &[&str] = &["serial"];
 /// Power-supply attributes that identify one physical unit.
 const PSY_STRIP: &[&str] = &["serial_number"];
-/// Thunderbolt router attributes that identify a unit or hold secrets
-/// (`key` is the secure-connect key, `boot_acl` lists `unique_id`s).
-const TB_STRIP: &[&str] = &["unique_id", "key", "boot_acl"];
 /// `uevent` line prefix carrying a power supply's serial number.
 const PSY_SERIAL_UEVENT: &[u8] = b"POWER_SUPPLY_SERIAL_NUMBER=";
 /// Recursion bound for `usb_power_delivery/pdN` trees (real ones are 3 deep).
@@ -351,7 +348,7 @@ impl Walker {
             Kind::TypeC => self.typec(src, rel, name),
             Kind::Pd => self.recursive(src, rel, 0),
             Kind::PowerSupply => self.power_supply(src, rel),
-            Kind::Thunderbolt => self.files(src, rel, TB_STRIP),
+            Kind::Thunderbolt => self.files(src, rel, super::thunderbolt::PRIVATE_ATTRS),
         }
     }
 

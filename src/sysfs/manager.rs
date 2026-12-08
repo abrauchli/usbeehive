@@ -462,7 +462,8 @@ impl DeviceManager {
 /// Build per-device summaries from the structured snapshot inputs. Public so
 /// callers using a non-sysfs backend can still get the aggregate view.
 ///
-/// `tb` carries the Thunderbolt / USB4 router list — used to derive the
+/// `tb` carries the Thunderbolt / USB4 router list: every non-host router
+/// and XDomain peer becomes a `tb:<route>` entry, and the list derives the
 /// `transport.usb4` property on Type-C ports when both ends of the link
 /// negotiated USB4. Pass `&[]` if you don't have the data.
 pub fn build_summaries(
@@ -504,6 +505,12 @@ pub fn build_summaries(
         out.push(DeviceSummary::from_usb_device_in(d, &ctx));
     }
 
+    // Thunderbolt routers and XDomain peers are their own `tb:` entries;
+    // host routers are the local controller, not entries (D-03).
+    for r in tb.iter().filter(|r| !r.is_host) {
+        out.push(DeviceSummary::from_thunderbolt_router_in(r, &ctx));
+    }
+
     out
 }
 
@@ -513,6 +520,25 @@ mod tests {
     use crate::power::PowerDataObject;
     use crate::summary::Category;
     use crate::typec::TypeCPartner;
+
+    #[test]
+    fn non_host_routers_become_tb_entries() {
+        let host = ThunderboltRouter {
+            route: "0-0".into(),
+            is_host: true,
+            generation: 4,
+            ..Default::default()
+        };
+        let dock = ThunderboltRouter {
+            route: "0-1".into(),
+            generation: 3,
+            ..Default::default()
+        };
+        let out = build_summaries(&[], &[], &[], &[host, dock]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id(), "tb:0-1");
+        assert_eq!(out[0].category, Category::ThunderboltDevice);
+    }
 
     #[test]
     fn root_hubs_are_excluded() {

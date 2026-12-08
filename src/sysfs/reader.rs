@@ -311,6 +311,12 @@ pub fn entries(dir: impl AsRef<Path>) -> Vec<DirEntryInfo> {
 /// Read every regular file in `dir` as a sysfs attribute, keyed by filename.
 /// Used for `--raw` rendering; silently skips unreadable entries.
 pub fn read_all_attrs(dir: impl AsRef<Path>) -> BTreeMap<String, String> {
+    read_all_attrs_except(dir, &[])
+}
+
+/// [`read_all_attrs`] without the files named in `skip`: those are never
+/// opened, so a secret attribute (a Thunderbolt `key`) is not even read.
+pub fn read_all_attrs_except(dir: impl AsRef<Path>, skip: &[&str]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Ok(rd) = fs::read_dir(&dir) else {
         return out;
@@ -321,6 +327,9 @@ pub fn read_all_attrs(dir: impl AsRef<Path>) -> BTreeMap<String, String> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+        if skip.contains(&name.as_str()) {
+            continue;
+        }
         if let Some(val) = read_attr(entry.path()) {
             out.insert(name, val);
         }

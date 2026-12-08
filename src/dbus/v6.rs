@@ -151,6 +151,8 @@ fn category_token(c: Category) -> &'static str {
         Category::UsbDevice => "usb_device",
         Category::TypeCPort => "typec_port",
         Category::Hub => "hub",
+        Category::ThunderboltDevice => "thunderbolt_device",
+        Category::ThunderboltPeer => "thunderbolt_peer",
     }
 }
 
@@ -457,6 +459,14 @@ mod tests {
     fn category_and_status_tokens() {
         assert_eq!(category_token(Category::TypeCPort), "typec_port");
         assert_eq!(category_token(Category::Hub), "hub");
+        assert_eq!(
+            category_token(Category::ThunderboltDevice),
+            "thunderbolt_device"
+        );
+        assert_eq!(
+            category_token(Category::ThunderboltPeer),
+            "thunderbolt_peer"
+        );
         assert_eq!(status_token(Status::Empty), "empty");
         assert_eq!(status_token(Status::Sourcing), "sourcing");
     }

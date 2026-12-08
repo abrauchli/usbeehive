@@ -1,0 +1,17 @@
+⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩
+  Example Docks
+  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (USB4 40 Gbps (Thunderbolt 4 class))
+  ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
+  ⟨dim⟩• ⟨/⟩VID:PID 8086:1234
+  ⟨dim⟩Raw sysfs attributes:⟨/⟩
+    authorized = 1
+    device = 0x1234
+    device_name = TB3 Dock
+    generation = 3
+    rx_lanes = 2
+    rx_speed = 20.0 Gb/s
+    tx_lanes = 2
+    tx_speed = 20.0 Gb/s
+    vendor = 0x8086
+    vendor_name = Example Docks
+

@@ -1,0 +1,5 @@
+⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩
+  Example Docks
+  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (USB4 40 Gbps (Thunderbolt 4 class))
+  ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
+

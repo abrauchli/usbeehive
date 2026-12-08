@@ -13,8 +13,7 @@ use zbus::zvariant::Type;
 
 use super::{emit, State};
 use crate::diagnostic::ChargingDiagnostic;
-use crate::summary::{DeviceSummary, PowerSummary};
-#[cfg(test)]
+use crate::summary::{is_devices5_id, DeviceSummary, PowerSummary};
 use crate::sysfs::manager::DeviceManager;
 
 /// Power flow summary wire type.
@@ -288,6 +287,13 @@ impl From<&DeviceSummary> for DeviceEntry {
     }
 }
 
+// The summaries Devices5 publishes: every entry kind it knew when it froze.
+// Later kinds (`tb:` Thunderbolt entries) are Devices6-only, so every
+// Devices5 list, count and JSON snapshot goes through this filter (D-26).
+fn devices5(manager: &DeviceManager) -> impl Iterator<Item = &DeviceSummary> {
+    manager.devices().iter().filter(|s| is_devices5_id(&s.id()))
+}
+
 /// `org.usbeehive.Devices5` interface implementation.
 pub struct DevicesIface {
     /// Shared state backing every method call.
@@ -299,19 +305,14 @@ impl DevicesIface {
     /// `ListDevices` returns over the wire.
     pub fn snapshot_entries(&self) -> Vec<DeviceEntry> {
         let state = self.state.lock().expect("state mutex poisoned");
-        state
-            .manager
-            .devices()
-            .iter()
-            .map(DeviceEntry::from)
-            .collect()
+        devices5(&state.manager).map(DeviceEntry::from).collect()
     }
 
     /// Helper for tests / in-process clients. Returns the exact string
     /// `SnapshotJson` returns over the wire.
     pub fn snapshot_json_string(&self) -> Result<String, serde_json::Error> {
         let state = self.state.lock().expect("state mutex poisoned");
-        serde_json::to_string(state.manager.devices())
+        serde_json::to_string(&devices5(&state.manager).collect::<Vec<_>>())
     }
 
     /// Helper for tests / in-process clients. Returns the same payload as
@@ -376,7 +377,7 @@ impl DevicesIface {
             } else {
                 emit::plan_v6(state, &diff, emit::Origin::Method)
             };
-            (signals, state.manager.devices().len() as u32)
+            (signals, devices5(&state.manager).count() as u32)
         })
         .await
     }
@@ -390,12 +391,7 @@ impl DevicesIface {
     /// Number of summaries in the latest snapshot.
     #[zbus(property)]
     fn device_count(&self) -> u32 {
-        self.state
-            .lock()
-            .expect("state mutex poisoned")
-            .manager
-            .devices()
-            .len() as u32
+        devices5(&self.state.lock().expect("state mutex poisoned").manager).count() as u32
     }
 
     /// Emitted when a new device or port becomes visible.

@@ -31,7 +31,7 @@ use zbus::object_server::SignalEmitter;
 
 use super::v6::{ov, verdict_map, Devices6Iface, SectionMap};
 use super::{DevicesIface, State};
-use crate::summary::DeviceSummary;
+use crate::summary::{is_devices5_id, DeviceSummary};
 use crate::sysfs::manager::SnapshotDiff;
 use crate::verdict::Family;
 
@@ -275,12 +275,14 @@ fn is_notable(s: Option<&DeviceSummary>) -> bool {
 /// Plan the Devices5 signals for `diff`, reading argument text from
 /// `current` (the summaries of the snapshot the diff ends at).
 ///
-/// Pure: no locking, no I/O. An empty diff plans no signal.
+/// Pure: no locking, no I/O. An empty diff plans no signal. Ids that are
+/// not on Devices5 ([`is_devices5_id`], the `tb:` entries) plan nothing.
 pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
     let by_id = |id: &str| current.iter().find(|s| s.id() == id);
+    let on_v5 = |id: &&String| is_devices5_id(id);
     let mut signals = Vec::new();
 
-    for id in &diff.added {
+    for id in diff.added.iter().filter(on_v5) {
         let headline = by_id(id)
             .map(|s| s.headline.clone())
             .unwrap_or_else(|| id.clone());
@@ -289,10 +291,10 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
             headline,
         });
     }
-    for id in &diff.removed {
+    for id in diff.removed.iter().filter(on_v5) {
         signals.push(Signal::DeviceRemoved { id: id.clone() });
     }
-    for id in &diff.changed {
+    for id in diff.changed.iter().filter(on_v5) {
         signals.push(Signal::DeviceChanged { id: id.clone() });
     }
     for &port in &diff.newly_degraded {
@@ -316,7 +318,7 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
     }
     // Data-rate warnings are keyed on the summary id, not a port number:
     // the device is typically a plain USB device behind a hub.
-    for id in &diff.newly_rate_degraded {
+    for id in diff.newly_rate_degraded.iter().filter(on_v5) {
         let (summary, detail) = by_id(id)
             .and_then(|s| {
                 s.data_rate
@@ -330,7 +332,7 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
             detail,
         });
     }
-    for id in &diff.rate_restored {
+    for id in diff.rate_restored.iter().filter(on_v5) {
         signals.push(Signal::DataRateRestored { id: id.clone() });
     }
     signals
@@ -668,6 +670,31 @@ mod tests {
                     id: "usb:3-3".into()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn plan_v5_skips_tb_ids() {
+        let dock = DeviceSummary::from_thunderbolt_router_in(
+            &crate::thunderbolt::ThunderboltRouter {
+                route: "0-1".into(),
+                generation: 3,
+                ..Default::default()
+            },
+            &crate::summary::BuildContext::default(),
+        );
+        let diff = SnapshotDiff {
+            added: vec!["tb:0-1".into(), "usb:1-1".into()],
+            removed: vec!["tb:0-3".into()],
+            changed: vec!["tb:0-301".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            plan_v5(&[dock, usb("1-1", "Webcam")], &diff),
+            vec![Signal::DeviceAdded {
+                id: "usb:1-1".into(),
+                headline: "Webcam".into(),
+            }]
         );
     }
 

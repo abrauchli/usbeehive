@@ -1,0 +1,36 @@
+[
+  {
+    "category": "thunderbolt",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "TB3 Dock",
+    "icon": "thunderbolt",
+    "linkSpeedMbps": 40000,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "TB3 Dock",
+    "productId": "0x1234",
+    "properties": [],
+    "status": "Connected",
+    "subtitle": "Example Docks",
+    "thunderbolt": {
+      "class": "USB4 40 Gbps (Thunderbolt 4 class)",
+      "depth": 1,
+      "generation": 3,
+      "route": "0-1",
+      "rxLaneSpeedMbps": 20000,
+      "rxLanes": 2,
+      "txLaneSpeedMbps": 20000,
+      "txLanes": 2,
+      "xdomain": false
+    },
+    "usbVersion": "",
+    "vendor": "Example Docks",
+    "vendorId": "0x8086"
+  }
+]
