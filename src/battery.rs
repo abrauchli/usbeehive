@@ -317,6 +317,13 @@ pub struct PowerSupplies {
     /// `Some(false)` if external supplies exist and none is online, `None`
     /// if none is published.
     pub ac_online: Option<bool>,
+    /// Names of the online external supplies other than `Mains`, sorted:
+    /// the USB types (a UCSI port's own `ucsi-source-psy-*` among them),
+    /// `BrickID` and `Wireless`. These can feed the battery besides a given
+    /// USB-C port. `Mains` is left out: laptop firmware reports its ACPI AC
+    /// adapter online for a USB-C charger too, so an online `Mains` does not
+    /// show a second feed.
+    pub online_feeds: Vec<String>,
 }
 
 impl PowerSupplies {
@@ -409,7 +416,7 @@ mod tests {
     fn aggregate(batteries: Vec<BatteryState>) -> Option<BatteryState> {
         PowerSupplies {
             batteries,
-            ac_online: None,
+            ..Default::default()
         }
         .battery_state()
     }
@@ -578,6 +585,7 @@ mod tests {
                 },
             ],
             ac_online: Some(false),
+            ..Default::default()
         };
         let b = supplies.battery_state().unwrap();
         assert_eq!(b.name, "BAT0");
@@ -675,6 +683,7 @@ mod tests {
         let supplies = PowerSupplies {
             batteries: Vec::new(),
             ac_online: Some(true),
+            ..Default::default()
         };
         assert_eq!(supplies.battery_state(), None);
     }

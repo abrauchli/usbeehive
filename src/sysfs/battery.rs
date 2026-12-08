@@ -92,24 +92,28 @@ impl Sysfs {
     pub fn power_supplies(&self) -> PowerSupplies {
         let mut batteries = Vec::new();
         let mut external_online = Vec::new();
+        let mut online_feeds = Vec::new();
         for dir in reader::subdirs(self.power_supply_dir()) {
             let Some(kind) = supply_kind(&dir) else {
                 continue;
             };
+            let name = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             match kind {
-                SupplyKind::Battery => {
-                    let name = dir
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    batteries.push(read_battery(&dir, name));
-                }
+                SupplyKind::Battery => batteries.push(read_battery(&dir, name)),
                 SupplyKind::External => {
-                    external_online
-                        .push(reader::read_int(dir.join("online")).is_some_and(|v| v != 0));
+                    let online = reader::read_int(dir.join("online")).is_some_and(|v| v != 0);
+                    external_online.push(online);
+                    let mains = reader::read_attr(dir.join("type")).as_deref() == Some("Mains");
+                    if online && !mains {
+                        online_feeds.push(name);
+                    }
                 }
             }
         }
+        online_feeds.sort();
         let ac_online = if external_online.is_empty() {
             None
         } else {
@@ -118,6 +122,7 @@ impl Sysfs {
         PowerSupplies {
             batteries,
             ac_online,
+            online_feeds,
         }
     }
 }

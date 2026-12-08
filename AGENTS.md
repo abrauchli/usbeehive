@@ -235,7 +235,7 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/diagnostic.rs` | Charging-bottleneck classifier, battery-aware `CHARGING_RULES` |
 | `src/battery.rs` | System battery model (`BatteryState`, `PowerSupplies`) and the 5 s on-battery `BatteryHold` |
 | `src/sysfs/battery.rs` | `Sysfs::power_supplies`: batteries and AC supplies by `type` and `scope` |
-| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext`; `typec.rs` infers the active PDO from the UCSI voltage unless a charging battery proves that reading wrong (kept distrusted while it reads the same) |
+| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext`; `typec.rs` infers the active PDO from the UCSI voltage unless a charging battery that only this port can feed proves that reading wrong (kept distrusted while it reads the same and no other feed appears) |
 | `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
 | `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |

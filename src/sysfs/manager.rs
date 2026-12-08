@@ -494,12 +494,14 @@ impl DeviceManager {
     /// with the UCSI readings the current snapshot distrusts
     /// ([`BuildContext::ucsi_distrusted`]).
     fn read_raw(&self) -> RawRead {
+        let supplies = self.sysfs.power_supplies();
         RawRead {
             usb_devices: self.sysfs.usb_devices(),
             typec_ports: self.sysfs.typec_ports(),
             pd_ports: self.sysfs.pd_ports(),
             thunderbolt_routers: self.sysfs.thunderbolt_routers(),
-            battery: self.sysfs.power_supplies().battery_state(),
+            battery: supplies.battery_state(),
+            online_feeds: supplies.online_feeds,
             ucsi_distrusted: self
                 .snapshot
                 .summaries
@@ -553,6 +555,8 @@ struct RawRead {
     pd_ports: Vec<PowerDeliveryPort>,
     thunderbolt_routers: Vec<ThunderboltRouter>,
     battery: Option<BatteryState>,
+    /// Online external supplies other than `Mains`.
+    online_feeds: Vec<String>,
     /// UCSI readings the previous snapshot distrusted.
     ucsi_distrusted: Vec<(i32, u32)>,
 }
@@ -566,9 +570,12 @@ impl RawRead {
             &self.typec_ports,
             &self.pd_ports,
             &self.thunderbolt_routers,
-            self.battery.as_ref(),
-            on_battery_pending,
-            &self.ucsi_distrusted,
+            PowerContext {
+                battery: self.battery.as_ref(),
+                online_feeds: &self.online_feeds,
+                on_battery_pending,
+                ucsi_distrusted: &self.ucsi_distrusted,
+            },
         )
     }
 
@@ -599,29 +606,42 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
-    build_summaries_with(usb, ports, pd, tb, None, false, &[])
+    build_summaries_with(usb, ports, pd, tb, PowerContext::default())
 }
 
-/// [`build_summaries`] with the system battery state, which every Type-C
-/// port summary carries, the on-battery hold state
-/// ([`BuildContext::on_battery_pending`]) and the UCSI readings the
+/// The power-supply facts [`build_summaries_with`] hands to every summary
+/// through [`BuildContext`].
+#[derive(Default)]
+struct PowerContext<'a> {
+    /// The system battery state, which every Type-C port summary carries.
+    battery: Option<&'a BatteryState>,
+    /// [`BuildContext::online_feeds`].
+    online_feeds: &'a [String],
+    /// [`BuildContext::on_battery_pending`].
+    on_battery_pending: bool,
+    /// [`BuildContext::ucsi_distrusted`].
+    ucsi_distrusted: &'a [(i32, u32)],
+}
+
+/// [`build_summaries`] with the system battery state, the online supplies
+/// besides `Mains` ([`BuildContext::online_feeds`]), the on-battery hold
+/// state ([`BuildContext::on_battery_pending`]) and the UCSI readings the
 /// previous refresh distrusted ([`BuildContext::ucsi_distrusted`]).
 fn build_summaries_with(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
-    battery: Option<&BatteryState>,
-    on_battery_pending: bool,
-    ucsi_distrusted: &[(i32, u32)],
+    power: PowerContext<'_>,
 ) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
     let ctx = BuildContext::with_topology(&topo)
-        .with_battery(battery)
-        .with_on_battery_pending(on_battery_pending)
-        .with_ucsi_distrusted(ucsi_distrusted);
+        .with_battery(power.battery)
+        .with_online_feeds(power.online_feeds)
+        .with_on_battery_pending(power.on_battery_pending)
+        .with_ucsi_distrusted(power.ucsi_distrusted);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 

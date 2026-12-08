@@ -41,6 +41,12 @@ pub struct BuildContext<'a> {
     /// PDO's power, so the contract does not flip back and forth. Empty,
     /// the default, judges each refresh on its own.
     pub ucsi_distrusted: &'a [(i32, u32)],
+    /// Names of the online external supplies other than `Mains`
+    /// ([`crate::battery::PowerSupplies::online_feeds`]). A battery proves
+    /// a port's UCSI reading wrong only while no supply besides that
+    /// port's own UCSI supply is in this list. Empty, the default, knows of
+    /// no other feed.
+    pub online_feeds: &'a [String],
 }
 
 impl<'a> BuildContext<'a> {
@@ -68,6 +74,13 @@ impl<'a> BuildContext<'a> {
     /// the previous refresh ([`Self::ucsi_distrusted`]).
     pub fn with_ucsi_distrusted(mut self, distrusted: &'a [(i32, u32)]) -> Self {
         self.ucsi_distrusted = distrusted;
+        self
+    }
+
+    /// This context with `feeds` as the online supplies other than `Mains`
+    /// ([`Self::online_feeds`]).
+    pub fn with_online_feeds(mut self, feeds: &'a [String]) -> Self {
+        self.online_feeds = feeds;
         self
     }
 }

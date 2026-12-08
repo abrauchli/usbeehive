@@ -308,8 +308,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `BatteryFull`, `ChargeLimitReached`, `FirmwareChargeLimit`,
   `ChargingOnHold`, `NotCharging` and `OnBatteryWithCharger`; an exhaustive
   `match` outside the crate needs the new arms. `BuildContext` gains
-  `battery`, `on_battery_pending` and `ucsi_distrusted`, and
-  `dbus::State` gains `battery_hold` and `battery_wake`.
+  `battery`, `on_battery_pending`, `ucsi_distrusted` and `online_feeds`,
+  and `dbus::State` gains `battery_hold` and `battery_wake`.
 
 - **`SnapshotDiff::state_changed` is judged on its own.** It used to be a
   subset of `changed`. Its fingerprint now also covers the battery facts
@@ -354,7 +354,13 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `--watch` and any `DeviceManager` refreshed repeatedly, a distrusted
   reading stays distrusted while the port reads the same voltage, so a
   battery tapering through that PDO's power near full does not flip the
-  contract, and the change signals, back and forth.
+  contract, and the change signals, back and forth. The battery counts as
+  proof only while the port can be its only feed: no other external supply
+  besides `Mains` is online (`PowerSupplies::online_feeds`; an ACPI AC
+  adapter reads online for a USB-C charger too) and the battery takes no
+  more than the charger offers at all. A second USB-C charger, or a barrel
+  adapter charging faster than the USB-C charger could, keeps the UCSI
+  reading, and drops a distrust latched before.
 
 - **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
   PD 2.0 Cable VDOs use bits 10..7 for SuperSpeed directionality, which the

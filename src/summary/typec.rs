@@ -374,14 +374,26 @@ impl DeviceSummary {
                             // tapering through the PDO's power near full
                             // would flip the contract, and every change
                             // signal with it, on each refresh.
+                            //
+                            // The battery is proof only while this port can
+                            // be its only feed: no other online supply
+                            // besides `Mains` (`ctx.online_feeds`; an ACPI AC
+                            // adapter reads online for a USB-C charger too),
+                            // and no more charge power than this charger
+                            // offers at all, which only another feed (a
+                            // barrel adapter) explains. Once that fails, a
+                            // latched reading is judged on its own again, so
+                            // the latch drops.
                             let inferred_mw = pd_port.source_capabilities[i].power_mw;
-                            let proven_wrong = ctx
-                                .battery
-                                .and_then(|b| b.charge_power_mw)
-                                .is_some_and(|charge_mw| charge_mw > inferred_mw);
-                            if proven_wrong
-                                || ctx.ucsi_distrusted.contains(&(port.port_number, live_mv))
-                            {
+                            let charge_mw = ctx.battery.and_then(|b| b.charge_power_mw);
+                            let other_feed = ctx.online_feeds.iter().any(|n| *n != psy.name);
+                            let beyond_charger =
+                                charge_mw.is_some_and(|mw| mw > pd_port.max_source_power_mw);
+                            let sole_feed = !other_feed && !beyond_charger;
+                            let proven_wrong = charge_mw.is_some_and(|mw| mw > inferred_mw);
+                            let latched =
+                                ctx.ucsi_distrusted.contains(&(port.port_number, live_mv));
+                            if sole_feed && (proven_wrong || latched) {
                                 for p in pd_port.source_capabilities.iter_mut() {
                                     p.is_active = false;
                                 }

@@ -991,6 +991,140 @@ fn lenovo_discharging_or_full_battery_never_distrusts() {
     }
 }
 
+/// WR-01: a UCSI port at a correct 5 V × 3 A contract from a 15 W partner,
+/// while a barrel adapter (`AC`, `Mains`) charges the battery at 40 W. The
+/// battery charges faster than this charger offers at all, so it is not
+/// this port's battery feed alone: the 5 V reading stands.
+fn write_barrel_and_15w_partner(root: &Path, power_now: &str) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        root,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_attr(
+        &root.join("class/typec/port0-partner"),
+        "supports_usb_power_delivery",
+        "yes",
+    );
+    link_partner_pd(root, "port0", "pd0");
+    write_pd_port(root, "pd0", -1, &[fixed_pdo(5000, 3000)]);
+    write_ucsi_source_psy(
+        root,
+        controller,
+        1,
+        &[
+            ("type", "USB"),
+            ("online", "1"),
+            ("voltage_now", "5000000"),
+            ("current_now", "3000000"),
+        ],
+    );
+    write_ac(root);
+    write_bat0(root, &[("status", "Charging"), ("power_now", power_now)]);
+}
+
+#[test]
+fn a_barrel_adapter_charging_the_battery_keeps_a_correct_ucsi_reading() {
+    for power_now in ["40000000", "10000000"] {
+        let root = TempRoot::new("ucsi-barrel");
+        let r = root.path();
+        write_barrel_and_15w_partner(r, power_now);
+        let s = port_summary(r);
+        assert_eq!(active_pdo(&s), Some(0), "{power_now}: 5 V PDO inferred");
+        assert_eq!(
+            s.power_delivery.as_ref().unwrap().active_source_pdo_index,
+            Some(1),
+            "{power_now}"
+        );
+        assert!(
+            s.properties
+                .iter()
+                .any(|(k, v)| k == "pd_contract" && v == "5.0V @ 3.00A"),
+            "{power_now}: {:?}",
+            s.properties
+        );
+        assert_eq!(s.power.contract_mw, 15_000, "{power_now}");
+    }
+}
+
+/// [`lenovo_ucsi_65w_pps`] plus a second UCSI port's supply online: a
+/// second USB-C charger can feed the battery too.
+fn write_second_usb_c_supply(root: &Path, online: &str) {
+    write_ucsi_source_psy(
+        root,
+        "USBC000:00",
+        1,
+        &[("type", "USB"), ("online", online)],
+    );
+}
+
+#[test]
+fn a_second_usb_c_charger_keeps_the_ucsi_reading() {
+    let root = TempRoot::new("ucsi-second");
+    let r = root.path();
+    lenovo_ucsi_65w_pps(r);
+    write_second_usb_c_supply(r, "1");
+    let s = port_summary(r);
+    assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(29_076));
+    assert_eq!(active_pdo(&s), Some(0), "another feed explains the 29 W");
+    assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
+
+    // The same second supply offline: the Lenovo case, distrusted.
+    write_second_usb_c_supply(r, "0");
+    assert_eq!(active_pdo(&port_summary(r)), None);
+}
+
+#[test]
+fn a_second_feed_drops_the_latch() {
+    let root = TempRoot::new("ucsi-latch-drop");
+    let r = root.path();
+    lenovo_ucsi_65w_pps(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    assert_eq!(active_pdo(port_of(&mgr)), None, "29 W latches the distrust");
+
+    // A second USB-C charger comes online: the battery is no proof now.
+    write_second_usb_c_supply(r, "1");
+    mgr.refresh();
+    assert_eq!(active_pdo(port_of(&mgr)), Some(0), "latch dropped");
+
+    // It goes away again at 9 W, which fits the 15 W contract: the
+    // reading is judged on its own, and the dropped latch stays dropped.
+    write_second_usb_c_supply(r, "0");
+    write_bat0(r, &[("power_now", "9000000")]);
+    mgr.refresh();
+    assert_eq!(active_pdo(port_of(&mgr)), Some(0));
+}
+
+#[test]
+fn online_feeds_list_every_online_supply_but_mains() {
+    let root = TempRoot::new("ucsi-feeds");
+    let r = root.path();
+    lenovo_ucsi_65w_pps(r);
+    write_second_usb_c_supply(r, "0");
+    write_power_supply(r, "wireless", &[("type", "Wireless"), ("online", "1")]);
+    write_power_supply(
+        r,
+        "hid-usb-battery",
+        &[("scope", "Device"), ("type", "USB"), ("online", "1")],
+    );
+    let supplies = Sysfs::with_root(r).power_supplies();
+    assert_eq!(supplies.ac_online, Some(true));
+    assert_eq!(
+        supplies.online_feeds,
+        vec![
+            "ucsi-source-psy-USBC000:002".to_string(),
+            "wireless".to_string()
+        ]
+    );
+}
+
 #[test]
 fn charge_power_falls_back_to_current_times_voltage() {
     // No `power_now`: 2.5 A at 11.6 V is 29 W.
