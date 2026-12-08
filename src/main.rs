@@ -55,6 +55,15 @@ struct Cli {
         conflicts_with_all = ["watch", "json", "list", "tree", "raw"]
     )]
     capture_sysfs: Option<PathBuf>,
+
+    /// Print a Markdown cable report and a pre-filled GitHub issue link for
+    /// it. Nothing is sent: you open the link, review the form and submit
+    /// it yourself. Serial numbers are never included.
+    #[arg(
+        long,
+        conflicts_with_all = ["json", "list", "tree", "watch", "raw", "capture_sysfs"]
+    )]
+    report: bool,
 }
 
 /// File name of the reference JSON written inside a capture.
@@ -85,6 +94,18 @@ fn main() -> io::Result<()> {
     mgr.refresh();
     let stdout = io::stdout();
     let mut out = stdout.lock();
+    if cli.report {
+        // Prints only: no browser, no network (D-05).
+        let report = usbeehive::report::cable_report(mgr.devices());
+        out.write_all(report.markdown.as_bytes())?;
+        writeln!(out)?;
+        writeln!(
+            out,
+            "Open this link to file the report (nothing is sent automatically): {}",
+            report.issue_url
+        )?;
+        return Ok(());
+    }
     if cli.json {
         print_json(&mut out, &mgr, cli.raw)
     } else if use_list {

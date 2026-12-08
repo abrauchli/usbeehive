@@ -158,7 +158,13 @@ const VIEWS: &[&str] = &[
     "model.json",
     "list-raw.txt",
     "json-raw.json",
+    "report.md",
 ];
+
+/// Scenarios that also pin the `--report` view (`report.md`): one e-marked
+/// cable, one with no Type-C data, and one Type-C partner whose USB device
+/// has hostile strings and a serial (which the report must never carry).
+const REPORT_SCENARIOS: &[&str] = &["epr_charger_epr_cable", "usb_behind_hub", "hostile_strings"];
 
 /// Files in `tests/golden/` that are harness inputs, not rendered views.
 /// `cable-fingerprints.json` is synthetic (invented VID 0x1234, PID 0x5678):
@@ -336,6 +342,9 @@ fn render_scenario(name: &str, root: &Path, raw_views: bool) {
     if raw_views {
         views.push(("list-raw.txt", run_cli(root, &["--list", "--raw"])));
         views.push(("json-raw.json", run_cli(root, &["--json", "--raw"])));
+    }
+    if REPORT_SCENARIOS.contains(&name) {
+        views.push(("report.md", run_cli(root, &["--report"])));
     }
     let mut regenerated = false;
     for (view, raw) in &views {

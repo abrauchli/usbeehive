@@ -107,6 +107,67 @@ fn keyboard_renders_in_list_mode() {
 }
 
 #[test]
+fn report_prints_markdown_then_the_issue_link() {
+    let root = TempRoot::new("kb-report");
+    write_keyboard_fixture(root.path());
+
+    let out = cli()
+        .arg("--report")
+        .arg("--sysfs-root")
+        .arg(root.path())
+        .output()
+        .expect("binary runs");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.starts_with("# usbeehive cable report\n"), "{stdout}");
+    assert!(
+        stdout.contains("No USB-C port with a partner or cable was found."),
+        "{stdout}"
+    );
+    let last = stdout.lines().last().unwrap_or("");
+    assert!(
+        last.contains(
+            "https://github.com/abrauchli/usbeehive/issues/new?template=cable-report.yml&title="
+        ),
+        "{last}"
+    );
+    assert!(last.contains("&report="), "{last}");
+}
+
+#[test]
+fn report_conflicts_with_the_other_output_modes() {
+    let root = TempRoot::new("report-conflicts");
+    let capture = root.path().join("capture");
+    let capture = capture.to_str().unwrap();
+    for other in [
+        &["--json"][..],
+        &["--list"],
+        &["--tree"],
+        &["--raw"],
+        &["--watch"],
+        &["--capture-sysfs", capture],
+    ] {
+        let out = cli()
+            .arg("--report")
+            .args(other)
+            .arg("--sysfs-root")
+            .arg(root.path())
+            .output()
+            .expect("binary runs");
+        assert!(!out.status.success(), "--report {other:?} was accepted");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("cannot be used with"),
+            "{other:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn keyboard_renders_in_tree_mode() {
     let root = TempRoot::new("kb-tree");
     write_keyboard_fixture(root.path());
