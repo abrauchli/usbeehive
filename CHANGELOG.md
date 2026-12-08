@@ -189,9 +189,12 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   hedged `fault` verdict and the two kernel counts. Nothing is counted
   inside the resume window, counts present before the daemon first saw a
   port are a baseline, not a fault, and the one-shot CLI never shows a hint.
+  An over-current count ends with its connection: a device gone from its
+  port for more than 10 s, or a different device there, starts afresh, and
+  an over-current reported on a port where no device was seen is dropped.
 
 - **Library API for live events and fault hints.** Modules `fault`
-  (`FaultHint`, `FaultTracker`, `OverCurrentNote`,
+  (`FaultHint`, `FaultTracker`, `OverCurrentNote`, `VANISH_ALLOWANCE`,
   `port_name_to_bus_port`, `MAX_PENDING_NOTES`) and `resume` (`watch`
   feature: `ResumeDetector`, `sample`, `SUSPEND_GAP`, `RESUME_SETTLE`);
   `DeviceManager::enable_fault_tracking`, `note_over_current` and

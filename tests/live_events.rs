@@ -865,7 +865,8 @@ fn over_current_uevent_raises_a_warning_fault() {
     );
     assert_eq!(uint(&f.facts["over_current_count"]), 1);
 
-    // A note for a port with no counter file: an unseen location counts one.
+    // A note for a port with no counter file: a known connection with no
+    // baseline counts one.
     state.note_over_current([OverCurrentNote::from_uevent("1-1-port2", "7").unwrap()]);
     let diff = steady.refresh(&mut state);
     let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));

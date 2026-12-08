@@ -423,7 +423,9 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
 pub struct DeviceManager {
     sysfs: Sysfs,
     snapshot: Snapshot,
-    fault: Option<crate::fault::FaultTracker>,
+    /// The fault tracker and the origin of its observation clock, both set
+    /// by [`DeviceManager::enable_fault_tracking`].
+    fault: Option<(crate::fault::FaultTracker, std::time::Instant)>,
 }
 
 impl Default for Sysfs {
@@ -455,7 +457,10 @@ impl DeviceManager {
     /// keeps the existing tracker and what it has counted.
     pub fn enable_fault_tracking(&mut self) {
         if self.fault.is_none() {
-            self.fault = Some(crate::fault::FaultTracker::default());
+            self.fault = Some((
+                crate::fault::FaultTracker::default(),
+                std::time::Instant::now(),
+            ));
         }
     }
 
@@ -463,7 +468,7 @@ impl DeviceManager {
     /// tracking ([`DeviceManager::enable_fault_tracking`]) the note is
     /// dropped.
     pub fn note_over_current(&mut self, note: crate::fault::OverCurrentNote) {
-        if let Some(tracker) = self.fault.as_mut() {
+        if let Some((tracker, _)) = self.fault.as_mut() {
             tracker.note(note);
         }
     }
@@ -485,8 +490,10 @@ impl DeviceManager {
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
         let mut summaries =
             build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
-        if let Some(tracker) = self.fault.as_mut() {
-            tracker.observe(&summaries, resumed);
+        if let Some((tracker, origin)) = self.fault.as_mut() {
+            // The tracker only compares observation times with each other,
+            // so any monotonic origin will do.
+            tracker.observe(&summaries, resumed, origin.elapsed());
             tracker.apply(&mut summaries);
         }
         self.snapshot = Snapshot {

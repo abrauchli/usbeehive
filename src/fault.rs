@@ -17,20 +17,29 @@
 //!
 //! State is keyed by location (`bus_port`), not by entry presence, because an
 //! over-current power-cycles the port and the device often disappears and
-//! re-enumerates (it must not be primed afresh on return).
+//! re-enumerates (it must not be primed afresh on return). That allowance is
+//! short: a location keeps its state only while its device was last seen at
+//! most [`VANISH_ALLOWANCE`] ago, so a count never outlives the connection
+//! it was made on.
 //!
-//! - The first observation only primes baselines and raises nothing.
+//! - The first observation only primes baselines and raises nothing, and so
+//!   does the first sight of a device at a location.
 //! - A rising counter adds its rise; a falling one (a wrap or a hub reset)
 //!   rebases and keeps what was already counted, so it never raises.
 //! - An `OVER_CURRENT_*` uevent ([`OverCurrentNote`]) moves through the same
 //!   baseline as the sysfs counter, so the two together count each event
 //!   once (the effective count is the max of both, never the sum). A note
-//!   for a location with no baseline counts one event. A note at or below
-//!   the baseline is stale and changes nothing: only a sysfs reading can
-//!   rebase a baseline down.
+//!   for a known connection with no baseline (no readable counter) counts
+//!   one event. A note at or below the baseline is stale and changes
+//!   nothing: only a sysfs reading can rebase a baseline down. A note counts
+//!   only for a connection seen before this observation, never for a
+//!   location where no device was seen (a shorted cable that never
+//!   enumerated) or for a device seen there for the first time, so the next
+//!   device plugged in never inherits it.
 //! - A different `vid:pid` at a location starts a new connection there.
-//! - A location is forgotten once its parent hub entry leaves the snapshot;
-//!   root-port locations (parent `usbN`, which has no entry) keep their state.
+//! - A location is forgotten once its device has been absent for longer than
+//!   [`VANISH_ALLOWANCE`], on a resumed observation while it is absent, and
+//!   at once when its parent hub entry leaves the snapshot.
 //!
 //! # Re-enumeration rules
 //!
@@ -50,7 +59,8 @@
 //! records of absent devices, but keeps every count already made, so a raised
 //! hint never disappears because of a rebase.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use crate::summary::DeviceSummary;
 use crate::usb::UsbDevice;
@@ -68,6 +78,14 @@ pub struct FaultHint {
     /// attached. On a Type-C port entry, the sum over its partner's tree.
     pub reenumeration_count: u32,
 }
+
+/// How long an over-current location keeps its state after its device was
+/// last seen there: long enough for a port the over-current power-cycled
+/// to bring the device back (cool-down, re-power, enumeration and the
+/// daemon's settle window), short enough that a device plugged in there
+/// later starts a new connection instead of inheriting the old count. A
+/// threshold UAT may retune.
+pub const VANISH_ALLOWANCE: Duration = Duration::from_secs(10);
 
 /// The most distinct locations [`FaultTracker::note`] queues between two
 /// observations. Notes for a queued location still coalesce; a note for a
@@ -143,8 +161,9 @@ fn tree_top(bus_port: &str) -> &str {
     bus_port.split('.').next().unwrap_or(bus_port)
 }
 
-/// Over-current bookkeeping for one location.
-#[derive(Debug, Default)]
+/// Over-current bookkeeping for one location: one connection, created when
+/// a device is seen there.
+#[derive(Debug)]
 struct OcState {
     /// Last counter reading, `None` until one is seen (or after a rebase at
     /// an absent location).
@@ -152,10 +171,32 @@ struct OcState {
     /// Events counted since the connection was first seen.
     accumulated: u32,
     /// `(vendor_id, product_id)` of the device last seen here.
-    vid_pid: Option<(u16, u16)>,
+    vid_pid: (u16, u16),
+    /// Monotonic time of the last observation that saw the device here.
+    last_seen: Duration,
+    /// The device was missing at the latest observation.
+    absent: bool,
 }
 
 impl OcState {
+    /// A new connection of `vid_pid`, seen at `now`, nothing counted.
+    fn new(vid_pid: (u16, u16), now: Duration) -> Self {
+        OcState {
+            baseline: None,
+            accumulated: 0,
+            vid_pid,
+            last_seen: now,
+            absent: false,
+        }
+    }
+
+    /// Whether the device seen here last is still this connection at `now`:
+    /// present at the latest observation, or absent since then for no
+    /// longer than [`VANISH_ALLOWANCE`].
+    fn continues_at(&self, now: Duration) -> bool {
+        !self.absent || now.saturating_sub(self.last_seen) <= VANISH_ALLOWANCE
+    }
+
     /// Move one counter reading through the baseline: a rise is counted, a
     /// drop rebases and keeps what was counted.
     fn reading(&mut self, count: u32) {
@@ -215,7 +256,11 @@ impl FaultTracker {
     /// `resumed` is `true` for a refresh inside the resume window: like the
     /// first observation it only rebases and counts nothing (pending notes
     /// are dropped unapplied), but it keeps every count already made.
-    pub fn observe(&mut self, summaries: &[DeviceSummary], resumed: bool) {
+    ///
+    /// `now` is the monotonic time of the observation (any fixed origin, it
+    /// is only compared with earlier `now`s); it bounds how long an absent
+    /// device's location keeps its state ([`VANISH_ALLOWANCE`]).
+    pub fn observe(&mut self, summaries: &[DeviceSummary], resumed: bool, now: Duration) {
         let rebase_only = !self.primed || resumed;
         let present: BTreeMap<&str, &UsbDevice> = summaries
             .iter()
@@ -224,20 +269,39 @@ impl FaultTracker {
             .map(|d| (d.bus_port.as_str(), d))
             .collect();
 
-        self.observe_over_current(&present, rebase_only);
+        self.observe_over_current(&present, rebase_only, resumed, now);
         self.observe_sessions(summaries, &present, rebase_only, resumed);
         self.primed = true;
     }
 
-    fn observe_over_current(&mut self, present: &BTreeMap<&str, &UsbDevice>, rebase_only: bool) {
-        // (a) A different device at a known location is a new connection.
+    fn observe_over_current(
+        &mut self,
+        present: &BTreeMap<&str, &UsbDevice>,
+        rebase_only: bool,
+        resumed: bool,
+        now: Duration,
+    ) {
+        // (a) Connections. Every present device has one at its location; a
+        // device seen there for the first time, a different `vid:pid` there,
+        // or a device back after more than the vanish allowance starts a new
+        // one. `known` keeps the connections seen at an earlier observation,
+        // present or not: only those take notes.
+        let mut known: BTreeSet<String> = self.over_current.keys().cloned().collect();
         for (loc, dev) in present {
-            if let Some(st) = self.over_current.get_mut(*loc) {
-                let now = (dev.vendor_id, dev.product_id);
-                if st.vid_pid.is_some_and(|v| v != now) {
-                    *st = OcState::default();
+            let vid_pid = (dev.vendor_id, dev.product_id);
+            match self.over_current.get_mut(*loc) {
+                Some(st) if st.vid_pid == vid_pid && st.continues_at(now) => {
+                    st.last_seen = now;
+                    st.absent = false;
                 }
-                st.vid_pid = Some(now);
+                Some(st) => {
+                    *st = OcState::new(vid_pid, now);
+                    known.remove(*loc);
+                }
+                None => {
+                    self.over_current
+                        .insert((*loc).to_string(), OcState::new(vid_pid, now));
+                }
             }
         }
 
@@ -247,11 +311,17 @@ impl FaultTracker {
         // baseline: one at or below it is stale (udev delivered it late, or
         // a newer note was dropped at a full channel) and was already
         // counted, while lowering the baseline would count it again at the
-        // next sysfs reading. Only a sysfs reading rebases down.
+        // next sysfs reading. Only a sysfs reading rebases down. A note for
+        // no known connection is dropped: nobody was seen there to own it.
         let notes = std::mem::take(&mut self.notes);
         if !rebase_only {
             for (loc, count) in notes {
-                let st = self.over_current.entry(loc).or_default();
+                if !known.contains(&loc) {
+                    continue;
+                }
+                let Some(st) = self.over_current.get_mut(&loc) else {
+                    continue;
+                };
                 match st.baseline {
                     None => {
                         st.baseline = Some(count.saturating_sub(1));
@@ -274,8 +344,9 @@ impl FaultTracker {
             let Some(count) = dev.over_current_count else {
                 continue;
             };
-            let st = self.over_current.entry((*loc).to_string()).or_default();
-            st.vid_pid = Some((dev.vendor_id, dev.product_id));
+            let Some(st) = self.over_current.get_mut(*loc) else {
+                continue;
+            };
             if rebase_only {
                 st.baseline = Some(count);
             } else {
@@ -283,9 +354,14 @@ impl FaultTracker {
             }
         }
 
-        // (d) Forget locations whose parent hub entry is gone.
-        self.over_current
-            .retain(|loc, _| parent_hub_present(loc, present));
+        // (d) Forget a connection whose device has been gone for longer than
+        // the vanish allowance, or is gone on a resumed observation, or
+        // whose parent hub entry is gone.
+        self.over_current.retain(|loc, st| {
+            st.absent = !present.contains_key(loc.as_str());
+            let absent_ok = !st.absent || (!resumed && st.continues_at(now));
+            absent_ok && parent_hub_present(loc, present)
+        });
     }
 
     fn observe_sessions(
@@ -456,7 +532,7 @@ mod tests {
         resumed: bool,
         bus_port: &str,
     ) -> Option<u32> {
-        t.observe(&summaries(devs), resumed);
+        t.observe(&summaries(devs), resumed, Duration::ZERO);
         oc_of(t, devs, bus_port)
     }
 
@@ -557,7 +633,7 @@ mod tests {
             "1-1.2",
         );
         // The port power-cycled: the device is gone for one refresh.
-        t.observe(&summaries(std::slice::from_ref(&h)), false);
+        t.observe(&summaries(std::slice::from_ref(&h)), false, Duration::ZERO);
         assert_eq!(
             step(&mut t, &[h, dev("1-1.2", 1, 1, Some(1))], false, "1-1.2"),
             Some(1)
@@ -584,21 +660,107 @@ mod tests {
             Some(1)
         );
         // The hub left: the location is dropped, so its return primes afresh.
-        t.observe(&[], false);
+        t.observe(&[], false, Duration::ZERO);
         assert_eq!(
             step(&mut t, &[h, dev("1-1.2", 1, 1, Some(2))], false, "1-1.2"),
             Some(0)
         );
     }
 
+    /// [`step`] at monotonic time `secs`.
+    fn step_at(t: &mut FaultTracker, secs: u64, devs: &[UsbDevice], bus_port: &str) -> Option<u32> {
+        t.observe(&summaries(devs), false, Duration::from_secs(secs));
+        oc_of(t, devs, bus_port)
+    }
+
     #[test]
-    fn a_root_port_location_survives_absence() {
+    fn a_root_port_location_survives_a_short_absence() {
         let mut t = FaultTracker::default();
-        step(&mut t, &[dev("1-1", 1, 1, Some(0))], false, "1-1");
-        t.observe(&[], false);
+        step_at(&mut t, 100, &[dev("1-1", 1, 1, Some(0))], "1-1");
+        // The over-current power-cycled the port: gone for two refreshes.
+        step_at(&mut t, 102, &[], "1-1");
+        step_at(&mut t, 104, &[], "1-1");
         assert_eq!(
-            step(&mut t, &[dev("1-1", 1, 1, Some(1))], false, "1-1"),
+            step_at(&mut t, 105, &[dev("1-1", 1, 1, Some(1))], "1-1"),
             Some(1)
+        );
+    }
+
+    /// WR-02 (1): a root-port location used to keep its count forever, so
+    /// the same model replugged much later got the warning again.
+    #[test]
+    fn a_count_ends_with_its_connection_on_a_root_port() {
+        let mut t = FaultTracker::default();
+        step_at(&mut t, 100, &[dev("1-1", 1, 1, Some(0))], "1-1");
+        assert_eq!(
+            step_at(&mut t, 101, &[dev("1-1", 1, 1, Some(1))], "1-1"),
+            Some(1)
+        );
+        // Unplugged; the same model comes back an hour later.
+        step_at(&mut t, 102, &[], "1-1");
+        assert_eq!(
+            step_at(&mut t, 3700, &[dev("1-1", 1, 1, Some(1))], "1-1"),
+            Some(0)
+        );
+        // Back after exactly the allowance: still the same connection; one
+        // second later: a new one, whether or not a refresh ran between.
+        let back = 101 + VANISH_ALLOWANCE.as_secs();
+        for (refresh_between, at, want) in [
+            (false, back, Some(1)),
+            (false, back + 1, Some(0)),
+            (true, back + 1, Some(0)),
+        ] {
+            let mut t = FaultTracker::default();
+            step_at(&mut t, 100, &[dev("1-1", 1, 1, Some(0))], "1-1");
+            step_at(&mut t, 101, &[dev("1-1", 1, 1, Some(1))], "1-1");
+            step_at(&mut t, 102, &[], "1-1");
+            if refresh_between {
+                step_at(&mut t, at, &[], "1-1");
+            }
+            assert_eq!(
+                step_at(&mut t, at, &[dev("1-1", 1, 1, Some(1))], "1-1"),
+                want,
+                "back at {at}, refresh between: {refresh_between}"
+            );
+        }
+        // A device present all along keeps its count however long no
+        // refresh ran.
+        let mut t = FaultTracker::default();
+        step_at(&mut t, 100, &[dev("1-1", 1, 1, Some(0))], "1-1");
+        step_at(&mut t, 101, &[dev("1-1", 1, 1, Some(1))], "1-1");
+        assert_eq!(
+            step_at(&mut t, 3700, &[dev("1-1", 1, 1, Some(1))], "1-1"),
+            Some(1)
+        );
+    }
+
+    /// WR-02 (2): a note at an empty port used to create a state the next
+    /// device plugged in there adopted.
+    #[test]
+    fn a_note_at_an_empty_port_is_never_adopted() {
+        let mut t = FaultTracker::default();
+        step_at(&mut t, 100, &[], "1-1");
+        // A shorted cable that never enumerates trips the port.
+        t.note(note("1-1", 1));
+        step_at(&mut t, 101, &[], "1-1");
+        // A keyboard plugged in there next carries no warning.
+        assert_eq!(
+            step_at(&mut t, 103, &[dev("1-1", 1, 1, Some(1))], "1-1"),
+            Some(0)
+        );
+        // Nor does a device seen for the first time with the note.
+        let mut t = FaultTracker::default();
+        step_at(&mut t, 100, &[], "1-2");
+        t.note(note("1-2", 1));
+        assert_eq!(step_at(&mut t, 101, &[dev("1-2", 1, 1, None)], "1-2"), None);
+        // A resume forgets an absent connection at once.
+        let mut t = FaultTracker::default();
+        step_at(&mut t, 100, &[dev("1-1", 1, 1, Some(0))], "1-1");
+        step_at(&mut t, 101, &[dev("1-1", 1, 1, Some(1))], "1-1");
+        t.observe(&[], true, Duration::from_secs(102));
+        assert_eq!(
+            step_at(&mut t, 103, &[dev("1-1", 1, 1, Some(1))], "1-1"),
+            Some(0)
         );
     }
 
@@ -676,11 +838,19 @@ mod tests {
     }
 
     #[test]
-    fn a_note_for_an_unseen_location_counts_one_event() {
+    fn a_note_for_a_known_connection_without_a_baseline_counts_one_event() {
         let mut t = FaultTracker::default();
         let h = hub("1-1");
-        step(&mut t, std::slice::from_ref(&h), false, "1-1");
+        step(
+            &mut t,
+            &[h.clone(), dev("1-1.3", 1, 1, None)],
+            false,
+            "1-1.3",
+        );
+        // The over-current cut the port: the device is gone when the note
+        // is applied.
         t.note(note("1-1.3", 7));
+        step(&mut t, std::slice::from_ref(&h), false, "1-1.3");
         // The device is back on the port, without a readable counter.
         assert_eq!(
             step(&mut t, &[h, dev("1-1.3", 1, 1, None)], false, "1-1.3"),
@@ -773,7 +943,7 @@ mod tests {
         // A queued location still coalesces past the cap.
         t.note(note("1-1", 2));
         let devs = [dev("1-1", 1, 1, None), dev(&over, 1, 1, None)];
-        t.observe(&summaries(&devs), false);
+        t.observe(&summaries(&devs), false, Duration::ZERO);
         assert_eq!(oc_of(&t, &devs, "1-1"), Some(2));
         assert_eq!(oc_of(&t, &devs, &over), None);
     }
@@ -824,7 +994,7 @@ mod tests {
         bus_port: &str,
     ) -> (Option<u32>, Option<u32>) {
         let s = snap(port, devs);
-        t.observe(&s, resumed);
+        t.observe(&s, resumed, Duration::ZERO);
         (
             reenum(t, &s, &format!("usb:{bus_port}")),
             reenum(t, &s, "typec:port0"),
@@ -977,7 +1147,7 @@ mod tests {
             None,
             None,
         ));
-        t.observe(&s, false);
+        t.observe(&s, false, Duration::ZERO);
         t.apply(&mut s);
         let fault = |id: &str| s.iter().find(|x| x.id() == id).unwrap().fault;
         assert_eq!(

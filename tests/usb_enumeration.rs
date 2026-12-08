@@ -995,14 +995,14 @@ fn over_current_counter_flows_into_a_fault_hint() {
         t.hint(s).and_then(|h| h.over_current_count)
     };
     let mut tracker = usbeehive::FaultTracker::default();
-    tracker.observe(mgr.devices(), false);
+    tracker.observe(mgr.devices(), false, std::time::Duration::ZERO);
     assert_eq!(hint(&tracker, &mgr, "usb:1-1"), Some(0));
     assert_eq!(hint(&tracker, &mgr, "usb:1-2"), None);
 
     write_attr(&port1, "over_current_count", "2");
     mgr.refresh();
     assert_eq!(usb(&mgr, "1-1"), Some(2));
-    tracker.observe(mgr.devices(), false);
+    tracker.observe(mgr.devices(), false, std::time::Duration::ZERO);
     assert_eq!(hint(&tracker, &mgr, "usb:1-1"), Some(2));
     assert_eq!(hint(&tracker, &mgr, "usb:1-2"), None);
 }
