@@ -27,7 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Devices6 interface design** - Decide the Devices6 wire contract, the semantic-change ledger and the usbee consumer spec on paper, in parallel with Phase 1
 - [x] **Phase 3: Model refactor and Devices6 skeleton** - Topology and BuildContext, verdict envelope, module splits, watch-loop timer wake, hub depth and hub-aware data-rate advice; the daemon serves Devices6 next to Devices5
 - [ ] **Phase 4: Battery-aware charging** - Charging verdicts that know battery state, charge limits and holds, plus the charger hold-back hint
-- [ ] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
+- [x] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
 - [ ] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
 - [ ] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
@@ -219,7 +219,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
 | 3. Model refactor and Devices6 skeleton | 10/10 | In Progress | - |
 | 4. Battery-aware charging | 0/TBD | Not started | - |
-| 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
+| 5. Thunderbolt link, data-link verdict and cable trust | 5/5 | Complete (hardware UAT pending) | 2026-12-07 |
 | 6. Network adapters | 0/TBD | Not started | - |
 | 7. Display and DisplayPort lanes | 0/TBD | Not started | - |
 | 8. Live events | 0/TBD | Not started | - |
