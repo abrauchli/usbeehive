@@ -29,9 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 04 (Battery-aware charging) — EXECUTING
-Plan: 2 of 4 (04-01 complete)
-Status: 04-01 executed; hardware UAT pending (user's UCSI laptop)
-Last activity: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` section, `battery` in FEATURES, capture of batteries and AC supplies; suites 466 / 269 / 532; no golden change)
+Plan: 3 of 4 (04-01, 04-02 complete; 04-04 next, then 04-03)
+Status: 04-02 executed; hardware UAT pending (user's UCSI laptop)
+Last activity: 2026-12-08 — Completed 04-02 (CHG-02 battery-aware `charging` verdict via ordered CHARGING_RULES, `DeviceSummary.charging`, CHG-04 "offers" wording and delivered/measured golden scan; Devices5 byte-identical; suites 508 / 291 / 569)
+Earlier: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` section, `battery` in FEATURES, capture of batteries and AC supplies; suites 466 / 269 / 532; no golden change)
 
 Previous: Phase 03 (Model refactor and Devices6 skeleton) — all 10 plans executed
 Last activity: 2026-12-07 — Completed 03-10 (scripts/dbus-smoke.sh proves Devices5 + Devices6 on a live private bus; unmapped Devices6 enum values publish `unknown`; CHANGELOG/README/AGENTS.md/dbus docs for Phase 3, Devices5 deprecated in docs only; nine-command release gate green; suites 432 / 256 / 491)
@@ -72,6 +73,7 @@ Progress: [██████████] 100%
 | Phase 03 P09 | 20min | 3 tasks | 9 files |
 | Phase 03 P10 | 6min | 3 tasks | 10 files |
 | Phase 04 P01 | 7min | 3 tasks | 16 files |
+| Phase 04 P02 | 9min | 3 tasks | 39 files |
 
 ## Accumulated Context
 
@@ -154,5 +156,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-07T23:36:55.411Z
-Stopped at: Completed 03-10-PLAN.md
+Stopped at: Completed 04-02-PLAN.md
 Resume file: None
