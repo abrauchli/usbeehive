@@ -21,17 +21,20 @@
 //!
 //! [`plan_v6`] plans the Devices6 signals of the same refresh
 //! (DBUS-V6-DESIGN-SPEC 8.1, 8.2): `DevicesChanged` `removed`, then
-//! `added`, then `changed`, then one `VerdictChanged` per raised, updated
-//! or cleared verdict in snapshot order. Each `DevicesChanged` carries one
-//! group: the changed entries of one kind that share a topmost changed
-//! ancestor, so a dock plugged in is one event, not one per device. The
-//! root is that ancestor (a hub, the SuperSpeed half of a USB 3 dock, or
-//! the Type-C port the dock's partner enumerated on); the members are the
-//! root first, then the others in snapshot order. Unrelated entries form
-//! separate groups. The daemon sends the Devices5 plan first, then the
+//! `reconnected`, then `added`, then `changed`, then one `VerdictChanged`
+//! per raised, updated or cleared verdict in snapshot order. Each
+//! `DevicesChanged` carries one group: the changed entries of one kind that
+//! share a topmost changed ancestor, so a dock plugged in is one event, not
+//! one per device. The root is that ancestor (a hub, the SuperSpeed half of
+//! a USB 3 dock, or the Type-C port the dock's partner enumerated on); the
+//! members are the root first, then the others in snapshot order. Unrelated
+//! entries form separate groups. A replug inside one refresh (one settle
+//! window) that keeps the location and the name is one `reconnected` group
+//! instead of a `removed` and an `added`; every id lands in at most one
+//! event of a refresh. The daemon sends the Devices5 plan first, then the
 //! Devices6 plan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use zbus::object_server::SignalEmitter;
 
@@ -108,14 +111,17 @@ pub enum Signal {
     DevicesChanged {
         /// The `Generation` after the refresh.
         generation: u32,
-        /// `added`, `removed` or `changed` (spec 4.45).
+        /// `added`, `removed`, `changed` or `reconnected` (spec 4.45).
         kind: String,
         /// The group root: the topmost changed ancestor of every member.
         root_id: String,
         /// `(id, headline)` of every member: the root first, then the
         /// others in snapshot order.
         members: Vec<(String, String)>,
-        /// `notable` (`b`) and `reason` (`s`, spec 4.46).
+        /// `notable` (`b`) and `reason` (`s`, spec 4.46); for `reconnected`
+        /// also `previous_ids` (`as`): the id each member had before,
+        /// parallel to `members` (spec 8.2). Other kinds carry no
+        /// `previous_ids`.
         detail: SectionMap,
     },
 }
@@ -133,7 +139,7 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// `reason` of an `added` or `removed` event.
+    /// `reason` of an `added`, `removed` or `reconnected` event.
     fn membership_reason(self) -> &'static str {
         match self {
             Origin::Hotplug => "hotplug",
@@ -183,6 +189,18 @@ pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal
     )
 }
 
+/// The Devices6 plan over `view`.
+///
+/// `DevicesChanged` events go out as `removed`, `reconnected`, `added`,
+/// `changed` (spec 8.2), and every id is placed once, in the first of
+/// those kinds that claims it (a `consumed` set): an id both re-enumerated
+/// and state-changed is a `reconnected` only.
+///
+/// `diff.reenumerated` (same id, new USB address) splits by headline: ids
+/// whose headline is the same before and after group into `reconnected`
+/// events whose `previous_ids` equal the member ids (the location kept its
+/// id); ids whose headline changed join `diff.state_changed` as `changed`
+/// (D-07).
 fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
     if !diff.has_generation_events() {
         return Vec::new();
@@ -190,10 +208,17 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
     let find = |list: &'_ [DeviceSummary], id: &str| -> Option<usize> {
         list.iter().position(|s| s.id() == id)
     };
+    let headline = |list: &'_ [DeviceSummary], id: &str| -> Option<String> {
+        find(list, id).map(|i| list[i].headline.clone())
+    };
     let prior_parents = group::entry_parents(view.prior);
     let current_parents = group::entry_parents(view.current);
-    let mut signals = Vec::new();
-    let mut event = |kind: &str, g: &group::Group, list: &[DeviceSummary], reason: &str| {
+    let event = |kind: &str,
+                 g: &group::Group,
+                 list: &[DeviceSummary],
+                 reason: &str,
+                 previous_ids: Option<&[String]>|
+     -> Signal {
         let summary_of = |id: &str| find(list, id).map(|i| &list[i]);
         let members = g
             .members
@@ -203,31 +228,87 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
                 (id.clone(), headline)
             })
             .collect();
-        let notable = kind != "changed" && is_notable(summary_of(&g.root));
+        // `changed` and `reconnected` are never notable (D-03).
+        let notable = matches!(kind, "added" | "removed") && is_notable(summary_of(&g.root));
         let mut detail = SectionMap::new();
         if let Some(v) = ov(notable) {
             detail.insert("notable".into(), v);
         }
+        if let Some(v) = previous_ids.and_then(|ids| ov(ids.to_vec())) {
+            detail.insert("previous_ids".into(), v);
+        }
         if let Some(v) = ov(reason) {
             detail.insert("reason".into(), v);
         }
-        signals.push(Signal::DevicesChanged {
+        Signal::DevicesChanged {
             generation: view.generation,
             kind: kind.into(),
             root_id: g.root.clone(),
             members,
             detail,
-        });
+        }
     };
 
-    for g in group::group_ids(&diff.removed, view.prior, &prior_parents) {
-        event("removed", &g, view.prior, origin.membership_reason());
+    // Same-id re-enumerations: an unchanged headline is a reconnect, a
+    // changed one a rename reported as `changed` (D-07).
+    let (reconnects, renamed): (Vec<String>, Vec<String>) =
+        diff.reenumerated.iter().cloned().partition(|id| {
+            let before = headline(view.prior, id);
+            before.is_some() && before == headline(view.current, id)
+        });
+
+    let mut signals = Vec::new();
+    let mut consumed: BTreeSet<String> = BTreeSet::new();
+    let unplaced = |ids: &mut dyn Iterator<Item = &String>, consumed: &BTreeSet<String>| {
+        let mut seen = BTreeSet::new();
+        ids.filter(|id| !consumed.contains(*id) && seen.insert(id.as_str()))
+            .cloned()
+            .collect::<Vec<String>>()
+    };
+
+    let removed = unplaced(&mut diff.removed.iter(), &consumed);
+    for g in group::group_ids(&removed, view.prior, &prior_parents) {
+        signals.push(event(
+            "removed",
+            &g,
+            view.prior,
+            origin.membership_reason(),
+            None,
+        ));
+        consumed.extend(g.members);
     }
-    for g in group::group_ids(&diff.added, view.current, &current_parents) {
-        event("added", &g, view.current, origin.membership_reason());
+    let reconnects = unplaced(&mut reconnects.iter(), &consumed);
+    for g in group::group_ids(&reconnects, view.current, &current_parents) {
+        signals.push(event(
+            "reconnected",
+            &g,
+            view.current,
+            origin.membership_reason(),
+            Some(&g.members),
+        ));
+        consumed.extend(g.members);
     }
-    for g in group::group_ids(&diff.state_changed, view.current, &current_parents) {
-        event("changed", &g, view.current, origin.change_reason());
+    let added = unplaced(&mut diff.added.iter(), &consumed);
+    for g in group::group_ids(&added, view.current, &current_parents) {
+        signals.push(event(
+            "added",
+            &g,
+            view.current,
+            origin.membership_reason(),
+            None,
+        ));
+        consumed.extend(g.members);
+    }
+    let changed = unplaced(&mut diff.state_changed.iter().chain(&renamed), &consumed);
+    for g in group::group_ids(&changed, view.current, &current_parents) {
+        signals.push(event(
+            "changed",
+            &g,
+            view.current,
+            origin.change_reason(),
+            None,
+        ));
+        consumed.extend(g.members);
     }
 
     // Verdict transitions, re-ordered into snapshot order, then family

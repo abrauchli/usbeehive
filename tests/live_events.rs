@@ -13,6 +13,10 @@
 //!   behind a Type-C port) plugged and unplugged, each fold into one
 //!   `DevicesChanged` event rooted at the dock; Devices5 keeps one signal
 //!   per entry; two devices plugged into an unchanged dock stay two groups.
+//! - SC2, `reconnected`: a device or the whole dock replugged at the same
+//!   location inside one refresh is one `reconnected` event with
+//!   `previous_ids`; a replug spread over two refreshes stays a `removed`
+//!   then an `added`.
 //!
 //! Tests read only `DevicesChanged` events and never assert the total
 //! signal count: verdict signals join the same refreshes.
@@ -254,6 +258,31 @@ fn string(v: &OwnedValue) -> String {
     String::try_from(v.try_clone().unwrap()).unwrap()
 }
 
+/// `detail.previous_ids` (`as`), `None` when the key is absent.
+fn previous_ids(detail: &SectionMap) -> Option<Vec<String>> {
+    detail
+        .get("previous_ids")
+        .map(|v| Vec::<String>::try_from(v.try_clone().unwrap()).unwrap())
+}
+
+/// Rewrite the `devnum` of the device at `bus_port`, as a replug at the
+/// same location does.
+fn bump_devnum(r: &Path, bus_port: &str, dev_num: u32) {
+    write_attr(
+        &r.join("bus/usb/devices").join(bus_port),
+        "devnum",
+        &dev_num.to_string(),
+    );
+}
+
+/// A state whose last refresh saw the dock already attached, so the next
+/// refresh diffs against a baseline that holds it.
+fn baseline_with_dock(r: &Path) -> State {
+    let mut state = state_with_dock(r);
+    state.refresh();
+    state
+}
+
 fn boolean(v: &OwnedValue) -> bool {
     bool::try_from(v.try_clone().unwrap()).unwrap()
 }
@@ -419,4 +448,84 @@ fn two_devices_into_an_unchanged_dock_are_two_groups() {
     assert_eq!(added[0].1, ["usb:2-1.2"]);
     assert_eq!(added[1].0, "usb:2-1.3");
     assert_eq!(added[1].1, ["usb:2-1.3"]);
+}
+
+// --- SC2: reconnected -----------------------------------------------------
+
+#[test]
+fn replug_inside_one_refresh_is_one_reconnected_event() {
+    let root = TempRoot::new("live-replug");
+    let r = root.path();
+    let mut state = baseline_with_dock(r);
+
+    bump_devnum(r, "2-1.1", 9);
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let events = devices_changed_events(&signals);
+    let naming: Vec<_> = events
+        .iter()
+        .filter(|e| e.2.iter().any(|id| id == "usb:2-1.1"))
+        .collect();
+    assert_eq!(naming.len(), 1, "{events:?}");
+    let (kind, root_id, members, detail) = naming[0];
+    assert_eq!(kind, "reconnected");
+    assert_eq!(root_id, "usb:2-1.1");
+    assert_eq!(members, &["usb:2-1.1"]);
+    assert_eq!(previous_ids(detail).unwrap(), ["usb:2-1.1"]);
+    assert!(!boolean(&detail["notable"]));
+    assert_eq!(string(&detail["reason"]), "hotplug");
+    assert_eq!(events.iter().filter(|e| e.0 == "reconnected").count(), 1);
+}
+
+#[test]
+fn dock_replug_inside_one_refresh_is_one_reconnected_group() {
+    let root = TempRoot::new("live-dock-replug");
+    let r = root.path();
+    let mut state = baseline_with_dock(r);
+
+    for (bus_port, dev_num) in [("2-1", 6), ("1-1", 6), ("2-1.1", 7), ("1-1.2", 7)] {
+        bump_devnum(r, bus_port, dev_num);
+    }
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let events = devices_changed_events(&signals);
+    let naming: Vec<_> = events
+        .iter()
+        .filter(|e| e.2.iter().any(|id| DOCK_MEMBERS.contains(&id.as_str())))
+        .collect();
+    assert_eq!(naming.len(), 1, "{events:?}");
+    let (kind, root_id, members, detail) = naming[0];
+    assert_eq!(kind, "reconnected");
+    assert_eq!(root_id, "usb:2-1");
+    assert_eq!(members, &DOCK_MEMBERS);
+    assert_eq!(previous_ids(detail).unwrap(), *members);
+    assert!(!boolean(&detail["notable"]));
+}
+
+#[test]
+fn replug_across_two_refreshes_is_removed_then_added() {
+    let root = TempRoot::new("live-replug-two");
+    let r = root.path();
+    let mut state = baseline_with_dock(r);
+
+    remove_dock(r);
+    let diff = state.refresh();
+    let events = devices_changed_events(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    let removed: Vec<_> = events.iter().filter(|e| e.0 == "removed").collect();
+    assert_eq!(removed.len(), 1, "{events:?}");
+    assert_eq!(removed[0].1, "usb:2-1");
+    assert!(events.iter().all(|e| e.0 != "reconnected"), "{events:?}");
+    assert!(events.iter().all(|e| previous_ids(&e.3).is_none()));
+
+    write_dock(r);
+    attach_partner(r);
+    let diff = state.refresh();
+    let events = devices_changed_events(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    let added: Vec<_> = events.iter().filter(|e| e.0 == "added").collect();
+    assert_eq!(added.len(), 1, "{events:?}");
+    assert_eq!(added[0].1, "usb:2-1");
+    assert_eq!(added[0].2, DOCK_MEMBERS);
+    assert!(events.iter().all(|e| e.0 != "reconnected"), "{events:?}");
 }
