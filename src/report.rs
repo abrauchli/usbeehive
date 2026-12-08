@@ -93,11 +93,16 @@ pub fn cable_report(devices: &[DeviceSummary]) -> Report {
 }
 
 /// The issue title, from fixed vocabulary only: the first cable's VID and
-/// speed.
+/// speed. A cable without a read SOP' identity has no VID (its `vendor_id`
+/// is a 0 placeholder, not the `zero_vid` trust fact), so the title says
+/// so instead.
 fn title(ports: &[&DeviceSummary]) -> String {
-    let Some(c) = ports.iter().find_map(|d| d.cable.as_ref()) else {
+    let Some((dev, c)) = ports.iter().find_map(|d| d.cable.as_ref().map(|c| (*d, c))) else {
         return "[Cable report] no USB-C cable found".into();
     };
+    if cable_id(dev).is_none() {
+        return "[Cable report] cable without a readable e-marker".into();
+    }
     let speed = c.speed.map(cable_speed_label).unwrap_or("speed unknown");
     format!("[Cable report] VID 0x{:04X}, {speed}", c.vendor_id)
 }
@@ -590,6 +595,32 @@ mod tests {
             "[Cable report] VID 0x05AC, USB 3.2 Gen 2 (10 Gbps)"
         );
         assert_eq!(param(&r.issue_url, "report"), *md);
+    }
+
+    #[test]
+    fn a_cable_without_an_emarker_has_no_vid_in_the_title() {
+        // IN-03: the kernel saw a cable but no SOP' identity was read, so
+        // `CableInfo::vendor_id` is a 0 placeholder, not a VID.
+        let cable = TypeCCable {
+            r#type: "passive".into(),
+            plug_type: "type-c".into(),
+            ..Default::default()
+        };
+        let info = CableInfo::from_typec_cable(&cable);
+        assert_eq!(info.vendor_id, 0);
+        let port = TypeCPort {
+            port_name: "port0".into(),
+            partner: Some(TypeCPartner::default()),
+            cable: Some(cable),
+            ..Default::default()
+        };
+        let dev = DeviceSummary::from_typec_port(&port, None, Some(info), None);
+        let r = cable_report(&[dev]);
+        assert_eq!(
+            param(&r.issue_url, "title"),
+            "[Cable report] cable without a readable e-marker"
+        );
+        assert!(!r.markdown.contains("Cable VID"), "{}", r.markdown);
     }
 
     #[test]
