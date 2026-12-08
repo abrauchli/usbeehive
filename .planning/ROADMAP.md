@@ -201,11 +201,11 @@ Plans:
   2. `usbeehive --report` prints a Markdown cable report and a pre-filled issue URL for usbeehive's repository, and posts nothing. Device strings are code-fenced, the URL is percent-encoded and length-capped, and serials are stripped. `.github/ISSUE_TEMPLATE/cable-report.yml` exists.
   3. The CHANGELOG lists every semantic-ledger entry (PID, 240 W, DFP Host, active-only transport flags and the rest), the Devices6 interface and every new signal.
   4. The `AGENTS.md` pre-release gate passes: fmt, clippy with default and all features, tests including `--features dbus`, and rustdoc both ways. `Cargo.toml` reads 0.13.0, and the Unreleased CHANGELOG section has moved to 0.13.0.
-**Plans**: 1/7 plans executed
+**Plans**: 2/7 plans executed
 
 Plans:
 - [x] 09-01-PLAN.md — F6 no trailing blank line, F3 shared hot-plug subsystem list, F4 spec 12(c) fix, F8 TB/DRM pairing limitation (wave 1)
-- [ ] 09-02-PLAN.md — F7 realistic cable latency in goldens, F1 distrusted UCSI contract withheld plus `power.contract_trusted` (wave 2)
+- [x] 09-02-PLAN.md — F7 realistic cable latency in goldens, F1 distrusted UCSI contract withheld plus `power.contract_trusted` (wave 2)
 - [ ] 09-03-PLAN.md — F2 charge start threshold, `charge_paused` code, new battery golden (wave 3)
 - [ ] 09-04-PLAN.md — F5 DisplayID-preferred top mode (Studio Display 5K), tile guard, new display golden (wave 4)
 - [ ] 09-05-PLAN.md — OUT-01 fact sources: `sources.rs`, Devices6 `sources` section, CLI tags and JSON `sources` (wave 5)
@@ -260,4 +260,4 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 6. Network adapters | 3/3 | In Progress | - |
 | 7. Display and DisplayPort lanes | 5/5 | In Progress | - |
 | 8. Live events | 6/6 | Complete (hardware UAT pending) | 2026-12-07 |
-| 9. Output polish and release | 1/7 | In Progress | - |
+| 9. Output polish and release | 2/7 | In Progress | - |
