@@ -30,6 +30,7 @@ usbeehive/
 │   ├── power.rs                        # PowerDataObject / Port     ← always
 │   ├── cable.rs                        # CableInfo                  ← always
 │   ├── diagnostic.rs                   # ChargingDiagnostic         ← always
+│   ├── battery.rs                      # BatteryState, BatteryHold  ← always
 │   ├── thunderbolt.rs                  # Thunderbolt / USB4 types   ← always
 │   ├── topology.rs                     # Topology: hub chains, hub depth, joins ← always
 │   ├── verdict.rs                      # verdict envelope, Family, PRODUCERS ← always
@@ -41,6 +42,7 @@ usbeehive/
 │   ├── sysfs/                          ← #[cfg(feature = "sysfs")]
 │   │   ├── mod.rs / reader.rs          # Sysfs handle + read helpers
 │   │   ├── usb.rs / typec.rs / power.rs / thunderbolt.rs # impl Sysfs::*
+│   │   ├── battery.rs                  # Sysfs::power_supplies (system battery, AC)
 │   │   ├── manager.rs                  # DeviceManager + Snapshot + SnapshotDiff
 │   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
@@ -50,13 +52,14 @@ usbeehive/
 │   │   ├── state.rs                    # State shared by both interfaces
 │   │   ├── v5.rs                       # org.usbeehive.Devices5 (deprecated, frozen)
 │   │   ├── v6.rs                       # org.usbeehive.Devices6, SECTION_BUILDERS, FEATURES
-│   │   ├── v6/                         # one file per Devices6 section
+│   │   ├── v6/                         # one file per Devices6 section (… battery.rs …)
 │   │   └── emit.rs                     # pure signal planning + send
 │   └── bin/usbeehived.rs               # D-Bus daemon  ← gated on `dbus`
 ├── tests/
 │   ├── fixture_builder.rs              # programmatic sysfs-tree builder
 │   ├── usb_enumeration.rs              # gated on `sysfs`
 │   ├── typec_pd_scenarios.rs           # gated on `sysfs`
+│   ├── battery_scenarios.rs            # gated on `sysfs` (+ `dbus` modules)
 │   ├── cli_smoke.rs                    # gated on `cli`
 │   ├── capture.rs                      # gated on `cli` (capture round trip)
 │   ├── golden.rs + golden/             # gated on `cli` (byte-for-byte output)
@@ -189,7 +192,8 @@ Manual smoke tests:
 
 **From a real machine:** `usbeehive --capture-sysfs DIR` copies the sysfs
 attributes usbeehive reads (USB devices, Type-C, USB PD, UCSI power supply,
-Thunderbolt) into a replayable tree and writes `DIR/usbeehive-reference.json`
+system batteries and AC supplies, Thunderbolt; never a `scope=Device`
+supply such as a Bluetooth mouse battery) into a replayable tree and writes `DIR/usbeehive-reference.json`
 next to it. Serial numbers and Thunderbolt identifiers are stripped and
 USB BOS Container IDs zeroed; `DIR` must be missing or empty. Replay with
 `usbeehive --sysfs-root DIR`. The replay lacks `product_db` model names
@@ -216,6 +220,8 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
   whole-snapshot indexes go into `topology.rs`.
 - **New uevent subsystem:** one entry in `DAEMON_SUBSYSTEMS`
   (`src/bin/usbeehived.rs`).
+  `--watch` keeps its own `WATCH_SUBSYSTEMS` list in `src/main.rs`; add
+  the entry there too when the CLI should repaint on it.
 - **Devices5 is frozen:** never add to `DEVICES5_PROPERTY_KEYS`, and never
   edit `tests/dbus_interface.rs` or a Devices5 doc comment (they render
   into its pinned introspection XML).
@@ -226,17 +232,19 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 |---|---|
 | `src/pd.rs` | USB-PD VDO bit-field decoders |
 | `src/bos.rs` | USB BOS descriptor decoder + `DataRateAssessment` (capability vs negotiated link speed) |
-| `src/diagnostic.rs` | Charging-bottleneck classifier |
-| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext` |
+| `src/diagnostic.rs` | Charging-bottleneck classifier, battery-aware `CHARGING_RULES` |
+| `src/battery.rs` | System battery model (`BatteryState`, `PowerSupplies`) and the 5 s on-battery `BatteryHold` |
+| `src/sysfs/battery.rs` | `Sysfs::power_supplies`: batteries and AC supplies by `type` and `scope` |
+| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext`; `typec.rs` infers the active PDO from the UCSI voltage unless a charging battery proves that reading wrong (kept distrusted while it reads the same) |
 | `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
 | `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
-| `src/sysfs/manager.rs` | `DeviceManager` + `Snapshot` |
+| `src/sysfs/manager.rs` | `DeviceManager` (`refresh`, `refresh_with_hold`) + `Snapshot` + `SnapshotDiff` fingerprints |
 | `src/sysfs/capture.rs` | `Sysfs::capture_into` — whitelisted, serial-free copy of a sysfs tree (`--capture-sysfs`) |
 | `src/watch.rs` | `Watcher` + `run_loop` / `run_loop_with` (`WatchConfig`, `Debounce`) |
 | `src/dbus/mod.rs` | D-Bus module docs (both interfaces), `BUS_NAME`, `OBJECT_PATH` |
 | `src/dbus/v5.rs` | `org.usbeehive.Devices5` (deprecated, frozen) + `DeviceEntry` / `PdoEntry` / `DiagnosticEntry` wire types, `DEVICES5_PROPERTY_KEYS` |
-| `src/dbus/v6.rs` + `src/dbus/v6/` | `org.usbeehive.Devices6`: `Entry`, `SECTION_BUILDERS`, `FEATURES`, one file per section |
+| `src/dbus/v6.rs` + `src/dbus/v6/` | `org.usbeehive.Devices6`: `Entry`, `SECTION_BUILDERS`, `FEATURES`, one file per section (`v6/battery.rs`: the `battery` section) |
 | `src/dbus/emit.rs` | Pure signal planning (`plan_v5`, `plan_v6`) and `send` |
 | `src/dbus/state.rs` | `State` shared by both interfaces (`Generation`, verdict `since`) |
 | `src/bin/usbeehived.rs` | D-Bus daemon entrypoint (zbus + hot-plug thread) |
@@ -245,6 +253,7 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `tests/fixture_builder.rs` | Programmatic sysfs-tree builder |
 | `tests/golden.rs` + `tests/golden/` | Byte-for-byte golden output tests and their committed views |
 | `tests/dbus_v6_interface.rs` | Devices6 entries, sections, verdicts and signal plans on fixtures |
+| `tests/battery_scenarios.rs` | Power-supply reader, battery verdicts, the on-battery hold, capacity-free fingerprints |
 | `scripts/dbus-smoke.sh` | Live-bus smoke test of both interfaces |
 
 ## Release

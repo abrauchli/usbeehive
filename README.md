@@ -36,7 +36,8 @@ The Rust rewrite is forked from
 - **Cable e-marker info**: cable speed capability, current rating (3A/5A), active vs passive, cable vendor
 - **Charger PDO list**: every voltage / current profile the charger advertises, with the active profile highlighted
 - **Charging diagnostics**: identifies bottlenecks — cable limiting speed, charger undersized, etc.
-- **Live wattage** (UCSI): `voltage_now × current_now`, exposed as `negotiatedPowerMW` in JSON output and via `TypeCPowerSupply::negotiated_power_mw()` in the library.
+- **Battery-aware charging**: reads the laptop battery, so a small draw is explained (charge limit reached, battery full, charging on hold, running on battery with a charger connected) instead of blamed on the charger
+- **Negotiated operating point** (UCSI): `voltage_now × current_now`, the sink's request rather than a metered flow, exposed as `negotiatedPowerMW` in JSON output and via `TypeCPowerSupply::negotiated_power_mw()` in the library.
 - **Partner identity**: decoded from PD Discover Identity VDOs
 
 ## Install
@@ -217,12 +218,17 @@ Each entry is a typed core plus named sections,
 `(ssssssa{sv})` = `(id, category, status, headline, subtitle, icon,
 sections)`. Sections are dictionaries keyed by section name: `identity`,
 `link`, `topology` (including hub depth), `power` (including the PDO list),
-`typec`, `cable`, `trust`, `kernel` and `verdicts`. Enum values are
+`typec`, `cable`, `trust`, `kernel`, `battery` (Type-C entries, while a
+system battery exists) and `verdicts`. Enum values are
 lower_snake_case tokens (`unknown` when the daemon cannot map a value),
 an absent key means unknown, and a flag known to be false is sent as
 `false`. Every verdict (`data_rate`, `charging`, `hub_power`) uses one
 envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
-`facts`, `since_generation`. Clients ignore keys, sections and tokens they
+`facts`, `since_generation`. The `charging` family knows the battery:
+`battery_full`, `charge_limit_reached`, `firmware_charge_limit`,
+`charging_on_hold`, `not_charging` and `on_battery_with_charger`; the
+daemon (like `usbeehive --watch`) reports `on_battery_with_charger` only
+after it has lasted 5 s. Clients ignore keys, sections and tokens they
 do not know.
 
 | Member | Kind | Notes |
@@ -319,7 +325,7 @@ The CHANGELOG has the full break-by-break migration table.
 
 ## How it works
 
-usbeehive reads three areas of the Linux sysfs filesystem. No root access
+usbeehive reads four areas of the Linux sysfs filesystem. No root access
 required for basic info:
 
 | sysfs path | Provides |
@@ -327,7 +333,8 @@ required for basic info:
 | `/sys/bus/usb/devices/` | All USB devices: vendor, product, speed, power, class, interfaces, topology |
 | `/sys/class/typec/` | USB-C port state: connection, roles, cable e-marker, partner identity |
 | `/sys/class/usb_power_delivery/` | PD negotiation: PDO list from charger, active profile, PPS ranges |
-| `/sys/class/power_supply/ucsi-source-psy-*` | Live `voltage_now × current_now` charging readout |
+| `/sys/class/power_supply/ucsi-source-psy-*` | Negotiated operating point (`voltage_now × current_now`, the sink's request, not a metered flow) |
+| `/sys/class/power_supply/` | System batteries and AC supplies, chosen by `type` and `scope`: status, capacity, charge limit, charge behaviour and type, online |
 
 Hotplug uses `libudev` to detect connect/disconnect events in real time.
 

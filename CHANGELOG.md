@@ -66,6 +66,35 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   battery takes more power than the PDO the live voltage points at, no PDO
   is active, `contract_mw` is 0, `pd_contract` is absent and the charging
   verdict no longer claims that contract (CHG-02).
+- Devices6 `typec_port` entries carry a `battery` section while a system
+  battery exists: `battery.name`, `battery.status`, `battery.capacity_pct`,
+  `battery.charge_end_threshold_pct`, `battery.charge_behaviour`,
+  `battery.charge_type` and `battery.ac_online` (absent fact, no key;
+  unmapped kernel value, `unknown`). `Features` gains `battery` (CHG-01).
+- The Devices6 `charging` verdict family gains `battery_full`,
+  `charge_limit_reached`, `firmware_charge_limit`, `charging_on_hold`,
+  `not_charging` and `on_battery_with_charger`, with the facts
+  `battery_status`, `capacity_pct`, `charge_end_threshold_pct`,
+  `charge_behaviour`, `charge_type`, `charger_max_mw` and `requested_mw`.
+  In `usbeehived` and `--watch`, `on_battery_with_charger` appears only
+  after the condition has held for 5 s; one-shot `usbeehive` reports it at
+  once (CHG-02, CHG-03).
+- New `--json` and model (CLI SnapshotJson) fields on Type-C summaries:
+  `battery` (the system battery, with `charge_power_mw` while it charges)
+  and `charging` (the battery-aware charging diagnostic), each omitted when
+  absent. Devices5 `SnapshotJson` clears both and stays byte-identical
+  (CHG-01, CHG-02).
+- CLI and Devices6 charging text say the charger "offers" its power and
+  drop the "often a battery charge limit or thermal policy" hedge; the
+  battery codes explain a small draw instead. The `hub_power` detail says
+  it sums the children's declared maxima (bMaxPower), not their draw. No
+  verdict, CLI line or golden says UCSI figures are delivered or measured
+  (CHG-04).
+- A Devices6 `DevicesChanged` kind `changed` fires for a battery status,
+  end threshold, charge behaviour, charge type or AC online change on a
+  Type-C entry; a capacity tick or a charge-power reading alone fires
+  nothing. Devices5 strings, keys, values, `charging_diag` and signals are
+  unchanged by the battery (CHG-03).
 
 ### Added
 
@@ -117,6 +146,33 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   - `dbus::Devices6Iface`, `dbus::emit` (pure signal planning) and
     `dbus::DEVICES5_PROPERTY_KEYS`.
 
+- **System battery and AC supplies (CHG-01).** `Sysfs::power_supplies`
+  reads `/sys/class/power_supply`, choosing supplies by `type` and `scope`,
+  never by name: a `scope=Device` supply (a Bluetooth mouse's
+  `hid-<MAC>-battery`) is skipped. Several batteries aggregate into one
+  `battery::BatteryState` (status, capacity, end threshold, charge
+  behaviour and type, AC online, charge power) on every Type-C summary.
+  Library: the `battery` module, `BuildContext::with_battery`,
+  `DeviceSummary::battery`.
+
+- **Battery-aware charging verdict (CHG-02).** `ChargingInputs` and
+  `ChargingDiagnostic::evaluate_with_battery` run an ordered rule list
+  (`CHARGING_RULES`) over the base classification, so a laptop at its
+  charge limit, full, held by `charge_behaviour` or discharging on a
+  charger says so. `DeviceSummary::charging` carries the result for the CLI
+  and Devices6; `charging_diag` stays the Devices5 value.
+
+- **The 5 s on-battery hold (CHG-03).** `battery::BatteryHold` and
+  `ON_BATTERY_HOLD`, and `DeviceManager::refresh_with_hold`, which holds
+  `on_battery_with_charger` back until it has lasted 5 s and returns the
+  instant to look again. `usbeehived` and `usbeehive --watch` wake
+  themselves at that instant; `DeviceManager::refresh` never holds.
+
+- **`power_supply` uevents.** `usbeehived` (`DAEMON_SUBSYSTEMS`) and
+  `usbeehive --watch` (`WATCH_SUBSYSTEMS`) also follow `power_supply`, so a
+  battery or AC change is picked up without a USB event. The library
+  `WatchConfig::default` stays `usb` and `typec`.
+
 - **`scripts/dbus-smoke.sh`.** Builds `usbeehived`, runs it on a private
   bus under `dbus-run-session` and checks both interfaces, `Generation`
   and the `NoSuchDevice` error name with `gdbus`.
@@ -127,8 +183,9 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   PD capabilities, the UCSI source power supplies, Thunderbolt) into
   `DIR`, recreating the class and bus links, and writes
   `DIR/usbeehive-reference.json`, the `--json` output rendered from the
-  capture. Other power supplies (laptop batteries, the `hid-<MAC>-battery`
-  of Bluetooth peripherals) are left out. USB `serial`, power-supply
+  capture, plus the system batteries and AC supplies. `scope=Device`
+  supplies (the `hid-<MAC>-battery` of Bluetooth peripherals) are left
+  out. USB `serial`, power-supply
   serial numbers and the Thunderbolt `unique_id`, `key` and `boot_acl` are
   stripped, and the USB BOS Container ID (a per-unit UUID) is zeroed, so
   the replay lacks `usb_bos_container_id`. Replay with `usbeehive --sysfs-root DIR`. `DIR` must be missing
@@ -244,6 +301,23 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `typec`, `context`) and `src/dbus/` (`state`, `v5`, `v6` with one file
   per section, `emit`); every public path is unchanged.
 
+- **`Bottleneck` gains six battery variants (breaking, for 0.13).**
+  `BatteryFull`, `ChargeLimitReached`, `FirmwareChargeLimit`,
+  `ChargingOnHold`, `NotCharging` and `OnBatteryWithCharger`; an exhaustive
+  `match` outside the crate needs the new arms. `BuildContext` gains
+  `battery`, `on_battery_pending` and `ucsi_distrusted`, and
+  `dbus::State` gains `battery_hold` and `battery_wake`.
+
+- **`SnapshotDiff::state_changed` is judged on its own.** It used to be a
+  subset of `changed`. Its fingerprint now also covers the battery facts
+  (never capacity or charge power), so it can list an id that `changed`
+  does not; `SnapshotDiff::is_empty` counts it.
+
+- **`usbeehive --watch` repaints only when something changed.** It renders
+  every refresh but paints only the first one, a hold-deadline wake, or a
+  render that differs from what is on screen, so a battery capacity tick
+  no longer redraws the terminal.
+
 ### Deprecated
 
 - **`org.usbeehive.Devices5`.** Use `org.usbeehive.Devices6`. Devices5
@@ -269,7 +343,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   active, the contract is unknown, the UCSI `pd_contract` and its operating
   power are dropped, and the charging verdict falls back to the charger's
   highest offer. A battery charging within the inferred PDO, or one that is
-  discharging or full, keeps the inference as before.
+  discharging or full, keeps the inference as before. In `usbeehived`,
+  `--watch` and any `DeviceManager` refreshed repeatedly, a distrusted
+  reading stays distrusted while the port reads the same voltage, so a
+  battery tapering through that PDO's power near full does not flip the
+  contract, and the change signals, back and forth.
 
 - **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
   PD 2.0 Cable VDOs use bits 10..7 for SuperSpeed directionality, which the
@@ -377,6 +455,15 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `--capture-sysfs`.
 - `examples/decode_cable_vdo.rs` takes an optional PD revision; the stale
   `-p usbeehive-core` run lines in the examples are fixed.
+
+- `tests/battery_scenarios.rs` and `write_power_supply` in
+  `tests/fixture_builder.rs` cover the power-supply reader, the battery
+  verdicts, the 5 s hold, the capacity-free fingerprint and the Lenovo
+  UCSI findings; seven battery goldens (`battery_full`,
+  `battery_charge_limit_reached`, `battery_firmware_long_life`,
+  `battery_on_hold`, `on_battery_with_charger`, `hid_battery_only`,
+  `lenovo_ucsi_65w_pps`) and a scan of every golden view for "delivered"
+  and "measured".
 
 ## [0.12.1] - 2026-09-17
 
