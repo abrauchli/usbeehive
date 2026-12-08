@@ -220,9 +220,9 @@ sections)`. Sections are dictionaries keyed by section name: `identity`,
 `typec`, `cable`, `trust`, `kernel` and `verdicts`. Enum values are
 lower_snake_case tokens (`unknown` when the daemon cannot map a value),
 an absent key means unknown, and a flag known to be false is sent as
-`false`. Every verdict (`data_rate`, `charging`, `hub_power`) uses one
-envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
-`facts`, `since_generation`. Clients ignore keys, sections and tokens they
+`false`. Every verdict (`data_rate`, `charging`, `hub_power`, `fault`)
+uses one envelope: `family`, `code`, `severity`, `culprit`, `summary`,
+`detail`, `facts`, `since_generation`. Clients ignore keys, sections and tokens they
 do not know.
 
 | Member | Kind | Notes |
@@ -235,9 +235,22 @@ do not know.
 | `DeviceCount` | property `u` | Number of entries. |
 | `SchemaVersion` | property `u` | Additive revision of the interface (1). |
 | `Generation` | property `u` | `0` before the first enumeration, `1` after it, then one more per refresh that sends a Devices6 signal. |
-| `Features` | property `as` | Sections and verdict families this daemon populates (`identity`, …, `verdict:data_rate`). |
-| `DevicesChanged` | signal `(ussa(ss)a{sv})` | `(generation, kind, root_id, members, detail)`; `kind` is `added`, `removed` or `changed`. |
+| `Features` | property `as` | Sections and verdict families this daemon populates (`identity`, …, `verdict:data_rate`, `verdict:fault`). |
+| `DevicesChanged` | signal `(ussa(ss)a{sv})` | `(generation, kind, root_id, members, detail)`; `kind` is `added`, `removed`, `changed` or `reconnected`; `detail` holds `notable`, `reason` (`hotplug`, `state_change`, `refresh`, `resume`) and, for `reconnected` only, `previous_ids`. |
 | `VerdictChanged` | signal `(sssa{sv})` | `(id, family, change, verdict)`; `change` is `raised`, `updated` or `cleared`. |
+
+Live events are grouped per dock and per settle window: the daemon waits
+about 1.5 s after the last uevent, then sends one `DevicesChanged` per
+group, rooted at its topmost changed entry, with a USB 3 dock's two bus
+trees and its Type-C port folded together. A replug inside the window is
+one `reconnected` event whose `previous_ids` name each member's id before
+(they differ when the dock came back on new bus numbers). After a suspend
+every event reads `reason` `resume` and nothing is `notable`. The `fault`
+verdicts (`over_current`, a hub port reported an over-current condition;
+`reenumerated`, the device enumerated again while its Type-C partner stayed
+attached) are hedged hints, raised only and never `cleared`, counted in
+`kernel.over_current_count` and `kernel.reenumeration_count`; the one-shot
+CLI never shows them.
 
 ```sh
 gdbus call --session --dest org.usbeehive.Devices \

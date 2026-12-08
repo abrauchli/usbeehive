@@ -41,6 +41,34 @@
 //! the lock and sent after it drops: the Devices5 plan first, then the
 //! Devices6 plan.
 //!
+//! # Live events
+//!
+//! - **Grouping.** Devices6 `DevicesChanged` sends one event per group, not
+//!   per entry: `group.rs` folds every entry that changed in one refresh
+//!   under its topmost changed ancestor, linking the USB bus chain, a USB 3
+//!   hub's USB 2 companion and the Type-C port a partner tree hangs off. A
+//!   USB 3 dock behind a Type-C port is one `added` and one `removed`.
+//! - **`reconnected`.** A same-location replug inside one refresh (the
+//!   device enumerated again with the same headline) is one `reconnected`
+//!   event with `detail.previous_ids` parallel to `members`. A dock that
+//!   comes back on new bus numbers pairs its removed and added groups by
+//!   location key, headline and SuperSpeed-ness; anything short of a full
+//!   match stays `removed` plus `added`.
+//! - **`resume`.** [`State`] samples CLOCK_BOOTTIME and CLOCK_MONOTONIC on
+//!   every refresh ([`crate::resume::ResumeDetector`]); inside the resume
+//!   window [`State::resumed`] is set and every event carries `reason`
+//!   `resume` with `notable` false.
+//! - **Settle window.** `usbeehived` waits about 1.5 s after the last uevent
+//!   before it refreshes (5 s at most during a steady burst), so one dock
+//!   plug is one refresh.
+//! - **Fault hints.** [`State::new`] enables the [`crate::fault`] tracker on
+//!   its `DeviceManager`; the daemon forwards `OVER_CURRENT_*` uevents
+//!   through [`State::note_over_current`]. The tracker raises the `fault`
+//!   verdict (`over_current`, `reenumerated`) and the `kernel` keys
+//!   `over_current_count` and `reenumeration_count`. A `fault` verdict is
+//!   only raised, never `cleared`; nothing is counted inside the resume
+//!   window, and the one-shot CLI, which never enables tracking, shows none.
+//!
 //! # Wire surface
 //!
 //! Bus name: `org.usbeehive.Devices`
