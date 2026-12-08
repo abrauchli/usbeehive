@@ -134,6 +134,17 @@ fn write_adapter_behind_usb2_hub(r: &Path) {
     link_device_port(r, "2-1.1", &hub_port1);
 }
 
+/// The adapter-behind-hub fixture plus its netdev: a 1 GbE link up on the
+/// AX88179A `2-1.1`, whose USB link the USB 2.0 hub `2-1` holds at 480 Mbps.
+fn write_nic_behind_usb2_hub(r: &Path) {
+    write_adapter_behind_usb2_hub(r);
+    let nic = NetdevFixture {
+        tx_errors: Some("3"),
+        ..NetdevFixture::up("enp0s20f0u1u1", "1000")
+    };
+    write_usb_netdev(r, &nic, "2-1.1", "2-1.1:1.0");
+}
+
 // --- helpers -------------------------------------------------------------
 
 fn make_state(root: &Path) -> Arc<Mutex<State>> {
@@ -1099,10 +1110,12 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "typec",
             "cable",
             "trust",
+            "network",
             "kernel",
             "verdicts",
             "verdict:charging",
             "verdict:data_rate",
+            "verdict:network",
             "verdict:hub_power",
         ]
     );
@@ -1110,6 +1123,45 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     for e in iface.entries() {
         for name in e.sections.keys() {
             assert!(features.contains(&name.as_str()), "{name} not in Features");
+        }
+    }
+}
+
+#[test]
+fn nic_behind_a_usb2_hub_publishes_its_network_section_and_verdict() {
+    let root = TempRoot::new("dbus6-network");
+    let iface = iface_over(&root, write_nic_behind_usb2_hub);
+    let nic = entry_by_id(&iface, "usb:2-1.1");
+
+    let net = section(&nic, "network");
+    assert_eq!(string(&net["ifname"]), "enp0s20f0u1u1");
+    assert_eq!(uint(&net["speed_mbps"]), 1000);
+    assert_eq!(string(&net["duplex"]), "full");
+    assert!(boolean(&net["carrier"]));
+    assert_eq!(string(&net["operstate"]), "up");
+    assert_eq!(uint(&net["rx_errors_count"]), 0);
+    assert_eq!(uint(&net["tx_errors_count"]), 3);
+    assert!(!net.contains_key("adapter_max_mbps"), "no ethtool probe");
+
+    let v = verdict_of(&nic, "network").expect("network verdict");
+    assert_eq!(string(&v["code"]), "usb_link_limits");
+    assert_eq!(string(&v["severity"]), "notice");
+    assert_eq!(string(&v["culprit"]), "hub");
+    assert_eq!(uint(&v["since_generation"]), 1);
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["net_speed_mbps"]), 1000);
+    assert_eq!(uint(&facts["usb_speed_mbps"]), 480);
+    assert_eq!(string(&facts["limiting_hub_id"]), "usb:2-1");
+
+    // Only the adapter's entry carries the section.
+    let hub = entry_by_id(&iface, "usb:2-1");
+    assert!(!hub.sections.contains_key("network"));
+    for e in iface.entries() {
+        for name in e.sections.keys() {
+            assert!(
+                usbeehive::dbus::v6::FEATURES.contains(&name.as_str()),
+                "{name} not in Features"
+            );
         }
     }
 }

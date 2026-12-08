@@ -32,6 +32,7 @@ mod cable;
 mod identity;
 mod kernel;
 mod link;
+mod network;
 mod power;
 mod topology;
 mod trust;
@@ -119,13 +120,14 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     typec::typec,
     cable::cable,
     trust::trust,
+    network::network,
     kernel::kernel,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
 /// `Features`): the populated sections, then one `verdict:<family>` name
 /// per verdict family with a producer (D-23). Lists only what is populated;
-/// Phases 4-8 append their section (`battery`, `network`, `display`) and
+/// Phases 4, 5, 7 and 8 append their section (`battery`, `display`) and
 /// `verdict:<family>` names here.
 pub const FEATURES: &[&str] = &[
     "identity",
@@ -135,10 +137,12 @@ pub const FEATURES: &[&str] = &[
     "typec",
     "cable",
     "trust",
+    "network",
     "kernel",
     "verdicts",
     "verdict:charging",
     "verdict:data_rate",
+    "verdict:network",
     "verdict:hub_power",
 ];
 
@@ -432,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn features_list_the_phase_3_sections_and_families() {
+    fn features_list_the_populated_sections_and_families() {
         assert_eq!(
             FEATURES,
             [
@@ -443,14 +447,16 @@ mod tests {
                 "typec",
                 "cable",
                 "trust",
+                "network",
                 "kernel",
                 "verdicts",
                 "verdict:charging",
                 "verdict:data_rate",
+                "verdict:network",
                 "verdict:hub_power",
             ]
         );
-        assert_eq!(SECTION_BUILDERS.len(), 8, "one builder per a{{sv}} section");
+        assert_eq!(SECTION_BUILDERS.len(), 9, "one builder per a{{sv}} section");
     }
 
     #[test]

@@ -31,7 +31,7 @@
 //! | `state.rs` | [`State`]: the shared `DeviceManager`, `Generation`, verdict `since_generation` bookkeeping |
 //! | `v5.rs` | Devices5: [`DevicesIface`], the wire types ([`DeviceEntry`], [`PowerEntry`], [`PdoEntry`], [`DiagnosticEntry`]), the property allowlist and the introspection pin |
 //! | `v6.rs` | Devices6: [`Devices6Iface`], [`v6::Entry`], the section registry (`SECTION_BUILDERS`), [`v6::FEATURES`] |
-//! | `v6/<section>.rs` | One Devices6 section builder each: `identity`, `link`, `topology`, `power`, `typec`, `cable`, `trust`, `kernel`, `verdicts` |
+//! | `v6/<section>.rs` | One Devices6 section builder each: `identity`, `link`, `topology`, `power`, `typec`, `cable`, `trust`, `network`, `kernel`, `verdicts` |
 //! | `emit.rs` | [`emit`]: pure signal planning for both interfaces ([`emit::plan_v5`], [`emit::plan_v6`]) and [`emit::send`] |
 //!
 //! The state is held behind an `Arc<Mutex<…>>` so the daemon's background
