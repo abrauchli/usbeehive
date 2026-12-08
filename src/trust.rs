@@ -22,7 +22,7 @@
 
 use crate::cable::CableInfo;
 use crate::datalink::DataLinkVerdict;
-use crate::pd::{cable_decode_warning_label, decode_id_header, CableDecodeWarning, ProductType};
+use crate::pd::{decode_id_header, CableDecodeWarning, ProductType};
 use crate::summary::{Category, DeviceSummary};
 use crate::typec::TypeCPort;
 use crate::vendor;
@@ -164,6 +164,10 @@ impl TrustFlag {
         let code = match w {
             CableDecodeWarning::ReservedSpeed(_) => FlagCode::ReservedSpeed,
             CableDecodeWarning::ReservedCurrent(_) => FlagCode::ReservedCurrent,
+            CableDecodeWarning::InvalidVdoVersion(_) => FlagCode::InvalidVdoVersion,
+            CableDecodeWarning::InvalidTermination(_) => FlagCode::InvalidTermination,
+            CableDecodeWarning::EprWith20vMax => FlagCode::EprWith20vMax,
+            CableDecodeWarning::ReservedLatency(_) => FlagCode::ReservedLatency,
         };
         TrustFlag {
             code,
@@ -177,7 +181,26 @@ impl TrustFlag {
     /// cable's vendor ID (for [`FlagCode::VidUnknown`]).
     pub fn sentence(&self, vid: u16) -> String {
         if let Some(w) = self.warning {
-            return format!("the e-marker uses a {}", cable_decode_warning_label(w));
+            return match w {
+                CableDecodeWarning::ReservedSpeed(n) => {
+                    format!("the e-marker uses a reserved speed value {n}")
+                }
+                CableDecodeWarning::ReservedCurrent(n) => {
+                    format!("the e-marker uses a reserved current value {n}")
+                }
+                CableDecodeWarning::ReservedLatency(n) => {
+                    format!("the e-marker uses a reserved latency value {n}")
+                }
+                CableDecodeWarning::InvalidVdoVersion(n) => {
+                    format!("the e-marker's VDO version {n} is invalid for this cable type")
+                }
+                CableDecodeWarning::InvalidTermination(n) => {
+                    format!("the e-marker's termination value {n} is invalid for this cable type")
+                }
+                CableDecodeWarning::EprWith20vMax => {
+                    "the e-marker claims EPR but a 20 V maximum VBUS".into()
+                }
+            };
         }
         match self.code {
             FlagCode::ZeroVid => "vendor ID is zero; the e-marker may be unprogrammed".into(),
@@ -329,7 +352,9 @@ fn flags(
         // genuine cable that never had a VID burned in; so is one whose
         // partner (not a power brick, whose maker says nothing about the
         // cable) is a known vendor.
-        let vdo_clean = cable.speed.is_some() && cable.decode_warnings.is_empty();
+        let vdo_clean = cable.speed.is_some()
+            && cable.decode_warnings.is_empty()
+            && cable.conformance_warnings.is_empty();
         let severity = if vdo_clean || partner_vouches(port, vendor_name) {
             FlagSeverity::Note
         } else {
@@ -349,7 +374,13 @@ fn flags(
             FlagSeverity::Warning,
         ));
     }
-    out.extend(cable.decode_warnings.iter().map(|&w| TrustFlag::decode(w)));
+    out.extend(
+        cable
+            .decode_warnings
+            .iter()
+            .chain(&cable.conformance_warnings)
+            .map(|&w| TrustFlag::decode(w)),
+    );
     out
 }
 
@@ -469,10 +500,12 @@ mod tests {
     const VPD_HDR: u32 = 6 << 27;
     const DFP_POWER_BRICK: u32 = 3 << 23;
     const APPLE: u32 = 0x05AC;
-    /// Passive Gen 2, 3 A: decodes clean.
-    const CLEAN_VDO: u32 = 2 | (1 << 5);
+    /// Passive Gen 2, 3 A, 1 m latency: decodes clean.
+    const CLEAN_VDO: u32 = 2 | (1 << 5) | (1 << 13);
     /// Reserved speed 5.
-    const RESERVED_SPEED_VDO: u32 = 5 | (1 << 5);
+    const RESERVED_SPEED_VDO: u32 = 5 | (1 << 5) | (1 << 13);
+    /// Passive Gen 2, 5 A, EPR capable with a 20 V maximum, 1 m latency.
+    const EPR_20V_VDO: u32 = 2 | (2 << 5) | (1 << 13) | (1 << 17);
 
     fn port(vdos: Option<Vec<u32>>, partner_hdr: Option<u32>) -> (TypeCPort, CableInfo) {
         let cable = TypeCCable {
@@ -587,6 +620,39 @@ mod tests {
         assert_eq!(codes(&r), [("reserved_bits", "warning", "trust")]);
     }
 
+    #[test]
+    fn conformance_warnings_are_decode_flags() {
+        // Latency 0 (reserved) on an otherwise clean VDO.
+        let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, 2 | (1 << 5)]), None);
+        assert_eq!(codes(&r), [("reserved_latency", "warning", "decode")]);
+        assert_eq!(r.state, TrustState::Warned);
+        // It also takes the corroboration away from a zero VID.
+        let r = graded(Some(vec![PASSIVE_HDR, 0, 0, 2 | (1 << 5)]), None);
+        assert_eq!(r.flags[0].severity, FlagSeverity::Warning);
+    }
+
+    #[test]
+    fn epr_with_a_20v_maximum_is_the_epr_contradiction() {
+        let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, EPR_20V_VDO]), None);
+        assert_eq!(codes(&r), [("epr_with_20v_max", "warning", "decode")]);
+        assert_eq!(r.state, TrustState::Warned);
+        assert!(r.epr_contradiction());
+        let v = producer(&summary_with(r)).unwrap();
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("epr_contradiction", Severity::Warning, Culprit::Cable)
+        );
+        assert_eq!(
+            v.facts,
+            [("cable_max_vbus_mv".into(), FactValue::UInt(20_000))]
+        );
+        // 50 V with the EPR bit: no contradiction.
+        let vdo = EPR_20V_VDO | (3 << 9);
+        let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
+        assert!(!r.epr_contradiction());
+        assert_eq!(r.state, TrustState::Clean);
+    }
+
     fn summary_with(report: TrustReport) -> DeviceSummary {
         let mut s = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
         s.trust = Some(report);
@@ -655,6 +721,8 @@ mod tests {
             graded(Some(vec![PASSIVE_HDR, 0, 0, RESERVED_SPEED_VDO]), None),
             graded(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None),
             graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO]), None),
+            graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, EPR_20V_VDO]), None),
+            graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, 1 << 21]), None),
         ];
         for r in reports {
             let v = producer(&summary_with(r.clone())).unwrap();

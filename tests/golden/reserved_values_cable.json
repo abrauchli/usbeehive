@@ -75,6 +75,11 @@
           "code": "reserved_current",
           "kind": "decode",
           "severity": "warning"
+        },
+        {
+          "code": "reserved_latency",
+          "kind": "decode",
+          "severity": "warning"
         }
       ],
       "state": "warned"

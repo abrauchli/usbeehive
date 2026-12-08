@@ -1,0 +1,89 @@
+[
+  {
+    "cable": {
+      "current": "5A",
+      "maxWatts": 100,
+      "speed": "USB 3.2 Gen 2 (10 Gbps)",
+      "type": "passive",
+      "vendorId": "0x05ac",
+      "vendorName": "Apple"
+    },
+    "category": "typec",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 3.2 Gen 2 (10 Gbps)"
+      ],
+      [
+        "cable_max_current",
+        "5A"
+      ],
+      [
+        "cable_max_power",
+        "100W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "",
+    "trust": {
+      "code": "epr_contradiction",
+      "flags": [
+        {
+          "code": "epr_with_20v_max",
+          "kind": "decode",
+          "severity": "warning"
+        }
+      ],
+      "state": "warned"
+    },
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  }
+]

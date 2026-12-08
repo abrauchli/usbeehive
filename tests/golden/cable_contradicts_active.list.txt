@@ -10,7 +10,8 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
-  ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Data link: 5 Gbps — the cable's e-marker claims only 480 Mbps, below the rate the link runs at⟨/⟩
 
 ⟨bold⟩⟨green⟩Portable SSD⟨/⟩

@@ -166,6 +166,17 @@ pub enum CableDecodeWarning {
     ReservedSpeed(u8),
     /// The current field holds a reserved encoding (the raw value).
     ReservedCurrent(u8),
+    /// The PD 3.x VDO version field (bits 23..21) is invalid for the cable
+    /// type (the raw value); see [`cable_conformance_warnings`].
+    InvalidVdoVersion(u8),
+    /// The PD 3.x cable termination field (bits 12..11) is invalid for the
+    /// cable type (the raw value).
+    InvalidTermination(u8),
+    /// A PD 3.x passive cable claims EPR (bit 17) with a 20 V maximum VBUS.
+    EprWith20vMax,
+    /// The PD 3.x cable latency field (bits 16..13) holds a reserved
+    /// encoding for the cable type (the raw value).
+    ReservedLatency(u8),
 }
 
 /// Human-readable label for a [`CableDecodeWarning`], e.g.
@@ -174,6 +185,10 @@ pub fn cable_decode_warning_label(w: CableDecodeWarning) -> String {
     match w {
         CableDecodeWarning::ReservedSpeed(n) => format!("reserved speed value {n}"),
         CableDecodeWarning::ReservedCurrent(n) => format!("reserved current value {n}"),
+        CableDecodeWarning::InvalidVdoVersion(n) => format!("invalid VDO version {n}"),
+        CableDecodeWarning::InvalidTermination(n) => format!("invalid termination value {n}"),
+        CableDecodeWarning::EprWith20vMax => "EPR claimed with a 20 V maximum".to_string(),
+        CableDecodeWarning::ReservedLatency(n) => format!("reserved latency value {n}"),
     }
 }
 
@@ -591,9 +606,227 @@ pub fn active_cable_two_lanes(vdo2: u32) -> bool {
     vdo2 & (1 << 3) != 0
 }
 
+/// PD 3.x conformance warnings of a Cable VDO (LINK-04), in field order:
+/// latency, VDO version, termination, then the EPR claim. Call it only for
+/// the [`CableVdoLayout::Pd3`] layout; `kind` is the layout the e-marker
+/// claims (its ID Header product type).
+///
+/// Field positions per the kernel `include/linux/usb/pd_vdo.h` passive and
+/// active Cable VDO; validity rules ported from upstream WhatCable
+/// `PD/USBPDVDO.swift` `decodeCableVDO` (Darryl Morley, MIT):
+///
+/// | Field | Passive valid | Active valid |
+/// |---|---|---|
+/// | latency (bits 16..13) | 1..=8 | 1..=10 |
+/// | VDO version (bits 23..21) | 0 | 0, 2, 3 |
+/// | termination (bits 12..11) | 0, 1 | 2, 3 |
+///
+/// A passive cable with the EPR-capable bit 17 and a max VBUS encoding
+/// (bits 10..9) other than 3 (50 V) gives [`CableDecodeWarning::EprWith20vMax`];
+/// active cables are never flagged for it. Masked shifts only: total over
+/// `u32`. These never enter [`CableVdo::warnings`] (the Devices5
+/// `cable.decode_warning` source).
+pub fn cable_conformance_warnings(vdo: u32, kind: CableKind) -> Vec<CableDecodeWarning> {
+    let active = kind == CableKind::Active;
+    let latency = ((vdo >> 13) & 0xF) as u8;
+    let version = ((vdo >> 21) & 0x7) as u8;
+    let termination = ((vdo >> 11) & 0x3) as u8;
+    let mut w = Vec::new();
+    let latency_reserved = latency == 0 || if active { latency >= 11 } else { latency >= 9 };
+    if latency_reserved {
+        w.push(CableDecodeWarning::ReservedLatency(latency));
+    }
+    let version_valid = if active {
+        matches!(version, 0 | 2 | 3)
+    } else {
+        version == 0
+    };
+    if !version_valid {
+        w.push(CableDecodeWarning::InvalidVdoVersion(version));
+    }
+    let termination_valid = if active {
+        termination >= 2
+    } else {
+        termination <= 1
+    };
+    if !termination_valid {
+        w.push(CableDecodeWarning::InvalidTermination(termination));
+    }
+    if !active && (vdo >> 17) & 1 != 0 && (vdo >> 9) & 0x3 != 3 {
+        w.push(CableDecodeWarning::EprWith20vMax);
+    }
+    w
+}
+
+/// The far-end plug of a PD 3.x Cable VDO, bits 19..18 (kernel `pd_vdo.h`
+/// `CABLE_CTYPE` 2, `CABLE_CAPTIVE` 3; spec table 4.39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum CablePlug {
+    /// `10b`: a USB Type-C plug.
+    TypeC,
+    /// `11b`: captive cable.
+    Captive,
+    /// `00b` / `01b`: reserved in PD 3.x (Type-A / Type-B in older
+    /// revisions).
+    Reserved,
+}
+
+/// Decode the plug field (bits 19..18) of a PD 3.x Cable VDO. Total over
+/// `u32`.
+pub fn cable_plug(vdo: u32) -> CablePlug {
+    match (vdo >> 18) & 0x3 {
+        2 => CablePlug::TypeC,
+        3 => CablePlug::Captive,
+        _ => CablePlug::Reserved,
+    }
+}
+
+/// Upper bound of the PD 3.x cable latency bucket in ns, from bits 16..13
+/// (kernel `pd_vdo.h` `CABLE_LATENCY_1M`..`CABLE_LATENCY_7M_PLUS`): 1..=7
+/// give 10..=70 (about 10 ns per meter); 8 (">7 m") is open-ended, so
+/// `None`; an active cable's optical 9 and 10 give 1000 and 2000
+/// (upstream WhatCable `latencyNanoseconds`); 0 and the reserved values give
+/// `None`. Total over `u32`.
+pub fn cable_latency_max_ns(vdo: u32, kind: CableKind) -> Option<u32> {
+    match ((vdo >> 13) & 0xF, kind) {
+        (n @ 1..=7, _) => Some(n * 10),
+        (9, CableKind::Active) => Some(1000),
+        (10, CableKind::Active) => Some(2000),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conformance_vdo_version_per_cable_type() {
+        // Latency 1 m and a valid termination, so only the version varies.
+        let passive = |v: u32| (v << 21) | (1 << 13);
+        let active = |v: u32| (v << 21) | (1 << 13) | (2 << 11);
+        assert!(cable_conformance_warnings(passive(0), CableKind::Passive).is_empty());
+        assert_eq!(
+            cable_conformance_warnings(passive(1), CableKind::Passive),
+            [CableDecodeWarning::InvalidVdoVersion(1)]
+        );
+        for v in [0, 2, 3] {
+            assert!(cable_conformance_warnings(active(v), CableKind::Active).is_empty());
+        }
+        assert_eq!(
+            cable_conformance_warnings(active(1), CableKind::Active),
+            [CableDecodeWarning::InvalidVdoVersion(1)]
+        );
+    }
+
+    #[test]
+    fn conformance_termination_per_cable_type() {
+        let vdo = |t: u32| (t << 11) | (1 << 13);
+        for t in [0, 1] {
+            assert!(cable_conformance_warnings(vdo(t), CableKind::Passive).is_empty());
+        }
+        assert_eq!(
+            cable_conformance_warnings(vdo(2), CableKind::Passive),
+            [CableDecodeWarning::InvalidTermination(2)]
+        );
+        for t in [2, 3] {
+            assert!(cable_conformance_warnings(vdo(t), CableKind::Active).is_empty());
+        }
+        assert_eq!(
+            cable_conformance_warnings(vdo(0), CableKind::Active),
+            [CableDecodeWarning::InvalidTermination(0)]
+        );
+    }
+
+    #[test]
+    fn conformance_epr_with_a_20v_maximum() {
+        let epr = (1 << 17) | (1 << 13);
+        for enc in 0..3 {
+            assert_eq!(
+                cable_conformance_warnings(epr | (enc << 9), CableKind::Passive),
+                [CableDecodeWarning::EprWith20vMax]
+            );
+        }
+        assert!(cable_conformance_warnings(epr | (3 << 9), CableKind::Passive).is_empty());
+        let active = epr | (2 << 11);
+        assert!(cable_conformance_warnings(active, CableKind::Active).is_empty());
+    }
+
+    #[test]
+    fn conformance_latency_reserved_values() {
+        let p = |l: u32| l << 13;
+        let a = |l: u32| (l << 13) | (2 << 11);
+        assert_eq!(
+            cable_conformance_warnings(p(0), CableKind::Passive),
+            [CableDecodeWarning::ReservedLatency(0)]
+        );
+        assert_eq!(
+            cable_conformance_warnings(p(9), CableKind::Passive),
+            [CableDecodeWarning::ReservedLatency(9)]
+        );
+        assert!(cable_conformance_warnings(p(8), CableKind::Passive).is_empty());
+        assert!(cable_conformance_warnings(a(9), CableKind::Active).is_empty());
+        assert!(cable_conformance_warnings(a(10), CableKind::Active).is_empty());
+        assert_eq!(
+            cable_conformance_warnings(a(11), CableKind::Active),
+            [CableDecodeWarning::ReservedLatency(11)]
+        );
+        assert_eq!(
+            cable_conformance_warnings(a(0), CableKind::Active),
+            [CableDecodeWarning::ReservedLatency(0)]
+        );
+    }
+
+    #[test]
+    fn latency_bucket_upper_bounds() {
+        for n in 1..=7 {
+            assert_eq!(
+                cable_latency_max_ns(n << 13, CableKind::Passive),
+                Some(n * 10)
+            );
+        }
+        assert_eq!(cable_latency_max_ns(8 << 13, CableKind::Passive), None);
+        assert_eq!(cable_latency_max_ns(9 << 13, CableKind::Active), Some(1000));
+        assert_eq!(
+            cable_latency_max_ns(10 << 13, CableKind::Active),
+            Some(2000)
+        );
+        assert_eq!(cable_latency_max_ns(9 << 13, CableKind::Passive), None);
+        assert_eq!(cable_latency_max_ns(0, CableKind::Active), None);
+        assert_eq!(cable_latency_max_ns(15 << 13, CableKind::Active), None);
+    }
+
+    #[test]
+    fn plug_bits_19_18() {
+        assert_eq!(cable_plug(2 << 18), CablePlug::TypeC);
+        assert_eq!(cable_plug(3 << 18), CablePlug::Captive);
+        assert_eq!(cable_plug(0), CablePlug::Reserved);
+        assert_eq!(cable_plug(1 << 18), CablePlug::Reserved);
+    }
+
+    #[test]
+    fn conformance_decoders_are_total() {
+        for vdo in [0, u32::MAX, 0xDEAD_BEEF, 0x8000_0001] {
+            for kind in [CableKind::Passive, CableKind::Active] {
+                let _ = cable_conformance_warnings(vdo, kind);
+                let _ = cable_latency_max_ns(vdo, kind);
+            }
+            let _ = cable_plug(vdo);
+        }
+    }
+
+    #[test]
+    fn new_warning_labels() {
+        assert_eq!(
+            cable_decode_warning_label(CableDecodeWarning::ReservedLatency(0)),
+            "reserved latency value 0"
+        );
+        assert_eq!(
+            cable_decode_warning_label(CableDecodeWarning::EprWith20vMax),
+            "EPR claimed with a 20 V maximum"
+        );
+    }
 
     #[test]
     fn tbt3_cable_speed_reads_bits_18_16() {

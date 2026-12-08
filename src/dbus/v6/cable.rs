@@ -6,13 +6,12 @@
 //! believe it. Every enum goes through an explicit `match` to its section 4
 //! token (tables 4.9-4.11). `emarker_read` is `true` or absent, never
 //! `false`: UCSI may hide cable nodes, so "not visible" is not "missing".
-//! The Phase 5 keys (`vendor_source`, `emarker_chip_vendor`,
-//! `fingerprint_name`, `epr_capable`, `plug_type`, `latency_max_ns`) are
-//! not published yet.
+//! `epr_capable`, `plug_type` and `latency_max_ns` (LINK-04) come from the
+//! Cable VDO; `vendor_source` and `fingerprint_name` are not published yet.
 
 use super::{put, SectionMap};
 use crate::cable::CableInfo;
-use crate::pd::{CableCurrent, CableSpeed};
+use crate::pd::{CableCurrent, CablePlug, CableSpeed};
 use crate::summary::{BuildContext, DeviceSummary};
 use crate::typec::TypeCIdentity;
 use crate::vendor;
@@ -32,8 +31,9 @@ pub(super) fn cable_identity(s: &DeviceSummary) -> Option<&TypeCIdentity> {
 /// attached.
 ///
 /// Keys: `speed`, `speed_mbps`, `current`, `max_current_ma`,
-/// `max_power_mw`, `max_vbus_mv`, `type`, `vendor`, `vendor_id`,
-/// `product_id`, `emarker_read`, `vpd`.
+/// `max_power_mw`, `max_vbus_mv`, `epr_capable`, `plug_type`,
+/// `latency_max_ns`, `type`, `vendor`, `vendor_id`, `product_id`,
+/// `emarker_read`, `vpd`.
 pub(super) fn cable(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -60,6 +60,17 @@ pub(super) fn cable(
     }
     if let Some(volts) = c.max_vbus_volts {
         put(&mut map, "max_vbus_mv", volts.saturating_mul(1000));
+    }
+    // Whenever a Cable VDO was decoded: the PD 2.0 layout has no EPR bit,
+    // so `false` there is the e-marker's real answer.
+    if c.vdo_layout.is_some() {
+        put(&mut map, "epr_capable", c.epr_capable);
+    }
+    if let Some(plug) = c.vdo_plug {
+        put(&mut map, "plug_type", plug_token(plug));
+    }
+    if let Some(ns) = c.latency_max_ns {
+        put(&mut map, "latency_max_ns", ns);
     }
     if c.is_active {
         put(&mut map, "type", "active");
@@ -104,6 +115,15 @@ pub(super) fn cable_speed_mbps(s: CableSpeed) -> Option<u32> {
         CableSpeed::Usb4Gen3 => Some(40_000),
         CableSpeed::Usb4Gen4 => Some(80_000),
         CableSpeed::Reserved(_) => None,
+    }
+}
+
+/// Spec table 4.39.
+pub(super) fn plug_token(p: CablePlug) -> &'static str {
+    match p {
+        CablePlug::TypeC => "type_c",
+        CablePlug::Captive => "captive",
+        CablePlug::Reserved => "reserved",
     }
 }
 
@@ -166,8 +186,8 @@ mod tests {
 
     #[test]
     fn emarked_epr_cable_publishes_every_claim() {
-        // 10 Gbps, 5 A, 50 V, EPR capable.
-        let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+        // 10 Gbps, 5 A, 50 V, EPR capable, 2 m (20 ns), Type-C plug.
+        let vdo = 2 | (2 << 5) | (3 << 9) | (2 << 13) | (1 << 17) | (2 << 18);
         let s = with_cable("passive", Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, vdo]));
         let (name, map) = cable(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "cable");
@@ -177,6 +197,9 @@ mod tests {
         assert_eq!(get(&map, "max_current_ma"), Some(&Value::U32(5000)));
         assert_eq!(get(&map, "max_power_mw"), Some(&Value::U32(240_000)));
         assert_eq!(get(&map, "max_vbus_mv"), Some(&Value::U32(50_000)));
+        assert_eq!(get(&map, "epr_capable"), Some(&Value::Bool(true)));
+        assert_eq!(get(&map, "plug_type"), Some(&Value::from("type_c")));
+        assert_eq!(get(&map, "latency_max_ns"), Some(&Value::U32(20)));
         assert_eq!(get(&map, "type"), Some(&Value::from("passive")));
         assert_eq!(get(&map, "vendor"), Some(&Value::from("Apple")));
         assert_eq!(get(&map, "vendor_id"), Some(&Value::U32(0x05AC)));
@@ -229,6 +252,28 @@ mod tests {
         assert_eq!(get(&map, "current"), Some(&Value::from("reserved")));
         for key in ["speed_mbps", "max_current_ma", "max_power_mw"] {
             assert!(!map.contains_key(key), "{key} must be absent");
+        }
+    }
+
+    #[test]
+    fn latency_and_plug_keys_follow_the_vdo() {
+        // Captive plug, latency 8 (open-ended): no latency key.
+        let vdo = 2 | (1 << 5) | (8 << 13) | (3 << 18);
+        let s = with_cable("passive", Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, vdo]));
+        let (_, map) = cable(&s, &BuildContext::default()).unwrap();
+        assert_eq!(get(&map, "plug_type"), Some(&Value::from("captive")));
+        assert_eq!(get(&map, "epr_capable"), Some(&Value::Bool(false)));
+        assert!(!map.contains_key("latency_max_ns"));
+        assert_eq!(plug_token(CablePlug::Reserved), "reserved");
+
+        // A VPD has no Cable VDO: none of the three keys.
+        let s = with_cable(
+            "passive",
+            Some(vec![VPD_HDR | APPLE_VID, 0, 0, 0x1234_5679]),
+        );
+        let (_, map) = cable(&s, &BuildContext::default()).unwrap();
+        for key in ["epr_capable", "plug_type", "latency_max_ns"] {
+            assert!(!map.contains_key(key), "{key} must be absent on a VPD");
         }
     }
 

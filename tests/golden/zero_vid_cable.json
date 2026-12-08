@@ -64,15 +64,20 @@
     "status": "Connected",
     "subtitle": "",
     "trust": {
-      "code": "noted",
+      "code": "warned",
       "flags": [
         {
           "code": "zero_vid",
           "kind": "trust",
-          "severity": "note"
+          "severity": "warning"
+        },
+        {
+          "code": "reserved_latency",
+          "kind": "decode",
+          "severity": "warning"
         }
       ],
-      "state": "noted"
+      "state": "warned"
     },
     "typec": {
       "connected": true,

@@ -959,11 +959,12 @@ fn flag(code: &str, severity: &str, kind: &str) -> (String, String, String) {
 
 #[test]
 fn zero_vid_cable_is_a_trust_note() {
-    // Golden `zero_vid_cable`: vendor ID 0, otherwise clean Cable VDO.
+    // Golden `zero_vid_clean_cable`: vendor ID 0, otherwise well-formed
+    // Cable VDO (Gen 1, 3 A, 1 m latency, Type-C plug).
     let root = TempRoot::new("dbus6-zero-vid");
     let iface = iface_over(&root, |r| {
         write_cable_port(r);
-        write_cable(r, PASSIVE_CABLE, 1 | (1 << 5), "3.0");
+        write_cable(r, PASSIVE_CABLE, CLEAN_GEN1_VDO, "3.1");
     });
     let port = entry_by_id(&iface, "typec:port0");
     assert_eq!(trust_flags(&port), [flag("zero_vid", "note", "trust")]);
@@ -974,8 +975,9 @@ fn zero_vid_cable_is_a_trust_note() {
 
 #[test]
 fn reserved_values_cable_raises_decode_warnings() {
-    // Golden `reserved_values_cable`: reserved speed 5, reserved current 3;
-    // its bits 8..7 are clear, so no reserved_bits flag.
+    // Golden `reserved_values_cable`: reserved speed 5, reserved current 3
+    // and the reserved latency 0; its bits 8..7 are clear, so no
+    // reserved_bits flag.
     let root = TempRoot::new("dbus6-reserved");
     let iface = iface_over(&root, |r| {
         write_cable_port(r);
@@ -987,6 +989,7 @@ fn reserved_values_cable_raises_decode_warnings() {
         [
             flag("reserved_speed", "warning", "decode"),
             flag("reserved_current", "warning", "decode"),
+            flag("reserved_latency", "warning", "decode"),
         ]
     );
     let cable = section(&port, "cable");
@@ -1005,7 +1008,7 @@ fn reserved_bits_are_a_trust_warning() {
         write_cable(
             r,
             PASSIVE_CABLE | APPLE_VID,
-            2 | (2 << 5) | (1 << 7) | (1 << 8),
+            2 | (2 << 5) | (1 << 7) | (1 << 8) | (1 << 13),
             "3.1",
         );
     });
@@ -1017,11 +1020,16 @@ fn reserved_bits_are_a_trust_warning() {
 }
 
 #[test]
-fn clean_emarked_cable_publishes_its_claims_and_an_empty_flag_list() {
+fn emarked_epr_cable_publishes_its_claims() {
+    // Golden `epr_charger_epr_cable`: its Cable VDO leaves the latency field
+    // at the reserved 0 and the plug field at a reserved value.
     let root = TempRoot::new("dbus6-cable");
     let iface = iface_over(&root, write_epr_charger_epr_cable);
     let port = entry_by_id(&iface, "typec:port0");
-    assert!(trust_flags(&port).is_empty(), "read, nothing to flag");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("reserved_latency", "warning", "decode")]
+    );
 
     let cable = section(&port, "cable");
     assert_eq!(string(&cable["speed"]), "usb3_2_gen2");
@@ -1030,6 +1038,9 @@ fn clean_emarked_cable_publishes_its_claims_and_an_empty_flag_list() {
     assert_eq!(uint(&cable["max_current_ma"]), 5000);
     assert_eq!(uint(&cable["max_power_mw"]), 240_000);
     assert_eq!(uint(&cable["max_vbus_mv"]), 50_000);
+    assert!(boolean(&cable["epr_capable"]));
+    assert_eq!(string(&cable["plug_type"]), "reserved");
+    assert!(!cable.contains_key("latency_max_ns"), "reserved latency");
     assert_eq!(string(&cable["type"]), "passive");
     assert_eq!(string(&cable["vendor"]), "Apple");
     assert_eq!(uint(&cable["vendor_id"]), 0x05AC);
@@ -1066,6 +1077,10 @@ fn vpd_identity_and_a_port_without_cable_vdos() {
         "not read is not clean"
     );
 }
+
+/// A well-formed PD 3.x passive Cable VDO: Gen 1, 3 A, 1 m latency (bits
+/// 16..13), Type-C plug (bits 19..18).
+const CLEAN_GEN1_VDO: u32 = 1 | (1 << 5) | (1 << 13) | (2 << 18);
 
 /// `(code, severity, culprit)` of the entry's `cable_trust` verdict and its
 /// facts as `(key, u32)` pairs.
@@ -1110,11 +1125,32 @@ fn cable_trust_states_and_flags() {
         (triple("not_read", "info", "unknown"), vec![])
     );
 
+    // A known vendor and a well-formed Cable VDO: clean, an empty list.
+    let root = TempRoot::new("dbus6-trust-clean");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, CLEAN_GEN1_VDO, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "clean");
+    assert!(trust_flags(&port).is_empty(), "read, nothing to flag");
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("clean", "info", "none"),
+            vec![("notes_count".into(), 0), ("warnings_count".into(), 0)]
+        )
+    );
+    let cable = section(&port, "cable");
+    assert_eq!(uint(&cable["latency_max_ns"]), 10);
+    assert_eq!(string(&cable["plug_type"]), "type_c");
+    assert!(!boolean(&cable["epr_capable"]));
+
     // Zero VID with a clean Cable VDO: one note.
     let root = TempRoot::new("dbus6-trust-noted");
     let iface = iface_over(&root, |r| {
         write_cable_port(r);
-        write_cable(r, PASSIVE_CABLE, 1 | (1 << 5), "3.0");
+        write_cable(r, PASSIVE_CABLE, CLEAN_GEN1_VDO, "3.1");
     });
     let port = entry_by_id(&iface, "typec:port0");
     assert_eq!(string(&section(&port, "trust")["state"]), "noted");
@@ -1131,7 +1167,7 @@ fn cable_trust_states_and_flags() {
     let root = TempRoot::new("dbus6-trust-warned");
     let iface = iface_over(&root, |r| {
         write_cable_port(r);
-        write_cable(r, PASSIVE_CABLE | 0x1234, 1 | (1 << 5), "3.0");
+        write_cable(r, PASSIVE_CABLE | 0x1234, CLEAN_GEN1_VDO, "3.1");
     });
     let port = entry_by_id(&iface, "typec:port0");
     assert_eq!(string(&section(&port, "trust")["state"]), "warned");
@@ -1151,6 +1187,28 @@ fn cable_trust_states_and_flags() {
             vec![("notes_count".into(), 0), ("warnings_count".into(), 1)]
         )
     );
+
+    // Golden `epr_with_20v_max`: the one warning-level cable_trust code.
+    let root = TempRoot::new("dbus6-trust-epr");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        let vdo = 2 | (2 << 5) | (1 << 13) | (1 << 17) | (2 << 18);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, vdo, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "warned");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("epr_with_20v_max", "warning", "decode")]
+    );
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("epr_contradiction", "warning", "cable"),
+            vec![("cable_max_vbus_mv".into(), 20_000)]
+        )
+    );
+    assert!(boolean(&section(&port, "cable")["epr_capable"]));
 }
 
 #[test]

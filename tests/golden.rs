@@ -119,6 +119,8 @@ const SCENARIOS: &[&str] = &[
     "unknown_cable_no_emarker",
     "cable_contradicts_active",
     "cable_not_read",
+    "epr_with_20v_max",
+    "zero_vid_clean_cable",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -547,7 +549,9 @@ fn passive_vdo_bit3() {
     render_scenario("passive_vdo_bit3", r, false);
 }
 
-/// A blank e-marker: vendor ID 0 with an otherwise clean Cable VDO.
+/// A blank e-marker: vendor ID 0 on a Cable VDO that leaves the latency field
+/// at the reserved 0, so nothing corroborates the cable and the zero VID is a
+/// warning (`zero_vid_clean_cable` is the well-formed case).
 #[test]
 fn zero_vid_cable() {
     let root = TempRoot::new("golden-zero_vid_cable");
@@ -570,6 +574,37 @@ fn cable_not_read() {
     write_attr(&dir, "type", "passive");
     write_attr(&dir, "plug_type", "type-c");
     render_scenario("cable_not_read", r, false);
+}
+
+/// PD 3.x Cable VDO latency 1 (about 1 m, bits 16..13): a well-formed
+/// e-marker sets it; 0 is reserved.
+const LATENCY_1M: u32 = 1 << 13;
+/// PD 3.x Cable VDO plug field (bits 19..18): Type-C plug.
+const PLUG_TYPE_C: u32 = 2 << 18;
+
+/// A passive cable whose e-marker claims EPR (bit 17) but a 20 V maximum
+/// VBUS (bits 10..9 = 0), 5 A, 10 Gbps: the two fields contradict each
+/// other, the one warning-level cable trust finding (D-02).
+#[test]
+fn epr_with_20v_max() {
+    let root = TempRoot::new("golden-epr_with_20v_max");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 2 | (2 << 5) | LATENCY_1M | (1 << 17) | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("epr_with_20v_max", r, false);
+}
+
+/// A blank e-marker on an otherwise well-formed PD 3.x Cable VDO (Gen 1,
+/// 3 A, 1 m, Type-C plug): the zero vendor ID is a note (LINK-04).
+#[test]
+fn zero_vid_clean_cable() {
+    let root = TempRoot::new("golden-zero_vid_clean_cable");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 1 | (1 << 5) | LATENCY_1M | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE, vdo, Some("3.1"));
+    render_scenario("zero_vid_clean_cable", r, false);
 }
 
 /// A UCSI PPM reports the cable as active while its e-marker header says

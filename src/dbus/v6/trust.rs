@@ -135,21 +135,28 @@ mod tests {
 
     #[test]
     fn zero_vid_with_a_clean_vdo_is_a_note() {
-        let s = port_with(Some(vec![PASSIVE_HDR, 0, 0, 1 | (1 << 5)]), "3.0");
+        let s = port_with(
+            Some(vec![PASSIVE_HDR, 0, 0, 1 | (1 << 5) | (1 << 13)]),
+            "3.0",
+        );
         assert_eq!(flags(&s), vec![flag("zero_vid", "note", "trust")]);
         assert_eq!(state(&s), "noted");
     }
 
     #[test]
     fn unknown_vid_is_a_trust_warning() {
-        let s = port_with(Some(vec![PASSIVE_HDR | 0xBEEF, 0, 0, 1 | (1 << 5)]), "3.0");
+        let s = port_with(
+            Some(vec![PASSIVE_HDR | 0xBEEF, 0, 0, 1 | (1 << 5) | (1 << 13)]),
+            "3.0",
+        );
         assert_eq!(flags(&s), vec![flag("vid_unknown", "warning", "trust")]);
         assert_eq!(state(&s), "warned");
     }
 
     #[test]
     fn reserved_encodings_and_bits_are_warnings() {
-        // Reserved speed 5, reserved current 3, PD 3.x passive bits 8..7.
+        // Reserved speed 5, reserved current 3, PD 3.x passive bits 8..7,
+        // reserved latency 0.
         let vdo = 5 | (3 << 5) | (1 << 7) | (1 << 8);
         let s = port_with(Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, vdo]), "3.0");
         assert_eq!(
@@ -158,6 +165,7 @@ mod tests {
                 flag("reserved_bits", "warning", "trust"),
                 flag("reserved_speed", "warning", "decode"),
                 flag("reserved_current", "warning", "decode"),
+                flag("reserved_latency", "warning", "decode"),
             ]
         );
     }
@@ -165,7 +173,12 @@ mod tests {
     #[test]
     fn clean_is_an_empty_list_not_read_has_no_flags_and_no_cable_no_section() {
         let clean = port_with(
-            Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, 2 | (2 << 5)]),
+            Some(vec![
+                PASSIVE_HDR | APPLE_VID,
+                0,
+                0,
+                2 | (2 << 5) | (1 << 13),
+            ]),
             "3.1",
         );
         assert!(flags(&clean).is_empty());
