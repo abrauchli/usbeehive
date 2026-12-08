@@ -425,9 +425,10 @@ impl Walker {
     }
 
     /// Type-C port, partner, cable or plug: files, `identity/`, altmode
-    /// children `{name}.{digits}`, the `usb_power_delivery` link and the
-    /// partner's USB bus-port children (as links, or as empty directories
-    /// when they are plain directories).
+    /// children `{name}.{digits}` (with the DisplayPort altmode's
+    /// `displayport/` group: `pin_assignment`, `configuration`, `hpd`), the
+    /// `usb_power_delivery` link and the partner's USB bus-port children (as
+    /// links, or as empty directories when they are plain directories).
     fn typec(&mut self, src: &Path, rel: &Path, name: &str) -> io::Result<()> {
         self.files(src, rel, &[])?;
         for e in reader::entries(src) {
@@ -440,8 +441,14 @@ impl Walker {
                     }
                 }
                 EntryKind::Dir => {
-                    if e.name == "identity" || is_altmode_child(name, &e.name) {
+                    if e.name == "identity" {
                         self.files(&e.path, &child, &[])?;
+                    } else if is_altmode_child(name, &e.name) {
+                        self.files(&e.path, &child, &[])?;
+                        let dp = e.path.join("displayport");
+                        if reader::path_exists(&dp) {
+                            self.files(&dp, &child.join("displayport"), &[])?;
+                        }
                     } else if is_bus_port_name(&e.name) {
                         self.mkdir(&child)?;
                     }

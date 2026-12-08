@@ -103,6 +103,7 @@ const SCENARIOS: &[&str] = &[
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
     "dp_altmode_pin_d_two_lanes",
+    "dp_altmode_pin_unconfigured",
     "hostile_strings",
 ];
 
@@ -1010,6 +1011,30 @@ fn dp_altmode_pin_d_two_lanes() {
     write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
     write_partner_dp(r, "port0", 0, "C [D]", "USB [source] sink", Some("1"));
     render_scenario("dp_altmode_pin_d_two_lanes", r, false);
+}
+
+/// The kernel ABI lets a pin assignment be chosen before the connector is
+/// configured: the DisplayPort altmode is entered and pin C is bracketed,
+/// but `configuration` still reads `[USB]`, so no lane count shows (the
+/// bracketed pin alone is not enough).
+#[test]
+fn dp_altmode_pin_unconfigured() {
+    let root = TempRoot::new("golden-dp_altmode_pin_unconfigured");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(r, "port0", 0, "[C] D", "[USB] source sink", None);
+    render_scenario("dp_altmode_pin_unconfigured", r, false);
 }
 
 /// A malicious USB device whose descriptor strings carry an OSC title escape,
