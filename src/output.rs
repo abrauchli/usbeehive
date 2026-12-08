@@ -267,9 +267,114 @@ const BRIGHT_BLACK: &str = "\x1b[90m";
 const BRIGHT_BLUE: &str = "\x1b[94m";
 const BRIGHT_MAGENTA: &str = "\x1b[95m";
 
-/// Render the manager's current snapshot as colorized text.
-pub fn print_text<W: Write>(w: &mut W, mgr: &DeviceManager, show_raw: bool) -> io::Result<()> {
-    print_text_iter(w, mgr.devices(), show_raw)
+/// The 12 SGR sequences the formatter owns. Device strings reach the text
+/// views only through `term()` (FIX-09), which escapes every control, so
+/// these are the only raw ESC bytes a text view can carry; the plain
+/// render removes exactly these and nothing else (never a generic ANSI
+/// strip, which could hide a device escape). Mirrors `SGR_TAGS` in
+/// `tests/golden.rs`.
+const FORMATTER_SGR: [&str; 12] = [
+    RESET,
+    BOLD,
+    DIM,
+    ITALIC,
+    GREEN,
+    YELLOW,
+    BLUE,
+    CYAN,
+    MAGENTA,
+    BRIGHT_BLACK,
+    BRIGHT_BLUE,
+    BRIGHT_MAGENTA,
+];
+
+/// `bytes` without the formatter's 12 SGR sequences ([`FORMATTER_SGR`]).
+/// The sequences are prefix-free, so one left-to-right pass removes each
+/// occurrence; every other byte is copied unchanged.
+fn strip_formatter_sgr_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            if let Some(sgr) = FORMATTER_SGR
+                .iter()
+                .find(|sgr| bytes[i..].starts_with(sgr.as_bytes()))
+            {
+                i += sgr.len();
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+/// When the CLI colors its text output (`--color`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ColorChoice {
+    /// Color only when stdout is a terminal; `NO_COLOR` turns it off and
+    /// `CLICOLOR_FORCE` turns it on (and wins over `NO_COLOR`).
+    Auto,
+    /// Always color, whatever stdout is and whatever the environment says.
+    Always,
+    /// Never color.
+    Never,
+}
+
+/// Whether the text views are colored. Pure: the caller passes whether
+/// stdout is a terminal and the raw `NO_COLOR` / `CLICOLOR_FORCE` values.
+///
+/// `Always` and `Never` override the environment. `Auto` colors when
+/// `CLICOLOR_FORCE` is set, non-empty and not `"0"`; otherwise not when
+/// `NO_COLOR` is set and non-empty; otherwise only on a terminal.
+pub fn color_enabled(
+    choice: ColorChoice,
+    is_tty: bool,
+    no_color: Option<&std::ffi::OsStr>,
+    clicolor_force: Option<&std::ffi::OsStr>,
+) -> bool {
+    match choice {
+        ColorChoice::Always => true,
+        ColorChoice::Never => false,
+        ColorChoice::Auto => {
+            if clicolor_force.is_some_and(|v| !v.is_empty() && v != "0") {
+                true
+            } else if no_color.is_some_and(|v| !v.is_empty()) {
+                false
+            } else {
+                is_tty
+            }
+        }
+    }
+}
+
+/// Render through `render`, colored straight into `w`, or plain: rendered
+/// into a buffer through the same code, then written without the
+/// formatter's SGR sequences.
+fn render_colored<W: Write>(
+    w: &mut W,
+    color: bool,
+    render: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    if color {
+        return render(w);
+    }
+    let mut buf = Vec::new();
+    render(&mut buf)?;
+    w.write_all(&strip_formatter_sgr_bytes(&buf))
+}
+
+/// Render the manager's current snapshot as text, colorized when `color`.
+pub fn print_text<W: Write>(
+    w: &mut W,
+    mgr: &DeviceManager,
+    show_raw: bool,
+    color: bool,
+) -> io::Result<()> {
+    render_colored(w, color, |mut w| {
+        print_text_iter(&mut w, mgr.devices(), show_raw)
+    })
 }
 
 fn print_text_iter<W: Write>(
@@ -417,12 +522,17 @@ fn print_text_iter<W: Write>(
     Ok(())
 }
 
-/// Render the bus topology as a colorized tree.
+/// Render the bus topology as a tree, colorized when `color`.
 ///
 /// Color encodes the upstream link speed of each node (see `speed_color`).
 /// Hubs render in italic. Type-C ports are listed above the tree, external
 /// monitors below it.
-pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
+pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager, color: bool) -> io::Result<()> {
+    render_colored(w, color, |mut w| print_tree_colored(&mut w, mgr))
+}
+
+/// [`print_tree`] with color.
+fn print_tree_colored<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     let mut printed_anything = false;
     let displays: Vec<&DeviceSummary> = mgr
         .devices()
@@ -1726,7 +1836,7 @@ mod tests {
         use usbeehive::Sysfs;
         let mgr = DeviceManager::with_sysfs(Sysfs::with_root("/no/such/usbeehive/path"));
         let mut buf = Vec::new();
-        print_tree(&mut buf, &mgr).unwrap();
+        print_tree(&mut buf, &mgr, true).unwrap();
         let out = String::from_utf8_lossy(&buf);
         assert!(out.contains("No USB devices found."));
     }
@@ -1782,24 +1892,90 @@ mod tests {
     /// Drop the formatter's own SGR sequences (the 12 constants), leaving
     /// only what device strings contributed.
     fn strip_formatter_sgr(s: &str) -> String {
-        let mut out = s.to_string();
-        for sgr in [
-            RESET,
-            BOLD,
-            DIM,
-            ITALIC,
-            GREEN,
-            YELLOW,
-            BLUE,
-            CYAN,
-            MAGENTA,
-            BRIGHT_BLACK,
-            BRIGHT_BLUE,
-            BRIGHT_MAGENTA,
-        ] {
-            out = out.replace(sgr, "");
+        String::from_utf8(strip_formatter_sgr_bytes(s.as_bytes())).expect("UTF-8 in, UTF-8 out")
+    }
+
+    // --- color gating -----------------------------------------------------
+
+    #[test]
+    fn color_always_and_never_ignore_terminal_and_environment() {
+        use std::ffi::OsStr;
+        let no_colors: [Option<&OsStr>; 3] = [None, Some(OsStr::new("")), Some(OsStr::new("1"))];
+        let forces: [Option<&OsStr>; 4] = [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("0")),
+            Some(OsStr::new("1")),
+        ];
+        for tty in [false, true] {
+            for no_color in no_colors {
+                for force in forces {
+                    assert!(
+                        color_enabled(ColorChoice::Always, tty, no_color, force),
+                        "always: tty={tty} NO_COLOR={no_color:?} CLICOLOR_FORCE={force:?}"
+                    );
+                    assert!(
+                        !color_enabled(ColorChoice::Never, tty, no_color, force),
+                        "never: tty={tty} NO_COLOR={no_color:?} CLICOLOR_FORCE={force:?}"
+                    );
+                }
+            }
         }
-        out
+    }
+
+    #[test]
+    fn color_auto_follows_terminal_no_color_and_clicolor_force() {
+        use std::ffi::OsStr;
+        let one = Some(OsStr::new("1"));
+        let zero = Some(OsStr::new("0"));
+        let empty = Some(OsStr::new(""));
+        let auto = |tty, nc, cf| color_enabled(ColorChoice::Auto, tty, nc, cf);
+        assert!(!auto(false, None, None), "piped, no env");
+        assert!(auto(true, None, None), "terminal, no env");
+        assert!(!auto(true, one, None), "terminal, NO_COLOR=1");
+        assert!(auto(true, empty, None), "terminal, NO_COLOR empty");
+        assert!(auto(false, None, one), "piped, CLICOLOR_FORCE=1");
+        assert!(!auto(false, None, zero), "piped, CLICOLOR_FORCE=0");
+        assert!(!auto(false, None, empty), "piped, CLICOLOR_FORCE empty");
+        assert!(auto(true, one, one), "CLICOLOR_FORCE wins over NO_COLOR");
+        assert!(
+            auto(false, one, one),
+            "CLICOLOR_FORCE wins over NO_COLOR, piped"
+        );
+    }
+
+    #[test]
+    fn color_off_renders_the_colored_output_minus_the_formatter_codes() {
+        let s = summary_with("plain");
+        let mut colored = Vec::new();
+        render_colored(&mut colored, true, |mut w| {
+            print_text_iter(&mut w, std::slice::from_ref(&s), true)
+        })
+        .unwrap();
+        let mut plain = Vec::new();
+        render_colored(&mut plain, false, |mut w| {
+            print_text_iter(&mut w, std::slice::from_ref(&s), true)
+        })
+        .unwrap();
+        assert!(colored.contains(&0x1b), "the colored render carries SGR");
+        assert!(!plain.contains(&0x1b), "the plain render carries no ESC");
+        assert_eq!(plain, strip_formatter_sgr_bytes(&colored));
+    }
+
+    #[test]
+    fn color_strip_removes_only_the_formatter_codes() {
+        // A foreign escape (not one of the 12) survives the strip.
+        let raw = format!("{BOLD}a{RESET}\x1b[31mb{BRIGHT_MAGENTA}c{RESET}\x1b[2J");
+        assert_eq!(
+            strip_formatter_sgr_bytes(raw.as_bytes()),
+            b"a\x1b[31mbc\x1b[2J".to_vec()
+        );
+        for sgr in FORMATTER_SGR {
+            assert!(
+                strip_formatter_sgr_bytes(sgr.as_bytes()).is_empty(),
+                "{sgr:?}"
+            );
+        }
     }
 
     fn summary_with(text: &str) -> DeviceSummary {

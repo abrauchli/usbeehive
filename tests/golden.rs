@@ -20,8 +20,11 @@
 //!
 //! # Normalization
 //!
-//! The CLI child runs with a cleared environment, so no host variable can
-//! leak into a golden. Host databases stay out because usbeehive reads
+//! The CLI child runs with `--color always` and a cleared environment, so
+//! no host variable can leak into a golden and the text views keep the
+//! formatter's color although stdout is a pipe (`--color auto` would render
+//! them plain there; `piped_text_output_carries_no_escape` pins that plain
+//! output). Host databases stay out because usbeehive reads
 //! none on a fixture root: vendor names come from the compiled-in
 //! `vendor.rs` table, and the udev hwdb lookup behind `product_db` fails on
 //! a non-`/sys` path (each USB device in a `model.json` golden pins
@@ -181,8 +184,20 @@ fn update_mode() -> bool {
     std::env::var_os(UPDATE_ENV).is_some()
 }
 
-/// Run the CLI against `root` with a cleared environment and return stdout.
+/// Run the CLI against `root` with `--color always` and a cleared
+/// environment and return stdout. Its stdout is a pipe, so without the flag
+/// the text views would render plain; with it the normalizer sees the
+/// formatter's SGR, and the json and report goldens (which carry no tag)
+/// prove those views never color.
 fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
+    let mut with_color = vec!["--color", "always"];
+    with_color.extend_from_slice(args);
+    run_cli_env(root, &with_color, &[])
+}
+
+/// Run the CLI against `root` with a cleared environment plus `env`, adding
+/// no color flag, and return stdout.
+fn run_cli_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Vec<u8> {
     let out = Command::new(env!("CARGO_BIN_EXE_usbeehive"))
         .env_clear()
         // Pins the usb.ids reader to the fixture file (LINK-07).
@@ -192,6 +207,7 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
             "USBEEHIVE_CABLE_FINGERPRINTS",
             golden_dir().join("cable-fingerprints.json"),
         )
+        .envs(env.iter().copied())
         .args(args)
         .arg("--sysfs-root")
         .arg(root)
@@ -2412,13 +2428,8 @@ fn gen2x1_over_gen1_cable() {
     render_scenario("gen2x1_over_gen1_cable", r, false);
 }
 
-/// A cable whose e-marker claims USB 2.0 only, yet the SSD on it links at
-/// 5 Gbps: one of the two readings is wrong (`cable_contradicts_active`,
-/// with both numbers).
-#[test]
-fn cable_contradicts_active() {
-    let root = TempRoot::new("golden-cable_contradicts_active");
-    let r = root.path();
+/// The `cable_contradicts_active` tree (italic, yellow and cyan codes).
+fn write_cable_contradicts_active(r: &Path) {
     root_hub(r, 1, 10_000, " 3.20", 0x0003);
     usb_link_partner(r, "1-1", 1, 5000, Some(BOS_LAN_SUPERSPEED));
     cable(
@@ -2428,5 +2439,47 @@ fn cable_contradicts_active() {
         (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
-    render_scenario("cable_contradicts_active", r, false);
+}
+
+/// A cable whose e-marker claims USB 2.0 only, yet the SSD on it links at
+/// 5 Gbps: one of the two readings is wrong (`cable_contradicts_active`,
+/// with both numbers).
+#[test]
+fn cable_contradicts_active() {
+    let root = TempRoot::new("golden-cable_contradicts_active");
+    write_cable_contradicts_active(root.path());
+    render_scenario("cable_contradicts_active", root.path(), false);
+}
+
+/// Text output written to a pipe with no color flag (`--color auto`)
+/// carries no escape at all, and is the committed colored golden with every
+/// formatter tag removed. `--json` and `--report` stay escape-free even
+/// with `--color always`.
+#[test]
+fn piped_text_output_carries_no_escape() {
+    let root = TempRoot::new("golden-piped");
+    let r = root.path();
+    write_cable_contradicts_active(r);
+    for (args, view) in [(&[][..], "tree.txt"), (&["--list"][..], "list.txt")] {
+        let out = run_cli_env(r, args, &[]);
+        assert!(!out.contains(&0x1b), "piped {view} carries an ESC byte");
+        let mut expected =
+            fs::read_to_string(golden_dir().join(format!("cable_contradicts_active.{view}")))
+                .expect("committed golden");
+        assert!(
+            expected.contains('⟨'),
+            "the {view} golden carries color tags"
+        );
+        for (_, tag) in SGR_TAGS {
+            expected = expected.replace(tag, "");
+        }
+        assert_eq!(normalize(&out, r), expected, "piped {view}");
+    }
+    for args in [
+        &["--json", "--color", "always"][..],
+        &["--report", "--color", "always"],
+    ] {
+        let out = run_cli_env(r, args, &[]);
+        assert!(!out.contains(&0x1b), "{args:?} carries an ESC byte");
+    }
 }

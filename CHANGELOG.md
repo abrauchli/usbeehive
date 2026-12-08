@@ -670,6 +670,11 @@ section 4 tables):
   a required `report` textarea (no `render:`, which would wrap the report
   in a code block and break its own fences), the cable make and model
   (required) and optional host, charger, device and notes fields.
+- **`--color <auto|always|never>`.** The CLI text views (tree, `--list`,
+  `--watch`) color only when stdout is a terminal by default. A non-empty
+  `NO_COLOR` turns auto color off, a non-empty `CLICOLOR_FORCE` other than
+  `0` turns it on in a pipe and wins over `NO_COLOR`, and the flag
+  overrides both. `--json` and `--report` never carry color.
 
 ### Changed
 
@@ -1027,6 +1032,14 @@ section 4 tables):
   wrong (for example a Lenovo 65 W PPS charger whose 5 V reading a battery
   charging at 29 W disproves). They are now left out in that case, the rule
   the `charging` verdict already applied; `charger_max_mw` and `pdos` stay.
+
+- **Piped text output carries no ANSI escapes.** The tree and `--list`
+  views wrote their color codes into pipes and files too, and `--watch`
+  wrote a screen clear before every frame wherever stdout went. Piped or
+  redirected text is now plain (the colored output minus its codes), and
+  `--watch` clears the screen only on a terminal or with `--color always`,
+  separating piped frames with a `---` line; JSON watch frames are
+  unchanged.
 
 ### Security
 

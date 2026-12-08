@@ -185,12 +185,21 @@ usbeehive --list                           # flat list with full per-device deta
 usbeehive --json                           # structured JSON output
 usbeehive --watch                          # stream updates as devices come and go
 usbeehive --raw                            # include raw sysfs attributes
+usbeehive --color never                    # plain text even on a terminal (auto, always, never)
 usbeehive --capture-sysfs ~/usbeehive-capture  # replayable sysfs tree + reference JSON, serials stripped
 usbeehive --sysfs-root ~/usbeehive-capture # replay a capture (or any fixture tree)
 usbeehive --report                         # Markdown cable report plus a pre-filled GitHub issue link; sends nothing
 usbeehive --version
 usbeehive --help
 ```
+
+Text output is colored only on a terminal (`--color auto`, the default):
+piped or redirected output carries no ANSI escapes. A non-empty `NO_COLOR`
+turns auto color off; a non-empty `CLICOLOR_FORCE` other than `0` forces
+color into a pipe and wins over `NO_COLOR`. `--color always` and
+`--color never` override both. `--json` and `--report` never carry color.
+`--watch` clears the screen before each frame only on a terminal or with
+`--color always`; piped frames are separated by a `---` line instead.
 
 `--capture-sysfs DIR` copies only the attributes usbeehive reads and writes
 `DIR/usbeehive-reference.json` beside them; `DIR` must be missing or empty.

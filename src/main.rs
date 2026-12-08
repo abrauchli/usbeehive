@@ -1,7 +1,7 @@
 //! usbeehive CLI entry point.
 
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
@@ -10,7 +10,7 @@ use usbeehive::{DeviceManager, Sysfs};
 
 mod output;
 
-use output::{print_json, print_text, print_tree};
+use output::{color_enabled, print_json, print_text, print_tree, ColorChoice};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -40,6 +40,12 @@ struct Cli {
     /// Include raw sysfs attributes in the output.
     #[arg(long)]
     raw: bool,
+
+    /// When to color text output: auto colors only on a terminal and
+    /// honors NO_COLOR and CLICOLOR_FORCE; always and never override both.
+    /// --json and --report never carry color.
+    #[arg(long, value_enum, value_name = "WHEN", default_value_t = ColorChoice::Auto)]
+    color: ColorChoice,
 
     /// Override the sysfs root (default: /sys). Useful for fixture-based testing.
     #[arg(long, value_name = "PATH")]
@@ -82,9 +88,25 @@ fn main() -> io::Result<()> {
     let mut mgr = DeviceManager::with_sysfs(sysfs).with_system_names();
 
     let use_list = cli.list;
+    let is_tty = io::stdout().is_terminal();
+    let color = color_enabled(
+        cli.color,
+        is_tty,
+        std::env::var_os("NO_COLOR").as_deref(),
+        std::env::var_os("CLICOLOR_FORCE").as_deref(),
+    );
     if cli.watch {
         #[cfg(feature = "watch")]
-        return run_watch(&mut mgr, cli.json, use_list, cli.raw);
+        return run_watch(
+            &mut mgr,
+            WatchOutput {
+                json: cli.json,
+                list: use_list,
+                raw: cli.raw,
+                color,
+                clear_screen: watch_clears_screen(cli.color, is_tty),
+            },
+        );
         #[cfg(not(feature = "watch"))]
         {
             eprintln!("--watch is not available: built without the `watch` feature.");
@@ -109,9 +131,9 @@ fn main() -> io::Result<()> {
     if cli.json {
         print_json(&mut out, &mgr, cli.raw)
     } else if use_list {
-        print_text(&mut out, &mgr, cli.raw)
+        print_text(&mut out, &mgr, cli.raw, color)
     } else {
-        print_tree(&mut out, &mgr)
+        print_tree(&mut out, &mgr, color)
     }
 }
 
@@ -172,13 +194,19 @@ fn run_capture(source: &Sysfs, dir: &Path) {
 /// It follows the daemon's subsystems (`usbeehive::watch::HOTPLUG_SUBSYSTEMS`);
 /// since it repaints only when the rendered frame differs, `net`, `drm` and
 /// `thunderbolt` events that change nothing paint nothing.
+///
+/// Text frames start with a screen clear when `out.clear_screen` (a
+/// terminal, or `--color always`); otherwise every frame after the first
+/// starts with a plain `---` line. JSON frames get neither.
 #[cfg(feature = "watch")]
-fn run_watch(
-    mgr: &mut DeviceManager,
-    use_json: bool,
-    use_list: bool,
-    show_raw: bool,
-) -> io::Result<()> {
+fn run_watch(mgr: &mut DeviceManager, out: WatchOutput) -> io::Result<()> {
+    let WatchOutput {
+        json: use_json,
+        list: use_list,
+        raw: show_raw,
+        color,
+        clear_screen,
+    } = out;
     use std::time::{Duration, Instant};
     use usbeehive::battery::BatteryHold;
     use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig, HOTPLUG_SUBSYSTEMS};
@@ -191,29 +219,125 @@ fn run_watch(
     };
     let mut hold = BatteryHold::default();
     let mut painted: Option<Vec<u8>> = None;
+    let mut first = true;
     run_loop_with(config, |reason| {
         let wake = mgr.refresh_with_hold(&mut hold, Instant::now());
         let mut frame = Vec::new();
         if use_json {
             print_json(&mut frame, mgr, show_raw)?;
         } else if use_list {
-            print_text(&mut frame, mgr, show_raw)?;
+            print_text(&mut frame, mgr, show_raw, color)?;
         } else {
-            print_tree(&mut frame, mgr)?;
+            print_tree(&mut frame, mgr, color)?;
         }
         let forced = matches!(reason, RefreshReason::Initial | RefreshReason::Timer);
         if forced || painted.as_deref() != Some(frame.as_slice()) {
             let stdout = io::stdout();
             let mut out = stdout.lock();
-            if !use_json {
-                // Clear screen + home cursor between renders so the latest
-                // snapshot is always visible at the top of the terminal.
-                write!(out, "\x1b[2J\x1b[H")?;
-            }
+            out.write_all(watch_frame_prefix(use_json, clear_screen, first))?;
             out.write_all(&frame)?;
             out.flush()?;
             painted = Some(frame);
+            first = false;
         }
         Ok(wake)
     })
+}
+
+/// How `--watch` renders each frame.
+#[cfg(feature = "watch")]
+struct WatchOutput {
+    /// `--json` frames.
+    json: bool,
+    /// `--list` instead of the tree.
+    list: bool,
+    /// `--raw` attributes.
+    raw: bool,
+    /// Text frames carry the formatter's color.
+    color: bool,
+    /// Text frames start with a screen clear ([`watch_clears_screen`]).
+    clear_screen: bool,
+}
+
+/// Whether `--watch` clears the screen before each text frame: on a
+/// terminal, or when `--color always` asks for terminal output anyway.
+/// `CLICOLOR_FORCE` alone colors piped frames but adds no clear.
+#[cfg(feature = "watch")]
+fn watch_clears_screen(choice: ColorChoice, is_tty: bool) -> bool {
+    is_tty || choice == ColorChoice::Always
+}
+
+/// Screen clear + cursor home, so the latest frame sits at the top.
+#[cfg(feature = "watch")]
+const CLEAR_SCREEN: &[u8] = b"\x1b[2J\x1b[H";
+
+/// Plain separator between piped text frames (a frame never starts a line
+/// with `---`).
+#[cfg(feature = "watch")]
+const FRAME_SEPARATOR: &[u8] = b"---\n";
+
+/// What `--watch` writes before a frame: nothing for JSON, the screen
+/// clear before every text frame when `clear_screen`, else the `---` line
+/// before every text frame but the first.
+#[cfg(feature = "watch")]
+fn watch_frame_prefix(json: bool, clear_screen: bool, first: bool) -> &'static [u8] {
+    if json {
+        b""
+    } else if clear_screen {
+        CLEAR_SCREEN
+    } else if first {
+        b""
+    } else {
+        FRAME_SEPARATOR
+    }
+}
+
+#[cfg(all(test, feature = "watch"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_clears_screen_on_a_terminal_or_with_color_always() {
+        for choice in [ColorChoice::Auto, ColorChoice::Always, ColorChoice::Never] {
+            assert!(
+                watch_clears_screen(choice, true),
+                "{choice:?} on a terminal"
+            );
+        }
+        assert!(watch_clears_screen(ColorChoice::Always, false));
+        assert!(!watch_clears_screen(ColorChoice::Auto, false));
+        assert!(!watch_clears_screen(ColorChoice::Never, false));
+    }
+
+    #[test]
+    fn watch_frame_prefix_clears_separates_or_stays_empty() {
+        // Text with the clear: before every frame, the first included.
+        assert_eq!(watch_frame_prefix(false, true, true), CLEAR_SCREEN);
+        assert_eq!(watch_frame_prefix(false, true, false), CLEAR_SCREEN);
+        // Piped text: nothing before the first frame, `---` before the rest.
+        assert_eq!(watch_frame_prefix(false, false, true), b"");
+        assert_eq!(watch_frame_prefix(false, false, false), b"---\n");
+        // JSON: never a clear or a separator.
+        for clear in [false, true] {
+            for first in [false, true] {
+                assert_eq!(watch_frame_prefix(true, clear, first), b"");
+            }
+        }
+    }
+
+    #[test]
+    fn color_flag_parses_auto_always_never_and_defaults_to_auto() {
+        assert_eq!(Cli::parse_from(["usbeehive"]).color, ColorChoice::Auto);
+        for (word, choice) in [
+            ("auto", ColorChoice::Auto),
+            ("always", ColorChoice::Always),
+            ("never", ColorChoice::Never),
+        ] {
+            assert_eq!(
+                Cli::parse_from(["usbeehive", "--color", word]).color,
+                choice
+            );
+        }
+        assert!(Cli::try_parse_from(["usbeehive", "--color", "sometimes"]).is_err());
+    }
 }

@@ -231,6 +231,42 @@ fn raw_flag_includes_sysfs_attributes() {
     assert!(parsed[0]["usb"]["raw"]["product"].as_str() == Some("USB Keyboard"));
 }
 
+/// `NO_COLOR`, `CLICOLOR_FORCE` and `--color` reach the text views through
+/// the real binary: CLICOLOR_FORCE colors a pipe and wins over NO_COLOR,
+/// the flag wins over both. Stdout is a pipe here, so the baseline (both
+/// variables removed) is plain.
+#[test]
+fn color_follows_no_color_clicolor_force_and_the_flag() {
+    let root = TempRoot::new("kb-color");
+    write_keyboard_fixture(root.path());
+    let run = |env: &[(&str, &str)], args: &[&str]| -> bool {
+        let out = cli()
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .envs(env.iter().copied())
+            .args(args)
+            .arg("--sysfs-root")
+            .arg(root.path())
+            .output()
+            .expect("binary runs");
+        assert!(
+            out.status.success(),
+            "{env:?} {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(String::from_utf8_lossy(&out.stdout).contains("USB Keyboard"));
+        out.stdout.contains(&0x1b)
+    };
+    assert!(!run(&[], &[]), "piped, no env: plain");
+    assert!(!run(&[], &["--list"]), "piped list, no env: plain");
+    assert!(run(&[("NO_COLOR", "1")], &["--color", "always"]));
+    assert!(run(&[("CLICOLOR_FORCE", "1")], &[]));
+    assert!(run(&[("CLICOLOR_FORCE", "1")], &["--list"]));
+    assert!(!run(&[("CLICOLOR_FORCE", "1")], &["--color", "never"]));
+    assert!(!run(&[("CLICOLOR_FORCE", "0")], &[]));
+    assert!(run(&[("NO_COLOR", "1"), ("CLICOLOR_FORCE", "1")], &[]));
+}
+
 #[test]
 fn version_flag_works() {
     let out = cli().arg("--version").output().expect("binary runs");

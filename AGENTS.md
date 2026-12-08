@@ -170,8 +170,11 @@ compares each byte for byte with `tests/golden/{scenario}.{view}`
 pin `list-raw.txt` and `json-raw.json`).
 
 Goldens are host-independent because no view reads a host database. The
-CLI runs with a cleared environment and `USBEEHIVE_USB_IDS` set to the
-pinned `tests/golden/usb.ids`, so its `usb.ids` reader (`src/usbids.rs`)
+CLI runs with `--color always` (its stdout is a pipe, where auto renders
+plain, so the flag is what lets the formatter's codes reach the
+normalizer; the `piped` test pins the plain output: no ESC byte, the
+committed golden minus its tags), a cleared environment and
+`USBEEHIVE_USB_IDS` set to the pinned `tests/golden/usb.ids`, so its `usb.ids` reader (`src/usbids.rs`)
 finds that file and never the host's; the in-process model snapshot gets the
 same file through `DeviceManager::with_usb_ids` (the library default,
 `DeviceManager::with_sysfs`, reads no name file at all). Names missing from
@@ -311,7 +314,7 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/dbus/group.rs` | Pure grouping under the topmost changed ancestor, `reconnected` pairing by location key |
 | `src/dbus/state.rs` | `State` shared by both interfaces (`Generation`, verdict `since`, `resumed`; enables fault tracking, samples the suspend clocks on every refresh) |
 | `src/bin/usbeehived.rs` | D-Bus daemon entrypoint (zbus + hot-plug thread) |
-| `src/output.rs` | CLI text + JSON rendering |
+| `src/output.rs` | CLI text + JSON rendering; color gating (`ColorChoice`, `color_enabled`: terminal, `NO_COLOR`, `CLICOLOR_FORCE`, `--color`), plain output = colored render minus `FORMATTER_SGR` |
 | `src/main.rs` | CLI parser + dispatch |
 | `tests/fixture_builder.rs` | Programmatic sysfs-tree builder |
 | `tests/golden.rs` + `tests/golden/` | Byte-for-byte golden output tests and their committed views |
