@@ -73,12 +73,16 @@
 
 #![allow(unsafe_code)]
 
+use std::ffi::OsStr;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
 use udev::MonitorBuilder;
+
+use crate::fault::OverCurrentNote;
 
 /// Outcome of a single [`Watcher::wait`] call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,8 +142,31 @@ impl Watcher {
     /// Consume any pending events. Returns the number drained — a non-zero
     /// value confirms that at least one matching kernel event arrived.
     /// Most callers can ignore the count and just re-enumerate.
+    ///
+    /// Over-current notes carried by the events are discarded; use
+    /// [`Watcher::drain_notes`] to keep them.
     pub fn drain(&mut self) -> usize {
-        self.socket.iter().count()
+        self.drain_notes().0
+    }
+
+    /// Consume any pending events, like [`Watcher::drain`], and also return
+    /// an [`OverCurrentNote`] for every event that carries both
+    /// `OVER_CURRENT_PORT` and `OVER_CURRENT_COUNT` (the kernel's hub-port
+    /// over-current uevent). Events whose two values do not parse give no
+    /// note but still count.
+    pub fn drain_notes(&mut self) -> (usize, Vec<OverCurrentNote>) {
+        let mut count = 0;
+        let mut notes = Vec::new();
+        for event in self.socket.iter() {
+            count += 1;
+            if let Some(note) = note_from(
+                event.property_value("OVER_CURRENT_PORT"),
+                event.property_value("OVER_CURRENT_COUNT"),
+            ) {
+                notes.push(note);
+            }
+        }
+        (count, notes)
     }
 
     /// Block until the socket becomes readable or `timeout` elapses.
@@ -307,15 +334,44 @@ pub struct WatchConfig {
     /// Upper bound from the first pending event to its refresh, however
     /// often events keep arriving.
     pub max_latency: Duration,
+    /// Where over-current notes ([`Watcher::drain_notes`]) go, sent as the
+    /// events arrive, before the refresh they trigger. A bounded channel,
+    /// because the loop must never block on it: a full or closed channel
+    /// drops the notes. `None` drops them all.
+    pub over_current: Option<SyncSender<OverCurrentNote>>,
 }
 
 impl Default for WatchConfig {
-    /// `usb` + `typec`, 500 ms debounce, 5 s max latency.
+    /// `usb` + `typec`, 500 ms debounce, 5 s max latency, no over-current
+    /// sink.
     fn default() -> Self {
         WatchConfig {
             subsystems: WatcherConfig::default().subsystems,
             debounce: Duration::from_millis(500),
             max_latency: Duration::from_secs(5),
+            over_current: None,
+        }
+    }
+}
+
+/// The over-current note of one uevent, from its `OVER_CURRENT_PORT` and
+/// `OVER_CURRENT_COUNT` values: `None` when either is missing, not UTF-8
+/// or does not parse ([`OverCurrentNote::from_uevent`]).
+fn note_from(port: Option<&OsStr>, count: Option<&OsStr>) -> Option<OverCurrentNote> {
+    OverCurrentNote::from_uevent(port?.to_str()?, count?.to_str()?)
+}
+
+/// Send `notes` to `sink` without blocking: stop at the first note the
+/// channel cannot take (full or disconnected) and drop the rest. Never
+/// `send`: the daemon drains the receiver on the thread that runs this
+/// loop, so a blocking send would deadlock.
+fn forward_notes(sink: Option<&SyncSender<OverCurrentNote>>, notes: Vec<OverCurrentNote>) {
+    let Some(sink) = sink else {
+        return;
+    };
+    for note in notes {
+        if sink.try_send(note).is_err() {
+            break;
         }
     }
 }
@@ -380,6 +436,7 @@ fn poll_timeout_ms(deadline: Option<Instant>, now: Instant) -> i32 {
 ///     subsystems: vec!["usb".into(), "typec".into()],
 ///     debounce: Duration::from_millis(500),
 ///     max_latency: Duration::from_secs(5),
+///     over_current: None,
 /// };
 /// run_loop_with(config, |reason| {
 ///     println!("refresh because: {reason:?}");
@@ -439,7 +496,8 @@ where
             break;
         }
         if (pfds[0].revents & libc::POLLIN) != 0 {
-            watcher.drain();
+            let (_, notes) = watcher.drain_notes();
+            forward_notes(config.over_current.as_ref(), notes);
             timing.on_event(Instant::now());
         }
         if let Some(reason) = timing.due(Instant::now()) {
@@ -623,6 +681,68 @@ mod tests {
         assert_eq!(cfg.subsystems, vec!["usb".to_string(), "typec".to_string()]);
         assert_eq!(cfg.debounce, Duration::from_millis(500));
         assert_eq!(cfg.max_latency, Duration::from_secs(5));
+        assert!(cfg.over_current.is_none());
+    }
+
+    fn os(s: &str) -> Option<&OsStr> {
+        Some(OsStr::new(s))
+    }
+
+    #[test]
+    fn note_from_parses_a_valid_pair() {
+        let note = note_from(os("/devices/pci0000:00/usb1/1-0:1.0/usb1-port2"), os("3")).unwrap();
+        assert_eq!(note.bus_port, "1-2");
+        assert_eq!(note.count, 3);
+    }
+
+    #[test]
+    fn note_from_needs_both_values() {
+        assert_eq!(note_from(os("usb1-port2"), None), None);
+        assert_eq!(note_from(None, os("3")), None);
+        assert_eq!(note_from(None, None), None);
+    }
+
+    #[test]
+    fn note_from_rejects_non_utf8_and_malformed_values() {
+        use std::os::unix::ffi::OsStrExt;
+        let bad_port = OsStr::from_bytes(b"usb1-port\xff2");
+        assert_eq!(note_from(Some(bad_port), os("3")), None);
+        let bad_count = OsStr::from_bytes(b"\xff");
+        assert_eq!(note_from(os("usb1-port2"), Some(bad_count)), None);
+        assert_eq!(note_from(os("usb1-port2"), os("-3")), None);
+        assert_eq!(note_from(os("usb1-port2"), os("3 ")), None);
+        assert_eq!(note_from(os("usb1-port2"), os("")), None);
+        assert_eq!(note_from(os("not-a-port"), os("3")), None);
+    }
+
+    fn note(bus_port: &str, count: u32) -> OverCurrentNote {
+        OverCurrentNote {
+            bus_port: bus_port.into(),
+            count,
+        }
+    }
+
+    #[test]
+    fn forward_notes_stops_at_a_full_channel() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        forward_notes(
+            Some(&tx),
+            vec![note("1-1", 1), note("1-2", 2), note("1-3", 3)],
+        );
+        let got: Vec<_> = rx.try_iter().collect();
+        assert_eq!(got, vec![note("1-1", 1), note("1-2", 2)]);
+    }
+
+    #[test]
+    fn forward_notes_survives_a_dropped_receiver() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        drop(rx);
+        forward_notes(Some(&tx), vec![note("1-1", 1), note("1-2", 2)]);
+    }
+
+    #[test]
+    fn forward_notes_without_a_sink_is_a_no_op() {
+        forward_notes(None, vec![note("1-1", 1)]);
     }
 
     // Real watcher construction needs libudev. Inside this repo's CI we have

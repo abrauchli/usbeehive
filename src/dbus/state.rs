@@ -44,7 +44,13 @@ pub struct State {
 impl State {
     /// Build a fresh state around `manager`. The first [`Self::refresh`]
     /// call will treat every device as `added`.
-    pub fn new(manager: DeviceManager) -> Self {
+    ///
+    /// Turns on the manager's fault tracking
+    /// ([`DeviceManager::enable_fault_tracking`], LIVE-02): the daemon's
+    /// state shows mid-session fault hints, while a `DeviceManager` used
+    /// alone (the one-shot CLI) never does.
+    pub fn new(mut manager: DeviceManager) -> Self {
+        manager.enable_fault_tracking();
         State {
             manager,
             previous: Snapshot::default(),
@@ -53,6 +59,17 @@ impl State {
             prior: Snapshot::default(),
             prior_since: BTreeMap::new(),
             resumed: false,
+        }
+    }
+
+    /// Queue over-current uevent notes for the fault tracker. Call it before
+    /// [`Self::refresh`]: the notes apply on the next refresh.
+    pub fn note_over_current(
+        &mut self,
+        notes: impl IntoIterator<Item = crate::fault::OverCurrentNote>,
+    ) {
+        for note in notes {
+            self.manager.note_over_current(note);
         }
     }
 

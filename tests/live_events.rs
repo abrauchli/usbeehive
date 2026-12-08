@@ -19,6 +19,9 @@
 //!   then an `added`; a dock whose controller comes back on new bus numbers
 //!   pairs into one `reconnected` group naming the old ids, without
 //!   re-raising the verdicts those ids carried.
+//! - SC3, fault hints: an `OVER_CURRENT_*` uevent note fed through
+//!   `State::note_over_current` together with the hub port's counter rise
+//!   raises one `fault` `over_current` warning counting one event.
 //! - SC4, resume (planner side): with `State::resumed` set, every
 //!   `DevicesChanged` of the refresh carries `reason` `resume` and `notable`
 //!   false.
@@ -37,6 +40,7 @@ use std::path::Path;
 use usbeehive::dbus::emit::{self, Origin, Signal};
 use usbeehive::dbus::v6::SectionMap;
 use usbeehive::dbus::State;
+use usbeehive::fault::OverCurrentNote;
 use usbeehive::{DeviceManager, Sysfs};
 use zbus::zvariant::OwnedValue;
 
@@ -345,6 +349,46 @@ fn baseline_with_dock(r: &Path) -> State {
 
 fn boolean(v: &OwnedValue) -> bool {
     bool::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+fn uint(v: &OwnedValue) -> u32 {
+    u32::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+/// A verdict's `facts` dict.
+type Facts = std::collections::HashMap<String, OwnedValue>;
+
+/// `(id, change, code, severity, facts)` of every `VerdictChanged` of
+/// family `fault` in `signals`, in order.
+fn fault_changes(signals: &[Signal]) -> Vec<(String, String, String, String, Facts)> {
+    signals
+        .iter()
+        .filter_map(|s| match s {
+            Signal::VerdictChanged {
+                id,
+                family,
+                change,
+                verdict,
+            } if family == "fault" => Some((
+                id.clone(),
+                change.clone(),
+                string(&verdict["code"]),
+                string(&verdict["severity"]),
+                Facts::try_from(verdict["facts"].try_clone().unwrap()).unwrap(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Write the lifetime over-current counter of the hub port `port_dir`.
+fn write_over_current(port_dir: &Path, count: u32) {
+    write_attr(port_dir, "over_current_count", &count.to_string());
+}
+
+/// The port `2-1-port1` of the dock's SuperSpeed hub, where `2-1.1` hangs.
+fn dock_ss_port1(r: &Path) -> std::path::PathBuf {
+    r.join("bus/usb/devices/2-1/2-1:1.0/2-1-port1")
 }
 
 // --- SC1: grouped DevicesChanged ------------------------------------------
@@ -709,4 +753,54 @@ fn resumed_refresh_reports_reason_resume_and_nothing_notable() {
         assert_eq!(string(&detail["reason"]), "resume", "{kind}");
         assert!(!boolean(&detail["notable"]), "{kind}");
     }
+}
+
+// --- SC3: fault hints -----------------------------------------------------
+
+#[test]
+fn over_current_uevent_raises_a_warning_fault() {
+    let root = TempRoot::new("live-over-current");
+    let r = root.path();
+    root_hubs(r);
+    write_dock(r);
+    attach_partner(r);
+    // A lifetime count from before the daemon started: never a fault.
+    write_over_current(&dock_ss_port1(r), 2);
+    let mut state = make_state(r);
+    state.refresh();
+    state.refresh();
+
+    // The uevent and the counter rise are one event (D-18).
+    state.note_over_current([OverCurrentNote::from_uevent(
+        "/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/2-1-port1",
+        "3",
+    )
+    .unwrap()]);
+    write_over_current(&dock_ss_port1(r), 3);
+    let diff = state.refresh();
+    let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    let (id, change, code, severity, facts) = &faults[0];
+    assert_eq!(
+        (
+            id.as_str(),
+            change.as_str(),
+            code.as_str(),
+            severity.as_str()
+        ),
+        ("usb:2-1.1", "raised", "over_current", "warning")
+    );
+    assert_eq!(uint(&facts["over_current_count"]), 1);
+
+    // A note for a port with no counter file: an unseen location counts one.
+    state.note_over_current([OverCurrentNote::from_uevent("1-1-port2", "7").unwrap()]);
+    let diff = state.refresh();
+    let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    let (id, change, code, _, facts) = &faults[0];
+    assert_eq!(
+        (id.as_str(), change.as_str(), code.as_str()),
+        ("usb:1-1.2", "raised", "over_current")
+    );
+    assert_eq!(uint(&facts["over_current_count"]), 1);
 }
