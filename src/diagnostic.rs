@@ -44,11 +44,16 @@ pub enum Bottleneck {
     /// The system battery is full and the charger keeps it topped up. Only
     /// from [`ChargingDiagnostic::evaluate_with_battery`].
     BatteryFull,
-    /// The battery is at (or within [`AT_LIMIT_TOLERANCE_PCT`] points
-    /// below) its numeric charge end threshold, which is below 100 %, and
-    /// not charging. Only from
+    /// The battery is at or above its numeric charge end threshold, which is
+    /// below 100 %, and not charging. Only from
     /// [`ChargingDiagnostic::evaluate_with_battery`].
     ChargeLimitReached,
+    /// The battery sits below its numeric charge end threshold (below
+    /// 100 %) and not charging, at or above the start threshold where the
+    /// firmware resumes charging; without a usable start threshold, within
+    /// [`AT_LIMIT_TOLERANCE_PCT`] points below the end threshold (hedged).
+    /// Only from [`ChargingDiagnostic::evaluate_with_battery`].
+    ChargePaused,
     /// The battery is not charging, reports the Long Life charge type and
     /// publishes no numeric threshold: likely a battery-saver limit set by
     /// firmware (hedged). Only from
@@ -68,10 +73,11 @@ pub enum Bottleneck {
     OnBatteryWithCharger,
 }
 
-/// Capacity points below the numeric charge end threshold that still count
-/// as "at the limit": firmware stops charging at the threshold and resumes
-/// only a few points below it, so a battery sitting there is at its limit
-/// (D-19).
+/// Capacity points below the numeric charge end threshold that count as
+/// "charging paused" when the battery publishes no usable start threshold:
+/// firmware stops charging at the end threshold and usually resumes only a
+/// few points below it (D-19, D-29). With a start threshold below the end
+/// threshold, that threshold bounds the band instead.
 pub const AT_LIMIT_TOLERANCE_PCT: u8 = 5;
 
 /// Everything [`ChargingDiagnostic::evaluate_with_battery`] looks at.
@@ -117,8 +123,8 @@ type ChargingRule =
 /// 1. [`cable_warning_wins`]: a cable warning is the actionable fact.
 /// 2. [`on_battery_with_charger`]: discharging on a charger port with
 ///    nothing that explains it (warning).
-/// 3. [`battery_explains`]: a hold, a reached limit, a full battery or a
-///    firmware battery-saver explains the charging state.
+/// 3. [`battery_explains`]: a hold, a reached limit, a paused charge, a
+///    full battery or a firmware battery-saver explains the charging state.
 /// 4. Reserved, no code: the CHG-05 charger hold-back rule goes here, below
 ///    the battery codes and above `not_charging` and the base codes (D-15,
 ///    D-16). It adds one entry to this list and, if it needs one, one field
@@ -133,20 +139,44 @@ const CHARGING_RULES: &[ChargingRule] = &[
     not_charging,
 ];
 
-/// `true` when capacity and end threshold are both known, the threshold is
-/// a limit, and the capacity is at least the threshold minus
-/// [`AT_LIMIT_TOLERANCE_PCT`] (D-19).
-///
-/// An end threshold of 100 % is no limit: many drivers (thinkpad_acpi,
-/// asus-wmi, huawei-wmi) publish 100 when none is set, and a battery at
-/// 97 % discharging on a charger is then on battery, not at its limit.
+/// The numeric end threshold when it is a limit: below 100 %. Many drivers
+/// (thinkpad_acpi, asus-wmi, huawei-wmi) publish 100 when none is set, and
+/// a battery at 97 % discharging on a charger is then on battery, not at
+/// its limit (WR-03).
+fn end_limit(battery: &BatteryState) -> Option<u8> {
+    battery.charge_end_threshold_pct.filter(|end| *end < 100)
+}
+
+/// The start threshold the hold band uses: known, above 0 and below the
+/// end threshold. A start threshold at or above the end threshold cannot
+/// bound a band below it, and 0 is what thinkpad_acpi reads when the
+/// firmware default applies, so both count as unknown.
+pub(crate) fn usable_start_threshold(battery: &BatteryState) -> Option<u8> {
+    let end = end_limit(battery)?;
+    battery
+        .charge_start_threshold_pct
+        .filter(|start| *start > 0 && *start < end)
+}
+
+/// `true` when capacity and a limiting end threshold are known and the
+/// capacity is at or above that threshold.
 fn at_limit(battery: &BatteryState) -> bool {
-    match (battery.capacity_pct, battery.charge_end_threshold_pct) {
-        (Some(capacity), Some(end)) if end < 100 => {
-            capacity >= end.saturating_sub(AT_LIMIT_TOLERANCE_PCT)
-        }
+    match (battery.capacity_pct, end_limit(battery)) {
+        (Some(capacity), Some(end)) => capacity >= end,
         _ => false,
     }
+}
+
+/// `true` when the capacity sits in the hold band below a limiting end
+/// threshold: from the usable start threshold up, or without one from the
+/// end threshold minus [`AT_LIMIT_TOLERANCE_PCT`] up (D-14, D-29).
+fn in_hold_band(battery: &BatteryState) -> bool {
+    let (Some(capacity), Some(end)) = (battery.capacity_pct, end_limit(battery)) else {
+        return false;
+    };
+    let low = usable_start_threshold(battery)
+        .unwrap_or_else(|| end.saturating_sub(AT_LIMIT_TOLERANCE_PCT));
+    capacity < end && capacity >= low
 }
 
 /// `true` when the battery's charge behaviour keeps it from charging.
@@ -183,8 +213,9 @@ fn cable_warning_wins(
     .cloned()
 }
 
-/// Rule 2: the battery discharges on a charger port while no hold setting
-/// and no reached limit explains it, and the on-battery hold has elapsed
+/// Rule 2: the battery discharges on a charger port while no hold setting,
+/// no reached limit and no hold band explains it, and the on-battery hold
+/// has elapsed
 /// (or the caller does not hold, like one-shot `usbeehive`).
 fn on_battery_with_charger(
     inputs: &ChargingInputs<'_>,
@@ -194,6 +225,7 @@ fn on_battery_with_charger(
     if battery.status != BatteryStatus::Discharging
         || holds_charge(battery)
         || at_limit(battery)
+        || in_hold_band(battery)
         || inputs.on_battery_pending
     {
         return None;
@@ -217,8 +249,9 @@ fn on_battery_with_charger(
 
 /// Rule 3: the battery state explains why the port is not charging. In
 /// order: a charge behaviour that holds charge, a reached limit while
-/// discharging (D-19), a full battery, a reached limit while not charging,
-/// and a Long Life charge type without a numeric threshold.
+/// discharging or not charging (D-19), a paused charge in the hold band
+/// below the limit (D-14, D-29), a full battery, and a Long Life charge
+/// type without a numeric threshold.
 fn battery_explains(
     inputs: &ChargingInputs<'_>,
     _base: Option<&ChargingDiagnostic>,
@@ -230,6 +263,9 @@ fn battery_explains(
     match battery.status {
         BatteryStatus::Discharging | BatteryStatus::NotCharging if at_limit(battery) => {
             Some(charge_limit_reached(battery))
+        }
+        BatteryStatus::Discharging | BatteryStatus::NotCharging if in_hold_band(battery) => {
+            Some(charge_paused(battery))
         }
         BatteryStatus::Full => Some(ChargingDiagnostic {
             bottleneck: Bottleneck::BatteryFull,
@@ -273,6 +309,29 @@ fn charge_limit_reached(battery: &BatteryState) -> ChargingDiagnostic {
         detail: format!(
             "The battery is at {capacity}% with a charge limit of {end}%; charging pauses at the limit"
         ),
+        is_warning: false,
+    }
+}
+
+/// `ChargePaused` text; capacity and end threshold are known
+/// (`in_hold_band`). Names the start threshold when one bounds the band,
+/// else hedges.
+fn charge_paused(battery: &BatteryState) -> ChargingDiagnostic {
+    let capacity = battery.capacity_pct.unwrap_or_default();
+    let end = battery.charge_end_threshold_pct.unwrap_or_default();
+    let detail = match usable_start_threshold(battery) {
+        Some(start) => format!(
+            "The battery is at {capacity}%; charging resumes below {start}% and stops at {end}%"
+        ),
+        None => format!(
+            "The battery is at {capacity}%, just under its {end}% limit; \
+             charging usually resumes a few points lower"
+        ),
+    };
+    ChargingDiagnostic {
+        bottleneck: Bottleneck::ChargePaused,
+        summary: "Charging paused".into(),
+        detail,
         is_warning: false,
     }
 }
@@ -868,13 +927,97 @@ mod tests {
     }
 
     #[test]
-    fn five_point_tolerance_below_the_threshold() {
-        // D-19: firmware resumes a few points below the threshold.
+    fn five_points_below_the_threshold_without_a_start_is_charge_paused() {
+        // D-19, D-29: without a start threshold, firmware usually resumes a
+        // few points below the end threshold; the band is hedged.
         let d = with_battery(&bat(BatteryStatus::NotCharging, 75, Some(80)));
-        assert_eq!(d.bottleneck, Bottleneck::ChargeLimitReached);
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
         let d = with_battery(&bat(BatteryStatus::NotCharging, 74, Some(80)));
         assert_eq!(d.bottleneck, Bottleneck::NotCharging);
         assert!(!d.is_warning);
+    }
+
+    /// A battery with a start and an end threshold.
+    fn bat_band(status: BatteryStatus, capacity: u8, start: u8, end: u8) -> BatteryState {
+        BatteryState {
+            charge_start_threshold_pct: Some(start),
+            ..bat(status, capacity, Some(end))
+        }
+    }
+
+    #[test]
+    fn at_the_end_threshold_with_a_start_is_still_charge_limit_reached() {
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 80, 75, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargeLimitReached);
+        assert_eq!(d.summary, "Charge limit reached");
+    }
+
+    #[test]
+    fn between_start_and_end_not_charging_is_charge_paused() {
+        // F2: the ThinkPad UAT case, 78 % with a 75 % start and an 80 % end.
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 78, 75, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+        assert_eq!(d.summary, "Charging paused");
+        assert_eq!(
+            d.detail,
+            "The battery is at 78%; charging resumes below 75% and stops at 80%"
+        );
+        assert!(!d.is_warning);
+        // At the start threshold itself the band still holds.
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 75, 75, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+    }
+
+    #[test]
+    fn between_start_and_end_discharging_is_charge_paused_not_on_battery() {
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 78, 75, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+        assert!(!d.is_warning);
+    }
+
+    #[test]
+    fn below_the_start_threshold_the_band_does_not_apply() {
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 74, 75, 80));
+        assert_eq!(d.bottleneck, Bottleneck::NotCharging);
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 74, 75, 80));
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+        // A low start threshold widens the band past the five points.
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 60, 50, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+    }
+
+    #[test]
+    fn without_a_start_threshold_the_band_is_hedged() {
+        for status in [BatteryStatus::Discharging, BatteryStatus::NotCharging] {
+            let d = with_battery(&bat(status, 79, Some(80)));
+            assert_eq!(d.bottleneck, Bottleneck::ChargePaused, "{status:?}");
+            assert_eq!(d.summary, "Charging paused");
+            assert_eq!(
+                d.detail,
+                "The battery is at 79%, just under its 80% limit; \
+                 charging usually resumes a few points lower"
+            );
+        }
+        // Outside the five points the on-battery warning stands as before.
+        let d = with_battery(&bat(BatteryStatus::Discharging, 70, Some(80)));
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+    }
+
+    #[test]
+    fn a_start_threshold_at_or_above_the_end_or_zero_is_ignored() {
+        // An unusable start threshold falls back to the hedged five points.
+        for start in [80, 90, 0] {
+            let d = with_battery(&bat_band(BatteryStatus::NotCharging, 77, start, 80));
+            assert_eq!(d.bottleneck, Bottleneck::ChargePaused, "{start}");
+            assert!(d.detail.contains("usually"), "{start}: {}", d.detail);
+            let d = with_battery(&bat_band(BatteryStatus::Discharging, 70, start, 80));
+            assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger, "{start}");
+        }
+        // End 100 stays no limit, whatever the start threshold says (WR-03).
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 97, 95, 100));
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 97, 95, 100));
+        assert_eq!(d.bottleneck, Bottleneck::NotCharging);
     }
 
     #[test]
@@ -888,14 +1031,19 @@ mod tests {
         let d = with_battery(&bat(BatteryStatus::NotCharging, 97, Some(100)));
         assert_eq!(d.bottleneck, Bottleneck::NotCharging);
         // A real limit just below 100 still counts.
-        let d = with_battery(&bat(BatteryStatus::NotCharging, 95, Some(99)));
+        let d = with_battery(&bat(BatteryStatus::NotCharging, 99, Some(99)));
         assert_eq!(d.bottleneck, Bottleneck::ChargeLimitReached);
+        let d = with_battery(&bat(BatteryStatus::NotCharging, 95, Some(99)));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
     }
 
     #[test]
-    fn discharging_at_the_limit_is_charge_limit_reached() {
+    fn discharging_just_under_the_limit_is_charge_paused() {
         // D-19: some firmware discharges on AC while sitting at the limit.
         let d = with_battery(&bat(BatteryStatus::Discharging, 79, Some(80)));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+        assert!(!d.is_warning);
+        let d = with_battery(&bat(BatteryStatus::Discharging, 80, Some(80)));
         assert_eq!(d.bottleneck, Bottleneck::ChargeLimitReached);
         assert!(!d.is_warning);
     }

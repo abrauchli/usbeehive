@@ -119,6 +119,7 @@ const SCENARIOS: &[&str] = &[
     "net_behind_usb2_hub",
     "battery_full",
     "battery_charge_limit_reached",
+    "battery_charge_paused",
     "battery_firmware_long_life",
     "battery_on_hold",
     "on_battery_with_charger",
@@ -647,6 +648,30 @@ fn battery_charge_limit_reached() {
     );
     ac_online(r);
     render_scenario("battery_charge_limit_reached", r, false);
+}
+
+/// A ThinkPad held between its 75 % start and 80 % end thresholds on a USB-C
+/// dock: the UCSI sink-limit layout plus `BAT0` not charging at 78 %, on AC.
+/// The firmware waits for the capacity to drop below the start threshold
+/// before it charges again (F2, the hardware UAT case).
+#[test]
+fn battery_charge_paused() {
+    let root = TempRoot::new("golden-battery_charge_paused");
+    let r = root.path();
+    ucsi_sink_limit(r);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Not charging"),
+            ("capacity", "78"),
+            ("charge_control_start_threshold", "75"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    ac_online(r);
+    render_scenario("battery_charge_paused", r, false);
 }
 
 /// A laptop whose firmware battery-saver shows only as the Long Life charge

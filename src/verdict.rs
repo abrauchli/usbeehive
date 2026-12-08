@@ -375,6 +375,7 @@ impl Verdict for ChargingDiagnostic {
             Bottleneck::Fine => Some("fine"),
             Bottleneck::BatteryFull => Some("battery_full"),
             Bottleneck::ChargeLimitReached => Some("charge_limit_reached"),
+            Bottleneck::ChargePaused => Some("charge_paused"),
             Bottleneck::FirmwareChargeLimit => Some("firmware_charge_limit"),
             Bottleneck::ChargingOnHold => Some("charging_on_hold"),
             Bottleneck::NotCharging => Some("not_charging"),
@@ -395,6 +396,7 @@ impl Verdict for ChargingDiagnostic {
             | Bottleneck::NoCharger
             | Bottleneck::BatteryFull
             | Bottleneck::ChargeLimitReached
+            | Bottleneck::ChargePaused
             | Bottleneck::FirmwareChargeLimit
             | Bottleneck::NotCharging => Severity::Info,
         }
@@ -408,6 +410,7 @@ impl Verdict for ChargingDiagnostic {
             Bottleneck::ChargerLimit => Culprit::Charger,
             Bottleneck::BatteryFull
             | Bottleneck::ChargeLimitReached
+            | Bottleneck::ChargePaused
             | Bottleneck::FirmwareChargeLimit
             | Bottleneck::ChargingOnHold
             | Bottleneck::NotCharging => Culprit::Battery,
@@ -572,6 +575,7 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
         | Bottleneck::ChargerLimit
         | Bottleneck::BatteryFull
         | Bottleneck::ChargeLimitReached
+        | Bottleneck::ChargePaused
         | Bottleneck::FirmwareChargeLimit
         | Bottleneck::ChargingOnHold
         | Bottleneck::NotCharging
@@ -615,6 +619,14 @@ fn battery_facts(
             FactValue::UInt(pct.into()),
         )
     });
+    // Only the start threshold the band used: an ignored one (at or above
+    // the end threshold, or 0) is not what the verdict is about.
+    let start = crate::diagnostic::usable_start_threshold(b).map(|pct| {
+        (
+            "charge_start_threshold_pct".to_string(),
+            FactValue::UInt(pct.into()),
+        )
+    });
     let charge_type = b.charge_type.map(|t| {
         (
             "charge_type".to_string(),
@@ -634,6 +646,11 @@ fn battery_facts(
         }
         Bottleneck::ChargeLimitReached => {
             facts.extend(capacity);
+            facts.extend(threshold);
+        }
+        Bottleneck::ChargePaused => {
+            facts.extend(capacity);
+            facts.extend(start);
             facts.extend(threshold);
         }
         Bottleneck::FirmwareChargeLimit => {
@@ -1496,6 +1513,33 @@ mod tests {
         assert_eq!(
             uint_facts(&v),
             [("capacity_pct", 80), ("charge_end_threshold_pct", 80)]
+        );
+    }
+
+    #[test]
+    fn charging_charge_paused() {
+        let mut b = bat(BatteryStatus::NotCharging, Some(78), Some(80));
+        b.charge_start_threshold_pct = Some(75);
+        let v = battery_verdict(None, &b);
+        assert_eq!(v.code, "charge_paused");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::Battery);
+        assert_eq!(v.summary, "Charging paused");
+        assert_eq!(
+            uint_facts(&v),
+            [
+                ("capacity_pct", 78),
+                ("charge_start_threshold_pct", 75),
+                ("charge_end_threshold_pct", 80)
+            ]
+        );
+
+        // Without a start threshold the hedged band publishes no start fact.
+        let v = battery_verdict(None, &bat(BatteryStatus::Discharging, Some(79), Some(80)));
+        assert_eq!(v.code, "charge_paused");
+        assert_eq!(
+            uint_facts(&v),
+            [("capacity_pct", 79), ("charge_end_threshold_pct", 80)]
         );
     }
 

@@ -617,7 +617,8 @@ fn thinkpad_at_its_threshold_on_a_dock_is_charge_limit_reached() {
 }
 
 #[test]
-fn discharging_at_the_threshold_is_charge_limit_reached() {
+fn discharging_just_under_the_threshold_is_charge_paused() {
+    // No start threshold: the hedged five-point band (D-29).
     let root = TempRoot::new("chg-limit-dis");
     let r = root.path();
     write_ucsi_sink_limit(r);
@@ -630,7 +631,43 @@ fn discharging_at_the_threshold_is_charge_limit_reached() {
         ],
     );
     write_ac(r);
-    assert_eq!(charging_of(r).0, Bottleneck::ChargeLimitReached);
+    assert_eq!(
+        charging_of(r),
+        (Bottleneck::ChargePaused, "charge_paused".into())
+    );
+}
+
+/// The ThinkPad from the F2 hardware UAT: 78 % with a 75 % start and an
+/// 80 % end threshold on a USB-C dock, the firmware waiting for 75 %.
+fn write_thinkpad_charge_paused(root: &Path) {
+    write_ucsi_sink_limit(root);
+    write_bat0(
+        root,
+        &[
+            ("status", "Not charging"),
+            ("capacity", "78"),
+            ("charge_control_start_threshold", "75"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    write_ac(root);
+}
+
+#[test]
+fn thinkpad_between_its_thresholds_is_charge_paused() {
+    let root = TempRoot::new("chg-paused");
+    let r = root.path();
+    write_thinkpad_charge_paused(r);
+    assert_eq!(
+        charging_of(r),
+        (Bottleneck::ChargePaused, "charge_paused".into())
+    );
+    let c = port_summary(r).charging.expect("charging");
+    assert_eq!(c.summary, "Charging paused");
+    assert_eq!(
+        c.detail,
+        "The battery is at 78%; charging resumes below 75% and stops at 80%"
+    );
 }
 
 /// WR-03: thinkpad_acpi publishes `charge_control_end_threshold` 100 when no
@@ -1664,6 +1701,37 @@ mod devices6 {
             HashMap::<String, OwnedValue>::try_from(v["facts"].try_clone().unwrap()).unwrap();
         assert_eq!(uint(&facts["capacity_pct"]), 80);
         assert_eq!(uint(&facts["charge_end_threshold_pct"]), 80);
+    }
+
+    #[test]
+    fn charge_paused_is_the_devices6_charging_verdict() {
+        let root = TempRoot::new("chg-dbus6-paused");
+        let r = root.path();
+        write_thinkpad_charge_paused(r);
+        let e = port_entry(r);
+        let list: Vec<OwnedValue> = Vec::try_from(
+            e.sections
+                .get("verdicts")
+                .expect("verdicts")
+                .try_clone()
+                .unwrap(),
+        )
+        .unwrap();
+        let v = list
+            .iter()
+            .map(|v| HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap()).unwrap())
+            .find(|v| string(&v["family"]) == "charging")
+            .expect("charging verdict");
+        assert_eq!(string(&v["code"]), "charge_paused");
+        assert_eq!(string(&v["severity"]), "info");
+        assert_eq!(string(&v["culprit"]), "battery");
+        let facts =
+            HashMap::<String, OwnedValue>::try_from(v["facts"].try_clone().unwrap()).unwrap();
+        assert_eq!(uint(&facts["capacity_pct"]), 78);
+        assert_eq!(uint(&facts["charge_start_threshold_pct"]), 75);
+        assert_eq!(uint(&facts["charge_end_threshold_pct"]), 80);
+        let b = battery_section(&e).expect("battery section");
+        assert_eq!(uint(&b["charge_start_threshold_pct"]), 75);
     }
 
     /// The Devices6 `charging` verdict code of `state`'s port entry.
