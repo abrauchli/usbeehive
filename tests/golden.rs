@@ -118,6 +118,7 @@ const SCENARIOS: &[&str] = &[
     "usb_degraded_link",
     "unknown_cable_no_emarker",
     "cable_contradicts_active",
+    "gen2x1_over_gen1_cable",
     "cable_not_read",
     "epr_with_20v_max",
     "zero_vid_clean_cable",
@@ -1677,6 +1678,29 @@ fn unknown_cable_no_emarker() {
     root_hub(r, 1, 10_000, " 3.20", 0x0003);
     usb_link_partner(r, "1-1", 1, 5000, Some(BOS_GEN2X1));
     render_scenario("unknown_cable_no_emarker", r, false);
+}
+
+/// A USB 3.2 Gen 2x1 SSD links at 10 Gbps over a cable whose e-marker says
+/// USB 3.2 Gen 1 (5 Gbps per lane). The kernel states one lane (`rx_lanes`
+/// 1), so no second lane explains the rate: `cable_contradicts_active`, and
+/// the cable is not proven (CR-01).
+#[test]
+fn gen2x1_over_gen1_cable() {
+    let root = TempRoot::new("golden-gen2x1_over_gen1_cable");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 10_000, Some(BOS_GEN2X1));
+    let dev = r.join("bus/usb/devices/1-1");
+    write_attr(&dev, "rx_lanes", "1");
+    write_attr(&dev, "tx_lanes", "1");
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        1 | (1 << 5) | (1 << 13),
+        Some("3.1"),
+    );
+    render_scenario("gen2x1_over_gen1_cable", r, false);
 }
 
 /// A cable whose e-marker claims USB 2.0 only, yet the SSD on it links at

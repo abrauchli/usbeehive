@@ -293,13 +293,21 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
 }
 
 /// The cable's ceiling for this link in Mbps: the e-marker's per-lane USB
-/// rate times the lanes in use (two when the device trained two receive
-/// lanes or the link runs above one lane's rate, Pitfall 6), so a Gen 2x2
-/// device over a Gen 2 cable is at the cable's rate. `None` for a reserved
-/// speed encoding.
+/// rate times the lanes in use, so a Gen 2x2 device over a Gen 2 cable is
+/// at the cable's rate. `rx_lanes` is authoritative when the kernel reports
+/// it: `1` is a known single lane (every SuperSpeed device, Gen x1) and
+/// `2` or more is two lanes (Gen x2). Only `0` (unknown) infers the lanes
+/// from the link, two when it runs above one lane's rate (Pitfall 6); a
+/// link above one lane's rate over a known single lane is the cable
+/// contradicting the link, not a second lane. `None` for a reserved speed
+/// encoding.
 pub fn cable_ceiling_mbps(speed: CableSpeed, active: u32, rx_lanes: u32) -> Option<u32> {
     let per_lane = |rate: u32| {
-        let lanes = if rx_lanes >= 2 || active > rate { 2 } else { 1 };
+        let lanes = match rx_lanes {
+            0 if active > rate => 2,
+            0 | 1 => 1,
+            _ => 2,
+        };
         rate.checked_mul(lanes)
     };
     match speed {
@@ -493,7 +501,10 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
         .typec_port_for_router(&r.route)
         .and_then(|p| p.cable.as_ref())
         .and_then(|c| {
-            let emarker = emarker_ceiling_mbps(c, active, r.rx_lanes.unwrap_or(0));
+            // Lanes unknown (0): the router's `rx_lanes` counts bonded
+            // Thunderbolt lanes, not the USB 3 lanes the e-marker rates, so
+            // the lanes are inferred from the link's rate.
+            let emarker = emarker_ceiling_mbps(c, active, 0);
             let tbt3 = c.tbt3_mode_vdo.and_then(tbt3_cable_speed_mbps);
             emarker.max(tbt3)
         });
@@ -1275,9 +1286,24 @@ mod tests {
             cable_ceiling_mbps(CableSpeed::Usb32Gen1, 5000, 0),
             Some(5000)
         );
-        // A link above one lane's rate proves the second lane.
+        // A known single lane stays one lane: 10 Gbps over a Gen 1 cable
+        // is a contradiction, not a second lane (CR-01).
         assert_eq!(
             cable_ceiling_mbps(CableSpeed::Usb32Gen1, 10_000, 1),
+            Some(5000)
+        );
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen2, 20_000, 1),
+            Some(10_000)
+        );
+        // Two known lanes count two, whatever the rate.
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen1, 5000, 2),
+            Some(10_000)
+        );
+        // Only an unknown lane count is inferred from the link's rate.
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen1, 10_000, 0),
             Some(10_000)
         );
         assert_eq!(cable_ceiling_mbps(CableSpeed::Usb20, 480, 1), Some(480));
@@ -1514,13 +1540,16 @@ mod tests {
         // even on a link that does not show the second lane.
         let two = emarked("active", 4, 2, Some(1 << 3));
         assert_eq!(emarker_ceiling_mbps(&two, 10_000, 1), Some(20_000));
-        // VDO2 one lane: one lane unless the link proves the second.
+        // VDO2 one lane: a known single lane, whatever the link shows
+        // (a 20 Gbps link over it contradicts the e-marker, CR-01).
         let one = emarked("active", 4, 2, Some(0));
         assert_eq!(emarker_ceiling_mbps(&one, 10_000, 2), Some(10_000));
-        assert_eq!(emarker_ceiling_mbps(&one, 20_000, 2), Some(20_000));
-        // No VDO2: the 05-02 inference from rx_lanes.
+        assert_eq!(emarker_ceiling_mbps(&one, 20_000, 2), Some(10_000));
+        // No VDO2: rx_lanes decides when known, the link's rate otherwise.
         let bare = emarked("active", 4, 2, None);
         assert_eq!(emarker_ceiling_mbps(&bare, 10_000, 2), Some(20_000));
+        assert_eq!(emarker_ceiling_mbps(&bare, 20_000, 0), Some(20_000));
+        assert_eq!(emarker_ceiling_mbps(&bare, 20_000, 1), Some(10_000));
         // A passive cable never reads VDO2.
         let passive = emarked("passive", 3, 2, Some(1 << 3));
         assert_eq!(emarker_ceiling_mbps(&passive, 10_000, 1), Some(10_000));
