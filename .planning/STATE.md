@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v0.13
 milestone_name: WhatCable sync
-current_phase: 09
-current_phase_name: Output polish and release
+current_phase: 4
+current_phase_name: Battery-aware charging
 status: verifying
-stopped_at: Completed 09-07-PLAN.md
-last_updated: "2026-12-08T05:28:26.276Z"
+stopped_at: Phase 9 complete, ready to verify Phase 4
+last_updated: "2026-12-08T05:47:26.547Z"
 last_activity: 2026-12-08
-last_activity_desc: Phase 09 execution started
-state_head: f506dfee9fa1710539f3b526f1fa7c93d9369ad8
+last_activity_desc: Phase 9 complete, transitioned to Phase 4
+state_head: af94c49fa3a6105441925879b493798fabf107a3
 progress:
   total_phases: 9
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 51
   completed_plans: 51
-  percent: 33
+  percent: 44
 ---
 
 # Project State
@@ -29,10 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 
 ## Current Position
 
-Phase: 09 (Output polish and release) — EXECUTING
-Plan: 7 of 7
+Phase: 4 — Battery-aware charging
+Plan: 4
 Status: Phase complete — ready for verification
-Last activity: 2026-12-08 — Completed 09-01 (F6 no trailing blank line, 97 goldens; F3 shared HOTPLUG_SUBSYSTEMS; F4 spec reconnected notable false; F8 tb:/drm: pairing known limitation; plan suites, clippy, fmt, dbus-smoke green)
+Last activity: 2026-12-07 — Phase 9 complete, transitioned to Phase 4
 
 Phase 07 detail (Display and DisplayPort lanes) — merged from branch `phase-7`; all 5 plans executed (07-01 LINK-09 DP lanes, 07-02/07-03 DISP-01 EDID parsers, 07-04 DISP-02 `drm:` entries, 07-05 DISP-03 display verdict and `drm` feature)
 Status: ready for verification; hardware UAT pending (a real USB-C or DP monitor: lane count, live mode via the `drm` feature, the D-05a top-mode rule on Samsung and Apple Studio Display EDIDs)
@@ -49,18 +49,18 @@ Earlier: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` secti
 Previous: Phase 03 (Model refactor and Devices6 skeleton) — all 10 plans executed
 Last activity: 2026-12-07 — Completed 03-10 (scripts/dbus-smoke.sh proves Devices5 + Devices6 on a live private bus; unmapped Devices6 enum values publish `unknown`; CHANGELOG/README/AGENTS.md/dbus docs for Phase 3, Devices5 deprecated in docs only; nine-command release gate green; suites 432 / 256 / 491)
 
-Progress: [███░░░░░░░] 33%
+Progress: [████░░░░░░] 44%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 0
+- Total plans completed: 7
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 9 | 7 | - | - |
 
 *Updated after each plan completion*
 **Per-Plan Metrics:**
@@ -214,5 +214,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-08T05:28:25.724Z
-Stopped at: Completed 09-07-PLAN.md
+Stopped at: Phase 9 complete, ready to verify Phase 4
 Resume file: None

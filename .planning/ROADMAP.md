@@ -31,7 +31,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
 - [x] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
 - [x] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
-- [ ] **Phase 9: Output polish and release** - Source labels, `--report`, the CHANGELOG wire ledger and the 0.13.0 release gate
+- [x] **Phase 9: Output polish and release** - Source labels, `--report`, the CHANGELOG wire ledger and the 0.13.0 release gate (completed 2026-12-07)
 
 ## Phase Details
 
@@ -201,7 +201,7 @@ Plans:
   2. `usbeehive --report` prints a Markdown cable report and a pre-filled issue URL for usbeehive's repository, and posts nothing. Device strings are code-fenced, the URL is percent-encoded and length-capped, and serials are stripped. `.github/ISSUE_TEMPLATE/cable-report.yml` exists.
   3. The CHANGELOG lists every semantic-ledger entry (PID, 240 W, DFP Host, active-only transport flags and the rest), the Devices6 interface and every new signal.
   4. The `AGENTS.md` pre-release gate passes: fmt, clippy with default and all features, tests including `--features dbus`, and rustdoc both ways. `Cargo.toml` reads 0.13.0, and the Unreleased CHANGELOG section has moved to 0.13.0.
-**Plans**: 7/7 plans executed
+**Plans**: 7/7 plans complete
 
 Plans:
 - [x] 09-01-PLAN.md — F6 no trailing blank line, F3 shared hot-plug subsystem list, F4 spec 12(c) fix, F8 TB/DRM pairing limitation (wave 1)
@@ -260,4 +260,4 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 6. Network adapters | 3/3 | In Progress | - |
 | 7. Display and DisplayPort lanes | 5/5 | In Progress | - |
 | 8. Live events | 6/6 | Complete (hardware UAT pending) | 2026-12-07 |
-| 9. Output polish and release | 7/7 | In Progress | - |
+| 9. Output polish and release | 7/7 | Complete    | 2026-12-07 |
