@@ -64,6 +64,16 @@ Out of scope: CHG-05 charger hold-back hint, the 240 W/EPR rule, Devices5 remova
 ### Testing
 - **D-21:** Targeted test after each task; full suites once per plan; whole gate at the end. Goldens regenerate only with `USBEEHIVE_UPDATE_GOLDEN=1` for explainable diffs. Hardware UAT stays pending (UCSI laptop: F1/F2 values; real display for F5).
 
+### Amendments from research (09-RESEARCH.md), superseding the decisions named
+- **D-22:** (supersedes D-07/D-08) GitHub fills an issue-form field from the query parameter named after the field `id`: the URL carries `report=` (not `body=`); no `labels=`, no `render:`. URL cap 7500 bytes stays (assumed, not documented by GitHub). (research)
+- **D-23:** (supersedes D-13) `battery.charge_start_threshold_pct` is type `u`; spec section 3 bans small integer types. (research)
+- **D-24:** (supersedes D-12) `power.contract_trusted` is published as `true`/`false` whenever a UCSI reading exists, not absent when trusted (spec section 3 rule 5); contract keys omitted when false. The F1 test lives in `tests/battery_scenarios.rs` `mod devices6` (a `model.json` golden cannot show Devices6 keys). Reuse `summary::distrusted_ucsi_reading`. (research)
+- **D-25:** `sources` is not yet in `FEATURES` (`src/dbus/v6.rs`): add it, update the two tests pinning that list. The test `goldens_never_claim_delivered_or_measured` in `tests/golden.rs` rejects "measured" in any golden: narrow it so only the source tag may carry the word. (research)
+- **D-26:** (F5) not a parsing gap: 5120x2880 is parsed (DisplayID Type I preferred + tiled composite). The 3840x2160 is the D-05a ranking rule looking only at the base block's preferred size. Change the rule to consider DisplayID modes, with a tile guard; real tiled-vs-single-mode behavior needs hardware UAT. (research)
+- **D-27:** (F8) not small: `tb:`/`drm:` ids already are their locations. Record as a known limitation in the spec and CHANGELOG. (research)
+- **D-28:** (F6) renderer artifact (`output.rs` ~378, 408-420): remove the trailing blank line; 97 golden files lose one line. (F7) 22 scenarios use latency 0: keep `zero_vid_cable` and `reserved_values_cable` as the two pins, fix the other 20 plus the six battery goldens. (research)
+- **D-29:** Plan order, sequential so each golden diff has one cause: (1) F6, F3, F4, F8 docs; (2) F7; (3) F1+F2; (4) F5; (5) OUT-01; (6) OUT-02; (7) CHANGELOG ledger, version bump, full gate. With no start threshold the 75-79 % band keeps a hedged "charging paused" verdict (inferred).
+
 ### Claude's Discretion
 Helper names, exact report prose, tag wording within D-04, plan split.
 </decisions>
