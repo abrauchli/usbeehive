@@ -33,6 +33,12 @@ pub struct State {
     /// `verdict_since` as it was before the last refresh, so a cleared
     /// verdict can be published with its last `since_generation`.
     pub prior_since: BTreeMap<(String, Family), u32>,
+    /// Whether the last refresh fell inside the suspend and resume window
+    /// (LIVE-02, D-13). [`crate::dbus::emit::plan_v6`] then reports every
+    /// Devices6 `DevicesChanged` with `reason` `resume` and `notable`
+    /// false. `State` refreshes set it from the clocks; tests may set it
+    /// directly. `false` from [`Self::new`].
+    pub resumed: bool,
 }
 
 impl State {
@@ -46,6 +52,7 @@ impl State {
             verdict_since: BTreeMap::new(),
             prior: Snapshot::default(),
             prior_since: BTreeMap::new(),
+            resumed: false,
         }
     }
 
@@ -165,6 +172,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(next_generation(7, &v5_only), 7);
+    }
+
+    #[test]
+    fn a_new_state_is_not_resumed() {
+        let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
+        assert!(!State::new(DeviceManager::with_sysfs(sysfs)).resumed);
     }
 
     #[test]

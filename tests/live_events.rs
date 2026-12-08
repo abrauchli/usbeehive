@@ -19,6 +19,9 @@
 //!   then an `added`; a dock whose controller comes back on new bus numbers
 //!   pairs into one `reconnected` group naming the old ids, without
 //!   re-raising the verdicts those ids carried.
+//! - SC4, resume (planner side): with `State::resumed` set, every
+//!   `DevicesChanged` of the refresh carries `reason` `resume` and `notable`
+//!   false.
 //!
 //! Tests read only `DevicesChanged` events and never assert the total
 //! signal count: verdict signals join the same refreshes.
@@ -670,5 +673,40 @@ fn dock_returning_on_new_buses_is_one_reconnected_group() {
             string(&verdict["severity"]),
         );
         assert!(!carried(id).contains(&key), "{id} re-raised {key:?}");
+    }
+}
+
+// --- SC4: resume ----------------------------------------------------------
+
+#[test]
+fn resumed_refresh_reports_reason_resume_and_nothing_notable() {
+    let root = TempRoot::new("live-resume");
+    let r = root.path();
+    let mut state = baseline_with_dock(r);
+
+    for (bus_port, dev_num) in [("2-1", 6), ("1-1", 6), ("2-1.1", 7), ("1-1.2", 7)] {
+        bump_devnum(r, bus_port, dev_num);
+    }
+    let diff = state.refresh();
+    state.resumed = true;
+    let events = devices_changed_events(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    let reconnected: Vec<_> = events.iter().filter(|e| e.0 == "reconnected").collect();
+    assert_eq!(reconnected.len(), 1, "{events:?}");
+    assert_eq!(reconnected[0].1, "usb:2-1");
+    for (kind, _, _, detail) in &events {
+        assert_eq!(string(&detail["reason"]), "resume", "{kind}");
+        assert!(!boolean(&detail["notable"]), "{kind}");
+    }
+
+    // A removal while still inside the window: `resume`, not notable.
+    remove_dock(r);
+    let diff = state.refresh();
+    let events = devices_changed_events(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    let removed: Vec<_> = events.iter().filter(|e| e.0 == "removed").collect();
+    assert_eq!(removed.len(), 1, "{events:?}");
+    assert_eq!(removed[0].1, "usb:2-1");
+    for (kind, _, _, detail) in &events {
+        assert_eq!(string(&detail["reason"]), "resume", "{kind}");
+        assert!(!boolean(&detail["notable"]), "{kind}");
     }
 }
