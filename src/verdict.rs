@@ -546,7 +546,8 @@ fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
 ///   or router port and the link partner are named together, none blamed.
 ///   A link equal to an advertised maximum that the local side capped
 ///   below the supported one raises nothing (Pitfall 7). The
-///   `adapter_max_mbps` fact is the supported maximum (spec 7.1).
+///   `advertised_max_mbps` fact is the maximum the summary compares with,
+///   the `adapter_max_mbps` fact the supported maximum (spec 7.1).
 ///
 /// The USB limit wins: when both hold, only `usb_link_limits` is raised.
 fn network(s: &DeviceSummary) -> Option<VerdictRef> {
@@ -609,7 +610,13 @@ fn network(s: &DeviceSummary) -> Option<VerdictRef> {
 /// and a link at `net` Mbps that is not limited by USB.
 fn below_adapter_maximum(n: &crate::net::NetAdapter, net: u32) -> Option<VerdictRef> {
     let advertised = n.advertised_max_mbps.filter(|&m| net < m)?;
-    let mut facts = vec![("net_speed_mbps".to_string(), FactValue::UInt(net))];
+    let mut facts = vec![
+        ("net_speed_mbps".to_string(), FactValue::UInt(net)),
+        (
+            "advertised_max_mbps".to_string(),
+            FactValue::UInt(advertised),
+        ),
+    ];
     if let Some(max) = n.adapter_max_mbps {
         facts.push(("adapter_max_mbps".to_string(), FactValue::UInt(max)));
     }
@@ -1246,6 +1253,7 @@ mod tests {
             v.facts,
             [
                 ("net_speed_mbps".to_string(), FactValue::UInt(1000)),
+                ("advertised_max_mbps".to_string(), FactValue::UInt(2500)),
                 ("adapter_max_mbps".to_string(), FactValue::UInt(2500)),
             ]
         );
@@ -1260,9 +1268,11 @@ mod tests {
         assert_remedy_free(&v.detail);
 
         // Advertising less than supported, link still below the advertised
-        // maximum: the fact keeps the supported maximum.
+        // maximum: the summary and `advertised_max_mbps` quote the
+        // advertised maximum, `adapter_max_mbps` keeps the supported one.
         let v = network_verdict(&probed(5000, 100, Some(1000), Some(2500))).expect("verdict");
         assert_eq!(v.code, "below_adapter_maximum");
+        assert_eq!(v.fact("advertised_max_mbps"), Some(&FactValue::UInt(1000)));
         assert_eq!(v.fact("adapter_max_mbps"), Some(&FactValue::UInt(2500)));
         assert_eq!(
             v.summary,
@@ -1270,9 +1280,10 @@ mod tests {
         );
         assert_remedy_free(&v.summary);
 
-        // No supported maximum: the fact is left out.
+        // No supported maximum: that fact is left out.
         let v = network_verdict(&probed(5000, 1000, Some(2500), None)).expect("verdict");
-        assert_eq!(v.facts.len(), 1);
+        assert_eq!(v.facts.len(), 2);
+        assert!(v.fact("adapter_max_mbps").is_none());
 
         // Unknown USB speed cannot raise usb_link_limits.
         let v = network_verdict(&probed(0, 1000, Some(2500), Some(2500))).expect("verdict");

@@ -1354,6 +1354,7 @@ payload is self-contained. Defined facts keys:
 | `net_speed_mbps` | `u` | Ethernet link speed, Mbps | `network` |
 | `usb_speed_mbps` | `u` | USB link speed of the adapter, Mbps | `network` |
 | `adapter_max_mbps` | `u` | Adapter's best supported link mode, Mbps (NET-02) | `network` |
+| `advertised_max_mbps` | `u` | Adapter's best advertised link mode, Mbps (NET-02) | `network` |
 | `max_width_px`, `max_height_px` | `u` | Monitor top mode, pixels | `display` |
 | `max_refresh_hz` | `d` | Monitor top mode refresh, Hz | `display` |
 | `live_width_px`, `live_height_px` | `u` | Live mode, pixels | `display` |
@@ -1475,7 +1476,7 @@ On `usb_device` entries with a `network` section.
 | Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
 |---|---|---|---|---|---|
 | `usb_link_limits` | `notice` | the entry's `data_rate` culprit when it is `hub` (with `limiting_hub_id`), else `unknown` | `net_speed_mbps`, `usb_speed_mbps`, `adapter_max_mbps` | Phase 6 (NET-01, sysfs alone) | none |
-| `below_adapter_maximum` | `notice` | `unknown` (the text names cable, switch and router together, NET-02) | `net_speed_mbps`, `adapter_max_mbps` | Phase 6 (NET-02, `ethtool` feature) | none |
+| `below_adapter_maximum` | `notice` | `unknown` (the text names cable, switch and router together, NET-02) | `net_speed_mbps`, `advertised_max_mbps`, `adapter_max_mbps` | Phase 6 (NET-02, `ethtool` feature) | none |
 
 No `network` verdict when the interface is down, wireless, or not on USB
 (ROADMAP Phase 6 SC1).
