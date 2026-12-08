@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::summary::DeviceSummary;
+use crate::topology::Topology;
 
 /// Child entry id to parent entry id over `summaries`.
 ///
@@ -47,8 +48,18 @@ use crate::summary::DeviceSummary;
 ///    sits behind (and its other devices) stays out of the port's group.
 ///    A top that already has a parent gets no port link, and the first
 ///    port in `summaries` wins a tree two ports claim.
+/// 4. Thunderbolt: a router or XDomain peer entry (`tb:`) hangs under its
+///    parent router's entry (the route minus its last hop); a router whose
+///    parent is the host (not an entry) hangs under the Type-C entry whose
+///    `tb_route` names it, so a Thunderbolt dock's router folds under the
+///    port as its USB tree does.
+/// 5. Display: a monitor entry (`drm:`) hangs under the Type-C entry it is
+///    joined to (`display.typec_port_id`), so a monitor plugged in through
+///    a USB-C port or dock groups with that port.
 ///
-/// Links are applied in that order. No link depends on an id's kind or
+/// USB network adapters are no entries of their own: the `network` section
+/// rides on the adapter's USB entry, which link 1 already hangs under the
+/// dock's hub. Links are applied in that order. No link depends on an id's kind or
 /// prefix beyond reading the struct it describes: a future entry kind
 /// folds in by adding a link here, [`group_ids`] stays as it is.
 pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, String> {
@@ -108,6 +119,30 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
         let port_id = s.id();
         if top != port_id && !parents.contains_key(top) {
             parents.insert(top.to_string(), port_id);
+        }
+    }
+    // 4 and 5. Thunderbolt and display entries under their router or port.
+    let ids: BTreeSet<String> = summaries.iter().map(DeviceSummary::id).collect();
+    let port_for_route = |route: &str| {
+        summaries
+            .iter()
+            .find(|t| t.typec_port.is_some() && t.tb_route.as_deref() == Some(route))
+            .map(DeviceSummary::id)
+    };
+    for s in summaries {
+        let parent = if let Some(r) = &s.tb_router {
+            Topology::tb_parent_route(&r.route)
+                .map(|p| format!("tb:{p}"))
+                .filter(|p| ids.contains(p))
+                .or_else(|| port_for_route(&r.route))
+        } else if let Some(d) = &s.display {
+            d.typec_port_id.clone().filter(|p| ids.contains(p))
+        } else {
+            None
+        };
+        let id = s.id();
+        if let Some(parent) = parent.filter(|p| *p != id) {
+            parents.entry(id).or_insert(parent);
         }
     }
     parents
@@ -708,5 +743,94 @@ mod tests {
         let groups = group_ids(&ids(&["usb:9-9", "usb:1-1"]), &s, &entry_parents(&s));
         let roots: Vec<_> = groups.iter().map(|g| g.root.as_str()).collect();
         assert_eq!(roots, ["usb:1-1", "usb:9-9"]);
+    }
+
+    /// A monitor entry `drm:<name>` joined to `typec_port` when given.
+    fn display(name: &str, typec_port: Option<&str>) -> DeviceSummary {
+        let c = crate::display::DrmConnector {
+            name: name.into(),
+            connector_type: "DP".into(),
+            connector: "DP-1".into(),
+            connector_id: None,
+            enabled: Some(true),
+            edid: None,
+            typec_link: None,
+            live: crate::display::LiveMode::Unknown,
+        };
+        let mut s = crate::display::summaries(&[c], &[]).remove(0);
+        if let Some(d) = s.display.as_mut() {
+            d.typec_port_id = typec_port.map(String::from);
+        }
+        s
+    }
+
+    /// A Thunderbolt router entry `tb:<route>`.
+    fn tb(route: &str) -> DeviceSummary {
+        DeviceSummary::from_thunderbolt_router_in(
+            &crate::thunderbolt::ThunderboltRouter {
+                route: route.into(),
+                generation: 3,
+                ..Default::default()
+            },
+            &crate::summary::BuildContext::default(),
+        )
+    }
+
+    /// A USB Ethernet adapter behind the dock's hub is a plain USB entry
+    /// (its `network` section rides on it), so it folds into the dock's
+    /// group with the rest of the dock.
+    #[test]
+    fn a_usb_ethernet_adapter_behind_a_dock_groups_under_the_dock() {
+        let mut nic = usb("2-1.2", 5000, "2-1-port2", "");
+        nic.network = Some(crate::net::NetAdapter {
+            ifname: "enx001122334455".into(),
+            ..Default::default()
+        });
+        let mut s = vec![typec("port0", "2-1")];
+        s.extend(dock());
+        s.push(nic);
+        let p = entry_parents(&s);
+        assert_eq!(parent(&p, "usb:2-1.2"), Some("usb:2-1"));
+        let all: Vec<String> = s.iter().map(DeviceSummary::id).collect();
+        let groups = group_ids(&all, &s, &p);
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(groups[0].root, "typec:port0");
+        assert!(groups[0].members.contains(&"usb:2-1.2".to_string()));
+    }
+
+    /// A Thunderbolt dock: its router hangs under the Type-C port it is
+    /// attached through, a daisy-chained router under the dock's router.
+    #[test]
+    fn thunderbolt_routers_hang_under_their_port_and_parent_router() {
+        let mut port = typec("port0", "");
+        port.tb_route = Some("0-1".into());
+        let s = vec![port, tb("0-1"), tb("0-301"), tb("0-3")];
+        let p = entry_parents(&s);
+        assert_eq!(parent(&p, "tb:0-1"), Some("typec:port0"));
+        assert_eq!(parent(&p, "tb:0-301"), Some("tb:0-1"));
+        // A router on a host port with no joined Type-C entry stays a root.
+        assert_eq!(parent(&p, "tb:0-3"), None);
+        let groups = group_ids(&ids(&["typec:port0", "tb:0-1", "tb:0-301"]), &s, &p);
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(groups[0].members, ["typec:port0", "tb:0-1", "tb:0-301"]);
+    }
+
+    /// A monitor joined to a Type-C port groups with that port; an unjoined
+    /// one, or one joined to a port that is no entry, stays a root.
+    #[test]
+    fn a_display_hangs_under_its_type_c_port() {
+        let s = vec![
+            typec("port0", ""),
+            display("card1-DP-1", Some("typec:port0")),
+            display("card1-HDMI-A-1", None),
+            display("card1-DP-2", Some("typec:port9")),
+        ];
+        let p = entry_parents(&s);
+        assert_eq!(parent(&p, "drm:card1-DP-1"), Some("typec:port0"));
+        assert_eq!(parent(&p, "drm:card1-HDMI-A-1"), None);
+        assert_eq!(parent(&p, "drm:card1-DP-2"), None);
+        let groups = group_ids(&ids(&["typec:port0", "drm:card1-DP-1"]), &s, &p);
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(groups[0].root, "typec:port0");
     }
 }

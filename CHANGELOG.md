@@ -175,7 +175,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `kind` `reconnected` event whose `detail.previous_ids` lists each member's
   id before (parallel to `members`; different ids when the dock came back on
   new bus numbers). Inside the suspend and resume window every event carries
-  `reason` `resume` and `notable` false (LIVE-01).
+  `reason` `resume` and `notable` false (LIVE-01). Thunderbolt entries
+  group under their parent router or the Type-C port they are attached
+  through, and a monitor under the Type-C port it is joined to; a USB
+  Ethernet adapter behind a dock is a USB entry and groups with the dock.
 - New verdict family `fault` (LIVE-02): `over_current` (`warning`, fact
   `over_current_count`) and `reenumerated` (`notice`, fact
   `reenumeration_count`), culprit `unknown`, hedged fixed wording. A `fault`
