@@ -564,9 +564,57 @@ pub fn decode_vpd_vdo(vdo: u32) -> VpdVdo {
     }
 }
 
+/// The Thunderbolt 3 SVID (kernel `USB_TYPEC_TBT_SID`).
+pub const TBT3_SVID: u16 = 0x8087;
+
+/// Data rate in Mbps over two lanes from a cable plug's TBT3 Discover Mode
+/// VDO: the `TBT_CABLE_SPEED` field, bits 18..16 (kernel
+/// `include/linux/usb/typec_tbt.h`). 3 (`TBT_CABLE_10_AND_20GBPS`) gives
+/// 40000; 1 (`TBT_CABLE_USB3_GEN1`) and 2 (`TBT_CABLE_USB3_PASSIVE`) give
+/// 20000; 0 and the reserved 4..7 give `None`. Only this field is decoded.
+///
+/// \[ASSUMED: the encodings name per-lane rates (3 = 20 Gb/s per lane, 1 and
+/// 2 = 10 Gb/s per lane); the header only names them.\] Total over `u32`.
+pub fn tbt3_cable_speed_mbps(vdo: u32) -> Option<u32> {
+    match (vdo >> 16) & 0x7 {
+        3 => Some(40_000),
+        1 | 2 => Some(20_000),
+        _ => None,
+    }
+}
+
+/// `true` when an Active Cable VDO2 (identity `product_type_vdo2`) says the
+/// cable carries two USB lanes: bit 3, "USB lanes supported" (kernel
+/// `include/linux/usb/pd_vdo.h` "Active Cable VDO 2", `ACAB2_LANES_ONE` 0,
+/// `ACAB2_LANES_TWO` 1). Only this bit is decoded. Total over `u32`.
+pub fn active_cable_two_lanes(vdo2: u32) -> bool {
+    vdo2 & (1 << 3) != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tbt3_cable_speed_reads_bits_18_16() {
+        assert_eq!(tbt3_cable_speed_mbps(3 << 16), Some(40_000));
+        assert_eq!(tbt3_cable_speed_mbps(1 << 16), Some(20_000));
+        assert_eq!(tbt3_cable_speed_mbps(2 << 16), Some(20_000));
+        for v in [0u32, 4, 5, 6, 7] {
+            assert_eq!(tbt3_cable_speed_mbps(v << 16), None, "{v}");
+        }
+        // Other fields do not leak into the speed.
+        assert_eq!(tbt3_cable_speed_mbps(0xFFF8_FFFF), None);
+        assert_eq!(tbt3_cable_speed_mbps(0xFFF8_FFFF | (3 << 16)), Some(40_000));
+    }
+
+    #[test]
+    fn active_cable_vdo2_lane_bit() {
+        assert!(active_cable_two_lanes(1 << 3));
+        assert!(!active_cable_two_lanes(0));
+        assert!(!active_cable_two_lanes(!(1 << 3)));
+        assert!(active_cable_two_lanes(u32::MAX));
+    }
 
     #[test]
     fn id_header_vendor_low16() {

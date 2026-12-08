@@ -387,6 +387,21 @@ pub fn write_partner_altmode(
     write_attr(&dir, "active", if active { "yes" } else { "no" });
 }
 
+/// Helper: write one cable plug alternate mode,
+/// `class/typec/<port>-plug0/<port>-plug0.<index>/` with `svid` (4-digit
+/// lowercase hex), `vdo` (`0x%08x`), `mode` 1 and `active` `no` (the plug
+/// advertises the mode; the port enters it).
+pub fn write_plug_altmode(root: &Path, port_name: &str, index: u32, svid: u16, vdo: u32) {
+    let dir = root
+        .join("class/typec")
+        .join(format!("{port_name}-plug0"))
+        .join(format!("{port_name}-plug0.{index}"));
+    write_attr(&dir, "svid", &format!("{svid:04x}"));
+    write_attr(&dir, "vdo", &format!("0x{vdo:08x}"));
+    write_attr(&dir, "mode", "1");
+    write_attr(&dir, "active", "no");
+}
+
 /// Helper: write a Type-C partner directory with optional VDOs.
 pub fn write_typec_partner(root: &Path, port_name: &str, partner_type: &str, vdos: &[(&str, u32)]) {
     let dir = root

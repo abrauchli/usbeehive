@@ -21,11 +21,11 @@
 
 use crate::bos::{hub_version_label, rate_str};
 use crate::cable::CableInfo;
-use crate::pd::CableSpeed;
+use crate::pd::{active_cable_two_lanes, tbt3_cable_speed_mbps, CableSpeed, CableVdoLayout};
 use crate::summary::{Category, DeviceSummary};
 use crate::thunderbolt::{tb_generation_ceiling_mbps, ThunderboltRouter};
 use crate::topology::Topology;
-use crate::typec::TypeCPort;
+use crate::typec::{TypeCCable, TypeCPort};
 use crate::usb::UsbDevice;
 use crate::verdict::{
     envelope, known_uint, Culprit, FactValue, Family, Severity, Verdict, VerdictRef,
@@ -312,6 +312,22 @@ pub fn cable_ceiling_mbps(speed: CableSpeed, active: u32, rx_lanes: u32) -> Opti
     }
 }
 
+/// The e-marker figure of `cable` for a link at `active` ([`cable_ceiling_mbps`]).
+/// An active cable with a PD 3 layout states its lanes in Active Cable
+/// VDO2 (identity `vdos[4]`, [`active_cable_two_lanes`]): two lanes there
+/// count two; otherwise `rx_lanes` and the link rate decide (05-02
+/// inference). `None` without a readable speed.
+fn emarker_ceiling_mbps(cable: &TypeCCable, active: u32, rx_lanes: u32) -> Option<u32> {
+    let info = CableInfo::from_typec_cable(cable);
+    let vdo2 = cable.identity.as_ref().and_then(|i| i.vdos.get(4).copied());
+    let lanes = match (info.is_active, info.vdo_layout, vdo2) {
+        (true, Some(CableVdoLayout::Pd3), Some(v)) if active_cable_two_lanes(v) => 2,
+        (true, Some(CableVdoLayout::Pd3), Some(_)) => 1,
+        _ => rx_lanes,
+    };
+    cable_ceiling_mbps(info.speed?, active, lanes)
+}
+
 /// The host ceiling of `dev`'s controller: the faster of its own root hub
 /// and the companion root hub of the other half of the controller (Pitfall
 /// 5: a USB 3 device that came up on the USB 2 bus would otherwise see a
@@ -377,8 +393,7 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
     let cable = port
         .cable
         .as_ref()
-        .and_then(|c| CableInfo::from_typec_cable(c).speed)
-        .and_then(|s| cable_ceiling_mbps(s, active, dev.rx_lanes));
+        .and_then(|c| emarker_ceiling_mbps(c, active, dev.rx_lanes));
     let host = host_ceiling_mbps(dev, topo).map(|h| {
         if caps_host_to_usb2(&port.usb_capability) {
             h.min(USB2_MBPS)
@@ -436,11 +451,17 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
         .and_then(ceiling);
     let end = chain_end(r, topo);
     let device = ceiling(end);
+    // The e-marker's USB figure and the TBT3 cable-mode figure, the larger
+    // one (D-10): a TB3 cable reads USB 3.2 Gen 2 in its e-marker but
+    // carries 20 Gb/s per lane in Thunderbolt mode.
     let cable = topo
         .typec_port_for_router(&r.route)
         .and_then(|p| p.cable.as_ref())
-        .and_then(|c| CableInfo::from_typec_cable(c).speed)
-        .and_then(|s| cable_ceiling_mbps(s, active, r.rx_lanes.unwrap_or(0)));
+        .and_then(|c| {
+            let emarker = emarker_ceiling_mbps(c, active, r.rx_lanes.unwrap_or(0));
+            let tbt3 = c.tbt3_mode_vdo.and_then(tbt3_cable_speed_mbps);
+            emarker.max(tbt3)
+        });
     let path = LinkPath {
         live_tb: active > 0,
         multi_hop: end.route != r.route,
@@ -1343,6 +1364,88 @@ mod tests {
         let v = assess_port(&ports[0], &topo).unwrap();
         assert_eq!(v.ceilings.active, 40_000);
         assert!(v.path.live_tb);
+    }
+
+    /// A cable of kernel `kind` with ID header product type `ptype`, Cable
+    /// VDO `vdo1`, and VDO2 when given.
+    fn emarked(kind: &str, ptype: u32, vdo1: u32, vdo2: Option<u32>) -> TypeCCable {
+        let mut vdos = vec![(ptype << 27) | 0x05AC, 0, 0, vdo1];
+        vdos.extend(vdo2);
+        TypeCCable {
+            r#type: kind.into(),
+            identity: Some(crate::typec::TypeCIdentity {
+                vendor_id: 0x05AC,
+                product_id: 0,
+                vdos,
+            }),
+            pd_revision: "3.1".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Host 0-0 (generation 3) with usb4_port1 -> port0, the router 0-1
+    /// (generation 3) at `lane` x2 behind it, and `cable` on port0.
+    fn tb_on_port(lane: u32, cable: TypeCCable) -> DataLinkVerdict {
+        let mut host = tb_router("0-0", 3, None, None);
+        host.usb4_ports = vec![crate::thunderbolt::Usb4Port {
+            adapter: 1,
+            connector: Some("port0".into()),
+        }];
+        let tb = [host, tb_router("0-1", 3, Some(lane), Some(2))];
+        let ports = [TypeCPort {
+            port_name: "port0".into(),
+            cable: Some(cable),
+            ..Default::default()
+        }];
+        let topo = Topology::build(&[], &ports, &[], &tb);
+        assess_router(&tb[1], &topo).unwrap()
+    }
+
+    #[test]
+    fn tbt3_cable_at_20g_per_lane_is_never_the_limit() {
+        // E-marker: passive USB 3.2 Gen 2; TBT3 mode: speed 3.
+        let mut c = emarked("passive", 3, 2 | (1 << 5), None);
+        c.tbt3_mode_vdo = Some(3 << 16);
+        let v = tb_on_port(20_000, c);
+        assert_eq!(v.ceilings.cable, Some(40_000));
+        assert_eq!(v.code, DataLinkCode::Fine);
+
+        // Without the TBT3 mode the Gen 2 figure (20000) sits below the
+        // live link: floored, never cable_limit or a contradiction.
+        let v = tb_on_port(20_000, emarked("passive", 3, 2 | (1 << 5), None));
+        assert_eq!(v.ceilings.cable, Some(40_000));
+        assert_eq!(v.code, DataLinkCode::Fine);
+
+        // A TBT3 figure below the e-marker one does not lower it.
+        let mut c = emarked("passive", 3, 3 | (1 << 5), None);
+        c.tbt3_mode_vdo = Some(1 << 16);
+        assert_eq!(tb_on_port(20_000, c).ceilings.cable, Some(40_000));
+
+        // A 10 Gb/s per lane link over a TBT3 speed-1 cable: the cable
+        // figure (20000) meets the link, the host could do 40000.
+        let mut c = emarked("passive", 3, 1 << 5, None);
+        c.tbt3_mode_vdo = Some(1 << 16);
+        let v = tb_on_port(10_000, c);
+        assert_eq!(v.ceilings.cable, Some(20_000));
+        assert_ne!(v.code, DataLinkCode::CableContradictsActive);
+    }
+
+    #[test]
+    fn active_cable_vdo2_states_the_lanes() {
+        // Active PD 3 cable, USB 3.2 Gen 2, VDO2 two lanes: 2 x 10 Gbps
+        // even on a link that does not show the second lane.
+        let two = emarked("active", 4, 2, Some(1 << 3));
+        assert_eq!(emarker_ceiling_mbps(&two, 10_000, 1), Some(20_000));
+        // VDO2 one lane: one lane unless the link proves the second.
+        let one = emarked("active", 4, 2, Some(0));
+        assert_eq!(emarker_ceiling_mbps(&one, 10_000, 2), Some(10_000));
+        assert_eq!(emarker_ceiling_mbps(&one, 20_000, 2), Some(20_000));
+        // No VDO2: the 05-02 inference from rx_lanes.
+        let bare = emarked("active", 4, 2, None);
+        assert_eq!(emarker_ceiling_mbps(&bare, 10_000, 2), Some(20_000));
+        // A passive cable never reads VDO2.
+        let passive = emarked("passive", 3, 2, Some(1 << 3));
+        assert_eq!(emarker_ceiling_mbps(&passive, 10_000, 1), Some(10_000));
     }
 
     #[test]

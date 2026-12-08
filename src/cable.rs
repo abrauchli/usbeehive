@@ -215,6 +215,7 @@ mod tests {
             identity: Some(id(vdos, 0x05AC)),
             pd_revision: rev.into(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         }
     }
 
@@ -343,6 +344,7 @@ mod tests {
             identity: None,
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&c);
         assert!(info.is_passive);
@@ -361,6 +363,7 @@ mod tests {
             identity: Some(id(vec![id_hdr, 0, 0, cable_vdo], 0x05AC)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert_eq!(info.vendor_name, "Apple");
@@ -384,6 +387,7 @@ mod tests {
             identity: Some(id(vec![id_hdr, 0, 0, cable_vdo], 0x0BDA)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert_eq!(info.speed, Some(CableSpeed::Usb32Gen1));
@@ -401,6 +405,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27, 0, 0, 1], 0)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert!(info.trust.zero_vid);
@@ -417,6 +422,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27, 0, 0, 1], 0xDEAD)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert!(!info.trust.zero_vid);
@@ -434,6 +440,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27, 0, 0, dirty], 0x05AC)),
             pd_revision: "3.0".into(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert!(info.trust.reserved_bits_set);
@@ -449,6 +456,7 @@ mod tests {
                 identity: Some(id(vec![3u32 << 27, 0, 0, 0x0040_2FB2], 0x05AC)),
                 pd_revision: rev.into(),
                 raw_attributes: BTreeMap::new(),
+                tbt3_mode_vdo: None,
             };
             let info = CableInfo::from_typec_cable(&cable);
             assert!(!info.trust.reserved_bits_set, "rev {rev:?}");
@@ -469,6 +477,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27, 0, 0, 5 | (3 << 5)], 0x05AC)),
             pd_revision: "3.0".into(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert_eq!(info.speed, Some(CableSpeed::Reserved(5)));
@@ -492,6 +501,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27, 0, 0, clean], 0x05AC)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert!(!info.trust.any());
@@ -505,6 +515,7 @@ mod tests {
             identity: Some(id(vec![1u32 << 31], 0x05AC)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&cable);
         assert_eq!(info.vendor_name, "Apple");
@@ -527,6 +538,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27, 0, 0, 1u32 | (1 << 5)], 0x05AC)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&with_vdo);
         assert!(info.max_watts > 0);
@@ -539,6 +551,7 @@ mod tests {
             identity: Some(id(vec![3u32 << 27], 0x05AC)),
             pd_revision: String::new(),
             raw_attributes: BTreeMap::new(),
+            tbt3_mode_vdo: None,
         };
         let info = CableInfo::from_typec_cable(&without_vdo);
         assert_eq!(info.max_watts, 0);

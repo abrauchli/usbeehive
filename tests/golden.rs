@@ -108,6 +108,7 @@ const SCENARIOS: &[&str] = &[
     "tb_xdomain_peer",
     "tb_chain_two_routers",
     "tb_dock_joined_port",
+    "tb3_cable_20g_link",
     "usb_cable_limit_gen1_cable",
     "usb_host_limit_usb2_capability",
     "gen2x2_over_gen2_cable",
@@ -1184,6 +1185,43 @@ fn tb_dock_joined_port() {
         ],
     );
     render_scenario("tb_dock_joined_port", r, false);
+}
+
+/// A TB3 cable on a TB3 host: its e-marker says only USB 3.2 Gen 2 (10 Gbps
+/// per lane), but the plug's Thunderbolt 3 mode VDO says 20 Gb/s per lane
+/// (`TBT_CABLE_SPEED` 3), and the dock links at two lanes of 20 Gb/s. The
+/// cable meets the link: no `cable_limit`, no `cable_contradicts_active`
+/// (D-09).
+#[test]
+fn tb3_cable_20g_link() {
+    let root = TempRoot::new("golden-tb3_cable_20g_link");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    write_partner_altmode(r, "port0", 0, 0x8087, 1, true);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    write_plug_altmode(r, "port0", 0, 0x8087, 3 << 16);
+    write_thunderbolt_router(r, "0-0", 3, &[]);
+    write_usb4_port(r, "0-0", 1, Some("port0"));
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+        ],
+    );
+    render_scenario("tb3_cable_20g_link", r, false);
 }
 
 // --- Data-link scenarios (LINK-02, LINK-03) -----------------------------
