@@ -52,10 +52,7 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
     let usb_entries = || {
         summaries
             .iter()
-            .filter_map(|s| match (&s.typec_port, &s.usb_device) {
-                (None, Some(d)) => Some((s.id(), d)),
-                _ => None,
-            })
+            .filter_map(|s| s.usb_device.as_ref().map(|d| (s.id(), d)))
     };
     // USB `bus_port` and `port_id` to entry, built once.
     let by_bus_port: BTreeMap<&str, String> = usb_entries()
@@ -250,10 +247,7 @@ fn match_key(s: &DeviceSummary) -> Option<(String, &str, bool)> {
 
 /// The USB bus of an entry, `None` for non-USB entries.
 fn usb_bus(s: &DeviceSummary) -> Option<u32> {
-    match (&s.typec_port, &s.usb_device) {
-        (None, Some(d)) => Some(d.bus_num),
-        _ => None,
-    }
+    s.usb_device.as_ref().map(|d| d.bus_num)
 }
 
 /// Pair `removed` groups (ids of `prior`) with `added` groups (ids of
@@ -402,6 +396,19 @@ mod tests {
             usb("2-1", 5000, "usb2-port1", "usb1-port1"),
             usb("2-1.1", 5000, "2-1-port1", ""),
         ]
+    }
+
+    /// IN-05: grouping (and the fault tracker) read a summary's
+    /// `usb_device` alone, because no summary carries both a USB device
+    /// and a Type-C port.
+    #[test]
+    fn no_summary_is_both_usb_and_type_c() {
+        let port = typec("port0", "2-1");
+        assert!(port.usb_device.is_none());
+        let dev = usb("2-1", 5000, "usb2-port1", "");
+        assert!(dev.typec_port.is_none());
+        assert_eq!(usb_bus(&port), None);
+        assert_eq!(usb_bus(&usb_at("2-1", 5000, "Hub")), Some(2));
     }
 
     #[test]

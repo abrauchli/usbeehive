@@ -383,7 +383,6 @@ impl FaultTracker {
         let rebase_only = !self.primed || resumed;
         let present: BTreeMap<&str, &UsbDevice> = summaries
             .iter()
-            .filter(|s| s.typec_port.is_none())
             .filter_map(|s| s.usb_device.as_ref())
             .map(|d| (d.bus_port.as_str(), d))
             .collect();
