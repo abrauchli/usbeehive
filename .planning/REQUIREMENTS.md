@@ -64,7 +64,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [ ] **LINK-06**: E-marker silicon: a VID belonging to a chip maker (CPS, VIA, Injoinic, Hynetek, Cypress...) is reported as "e-marker chip by X"
 - [ ] **LINK-07**: Vendor names come from the system `usb.ids` (`$USBEEHIVE_USB_IDS`, `XDG_DATA_DIRS`, `/usr/share/hwdata`, `/usr/share/misc`) with the static table as fallback; tests inject the path; `identity/cert_stat` XID is decoded and shown
 - [ ] **LINK-08**: Optional user-fetched curated cable fingerprints file; nothing from USB-IF is bundled
-- [ ] **LINK-09**: DisplayPort lane count from `displayport/{configuration,pin_assignment}` (bracketed pin is current: C/E = 4 lanes, D = 2)
+- [x] **LINK-09**: DisplayPort lane count from `displayport/{configuration,pin_assignment}` (bracketed pin is current: C/E = 4 lanes, D = 2)
 
 ### Network (NET)
 
@@ -154,7 +154,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | LINK-06 | Phase 5 | Pending |
 | LINK-07 | Phase 5 | Pending |
 | LINK-08 | Phase 5 | Pending |
-| LINK-09 | Phase 7 | Pending |
+| LINK-09 | Phase 7 | Complete |
 | NET-01 | Phase 6 | Pending |
 | NET-02 | Phase 6 | Pending |
 | DISP-01 | Phase 7 | Pending |

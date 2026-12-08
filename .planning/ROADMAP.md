@@ -144,10 +144,10 @@ Plans:
   2. Each connected external monitor appears with its EDID facts (name, top mode), parsed by pure `src/edid/` parsers that never panic on truncated, bad-checksum or over-long input. The ported files carry attribution headers, and `THIRD_PARTY_NOTICES` has the edid-decode entry.
   3. With the `drm` feature and seat access, the display verdict compares the live KMS mode with the EDID top mode and reads fine, below monitor maximum, or adapter limit. Without access, without the feature, or under `--sysfs-root`, it reads unknown mode.
   4. Link rate and DSC stay unknown, and no display verdict names the cable unless proven. Display verdicts appear in the CLI, JSON and Devices6.
-**Plans**: 5 plans
+**Plans**: 1/5 plans executed
 
 Plans:
-- [ ] 07-01-PLAN.md — LINK-09: DP lane count from the entered altmode's pin assignment, CLI/Devices6/capture, two golden scenarios (wave 1)
+- [x] 07-01-PLAN.md — LINK-09: DP lane count from the entered altmode's pin assignment, CLI/Devices6/capture, two golden scenarios (wave 1)
 - [ ] 07-02-PLAN.md — DISP-01: EDID base block, DMT/VIC tables, GTF/CVT port, zeroed-serial fixture, THIRD_PARTY_NOTICES (wave 1)
 - [ ] 07-03-PLAN.md — DISP-01: CTA and DisplayID parsers, native-picture top mode (D-05a), no-panic suite (wave 2)
 - [ ] 07-04-PLAN.md — DISP-02: `drm:` display entries in CLI and Devices6, Devices5 frozen, daemon watches drm, Type-C join (wave 3)
