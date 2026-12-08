@@ -1,0 +1,217 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Charging",
+    "headline": "USB-C Port 0",
+    "subtitle": "Device connected",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 3.2 Gen 2 (10 Gbps)"
+      ],
+      [
+        "cable_max_current",
+        "5A"
+      ],
+      [
+        "cable_max_power",
+        "240W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ],
+      [
+        "charger_max",
+        "140W"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 140000,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Sink"
+    },
+    "charging_diag": {
+      "bottleneck": "Fine",
+      "summary": "Charging at up to 140W",
+      "detail": "",
+      "is_warning": false
+    },
+    "charging": {
+      "bottleneck": "Fine",
+      "summary": "Charging at up to 140W",
+      "detail": "",
+      "is_warning": false
+    },
+    "data_rate": null,
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port0",
+      "port_name": "port0",
+      "port_number": 0,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "dual",
+      "power_op_mode": "usb_power_delivery",
+      "orientation": "normal",
+      "pd_revision": "3.1",
+      "usb_typec_rev": "",
+      "power_supply": null,
+      "partner": {
+        "type": "device",
+        "pd_name": "",
+        "usb_name": "",
+        "identity": null,
+        "altmodes": [],
+        "raw_attributes": {
+          "type": "device"
+        }
+      },
+      "cable": {
+        "type": "passive",
+        "plug_type": "type-c",
+        "identity": {
+          "vendor_id": 1452,
+          "product_id": 0,
+          "vdos": [
+            402654636,
+            0,
+            0,
+            132674
+          ]
+        },
+        "pd_revision": "3.1",
+        "raw_attributes": {
+          "plug_type": "type-c",
+          "type": "passive",
+          "usb_power_delivery_revision": "3.1"
+        }
+      },
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "orientation": "normal",
+        "port_type": "dual",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_power_delivery_revision": "3.1"
+      }
+    },
+    "power_delivery": {
+      "sysfs_path": "<ROOT>/class/usb_power_delivery/pd0",
+      "name": "pd0",
+      "parent_port_type": "",
+      "parent_port_number": 0,
+      "source_capabilities": [
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 5000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 15000,
+          "is_active": false,
+          "index": 1
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 9000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 27000,
+          "is_active": false,
+          "index": 2
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 15000,
+          "max_voltage_mv": 0,
+          "current_ma": 3000,
+          "power_mw": 45000,
+          "is_active": false,
+          "index": 3
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 20000,
+          "max_voltage_mv": 0,
+          "current_ma": 5000,
+          "power_mw": 100000,
+          "is_active": false,
+          "index": 4
+        },
+        {
+          "type": "FixedSupply",
+          "voltage_mv": 28000,
+          "max_voltage_mv": 0,
+          "current_ma": 5000,
+          "power_mw": 140000,
+          "is_active": false,
+          "index": 5
+        }
+      ],
+      "sink_capabilities": [],
+      "max_source_power_mw": 140000,
+      "active_source_pdo_index": null,
+      "raw_attributes": {
+        "parent_port_number": "0"
+      }
+    },
+    "cable": {
+      "is_active": false,
+      "is_passive": true,
+      "cable_type": "passive",
+      "plug_type": "type-c",
+      "speed": "Usb32Gen2",
+      "current_rating": "FiveAmp",
+      "max_watts": 240,
+      "max_vbus_volts": 50,
+      "epr_capable": true,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
+      "classification": "Emarker",
+      "vpd": null,
+      "vendor_id": 1452,
+      "vendor_name": "Apple",
+      "trust": {
+        "zero_vid": false,
+        "vid_unknown": false,
+        "reserved_bits_set": false
+      },
+      "raw_attributes": {
+        "plug_type": "type-c",
+        "type": "passive",
+        "usb_power_delivery_revision": "3.1"
+      }
+    }
+  }
+]

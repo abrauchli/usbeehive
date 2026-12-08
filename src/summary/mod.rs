@@ -34,6 +34,7 @@ mod typec;
 mod usb;
 
 pub use context::BuildContext;
+pub(crate) use typec::distrusted_ucsi_reading;
 pub use usb::classify_usb;
 
 /// High-level grouping a [`DeviceSummary`] belongs to.
@@ -219,6 +220,14 @@ pub struct DeviceSummary {
     /// Computed charging diagnostic. Present only when the port is
     /// actively sinking PD power.
     pub charging_diag: Option<ChargingDiagnostic>,
+    /// The battery-aware charging verdict
+    /// ([`ChargingDiagnostic::evaluate_with_battery`]) that the CLI and
+    /// Devices6 show. [`Self::charging_diag`] keeps the frozen Devices5
+    /// classifier and wording, but is computed after the UCSI distrust, so
+    /// on affected hardware the battery's charge power can change it too.
+    /// `None` when no charging verdict applies; left out of the JSON then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charging: Option<ChargingDiagnostic>,
     /// Computed **data-rate** assessment — negotiated link speed versus what
     /// the device's BOS says it can do. Present only for USB devices that
     /// published a Binary Object Store; `None` on USB 2.0-only devices and
@@ -229,6 +238,15 @@ pub struct DeviceSummary {
     /// and keyed on the summary [`Self::id`]. See [`crate::bos`].
     #[serde(default)]
     pub data_rate: Option<crate::bos::DataRateAssessment>,
+    /// The system battery state, set on every [`Category::TypeCPort`]
+    /// summary while a system battery exists and `None` otherwise (and
+    /// always `None` on USB device summaries). Feeds Devices6 (the
+    /// `battery` section), the CLI model dump and the Devices6 change
+    /// fingerprint; Devices5 never publishes it (its charge power can still
+    /// change Devices5 contract values on a UCSI port, see
+    /// [`crate::battery`]). Left out of the JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<crate::battery::BatteryState>,
 
     /// Original USB device, if this summary describes one.
     pub usb_device: Option<UsbDevice>,

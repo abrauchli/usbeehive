@@ -47,8 +47,9 @@ const SERVICE_FILE_NAME: &str = "usbeehived.service";
 /// udev subsystems the daemon watches. Feature phases append here
 /// (Phase 7 `drm`). `net` brings netdev add, remove and rename; carrier and
 /// speed changes send no uevent, so the timer of
-/// [`usbeehive::net::next_refresh`] covers those.
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net"];
+/// [`usbeehive::net::next_refresh`] covers those. `power_supply` follows the
+/// battery and the AC supplies (D-12); a capacity tick alone signals nothing.
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -161,9 +162,13 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             max_latency: DAEMON_MAX_LATENCY,
         };
         // `Timer` refreshes like `Hotplug`. Every refresh, the initial one
-        // included, returns the next wake: 5 s ahead while the snapshot
-        // holds a USB network adapter (its carrier and speed change without
-        // a uevent), none otherwise.
+        // included, returns the next wake: the earlier of two reasons. 5 s
+        // ahead while the snapshot holds a USB network adapter (its carrier
+        // and speed change without a uevent), and the on-battery hold
+        // deadline (`State::battery_wake`, D-11), so the held verdict
+        // appears on time without a uevent. A D-Bus `Refresh` call also
+        // updates the battery wake, but this loop picks it up only at its
+        // own next refresh.
         let result = run_loop_with(config, |reason| {
             let origin = match reason {
                 RefreshReason::Timer => emit::Origin::Timer,
@@ -177,10 +182,11 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             // signals first, then Devices6 (`plan_v6`).
             let wake = block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
                 let diff = state.refresh();
-                let wake = usbeehive::net::next_refresh(
+                let net_wake = usbeehive::net::next_refresh(
                     &state.manager.snapshot().net_adapters,
                     Instant::now(),
                 );
+                let wake = [net_wake, state.battery_wake].into_iter().flatten().min();
                 if matches!(reason, RefreshReason::Initial) {
                     // Baseline-prime: don't fire signals for the devices
                     // that were already plugged in when we started (Devices6
@@ -327,8 +333,8 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn daemon_watches_usb_typec_and_net() {
-        assert_eq!(DAEMON_SUBSYSTEMS, ["usb", "typec", "net"]);
+    fn daemon_watches_usb_typec_net_and_power_supply() {
+        assert_eq!(DAEMON_SUBSYSTEMS, ["usb", "typec", "net", "power_supply"]);
     }
 
     #[test]

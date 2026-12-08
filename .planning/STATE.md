@@ -7,8 +7,8 @@ current_phase_name: Network adapters
 status: verifying
 stopped_at: Completed 06-03-PLAN.md
 last_updated: "2026-12-08T01:06:58.671Z"
-last_activity: 2026-12-07
-last_activity_desc: Phase 6 execution started
+last_activity: 2026-12-08
+last_activity_desc: "Merged phase 4 (battery-aware charging, 4 plans executed) into master next to phase 6 (network adapters, 3 plans executed); both ready for verification"
 state_head: 587500f6fb7573ca89e1f7f5622a977863911304
 progress:
   total_phases: 9
@@ -29,10 +29,22 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 
 ## Current Position
 
-Phase: 6 (Network adapters) — EXECUTING
-Plan: 3 of 3
-Status: Phase complete — ready for verification
-Last activity: 2026-12-07 — Phase 6 execution started
+Phase: 6 (Network adapters) — all 3 plans executed, ready for verification
+Phase: 04 (Battery-aware charging) — merged from branch `phase-4`
+Plan: 6: 3 of 3; 04: 4 of 4
+Status: both phases ready for verification
+Last activity: 2026-12-08 — merged phase-4 into master (union of the net and power_supply subsystems, timer wake, BuildContext, Features, fingerprints)
+
+Phase 04 detail:
+Plan: 4 of 4 (all executed: 04-01, 04-02, 04-04, 04-03)
+Status: all 4 plans executed, ready for verification; hardware UAT pending (user's UCSI laptop with a USB-C charger: battery verdicts, the 5 s hold on the bus and in --watch, no repaint on capacity ticks, the Lenovo 65 W findings)
+Last activity: 2026-12-08 — Completed 04-03 (CHG-03: `BatteryHold` + `refresh_with_hold`, daemon timer wake, `power_supply` in `DAEMON_SUBSYSTEMS` and `--watch`, Devices6-only capacity-free battery fingerprint, `--watch` repaints only on change; Rule 1 fix: a distrusted UCSI reading stays distrusted while it reads the same; Phase 4 docs; gate 533 / 297 / 596 + MSRV + dbus-smoke green)
+Earlier: 2026-12-08 — Completed 04-04 (CHG-02 real-hardware fixes: PPS APDO rated from its maximum voltage, capped by `pps_power_limited` (65W, not 11W); a charging battery above the UCSI-inferred PDO clears the bogus 15 W contract; Lenovo golden; suites 522 / 294 / 582)
+Earlier: 2026-12-08 — Completed 04-02 (CHG-02 battery-aware `charging` verdict via ordered CHARGING_RULES, `DeviceSummary.charging`, CHG-04 "offers" wording and delivered/measured golden scan; Devices5 byte-identical; suites 508 / 291 / 569)
+Earlier: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` section, `battery` in FEATURES, capture of batteries and AC supplies; suites 466 / 269 / 532; no golden change)
+
+Previous: Phase 03 (Model refactor and Devices6 skeleton) — all 10 plans executed
+Last activity: 2026-12-07 — Completed 03-10 (scripts/dbus-smoke.sh proves Devices5 + Devices6 on a live private bus; unmapped Devices6 enum values publish `unknown`; CHANGELOG/README/AGENTS.md/dbus docs for Phase 3, Devices5 deprecated in docs only; nine-command release gate green; suites 432 / 256 / 491)
 
 Progress: [█░░░░░░░░░] 11%
 
@@ -72,6 +84,9 @@ Progress: [█░░░░░░░░░] 11%
 | Phase 06 P01 | 12min | 3 tasks | 38 files |
 | Phase 06 P02 | 6min | 2 tasks | 7 files |
 | Phase 06 P03 | 8min | 3 tasks | 15 files |
+| Phase 04 P01 | 7min | 3 tasks | 16 files |
+| Phase 04 P02 | 9min | 3 tasks | 39 files |
+| Phase 04 P04 | 8min | 2 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -138,6 +153,8 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-03: below_adapter_maximum gates on the advertised maximum; adapter_max_mbps fact is the supported maximum (D-19, inferred)
 - [Phase 06]: 06-03: ethtool listed in FEATURES right after verdicts, only in ethtool builds (inferred)
 - [Phase 06]: 06-03: pub net::ethtool::is_answer ends the receive loop on an error reply (inferred)
+- [Phase 04]: 04-04: PPS power fix and battery-aware UCSI distrust are bug fixes that change Devices5-visible values only on the affected hardware; a distrusted UCSI voltage also drops requested_mw and pd_contract (inferred)
+- [Phase 04]: 04-04: BatteryState.charge_power_mw from power_now (fallback current_now x voltage_now), Charging batteries only, summed; Devices6 power keeps raw UCSI readings (inferred)
 
 ### Pending Todos
 
@@ -150,7 +167,7 @@ Recent decisions affecting current work:
 
 - [Phase 1]: Resolved in 01-02: `resolver = "3"` and the zbus 5.13.2 lock make `cargo +1.85 build --locked --all-features` pass (re-verified in the 01-07 gate).
 - [Phases 4, 5, 7, 8]: The dev box has no Type-C, PD or Thunderbolt hardware, and the UCSI laptop exposes no cable or partner identity. Hardware UAT needs the user, and e-marker features are fixture-only.
-- [Phase 4]: CHG-05 may slip to v0.13.x if the VID/PID rating table isn't ready (inferred). Moving it is a scope change, so escalate first.
+- [Phase 4]: CHG-05 is pending user decision: no trustworthy VID/PID rating data exists (Apple chargers report VID 0 in PD identity; WhatCable rates by UVDM name). Phase 4 plans leave it out and keep the `charging` rule list open for a hold-back rule.
 - [All]: `yogi-charging*.json` captures stay untracked; never commit them.
 
 ## Deferred Items
@@ -164,5 +181,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-08T01:06:58.449Z
-Stopped at: Completed 06-03-PLAN.md
+Stopped at: Completed 06-03-PLAN.md (phase 4 merged; its last plan was 04-03)
 Resume file: None

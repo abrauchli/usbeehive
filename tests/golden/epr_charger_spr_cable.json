@@ -10,7 +10,7 @@
     },
     "category": "typec",
     "charging": {
-      "detail": "Cable rated for 100W, but charger can deliver 140W",
+      "detail": "Cable rated for 100W; the charger offers 140W",
       "isWarning": true,
       "summary": "Cable is limiting charging speed"
     },

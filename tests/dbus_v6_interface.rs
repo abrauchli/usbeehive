@@ -1102,7 +1102,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     let features = usbeehive::dbus::v6::FEATURES;
     let mut expected = vec![
         "identity", "link", "topology", "power", "typec", "cable", "trust", "network", "kernel",
-        "verdicts",
+        "battery", "verdicts",
     ];
     // The capability name exists only in builds with the feature.
     if cfg!(feature = "ethtool") {

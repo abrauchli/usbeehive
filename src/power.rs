@@ -97,7 +97,9 @@ pub struct PowerDeliveryPort {
     pub source_capabilities: Vec<PowerDataObject>,
     /// Sink PDOs (what the partner is willing to accept).
     pub sink_capabilities: Vec<PowerDataObject>,
-    /// Highest `power_mw` across `source_capabilities`.
+    /// The charger's power rating: the highest `power_mw` of the fixed
+    /// PDOs in `source_capabilities`, or of all of them when none is fixed.
+    /// An APDO rated at its maximum voltage can read higher than this.
     pub max_source_power_mw: u32,
     /// Index of the active source PDO, if any.
     pub active_source_pdo_index: Option<u32>,

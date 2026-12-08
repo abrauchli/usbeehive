@@ -109,6 +109,13 @@ const SCENARIOS: &[&str] = &[
     "net_wireless_dongle",
     "net_pcie_nic",
     "net_behind_usb2_hub",
+    "battery_full",
+    "battery_charge_limit_reached",
+    "battery_firmware_long_life",
+    "battery_on_hold",
+    "on_battery_with_charger",
+    "hid_battery_only",
+    "lenovo_ucsi_65w_pps",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -319,6 +326,24 @@ fn committed_goldens_contain_no_raw_controls() {
     }
 }
 
+/// CHG-04 (D-13): UCSI figures are negotiated, offered or requested, never
+/// "delivered" or "measured". No committed golden view says either word.
+#[test]
+fn goldens_never_claim_delivered_or_measured() {
+    for path in golden_view_files() {
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} is not UTF-8 text: {e}", path.display()))
+            .to_lowercase();
+        for word in text.split(|c: char| !c.is_alphanumeric()) {
+            assert!(
+                word != "delivered" && word != "measured",
+                "{} says '{word}'",
+                path.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn every_golden_file_belongs_to_a_scenario() {
     for path in golden_view_files() {
@@ -449,6 +474,192 @@ fn epr_charger_epr_cable() {
     let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
     cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     render_scenario("epr_charger_epr_cable", r, false);
+}
+
+/// A laptop left on its 140 W charger at 100 %: the EPR charger and cable of
+/// `epr_charger_epr_cable` plus a full `BAT0` and an online `AC`.
+#[test]
+fn battery_full() {
+    let root = TempRoot::new("golden-battery_full");
+    let r = root.path();
+    cable_port(r);
+    epr_charger(r);
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    write_power_supply(
+        r,
+        "BAT0",
+        &[("type", "Battery"), ("status", "Full"), ("capacity", "100")],
+    );
+    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "1")]);
+    render_scenario("battery_full", r, false);
+}
+
+/// The UCSI sink-limit layout: `port0` under a UCSI controller with the
+/// 140 W EPR charger and a 240 W EPR cable, its UCSI supply online at
+/// 28 V / 0.25 A, so the 140 W contract is active and the laptop requests
+/// 7 W (`SinkLimit` without a battery).
+fn ucsi_sink_limit(root: &Path) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        root,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    epr_charger(root);
+    write_ucsi_source_psy(
+        root,
+        controller,
+        1,
+        &[
+            ("online", "1"),
+            ("voltage_now", "28000000"),
+            ("current_now", "250000"),
+        ],
+    );
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    cable(root, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+}
+
+/// The `battery_full` layout without the battery: `cable_port`, the 140 W
+/// EPR charger and the 240 W EPR cable.
+fn epr_charger_epr_cable_layout(root: &Path) {
+    cable_port(root);
+    epr_charger(root);
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    cable(root, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+}
+
+/// An online `AC` adapter.
+fn ac_online(root: &Path) {
+    write_power_supply(root, "AC", &[("type", "Mains"), ("online", "1")]);
+}
+
+/// A ThinkPad held at an 80 % charge threshold on a USB-C dock: the UCSI
+/// sink-limit layout plus `BAT0` not charging at 80 % with an end threshold
+/// of 80 %, on AC.
+#[test]
+fn battery_charge_limit_reached() {
+    let root = TempRoot::new("golden-battery_charge_limit_reached");
+    let r = root.path();
+    ucsi_sink_limit(r);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Not charging"),
+            ("capacity", "80"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    ac_online(r);
+    render_scenario("battery_charge_limit_reached", r, false);
+}
+
+/// A laptop whose firmware battery-saver shows only as the Long Life charge
+/// type (an IdeaPad in conservation mode): `BAT0` not charging at 79 % with
+/// no numeric threshold, on the 140 W charger.
+#[test]
+fn battery_firmware_long_life() {
+    let root = TempRoot::new("golden-battery_firmware_long_life");
+    let r = root.path();
+    epr_charger_epr_cable_layout(r);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Not charging"),
+            ("capacity", "79"),
+            ("charge_types", "Fast Standard [Long_Life]"),
+        ],
+    );
+    ac_online(r);
+    render_scenario("battery_firmware_long_life", r, false);
+}
+
+/// A power manager set `charge_behaviour` to inhibit charging: `BAT0` not
+/// charging at 55 % on the 140 W charger.
+#[test]
+fn battery_on_hold() {
+    let root = TempRoot::new("golden-battery_on_hold");
+    let r = root.path();
+    epr_charger_epr_cable_layout(r);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Not charging"),
+            ("capacity", "55"),
+            ("charge_behaviour", "auto [inhibit-charge] force-discharge"),
+        ],
+    );
+    ac_online(r);
+    render_scenario("battery_on_hold", r, false);
+}
+
+/// An underpowered or failing charger while the system drains: `BAT0`
+/// discharging at 60 % with the 140 W charger on the port and AC online.
+/// One-shot `usbeehive` shows the warning at once (no hold).
+#[test]
+fn on_battery_with_charger() {
+    let root = TempRoot::new("golden-on_battery_with_charger");
+    let r = root.path();
+    epr_charger_epr_cable_layout(r);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "60"),
+        ],
+    );
+    ac_online(r);
+    render_scenario("on_battery_with_charger", r, false);
+}
+
+/// A Bluetooth mouse battery on a desktop: only a `scope=Device` HID
+/// battery, which is never the system battery, so every view equals the
+/// charger port without supplies.
+#[test]
+fn hid_battery_only() {
+    let root = TempRoot::new("golden-hid_battery_only");
+    let r = root.path();
+    epr_charger_epr_cable_layout(r);
+    write_power_supply(
+        r,
+        "hid-00:00:00:00:00:00-battery",
+        &[
+            ("scope", "Device"),
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "40"),
+        ],
+    );
+    render_scenario("hid_battery_only", r, false);
+}
+
+/// The user's Lenovo (UCSI, kernel 7.0) on its 65 W USB-C charger with a
+/// power-limited 3.3-21 V × 3.25 A PPS APDO that publishes no
+/// `maximum_power`, and `BAT0` charging at 29 W while the UCSI supply reads
+/// 5 V × 3 A. Pins the PPS rating (65 W, not 11 W).
+#[test]
+fn lenovo_ucsi_65w_pps() {
+    let root = TempRoot::new("golden-lenovo_ucsi_65w_pps");
+    let r = root.path();
+    fixture_builder::lenovo_ucsi_65w_pps(r);
+    render_scenario("lenovo_ucsi_65w_pps", r, false);
 }
 
 /// The same 140 W charger with a 50 V 5 A cable that lacks the EPR bit, so it

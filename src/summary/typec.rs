@@ -3,7 +3,7 @@
 
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerRole, PowerSummary, Status};
 use crate::cable::CableInfo;
-use crate::diagnostic::ChargingDiagnostic;
+use crate::diagnostic::{ChargingDiagnostic, ChargingInputs};
 use crate::pd::{decode_id_header, decode_ufp_vdo_highest_speed, product_type_label, ProductType};
 use crate::power::PowerDeliveryPort;
 use crate::typec::{TypeCPort, TypeCPowerSupply};
@@ -63,7 +63,7 @@ impl DeviceSummary {
         pd: Option<PowerDeliveryPort>,
         cable_info: Option<CableInfo>,
         usb: Option<&UsbDevice>,
-        _ctx: &BuildContext<'_>,
+        ctx: &BuildContext<'_>,
     ) -> DeviceSummary {
         let mut s = DeviceSummary {
             category: Category::TypeCPort,
@@ -83,10 +83,13 @@ impl DeviceSummary {
             usb_version: String::new(),
             power: PowerSummary::default(),
             charging_diag: None,
+            charging: None,
             // Type-C port entries carry no data-rate assessment: the BOS
             // belongs to the enumerated USB device, which gets its own
             // summary entry (correlated via the `usb_device` property).
             data_rate: None,
+            // Every port carries the system battery, connected or not.
+            battery: ctx.battery.cloned(),
             usb_device: None,
             typec_port: Some(port.clone()),
             power_delivery: pd,
@@ -348,16 +351,64 @@ impl DeviceSummary {
         // publishes which PDOs are *advertised*, not which one is
         // contracted — so without this pass `is_active` is always `false`
         // against real hardware and `active_pdo_index` resolves to `-1`.
+        //
+        // `ucsi_reading_distrusted` is set when the battery proves that
+        // reading wrong (below).
+        let mut ucsi_reading_distrusted = false;
         if let (Some(pd_port), Some(psy)) = (s.power_delivery.as_mut(), port.power_supply.as_ref())
         {
             if psy.online {
                 if let Some(uv) = psy.voltage_now_uv {
                     if uv > 0 {
                         let live_mv = (uv / 1000) as u32;
-                        pd_port.infer_active_source_pdo(live_mv);
+                        if let Some(i) = pd_port.infer_active_source_pdo(live_mv) {
+                            // Physical-impossibility check, not a measurement
+                            // of the contract: a battery charging faster than
+                            // the inferred PDO can supply means the UCSI
+                            // voltage is wrong (seen on a Lenovo reading 5 V
+                            // while its battery took 29 W from a 65 W
+                            // charger). The active PDO is then unknown.
+                            //
+                            // A reading proven wrong stays wrong while it
+                            // reads the same (`ctx.ucsi_distrusted`, filled
+                            // from the previous refresh): otherwise a battery
+                            // tapering through the PDO's power near full
+                            // would flip the contract, and every change
+                            // signal with it, on each refresh.
+                            //
+                            // The battery is proof only while this port can
+                            // be its only feed: no other online supply
+                            // besides `Mains` (`ctx.online_feeds`; an ACPI AC
+                            // adapter reads online for a USB-C charger too),
+                            // and no more charge power than this charger
+                            // offers at all, which only another feed (a
+                            // barrel adapter) explains. Once that fails, a
+                            // latched reading is judged on its own again, so
+                            // the latch drops.
+                            let inferred_mw = pd_port.source_capabilities[i].power_mw;
+                            let charge_mw = ctx.battery.and_then(|b| b.charge_power_mw);
+                            let other_feed = ctx.online_feeds.iter().any(|n| *n != psy.name);
+                            let beyond_charger =
+                                charge_mw.is_some_and(|mw| mw > pd_port.max_source_power_mw);
+                            let sole_feed = !other_feed && !beyond_charger;
+                            let proven_wrong = charge_mw.is_some_and(|mw| mw > inferred_mw);
+                            let latched =
+                                ctx.ucsi_distrusted.contains(&(port.port_number, live_mv));
+                            if sole_feed && (proven_wrong || latched) {
+                                for p in pd_port.source_capabilities.iter_mut() {
+                                    p.is_active = false;
+                                }
+                                pd_port.active_source_pdo_index = None;
+                                ucsi_reading_distrusted = true;
+                            }
+                        }
                     }
                 }
             }
+        }
+        if ucsi_reading_distrusted {
+            // The live "PD contract" is the same wrong reading.
+            s.properties.retain(|(k, _)| k != "pd_contract");
         }
 
         // UCSI operating power (`voltage_now × current_now`). NOT a
@@ -374,9 +425,11 @@ impl DeviceSummary {
         // 5V @ 3A into the port, where the only evidence is the online PSY.
         // That PSY reads non-zero only while the partner is actively sourcing
         // (i.e. we are the sink), so attribute it by the power role.
+        // A distrusted UCSI voltage makes this product unknown as well.
         let requested_mw = port
             .power_supply
             .as_ref()
+            .filter(|_| !ucsi_reading_distrusted)
             .and_then(|psy| psy.negotiated_power_mw())
             .filter(|&mw| mw > 0)
             .map(|mw| mw as u32);
@@ -474,6 +527,26 @@ impl DeviceSummary {
             s.status = Status::Charging;
         }
 
+        // The battery-aware verdict for the CLI and Devices6, once the status
+        // is final. `charging_diag` above stays the frozen Devices5 value.
+        //
+        // The battery rules speak for this port only while it sinks. The
+        // status reads `Charging` whenever the partner publishes source
+        // capabilities, and a dual-role partner (a phone, a power bank) does
+        // that while this laptop powers it: on battery, that must not read
+        // as "Charger connected but running on battery".
+        let sinking = !power_role_str.eq_ignore_ascii_case("source");
+        let charging = ChargingDiagnostic::evaluate_with_battery(&ChargingInputs {
+            pd_port: s.power_delivery.as_ref(),
+            cable: s.cable.as_ref(),
+            requested_mw: requested_mw.unwrap_or(0),
+            requested_ma,
+            battery: ctx.battery,
+            port_has_charger: s.status == Status::Charging && sinking,
+            on_battery_pending: ctx.on_battery_pending,
+        });
+        s.charging = charging;
+
         let role = if sink_power_mw > 0 {
             PowerRole::Sink
         } else if source_power_mw > 0 {
@@ -500,6 +573,28 @@ impl DeviceSummary {
 
         s
     }
+}
+
+/// The (port number, UCSI voltage in mV) of a Type-C summary whose UCSI
+/// voltage reading was distrusted: the reading points at a source PDO, yet
+/// the summary carries no active PDO, because the battery charged faster
+/// than that PDO can supply. `None` for any other summary.
+///
+/// The manager feeds these back through
+/// [`BuildContext::ucsi_distrusted`] on its next refresh, and the
+/// `charging` verdict leaves the distrusted request figures out of its
+/// facts.
+pub(crate) fn distrusted_ucsi_reading(s: &DeviceSummary) -> Option<(i32, u32)> {
+    let port = s.typec_port.as_ref()?;
+    let psy = port.power_supply.as_ref().filter(|p| p.online)?;
+    let uv = psy.voltage_now_uv.filter(|&uv| uv > 0)?;
+    let pd = s.power_delivery.as_ref()?;
+    if pd.active_source_pdo_index.is_some() {
+        return None;
+    }
+    let live_mv = (uv / 1000) as u32;
+    pd.clone().infer_active_source_pdo(live_mv)?;
+    Some((port.port_number, live_mv))
 }
 
 #[cfg(test)]

@@ -1,9 +1,14 @@
 //! Top-level snapshot: enumerate USB + Type-C + PD via [`Sysfs`], build
 //! [`DeviceSummary`] aggregates.
 
+use std::time::Instant;
+
+use crate::battery::{BatteryHold, BatteryState};
 use crate::cable::CableInfo;
+use crate::diagnostic::Bottleneck;
 use crate::net::NetAdapter;
 use crate::power::PowerDeliveryPort;
+use crate::summary::distrusted_ucsi_reading;
 use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
 use crate::thunderbolt::ThunderboltRouter;
@@ -92,18 +97,36 @@ pub struct SnapshotDiff {
     /// verdicts with it and is never listed here. `key` is the last
     /// fingerprint before the verdict cleared.
     pub verdict_cleared: Vec<VerdictChange>,
-    /// Summary ids present in both snapshots whose curated state changed
-    /// by the Devices6 fingerprint (`DevicesChanged` kind `changed`, spec
-    /// 8.2). It drops the data-rate verdict, so a verdict-only change
-    /// reaches Devices6 as a verdict transition, not also as a `changed`,
-    /// and it adds the Ethernet `net.carrier` and `net.speed_mbps` (D-20),
-    /// which the Devices5 fingerprint of [`Self::changed`] never reads.
-    /// Computed independently of `changed`: neither is a subset of the other.
+    /// Summary ids present in both snapshots whose curated state changed,
+    /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
+    /// `changed`, spec 8.2). A verdict-only change reaches Devices6 as a
+    /// verdict transition, not also as a `changed`.
+    /// It adds the Ethernet `net.carrier`, `net.ifname` and `net.speed_mbps`
+    /// (D-20), which the Devices5 fingerprint of [`Self::changed`] never
+    /// reads. Computed independently of `changed`: neither is a subset of
+    /// the other.
+    ///
+    /// Its fingerprint also covers the system battery a Type-C entry
+    /// carries (status, end threshold, charge behaviour, charge type, AC
+    /// online), never the capacity or the charge power, so a 1 % tick or a
+    /// power reading alone changes nothing. A change of those battery facts
+    /// alone is listed here but not in [`Self::changed`], whose Devices5
+    /// fingerprint has no battery and keeps `usb_link_verdict` (D-17).
+    ///
+    /// The battery's charge power can still reach Devices5 on a UCSI port:
+    /// a charging battery that proves the port's UCSI voltage reading wrong
+    /// clears the active PDO (see
+    /// [`DeviceSummary::from_typec_port_in`]), which also changes the
+    /// Devices5 `active_pdo_index`, `pd_contract`, `charging_diag` and
+    /// `power_in_mw`. The active PDO is in both fingerprints, so a charge
+    /// power crossing that PDO's power lists the port in [`Self::changed`]
+    /// as well and sends a Devices5 `DeviceChanged`.
     pub state_changed: Vec<String>,
 }
 
 impl SnapshotDiff {
-    /// `true` when no entries appeared, disappeared, or changed, and no
+    /// `true` when no entries appeared, disappeared, or changed (on either
+    /// fingerprint, [`Self::changed`] or [`Self::state_changed`]), and no
     /// verdict transitioned.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty()
@@ -111,6 +134,7 @@ impl SnapshotDiff {
             && self.newly_degraded.is_empty()
             && self.resolved.is_empty()
             && self.changed.is_empty()
+            && self.state_changed.is_empty()
             && self.newly_rate_degraded.is_empty()
             && self.rate_restored.is_empty()
             && self.verdict_raised.is_empty()
@@ -189,20 +213,14 @@ impl Snapshot {
         let prev_fingerprints: HashMap<String, (String, String)> = previous
             .summaries
             .iter()
-            .map(|s| {
-                (
-                    s.id(),
-                    (
-                        state_fingerprint(s),
-                        state_fingerprint_with(s, Fingerprint::Devices6),
-                    ),
-                )
-            })
+            .map(|s| (s.id(), (state_fingerprint(s), devices6_fingerprint(s))))
             .collect();
 
-        // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`);
-        // `state_changed` uses the Devices6 one (no verdict, plus the
-        // Ethernet carrier and speed; spec 8.2, D-20). Each is judged alone.
+        // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`,
+        // without the battery or `net.*`); `state_changed` is judged on its
+        // own fingerprint, which drops the verdict and adds the battery and
+        // the Ethernet carrier, name and speed for Devices6 (spec 8.2, D-12,
+        // D-17, D-20).
         let mut changed = Vec::new();
         let mut state_changed = Vec::new();
         for s in &self.summaries {
@@ -214,7 +232,7 @@ impl Snapshot {
             let Some((prev_fp, prev_state_fp)) = prev_fingerprints.get(&id) else {
                 continue;
             };
-            if state_fingerprint_with(s, Fingerprint::Devices6) != *prev_state_fp {
+            if devices6_fingerprint(s) != *prev_state_fp {
                 state_changed.push(id.clone());
             }
             if state_fingerprint(s) != *prev_fp {
@@ -406,6 +424,38 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
     )
 }
 
+/// The Devices6 state fingerprint: [`state_fingerprint_with`] without the
+/// verdict key, plus [`battery_fingerprint`].
+fn devices6_fingerprint(s: &DeviceSummary) -> String {
+    format!(
+        "{}|{}",
+        state_fingerprint_with(s, Fingerprint::Devices6),
+        battery_fingerprint(s)
+    )
+}
+
+/// The battery facts a Devices6 consumer re-reads on: the wire tokens of
+/// the status, charge behaviour and charge type, the end threshold and AC
+/// online, joined with `|`; empty without a battery (D-12).
+///
+/// Never the capacity or the charge power: both move while nobody touches
+/// the machine, and a `power_supply` uevent for a 1 % tick must not wake
+/// any consumer. They still show in whatever a real change renders.
+fn battery_fingerprint(s: &DeviceSummary) -> String {
+    let Some(b) = &s.battery else {
+        return String::new();
+    };
+    format!(
+        "{}|{}|{}|{}|{}",
+        b.status.wire_token(),
+        b.charge_behaviour.map_or("", |c| c.wire_token()),
+        b.charge_type.map_or("", |c| c.wire_token()),
+        b.charge_end_threshold_pct
+            .map_or(String::new(), |t| t.to_string()),
+        b.ac_online.map_or("", |on| if on { "1" } else { "0" }),
+    )
+}
+
 /// Stateful enumerator that keeps the latest [`Snapshot`] in memory.
 ///
 /// ```no_run
@@ -445,28 +495,70 @@ impl DeviceManager {
     }
 
     /// Re-read every backing directory and rebuild [`Snapshot::summaries`].
+    ///
+    /// Answers at once: a charger port running on battery gets its
+    /// `on_battery_with_charger` verdict on this very refresh. Long-running
+    /// callers that want the 5 s hold use [`Self::refresh_with_hold`].
     pub fn refresh(&mut self) {
-        let usb_devices = self.sysfs.usb_devices();
-        let typec_ports = self.sysfs.typec_ports();
-        let pd_ports = self.sysfs.pd_ports();
-        let thunderbolt_routers = self.sysfs.thunderbolt_routers();
+        let raw = self.read_raw();
+        let summaries = raw.build(false);
+        self.snapshot = raw.into_snapshot(summaries);
+    }
+
+    /// [`Self::refresh`] with the on-battery hold (D-11): the
+    /// `on_battery_with_charger` charging verdict appears only once its
+    /// condition has held for the whole of `hold`.
+    ///
+    /// Reads sysfs once and builds the summaries as [`Self::refresh`] does.
+    /// The condition is "some summary's battery-aware `charging` is
+    /// [`crate::diagnostic::Bottleneck::OnBatteryWithCharger`]", one hold for
+    /// every port. It feeds `hold.observe(condition, now)`; while the hold
+    /// has not elapsed, the summaries are rebuilt from the same read with
+    /// the verdict held back
+    /// ([`BuildContext::with_on_battery_pending`]), so no second sysfs read
+    /// can race the first. Devices5's `charging_diag` is the same either
+    /// way.
+    ///
+    /// Returns the instant the caller should refresh again (the hold
+    /// deadline), or `None` when no wake is needed.
+    pub fn refresh_with_hold(&mut self, hold: &mut BatteryHold, now: Instant) -> Option<Instant> {
+        let raw = self.read_raw();
+        let mut summaries = raw.build(false);
+        let condition = summaries.iter().any(|s| {
+            s.charging
+                .as_ref()
+                .is_some_and(|c| c.bottleneck == Bottleneck::OnBatteryWithCharger)
+        });
+        let (elapsed, wake) = hold.observe(condition, now);
+        if condition && !elapsed {
+            summaries = raw.build(true);
+        }
+        self.snapshot = raw.into_snapshot(summaries);
+        wake
+    }
+
+    /// One read of every backing directory, before any summary is built,
+    /// with the UCSI readings the current snapshot distrusts
+    /// ([`BuildContext::ucsi_distrusted`]).
+    fn read_raw(&self) -> RawRead {
+        let supplies = self.sysfs.power_supplies();
         let mut net_adapters = self.sysfs.usb_net_adapters();
         carry_link_maxima(&mut net_adapters, &self.snapshot.net_adapters);
-        let summaries = build_summaries_with_net(
-            &usb_devices,
-            &typec_ports,
-            &pd_ports,
-            &thunderbolt_routers,
-            &net_adapters,
-        );
-        self.snapshot = Snapshot {
-            usb_devices,
-            typec_ports,
-            pd_ports,
-            thunderbolt_routers,
-            summaries,
+        RawRead {
+            usb_devices: self.sysfs.usb_devices(),
+            typec_ports: self.sysfs.typec_ports(),
+            pd_ports: self.sysfs.pd_ports(),
+            thunderbolt_routers: self.sysfs.thunderbolt_routers(),
+            battery: supplies.battery_state(),
+            online_feeds: supplies.online_feeds,
+            ucsi_distrusted: self
+                .snapshot
+                .summaries
+                .iter()
+                .filter_map(distrusted_ucsi_reading)
+                .collect(),
             net_adapters,
-        };
+        }
     }
 
     /// Latest snapshot.
@@ -532,19 +624,70 @@ fn carry_link_maxima(current: &mut [NetAdapter], previous: &[NetAdapter]) {
     }
 }
 
+/// The raw lists of one sysfs read, kept so the summaries can be rebuilt
+/// from the same read.
+struct RawRead {
+    usb_devices: Vec<UsbDevice>,
+    typec_ports: Vec<TypeCPort>,
+    pd_ports: Vec<PowerDeliveryPort>,
+    thunderbolt_routers: Vec<ThunderboltRouter>,
+    battery: Option<BatteryState>,
+    /// Online external supplies other than `Mains`.
+    online_feeds: Vec<String>,
+    /// UCSI readings the previous snapshot distrusted.
+    ucsi_distrusted: Vec<(i32, u32)>,
+    /// USB Ethernet interfaces, with the last known link maxima carried.
+    net_adapters: Vec<NetAdapter>,
+}
+
+impl RawRead {
+    /// The summaries of this read, with the on-battery verdict held back
+    /// when `on_battery_pending`.
+    fn build(&self, on_battery_pending: bool) -> Vec<DeviceSummary> {
+        build_summaries_with(
+            &self.usb_devices,
+            &self.typec_ports,
+            &self.pd_ports,
+            &self.thunderbolt_routers,
+            PowerContext {
+                battery: self.battery.as_ref(),
+                online_feeds: &self.online_feeds,
+                on_battery_pending,
+                ucsi_distrusted: &self.ucsi_distrusted,
+                net_adapters: &self.net_adapters,
+            },
+        )
+    }
+
+    /// The snapshot of this read with `summaries`.
+    fn into_snapshot(self, summaries: Vec<DeviceSummary>) -> Snapshot {
+        Snapshot {
+            usb_devices: self.usb_devices,
+            typec_ports: self.typec_ports,
+            pd_ports: self.pd_ports,
+            thunderbolt_routers: self.thunderbolt_routers,
+            summaries,
+            net_adapters: self.net_adapters,
+        }
+    }
+}
+
 /// Build per-device summaries from the structured snapshot inputs. Public so
 /// callers using a non-sysfs backend can still get the aggregate view.
 ///
 /// `tb` carries the Thunderbolt / USB4 router list — used to derive the
 /// `transport.usb4` property on Type-C ports when both ends of the link
 /// negotiated USB4. Pass `&[]` if you don't have the data.
+///
+/// Builds without power-supply state: no summary carries
+/// [`DeviceSummary::battery`].
 pub fn build_summaries(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
-    build_summaries_with_net(usb, ports, pd, tb, &[])
+    build_summaries_with(usb, ports, pd, tb, PowerContext::default())
 }
 
 /// [`build_summaries`] plus the USB Ethernet interfaces `net`, which join
@@ -556,10 +699,55 @@ pub fn build_summaries_with_net(
     tb: &[ThunderboltRouter],
     net: &[NetAdapter],
 ) -> Vec<DeviceSummary> {
+    build_summaries_with(
+        usb,
+        ports,
+        pd,
+        tb,
+        PowerContext {
+            net_adapters: net,
+            ..PowerContext::default()
+        },
+    )
+}
+
+/// The live facts [`build_summaries_with`] hands to every summary through
+/// [`BuildContext`]: the power supplies and the USB Ethernet interfaces.
+#[derive(Default)]
+struct PowerContext<'a> {
+    /// The system battery state, which every Type-C port summary carries.
+    battery: Option<&'a BatteryState>,
+    /// [`BuildContext::online_feeds`].
+    online_feeds: &'a [String],
+    /// [`BuildContext::on_battery_pending`].
+    on_battery_pending: bool,
+    /// [`BuildContext::ucsi_distrusted`].
+    ucsi_distrusted: &'a [(i32, u32)],
+    /// [`BuildContext::net_adapters`].
+    net_adapters: &'a [NetAdapter],
+}
+
+/// [`build_summaries`] with the system battery state, the online supplies
+/// besides `Mains` ([`BuildContext::online_feeds`]), the on-battery hold
+/// state ([`BuildContext::on_battery_pending`]), the UCSI readings the
+/// previous refresh distrusted ([`BuildContext::ucsi_distrusted`]) and the
+/// USB Ethernet interfaces ([`BuildContext::net_adapters`]).
+fn build_summaries_with(
+    usb: &[UsbDevice],
+    ports: &[TypeCPort],
+    pd: &[PowerDeliveryPort],
+    tb: &[ThunderboltRouter],
+    power: PowerContext<'_>,
+) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo).with_net_adapters(net);
+    let ctx = BuildContext::with_topology(&topo)
+        .with_battery(power.battery)
+        .with_online_feeds(power.online_feeds)
+        .with_on_battery_pending(power.on_battery_pending)
+        .with_ucsi_distrusted(power.ucsi_distrusted)
+        .with_net_adapters(power.net_adapters);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 

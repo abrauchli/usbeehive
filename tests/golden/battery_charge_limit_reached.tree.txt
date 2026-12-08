@@ -1,0 +1,15 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Charging in: up to 7W (140W contract)
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD contract: 28.0V @ 0.25A
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 5A
+  ⟨dim⟩• ⟨/⟩Cable max power: 240W
+  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Charger max: 140W
+

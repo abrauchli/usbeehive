@@ -131,7 +131,9 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
             },
         ],
     );
-
+    // No `pps_power_limited`: the APDO reads 21 V x 5 A = 105 W, yet the
+    // charger is rated at its 100 W fixed PDO, so the 100 W cable is no
+    // bottleneck (CR-01).
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root.path()));
     mgr.refresh();
 
@@ -173,6 +175,13 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
     assert_eq!(pps.voltage_mv, 3300);
     assert_eq!(pps.max_voltage_mv, 21_000);
     assert_eq!(pps.voltage_label(), "3.3-21.0V");
+    assert_eq!(pps.power_mw, 105_000, "PPS rated at 21 V x 5 A");
+    assert_eq!(pd.max_source_power_mw, 100_000, "charger rated at 100 W");
+    assert!(s
+        .properties
+        .iter()
+        .any(|(k, v)| k == "charger_max" && v == "100W"));
+    assert_eq!(s.charging.as_ref().unwrap().bottleneck, Bottleneck::Fine);
 
     // 4 fixed PDOs come back with the advertised wattage rounded to the watt
     let fixed: Vec<_> = pd
@@ -182,6 +191,90 @@ fn typec_charging_with_pps_charger_and_5a_active_cable() {
         .collect();
     assert_eq!(fixed.len(), 4);
     assert_eq!(fixed.iter().map(|p| p.power_mw).max(), Some(100_000));
+}
+
+/// CR-01: a 60 W charger (fixed 5/9/15/20 V at 3 A) whose 3.3-21 V × 3 A
+/// APDO leaves `pps_power_limited` at 0, through a 3 A passive e-marked
+/// cable. The APDO reads 63 W, but the charger is a 60 W charger and a 3 A
+/// cable carries all of it: no `CableLimit`, on Devices5 or elsewhere.
+#[test]
+fn unlimited_pps_apdo_does_not_make_a_3a_cable_the_limit() {
+    let root = TempRoot::new("tc-60w-pps");
+    let r = root.path();
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.0"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[("id_header", 0), ("cert_stat", 0), ("product", 0)],
+    );
+    // Passive e-marked cable: Gen2, 3 A, 20 V (60 W).
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", (3u32 << 27) | 0x05AC),
+            ("cert_stat", 0),
+            ("product", 0),
+            ("product_type_vdo1", 2u32 | (1 << 5)),
+        ],
+    );
+    let fixed = |voltage_mv| PdoFixture {
+        voltage_mv,
+        current_ma: 3000,
+        power_mw: 0,
+        kind: "fixed_supply",
+        min_voltage_mv: 0,
+        max_voltage_mv: 0,
+    };
+    write_pd_port(
+        r,
+        "pd0",
+        0,
+        &[
+            fixed(5000),
+            fixed(9000),
+            fixed(15_000),
+            fixed(20_000),
+            PdoFixture {
+                voltage_mv: 0,
+                current_ma: 3000,
+                power_mw: 0,
+                kind: "programmable_supply",
+                min_voltage_mv: 3300,
+                max_voltage_mv: 21_000,
+            },
+        ],
+    );
+
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    let s = &mgr.snapshot().summaries[0];
+    assert_eq!(s.cable.as_ref().unwrap().max_watts, 60);
+    let pd = s.power_delivery.as_ref().unwrap();
+    assert_eq!(pd.source_capabilities[4].power_mw, 63_000);
+    assert_eq!(pd.max_source_power_mw, 60_000);
+
+    let legacy = s.charging_diag.as_ref().unwrap();
+    assert_eq!(legacy.bottleneck, Bottleneck::Fine, "{legacy:?}");
+    assert!(!legacy.is_warning);
+    assert_eq!(legacy.summary, "Charging at up to 60W");
+    let charging = s.charging.as_ref().unwrap();
+    assert_eq!(charging.bottleneck, Bottleneck::Fine, "{charging:?}");
+    assert!(!charging.is_warning);
 }
 
 #[test]

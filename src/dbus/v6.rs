@@ -28,6 +28,7 @@ use super::{emit, State};
 use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
+mod battery;
 mod cable;
 mod identity;
 mod kernel;
@@ -122,6 +123,7 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     trust::trust,
     network::network,
     kernel::kernel,
+    battery::battery,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
@@ -146,6 +148,7 @@ pub const FEATURES: &[&str] = &[
     "trust",
     "network",
     "kernel",
+    "battery",
     "verdicts",
     #[cfg(feature = "ethtool")]
     "ethtool",
@@ -448,7 +451,7 @@ mod tests {
     fn features_list_the_populated_sections_and_families() {
         let mut expected = vec![
             "identity", "link", "topology", "power", "typec", "cable", "trust", "network",
-            "kernel", "verdicts",
+            "kernel", "battery", "verdicts",
         ];
         if cfg!(feature = "ethtool") {
             expected.push("ethtool");
@@ -460,7 +463,11 @@ mod tests {
             "verdict:hub_power",
         ]);
         assert_eq!(FEATURES, expected.as_slice());
-        assert_eq!(SECTION_BUILDERS.len(), 9, "one builder per a{{sv}} section");
+        assert_eq!(
+            SECTION_BUILDERS.len(),
+            10,
+            "one builder per a{{sv}} section"
+        );
     }
 
     #[test]

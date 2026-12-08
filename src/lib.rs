@@ -50,6 +50,7 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+pub mod battery;
 pub mod bos;
 pub mod cable;
 pub mod diagnostic;

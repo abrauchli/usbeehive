@@ -4,11 +4,13 @@
 //! enumerators in this module read, from the five trees usbeehive walks
 //! (`bus/usb/devices`, `class/typec`, `class/usb_power_delivery`,
 //! `class/power_supply`, `bus/thunderbolt/devices`), into a destination
-//! directory. Of `class/power_supply` only the UCSI source supplies
-//! (`ucsi-source-psy-*`) are read, so only they are copied: laptop
-//! batteries and the `hid-<MAC>-battery` entries of Bluetooth peripherals
-//! stay out. Replay the result with `usbeehive --sysfs-root <DIR>` or
-//! [`Sysfs::with_root`].
+//! directory. Of `class/power_supply` the UCSI source supplies
+//! (`ucsi-source-psy-*`), system batteries and AC / USB supplies are read,
+//! so only they are copied, selected by `type` and `scope` like the
+//! battery reader. A `scope=Device` peripheral (the `hid-<MAC>-battery`
+//! of a Bluetooth keyboard or mouse) never is, and serial numbers are
+//! stripped from every supply. Replay the result with
+//! `usbeehive --sysfs-root <DIR>` or [`Sysfs::with_root`].
 //!
 //! # Layout
 //!
@@ -311,8 +313,13 @@ impl Walker {
         for e in reader::entries(&canon) {
             // Entries no enumerator reads are left out entirely: no class
             // link, no canonical device path (both can carry a Bluetooth
-            // MAC, `hid-<MAC>-battery`).
-            if kind == Kind::PowerSupply && !e.name.starts_with(UCSI_PSY_PREFIX) {
+            // MAC, `hid-<MAC>-battery`). Kept: UCSI source supplies, and
+            // system batteries and external supplies chosen by the same
+            // `type` / `scope` predicate the battery reader uses.
+            if kind == Kind::PowerSupply
+                && !e.name.starts_with(UCSI_PSY_PREFIX)
+                && super::battery::supply_kind(&e.path).is_none()
+            {
                 continue;
             }
             let entry_rel = crel.join(&e.name);
@@ -468,8 +475,9 @@ impl Walker {
         Ok(())
     }
 
-    /// UCSI source power supply (the caller drops every other name): files
-    /// minus `serial_number`, with the serial line removed from `uevent`.
+    /// A UCSI source supply, system battery or external supply (the caller
+    /// drops every other entry): files minus `serial_number`, with the
+    /// serial line removed from `uevent`.
     fn power_supply(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         self.mkdir(rel)?;
         for e in reader::entries(src) {
@@ -761,12 +769,13 @@ mod tests {
         assert_eq!(r.files, 2);
     }
 
-    /// Only `ucsi-source-psy-*` is read, so only it is copied: a laptop
-    /// battery and a Bluetooth peripheral's `hid-<MAC>-battery` (kernel
-    /// shape: a class link into `devices/virtual/misc/uhid/...`) leave no
-    /// trace, neither the class link nor the canonical device directory.
+    /// The UCSI supply, the laptop battery (without its serial) and the AC
+    /// adapter are copied; a Bluetooth peripheral's `hid-<MAC>-battery`
+    /// (`scope` Device; kernel shape: a class link into
+    /// `devices/virtual/misc/uhid/...`) leaves no trace, neither the class
+    /// link nor the canonical device directory.
     #[test]
-    fn power_supply_copies_only_ucsi_source_supplies() {
+    fn power_supply_copies_ucsi_battery_and_ac_but_not_device_scope() {
         const MAC: &str = "ec:3a:11:22:33:44";
         let src = TmpDir::new("cap-src");
         let out = TmpDir::new("cap-out");
@@ -777,6 +786,8 @@ mod tests {
             .join("devices/virtual/misc/uhid/0005:046D:B023.0001/power_supply")
             .join(&hid_name);
         w(&hid, "model_name", b"MX Keys");
+        w(&hid, "scope", b"Device");
+        w(&hid, "type", b"Battery");
         w(&hid, "serial_number", MAC.as_bytes());
         w(
             &hid,
@@ -790,8 +801,17 @@ mod tests {
             class.join(&hid_name),
         )
         .unwrap();
-        w(&class.join("BAT0"), "model_name", b"5B10W51867");
-        w(&class.join("BAT0"), "capacity", b"80");
+        let bat = class.join("BAT0");
+        w(&bat, "type", b"Battery");
+        w(&bat, "capacity", b"80");
+        w(&bat, "serial_number", b" 1234");
+        w(
+            &bat,
+            "uevent",
+            b"POWER_SUPPLY_NAME=BAT0\nPOWER_SUPPLY_SERIAL_NUMBER= 1234\nPOWER_SUPPLY_CAPACITY=80\n",
+        );
+        w(&class.join("AC"), "type", b"Mains");
+        w(&class.join("AC"), "online", b"1");
         let ucsi = class.join("ucsi-source-psy-USBC000:001");
         w(&ucsi, "online", b"1");
 
@@ -801,17 +821,29 @@ mod tests {
             .into_iter()
             .map(|e| e.name)
             .collect();
-        assert_eq!(names, ["ucsi-source-psy-USBC000:001"]);
+        assert_eq!(names, ["AC", "BAT0", "ucsi-source-psy-USBC000:001"]);
         assert_eq!(
             reader::read_bytes(dest.join("class/power_supply/ucsi-source-psy-USBC000:001/online"))
                 .unwrap(),
             b"1"
         );
+        let bat = dest.join("class/power_supply/BAT0");
+        assert!(!bat.join("serial_number").exists(), "serial stripped");
+        assert_eq!(
+            reader::read_bytes(bat.join("uevent")).unwrap(),
+            b"POWER_SUPPLY_NAME=BAT0\nPOWER_SUPPLY_CAPACITY=80\n"
+        );
+        assert_eq!(
+            reader::read_bytes(dest.join("class/power_supply/AC/type")).unwrap(),
+            b"Mains"
+        );
         assert!(!dest.join("devices").exists(), "no uhid device path");
-        assert_eq!(r.files, 1);
+        // AC type + online, BAT0 type + capacity + uevent, UCSI online.
+        assert_eq!(r.files, 6);
         assert_eq!(r.links, 0);
         assert_eq!(r.skipped, 0);
-        assert_eq!(r.stripped, 0);
+        // BAT0 `serial_number` and its uevent serial line.
+        assert_eq!(r.stripped, 2);
     }
 
     #[test]

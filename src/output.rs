@@ -262,7 +262,9 @@ fn print_text_iter<W: Write>(
             // descriptor value (bMaxPower), so don't multiply.
             write_property(w, key, value)?;
         }
-        if let Some(diag) = &dev.charging_diag {
+        // The battery-aware verdict; `charging_diag` only for a summary built
+        // without it.
+        if let Some(diag) = dev.charging.as_ref().or(dev.charging_diag.as_ref()) {
             if diag.is_warning {
                 writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&diag.summary))?;
             } else {
@@ -805,7 +807,7 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         );
     }
 
-    if let Some(d) = &dev.charging_diag {
+    if let Some(d) = dev.charging.as_ref().or(dev.charging_diag.as_ref()) {
         obj.insert(
             "charging".into(),
             json!({
