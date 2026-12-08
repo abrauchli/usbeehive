@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 
 use serde_json::{json, Map, Value};
+use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::usb::{tree_roots, UsbDevice};
@@ -106,6 +107,12 @@ fn property_label(key: &str) -> String {
         // Kernel workarounds and hardware-database name.
         "kernel.quirks" => "Kernel workaround".into(),
         "product_db" => "Model (USB database)".into(),
+        // External monitors (DISP-01, DISP-02).
+        "display.connector" => "Connector".into(),
+        "display.pnp_id" => "Manufacturer code".into(),
+        "display.edid_version" => "EDID version".into(),
+        "display.top_mode" => "Top mode".into(),
+        "display.live_mode" => "Live mode".into(),
         other => other.into(),
     }
 }
@@ -185,6 +192,12 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
             term(value)
         );
     }
+    // Display modes travel as `3440x1440@99.98`; print them in words.
+    if key == "display.top_mode" || key == "display.live_mode" {
+        if let Some(text) = mode_text(value) {
+            return writeln!(w, "  {DIM}• {RESET}{}: {text}", property_label(key));
+        }
+    }
     // Unknown keys fall through to their raw (device-reachable) form, so
     // the label is escaped as well as the value.
     writeln!(
@@ -193,6 +206,16 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
         term(&property_label(key)),
         term(value)
     )
+}
+
+/// `3440x1440@99.98` as `3440×1440 at 99.98 Hz`; `None` when the value is
+/// not in that shape (it then prints raw).
+fn mode_text(value: &str) -> Option<String> {
+    let (size, hz) = value.split_once('@')?;
+    let (wpx, hpx) = size.split_once('x')?;
+    let (wpx, hpx): (u32, u32) = (wpx.parse().ok()?, hpx.parse().ok()?);
+    let hz: f64 = hz.parse().ok()?;
+    Some(format!("{wpx}×{hpx} at {hz:.2} Hz"))
 }
 
 const RESET: &str = "\x1b[0m";
@@ -226,6 +249,7 @@ fn print_text_iter<W: Write>(
             Category::TypeCPort => CYAN,
             Category::Hub => BLUE,
             Category::UsbDevice => GREEN,
+            Category::Display => MAGENTA,
         };
         writeln!(w, "{BOLD}{color}{}{RESET}", term(&dev.headline))?;
         if !dev.subtitle.is_empty() {
@@ -309,9 +333,15 @@ fn print_text_iter<W: Write>(
 /// Render the bus topology as a colorized tree.
 ///
 /// Color encodes the upstream link speed of each node (see `speed_color`).
-/// Hubs render in italic. Type-C ports are listed above the tree.
+/// Hubs render in italic. Type-C ports are listed above the tree, external
+/// monitors below it.
 pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     let mut printed_anything = false;
+    let displays: Vec<&DeviceSummary> = mgr
+        .devices()
+        .iter()
+        .filter(|s| s.category == Category::Display)
+        .collect();
 
     for s in mgr.devices() {
         if s.category == Category::TypeCPort {
@@ -326,10 +356,11 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     let usb = mgr.usb_devices();
     let roots = tree_roots(usb);
     if roots.is_empty() {
-        if !printed_anything {
+        if !printed_anything && displays.is_empty() {
             return writeln!(w, "No USB devices found.");
         }
-        return Ok(());
+        // The Type-C block already ends in a blank line.
+        return print_displays(w, &displays, false);
     }
 
     let mut last_was_root_block = false;
@@ -345,7 +376,30 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     }
 
     writeln!(w)?;
-    print_legend(w)
+    print_legend(w)?;
+    print_displays(w, &displays, true)
+}
+
+/// The "Displays" block: one external monitor each, after the USB tree.
+/// `gap` puts a blank line before it.
+fn print_displays<W: Write>(w: &mut W, displays: &[&DeviceSummary], gap: bool) -> io::Result<()> {
+    if displays.is_empty() {
+        return Ok(());
+    }
+    if gap {
+        writeln!(w)?;
+    }
+    writeln!(w, "{BOLD}Displays{RESET}")?;
+    for dev in displays {
+        writeln!(w, "{BOLD}{MAGENTA}{}{RESET}", term(&dev.headline))?;
+        if !dev.subtitle.is_empty() {
+            writeln!(w, "  {}", term(&dev.subtitle))?;
+        }
+        for (key, value) in &dev.properties {
+            write_property(w, key, value)?;
+        }
+    }
+    Ok(())
 }
 
 fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
@@ -520,6 +574,7 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         Category::TypeCPort => "typec",
         Category::Hub => "hub",
         Category::UsbDevice => "usb",
+        Category::Display => "display",
     };
     let mut obj = Map::new();
     obj.insert("category".into(), Value::String(category.into()));
@@ -716,6 +771,10 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         );
     }
 
+    if let Some(d) = &dev.display {
+        obj.insert("display".into(), display_json(d));
+    }
+
     if let Some(d) = &dev.charging_diag {
         obj.insert(
             "charging".into(),
@@ -728,6 +787,55 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     }
 
     Value::Object(obj)
+}
+
+/// The `display` object of a display entry: known facts only.
+fn display_json(d: &DisplayInfo) -> Value {
+    let mut o = Map::new();
+    o.insert("connector".into(), Value::String(d.connector.clone()));
+    o.insert(
+        "connectorType".into(),
+        Value::String(connector_type_token(&d.connector_type).into()),
+    );
+    for (key, value) in [
+        ("pnpId", &d.pnp_id),
+        ("edidVersion", &d.edid_version),
+        ("monitorName", &d.monitor_name),
+    ] {
+        if let Some(v) = value {
+            o.insert(key.into(), Value::String(v.clone()));
+        }
+    }
+    if let Some(m) = &d.top_mode {
+        o.insert(
+            "topMode".into(),
+            json!({
+                "widthPx": m.width_px,
+                "heightPx": m.height_px,
+                "refreshHz": m.refresh_hz,
+            }),
+        );
+    }
+    o.insert(
+        "liveModeStatus".into(),
+        Value::String(d.live.status_token().into()),
+    );
+    if let LiveMode::Read {
+        width_px,
+        height_px,
+        refresh_hz,
+    } = d.live
+    {
+        o.insert(
+            "liveMode".into(),
+            json!({
+                "widthPx": width_px,
+                "heightPx": height_px,
+                "refreshHz": refresh_hz,
+            }),
+        );
+    }
+    Value::Object(o)
 }
 
 #[cfg(test)]
@@ -747,6 +855,18 @@ mod tests {
         let mut buf = Vec::new();
         write_property(&mut buf, key, value).unwrap();
         String::from_utf8(buf).unwrap()
+    }
+
+    #[test]
+    fn display_modes_render_in_words() {
+        let out = render_property_string("display.top_mode", "3440x1440@99.98");
+        assert!(out.contains("Top mode: 3440×1440 at 99.98 Hz"), "{out}");
+        let out = render_property_string("display.live_mode", "2560x1440@59.95");
+        assert!(out.contains("Live mode: 2560×1440 at 59.95 Hz"), "{out}");
+        let out = render_property_string("display.top_mode", "garbage");
+        assert!(out.contains("Top mode: garbage"), "{out}");
+        let out = render_property_string("display.pnp_id", "SAM");
+        assert!(out.contains("Manufacturer code: SAM"), "{out}");
     }
 
     #[test]

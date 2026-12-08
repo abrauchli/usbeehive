@@ -464,3 +464,31 @@ pub fn write_pd_port(root: &Path, port_name: &str, parent_port: i32, source_pdos
         }
     }
 }
+
+/// Helper: write a DRM connector `<root>/class/drm/<name>/` with `status`,
+/// `enabled` (`disabled`, as on a monitor no CRTC drives), an optional
+/// `connector_id` and the EDID bytes (an empty `edid` file when `None`, as
+/// the kernel exposes a connector without one).
+pub fn write_drm_connector(
+    root: &Path,
+    name: &str,
+    status: &str,
+    edid: Option<&[u8]>,
+    connector_id: Option<u32>,
+) {
+    let dir = root.join("class/drm").join(name);
+    write_attr(&dir, "status", &format!("{status}\n"));
+    write_attr(&dir, "enabled", "disabled\n");
+    if let Some(id) = connector_id {
+        write_attr(&dir, "connector_id", &format!("{id}\n"));
+    }
+    fs::write(dir.join("edid"), edid.unwrap_or_default()).unwrap();
+}
+
+/// The Samsung LS34A650U EDID fixture (serial bytes zeroed, D-06).
+pub fn samsung_edid() -> Vec<u8> {
+    fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edid/samsung-ls34a650u.bin"),
+    )
+    .unwrap()
+}

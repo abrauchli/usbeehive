@@ -1,0 +1,12 @@
+⟨green⟩● usb1⟨/⟩  ⟨dim⟩USB 2.0 root⟨/⟩
+⟨yellow⟩└─ USB Keyboard⟨/⟩
+
+⟨dim⟩Link:⟨/⟩  ⟨bright-magenta⟩●⟨/⟩ ⟨dim⟩40G⟨/⟩  ⟨magenta⟩●⟨/⟩ ⟨dim⟩20G⟨/⟩  ⟨bright-blue⟩●⟨/⟩ ⟨dim⟩10G⟨/⟩  ⟨cyan⟩●⟨/⟩ ⟨dim⟩5G⟨/⟩  ⟨green⟩●⟨/⟩ ⟨dim⟩480M⟨/⟩  ⟨yellow⟩●⟨/⟩ ⟨dim⟩12M⟨/⟩  ⟨gray⟩●⟨/⟩ ⟨dim⟩1.5M⟨/⟩   ⟨dim⟩⟨italic⟩italic⟨/⟩⟨dim⟩ = hub⟨/⟩
+
+⟨bold⟩Displays⟨/⟩
+⟨bold⟩⟨magenta⟩LS34A650U⟨/⟩
+  HDMI-A-1
+  ⟨dim⟩• ⟨/⟩Connector: HDMI-A-1
+  ⟨dim⟩• ⟨/⟩Manufacturer code: SAM
+  ⟨dim⟩• ⟨/⟩EDID version: 1.3
+  ⟨dim⟩• ⟨/⟩Top mode: 3440×1440 at 99.98 Hz

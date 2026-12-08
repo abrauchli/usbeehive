@@ -17,6 +17,7 @@
 //! ```
 
 pub mod capture;
+pub mod drm;
 pub mod error;
 pub mod manager;
 pub mod power;

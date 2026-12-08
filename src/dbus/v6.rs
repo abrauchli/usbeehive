@@ -151,6 +151,7 @@ fn category_token(c: Category) -> &'static str {
         Category::UsbDevice => "usb_device",
         Category::TypeCPort => "typec_port",
         Category::Hub => "hub",
+        Category::Display => "display",
     }
 }
 

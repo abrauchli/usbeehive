@@ -608,6 +608,7 @@ impl DeviceSummary {
             typec_port: None,
             power_delivery: None,
             cable: None,
+            display: None,
         }
     }
 }

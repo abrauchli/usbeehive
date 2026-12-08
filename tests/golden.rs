@@ -104,6 +104,7 @@ const SCENARIOS: &[&str] = &[
     "altmode_dp_active_tb_advertised",
     "dp_altmode_pin_d_two_lanes",
     "dp_altmode_pin_unconfigured",
+    "display_hdmi_monitor",
     "hostile_strings",
 ];
 
@@ -149,10 +150,17 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
 }
 
 /// The in-process model snapshot: exactly what D-Bus `SnapshotJson` returns.
+/// Devices5 is frozen and never lists display entries (D-08), so neither
+/// does this view.
 fn model_json(root: &Path) -> Vec<u8> {
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
     mgr.refresh();
-    let mut s = serde_json::to_string_pretty(mgr.devices()).expect("summaries serialize");
+    let devices: Vec<&usbeehive::DeviceSummary> = mgr
+        .devices()
+        .iter()
+        .filter(|s| s.category != usbeehive::Category::Display)
+        .collect();
+    let mut s = serde_json::to_string_pretty(&devices).expect("summaries serialize");
     s.push('\n');
     s.into_bytes()
 }
@@ -1090,4 +1098,46 @@ fn hostile_strings() {
     write_typec_partner(r, "port0", "device", &[]);
     link_partner_usb(r, "port0", "1-1");
     render_scenario("hostile_strings", r, true);
+}
+
+/// A desktop with one USB keyboard and a Samsung LS34A650U ultrawide on
+/// HDMI (DISP-02): the monitor is its own display entry after the USB tree.
+/// The laptop's internal eDP panel and a disconnected DP connector are not
+/// listed, nor are the card node, the render node and the `version` file.
+#[test]
+fn display_hdmi_monitor() {
+    let root = TempRoot::new("golden-display_hdmi_monitor");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x046D,
+        product: 0xC31C,
+        product_name: "USB Keyboard",
+        manufacturer: "Logitech",
+        serial: "",
+        speed_mbps: 12,
+        max_power_ma: 90,
+        version: " 1.10",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x03,
+            sub_class: 1,
+            protocol: 1,
+            driver: "usbhid",
+        }],
+    }
+    .write(r);
+    fs::create_dir_all(r.join("class/drm/card1")).unwrap();
+    fs::create_dir_all(r.join("class/drm/renderD128")).unwrap();
+    fs::write(r.join("class/drm/version"), "drm 1.1.0 20060810\n").unwrap();
+    let edid = samsung_edid();
+    write_drm_connector(r, "card1-HDMI-A-1", "connected", Some(&edid), Some(129));
+    write_drm_connector(r, "card1-eDP-1", "connected", Some(&edid), Some(95));
+    write_drm_connector(r, "card1-DP-1", "disconnected", None, Some(110));
+    render_scenario("display_hdmi_monitor", r, false);
 }

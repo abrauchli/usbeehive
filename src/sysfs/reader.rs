@@ -86,6 +86,11 @@ impl Sysfs {
     pub fn thunderbolt_dir(&self) -> PathBuf {
         self.root.join("bus/thunderbolt/devices")
     }
+
+    /// Path to `/sys/class/drm` under this root.
+    pub fn drm_dir(&self) -> PathBuf {
+        self.root.join("class/drm")
+    }
 }
 
 /// Read a sysfs attribute as a trimmed string. Returns `None` if the file

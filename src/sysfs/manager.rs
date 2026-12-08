@@ -2,6 +2,7 @@
 //! [`DeviceSummary`] aggregates.
 
 use crate::cable::CableInfo;
+use crate::display::{self, DrmConnector, LiveMode};
 use crate::power::PowerDeliveryPort;
 use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
@@ -24,8 +25,11 @@ pub struct Snapshot {
     pub pd_ports: Vec<PowerDeliveryPort>,
     /// Thunderbolt / USB4 routers observed in `/sys/bus/thunderbolt/devices/`.
     pub thunderbolt_routers: Vec<ThunderboltRouter>,
-    /// Plain-English summaries (one per non-root-hub device + one per Type-C port).
+    /// Plain-English summaries (one per non-root-hub device + one per Type-C
+    /// port + one per connected external monitor).
     pub summaries: Vec<DeviceSummary>,
+    /// Connected external DRM connectors observed in `/sys/class/drm/`.
+    pub displays: Vec<DrmConnector>,
 }
 
 /// What changed between two [`Snapshot`]s.
@@ -412,14 +416,20 @@ impl DeviceManager {
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let summaries =
+        let mut summaries =
             build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
+        let mut displays = self.sysfs.drm_connectors();
+        for c in &mut displays {
+            c.live = live_mode_for_root(self.sysfs.root());
+        }
+        summaries.extend(display::summaries(&displays));
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,
             pd_ports,
             thunderbolt_routers,
             summaries,
+            displays,
         };
     }
 
@@ -456,6 +466,17 @@ impl DeviceManager {
     /// The sysfs handle this manager was constructed with.
     pub fn sysfs(&self) -> &Sysfs {
         &self.sysfs
+    }
+}
+
+/// The live-mode outcome for displays read from `root`. A replayed tree
+/// (any root but `/sys`) never reads the live mode, whatever the build
+/// (D-13a); the `/sys` root has no KMS read yet.
+fn live_mode_for_root(root: &std::path::Path) -> LiveMode {
+    if root == std::path::Path::new("/sys") {
+        LiveMode::FeatureDisabled
+    } else {
+        LiveMode::NotLive
     }
 }
 
@@ -1279,6 +1300,23 @@ mod tests {
             diff.changed.contains(&expected_id),
             "link_speed change must be in changed; got {:?}",
             diff.changed
+        );
+    }
+
+    #[test]
+    fn live_mode_is_not_live_off_sys() {
+        use std::path::Path;
+        assert_eq!(
+            live_mode_for_root(Path::new("/tmp/capture")),
+            LiveMode::NotLive
+        );
+        assert_eq!(
+            live_mode_for_root(Path::new("/sys/")),
+            LiveMode::FeatureDisabled
+        );
+        assert_eq!(
+            live_mode_for_root(Path::new("/sys")),
+            LiveMode::FeatureDisabled
         );
     }
 }
