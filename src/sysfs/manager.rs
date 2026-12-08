@@ -87,7 +87,10 @@ pub struct SnapshotDiff {
     /// Verdicts that disappeared from an entry that still exists (Devices6
     /// `VerdictChanged` `cleared`, spec 8.1). A removed entry takes its
     /// verdicts with it and is never listed here. `key` is the last
-    /// fingerprint before the verdict cleared.
+    /// fingerprint before the verdict cleared. Lists every family, raised-only
+    /// ones ([`Family::is_raised_only`]) included, so `since_generation`
+    /// bookkeeping drops them; neither the `Generation` nor Devices6 counts
+    /// those.
     pub verdict_cleared: Vec<VerdictChange>,
     /// Summary ids present in both snapshots whose curated state changed,
     /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
@@ -96,11 +99,17 @@ pub struct SnapshotDiff {
     /// [`Self::changed`], whose Devices5 fingerprint keeps
     /// `usb_link_verdict`.
     pub state_changed: Vec<String>,
+    /// Summary ids present in both snapshots whose USB `bus_num` or
+    /// `dev_num` changed: a replug or re-enumeration that kept the location,
+    /// and so the id. In current snapshot order. Devices5 does not read it;
+    /// Devices6 plans it as `reconnected` or `changed` (spec 8.2).
+    pub reenumerated: Vec<String>,
 }
 
 impl SnapshotDiff {
-    /// `true` when no entries appeared, disappeared, or changed, and no
-    /// verdict transitioned.
+    /// `true` when no entries appeared, disappeared, changed or
+    /// re-enumerated, and no verdict transitioned. A cleared verdict of a
+    /// raised-only family ([`Family::is_raised_only`]) still counts here.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty()
             && self.removed.is_empty()
@@ -112,21 +121,29 @@ impl SnapshotDiff {
             && self.verdict_raised.is_empty()
             && self.verdict_updated.is_empty()
             && self.verdict_cleared.is_empty()
+            && self.reenumerated.is_empty()
     }
 
     /// `true` exactly for the refreshes that advance the Devices6
-    /// `Generation` (spec 2.3): an entry was added or removed, an entry's
-    /// verdict-free state changed ([`Self::state_changed`]), or a verdict
-    /// of any family was raised, updated or cleared. A `changed` caused only
-    /// by the Devices5 `usb_link_verdict` key, with no verdict transition,
-    /// does not count.
+    /// `Generation` (spec 2.3): an entry was added, removed or
+    /// re-enumerated ([`Self::reenumerated`]), an entry's verdict-free state
+    /// changed ([`Self::state_changed`]), or a verdict of any family was
+    /// raised, updated or cleared. A `changed` caused only by the Devices5
+    /// `usb_link_verdict` key, with no verdict transition, does not count,
+    /// and neither does a cleared verdict of a raised-only family
+    /// ([`Family::is_raised_only`], spec 8.1). [`Self::verdict_cleared`]
+    /// still lists those, so `since_generation` bookkeeping drops them.
     pub fn has_generation_events(&self) -> bool {
         !self.added.is_empty()
             || !self.removed.is_empty()
+            || !self.reenumerated.is_empty()
             || !self.state_changed.is_empty()
             || !self.verdict_raised.is_empty()
             || !self.verdict_updated.is_empty()
-            || !self.verdict_cleared.is_empty()
+            || self
+                .verdict_cleared
+                .iter()
+                .any(|c| !c.family.is_raised_only())
     }
 }
 
@@ -268,6 +285,28 @@ impl Snapshot {
             }
         }
 
+        // Same id, new USB address: a replug or re-enumeration at the same
+        // location (spec 8.2 `reconnected`).
+        let prev_addr: HashMap<String, (u32, u32)> = previous
+            .summaries
+            .iter()
+            .filter_map(|s| {
+                s.usb_device
+                    .as_ref()
+                    .map(|d| (s.id(), (d.bus_num, d.dev_num)))
+            })
+            .collect();
+        let reenumerated: Vec<String> = self
+            .summaries
+            .iter()
+            .filter_map(|s| {
+                let d = s.usb_device.as_ref()?;
+                let id = s.id();
+                let before = prev_addr.get(&id)?;
+                (*before != (d.bus_num, d.dev_num)).then_some(id)
+            })
+            .collect();
+
         SnapshotDiff {
             added,
             removed,
@@ -280,6 +319,7 @@ impl Snapshot {
             verdict_updated,
             verdict_cleared,
             state_changed,
+            reenumerated,
         }
     }
 }
@@ -1280,5 +1320,73 @@ mod tests {
             "link_speed change must be in changed; got {:?}",
             diff.changed
         );
+    }
+
+    /// One USB device `1-1` on bus 1 with `dev_num`, plus Type-C `port0`.
+    fn numbered_snapshot(dev_num: u32, port_number: i32) -> Snapshot {
+        let devs = [UsbDevice {
+            bus_port: "1-1".into(),
+            product: "Disk".into(),
+            bus_num: 1,
+            dev_num,
+            ..Default::default()
+        }];
+        let ports = [TypeCPort {
+            port_name: "port0".into(),
+            port_number,
+            ..Default::default()
+        }];
+        Snapshot {
+            summaries: build_summaries(&devs, &ports, &[], &[]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn reenumeration_at_the_same_location_is_listed() {
+        let prev = numbered_snapshot(2, 0);
+        let cur = numbered_snapshot(5, 0);
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.reenumerated, vec!["usb:1-1"]);
+        assert!(diff.added.is_empty());
+        assert!(diff.removed.is_empty());
+        assert!(diff.has_generation_events());
+        assert!(!diff.is_empty());
+
+        let mut moved_bus = numbered_snapshot(2, 0);
+        if let Some(d) = moved_bus.summaries[1].usb_device.as_mut() {
+            d.bus_num = 3;
+        }
+        assert_eq!(moved_bus.diff(&prev).reenumerated, vec!["usb:1-1"]);
+    }
+
+    #[test]
+    fn same_dev_num_is_not_a_reenumeration_and_type_c_is_never_listed() {
+        let prev = numbered_snapshot(2, 0);
+        let cur = numbered_snapshot(2, 1);
+        let diff = cur.diff(&prev);
+        assert!(diff.reenumerated.is_empty());
+        assert!(numbered_snapshot(2, 0).diff(&prev).reenumerated.is_empty());
+    }
+
+    #[test]
+    fn a_cleared_raised_only_verdict_does_not_advance_the_generation() {
+        use crate::verdict::{Culprit, Severity, VerdictKey};
+        let cleared = |family| SnapshotDiff {
+            verdict_cleared: vec![VerdictChange {
+                id: "usb:1-1".into(),
+                family,
+                key: VerdictKey {
+                    code: "disconnect_storm",
+                    severity: Severity::Warning,
+                    culprit: Culprit::Unknown,
+                },
+            }],
+            ..Default::default()
+        };
+        let fault = cleared(Family::Fault);
+        assert!(!fault.has_generation_events());
+        assert!(!fault.is_empty());
+        assert!(cleared(Family::Charging).has_generation_events());
     }
 }

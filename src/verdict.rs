@@ -77,6 +77,13 @@ impl Family {
         }
     }
 
+    /// `true` for a raised-only family (spec 8.1): its verdict is raised
+    /// and updated, but disappears with its entry or its connection and
+    /// never fires `cleared`. Only [`Family::Fault`].
+    pub fn is_raised_only(self) -> bool {
+        matches!(self, Family::Fault)
+    }
+
     /// Position of this family in [`Family::ALL`].
     pub fn index(self) -> usize {
         Family::ALL
@@ -1032,5 +1039,16 @@ mod tests {
             families,
             [Family::Charging, Family::DataRate, Family::HubPower]
         );
+    }
+
+    #[test]
+    fn only_fault_is_raised_only() {
+        for family in Family::ALL {
+            assert_eq!(
+                family.is_raised_only(),
+                family == Family::Fault,
+                "{family:?}"
+            );
+        }
     }
 }

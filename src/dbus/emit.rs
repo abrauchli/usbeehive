@@ -238,7 +238,11 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         (&diff.verdict_updated, "updated"),
         (&diff.verdict_cleared, "cleared"),
     ] {
-        for c in list {
+        // A raised-only family (`fault`) never fires `cleared` (spec 8.1).
+        for c in list
+            .iter()
+            .filter(|c| change != "cleared" || !c.family.is_raised_only())
+        {
             transitions.insert((c.id.as_str(), c.family), change);
         }
     }
@@ -991,5 +995,31 @@ mod tests {
                 verdict: verdict_map(&cam_rate, 5),
             }]
         );
+    }
+
+    #[test]
+    fn v6_cleared_raised_only_verdict_plans_no_verdict_changed() {
+        let mut f = fixture();
+        let baseline = plan(&f, Origin::Hotplug);
+        let charging = verdict(&f.prior[2], Family::Charging);
+        f.diff.verdict_cleared.push(VerdictChange {
+            family: Family::Fault,
+            ..change("typec:port1", Family::Charging, &charging)
+        });
+        let signals = plan(&f, Origin::Hotplug);
+        assert!(!signals
+            .iter()
+            .any(|s| matches!(s, Signal::VerdictChanged { family, .. } if family == "fault")));
+        assert_eq!(signals, baseline);
+
+        // A diff whose only content is that transition plans nothing.
+        f.diff = SnapshotDiff {
+            verdict_cleared: vec![VerdictChange {
+                family: Family::Fault,
+                ..change("typec:port1", Family::Charging, &charging)
+            }],
+            ..Default::default()
+        };
+        assert!(plan(&f, Origin::Hotplug).is_empty());
     }
 }
