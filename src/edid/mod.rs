@@ -46,6 +46,7 @@
 
 mod base_block;
 mod established;
+mod formulas;
 mod mode;
 mod tables;
 mod walker;

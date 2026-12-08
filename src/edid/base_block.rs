@@ -9,14 +9,17 @@
 //! THIRD_PARTY_NOTICES.md.
 //!
 //! Every mode the base block declares: Established Timings I, II and III,
-//! the 8 Standard Timing slots (plus the 6 more a 0xFA descriptor can add)
-//! and the up to four Detailed Timing Descriptors, plus the 0xFD Display
-//! Range Limits descriptor in full and the 0xFC monitor name.
+//! the 8 Standard Timing slots (plus the 6 more a 0xFA descriptor can add),
+//! the up to four Detailed Timing Descriptors and the CVT 3-byte codes of a
+//! 0xF8 descriptor, plus the 0xFD Display Range Limits descriptor in full and
+//! the 0xFC monitor name. Non-DMT standard timings and CVT codes compute
+//! through [`super::formulas`].
 //!
 //! Privacy (D-06): the ID serial number (bytes 12 to 15) is never read, and
 //! the 0xFF serial-string descriptor is skipped without decoding its payload.
 
 use super::established;
+use super::formulas;
 use super::tables;
 use super::{Derivation, EdidMode, ModeSource, RangeLimits, StandardTimingId, TimingSupport};
 
@@ -93,13 +96,14 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
     }
 
     // Detailed Timing Descriptors and the other display descriptors (0xF7,
-    // 0xFA), in slot order. The DTD index only advances on a real DTD.
+    // 0xF8, 0xFA), in slot order. The DTD index only advances on a real DTD.
     let mut dtd_index = 0u32;
     for d in descriptors(b) {
         if is_display_descriptor(d) {
             match d[3] {
                 0xF7 => out.modes.extend(established_iii_modes(d)),
-                0xFA => append_standard_timings(&d[5..17], 8, &mut out),
+                0xF8 => out.modes.extend(cvt_descriptor_modes(d)),
+                0xFA => append_standard_timings(&d[5..17], 8, edid_minor, &mut out),
                 _ => {}
             }
             continue;
@@ -115,7 +119,7 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
     }
 
     // Standard Timings, bytes 38-53, slots 0-7.
-    append_standard_timings(&b[38..54], 0, &mut out);
+    append_standard_timings(&b[38..54], 0, edid_minor, &mut out);
 
     out
 }
@@ -135,34 +139,256 @@ fn mode_from_totals(totals: established::Totals, source: ModeSource) -> EdidMode
     }
 }
 
+/// A mode from formula totals; `None` when a total or the clock does not
+/// fit the model (negative or past `u32`), which a finite formula result
+/// for byte-sized inputs never is.
+fn mode_from_timing(
+    width: u32,
+    height: u32,
+    t: formulas::Timing,
+    source: ModeSource,
+) -> Option<EdidMode> {
+    Some(EdidMode {
+        width,
+        height,
+        h_total: u32::try_from(t.h_total).ok()?,
+        v_total: u32::try_from(t.v_total).ok()?,
+        pixel_clock_hz: u64::try_from(t.pixel_clock_khz).ok()?.checked_mul(1000)?,
+        interlaced: false,
+        ycbcr420_only: false,
+        source,
+    })
+}
+
 /// Decode the 2-byte standard-timing pairs in `pairs` (base slots, or a
 /// 0xFA descriptor's six), labelled from `start_index` (upstream
 /// `appendStandardTimings`).
-fn append_standard_timings(pairs: &[u8], start_index: u8, out: &mut BaseBlock) {
+fn append_standard_timings(pairs: &[u8], start_index: u8, edid_minor: u8, out: &mut BaseBlock) {
     for (i, pair) in pairs.chunks_exact(2).enumerate() {
         let index = start_index.saturating_add(u8::try_from(i).unwrap_or(u8::MAX));
-        if let Some(mode) = standard_timing(pair[0], pair[1], index) {
-            out.modes.push(mode);
+        match standard_timing(
+            pair[0],
+            pair[1],
+            index,
+            edid_minor,
+            out.range_limits.as_ref(),
+        ) {
+            Some(StdTiming::Mode(mode)) => out.modes.push(mode),
+            Some(StdTiming::Undecoded(id)) => out.undecoded.push(id),
+            None => {}
         }
     }
 }
 
+/// A standard timing decodes to a mode, or to a bare fact with no formula
+/// behind it (upstream `Either<EDIDMode, StandardTimingID>`).
+#[derive(Debug, Clone, PartialEq)]
+enum StdTiming {
+    Mode(EdidMode),
+    Undecoded(StandardTimingId),
+}
+
 /// Decode one 2-byte standard timing (upstream `standardTiming`). `None`
-/// for the unused code (`byte1 <= 0x01`) and, until the formulas land, for a
-/// code that is not in the DMT table.
-fn standard_timing(byte1: u8, byte2: u8, index: u8) -> Option<EdidMode> {
+/// for the unused code (`byte1 <= 0x01`).
+///
+/// A DMT match always wins. Otherwise EDID 1.4 uses the formula the 0xFD
+/// descriptor declares (CVT, default GTF, or the secondary GTF curve above
+/// its start frequency) and has none with a range-limits-only or missing
+/// descriptor; EDID 1.2 and 1.3 assume GTF (the secondary curve when 0xFD
+/// declares one); below 1.2 there is no formula. A formula with no finite
+/// answer leaves the timing undecoded. Upstream's `gtfOnly` argument serves
+/// only the VTB-EXT parser, which is not ported.
+fn standard_timing(
+    byte1: u8,
+    byte2: u8,
+    index: u8,
+    edid_minor: u8,
+    range_limits: Option<&RangeLimits>,
+) -> Option<StdTiming> {
     if byte1 <= 0x01 {
         return None;
     }
-    let dmt = tables::dmt_by_std_code(u16::from_be_bytes([byte1, byte2]))?;
-    Some(mode_from_totals(
-        established::dmt_totals(dmt.id)?,
-        ModeSource::StandardTiming {
-            index,
-            derivation: Derivation::Dmt,
-            dmt_id: Some(dmt.id),
-        },
-    ))
+
+    if let Some(dmt) = tables::dmt_by_std_code(u16::from_be_bytes([byte1, byte2])) {
+        return Some(StdTiming::Mode(mode_from_totals(
+            established::dmt_totals(dmt.id)?,
+            ModeSource::StandardTiming {
+                index,
+                derivation: Derivation::Dmt,
+                dmt_id: Some(dmt.id),
+            },
+        )));
+    }
+
+    let hact = (u32::from(byte1) + 31) * 8;
+    let (hratio, vratio) = match (byte2 >> 6) & 0x03 {
+        0x00 if edid_minor >= 3 => (16, 10),
+        0x00 => (1, 1),
+        0x01 => (4, 3),
+        0x02 => (5, 4),
+        _ => (16, 9),
+    };
+    let vact = hact * vratio / hratio;
+    let refresh = u32::from(byte2 & 0x3F) + 60;
+
+    let undecoded = StdTiming::Undecoded(StandardTimingId {
+        width: hact,
+        height: vact,
+        refresh_hz: refresh,
+        source_index: index,
+    });
+    let to_mode = |timing: Option<formulas::Timing>, derivation: Derivation| {
+        timing
+            .and_then(|t| {
+                mode_from_timing(
+                    hact,
+                    vact,
+                    t,
+                    ModeSource::StandardTiming {
+                        index,
+                        derivation,
+                        dmt_id: None,
+                    },
+                )
+            })
+            .map_or(undecoded.clone(), StdTiming::Mode)
+    };
+    let rate = f64::from(refresh);
+
+    let support = range_limits.map(|r| &r.timing_support);
+    let decoded = if edid_minor >= 4 {
+        match support {
+            Some(TimingSupport::Cvt { .. }) => to_mode(
+                formulas::cvt(hact, vact, rate, formulas::CvtBlanking::Standard, false),
+                Derivation::Cvt,
+            ),
+            Some(TimingSupport::DefaultGtf) => to_mode(
+                formulas::gtf(hact, vact, rate, false, None),
+                Derivation::Gtf,
+            ),
+            Some(TimingSupport::SecondaryGtf { .. }) => {
+                gtf_applying_secondary(hact, vact, rate, support)
+                    .map_or(undecoded.clone(), |(t, d)| to_mode(Some(t), d))
+            }
+            Some(TimingSupport::RangeLimitsOnly | TimingSupport::Unknown { .. }) | None => {
+                undecoded.clone()
+            }
+        }
+    } else if edid_minor == 2 || edid_minor == 3 {
+        if let Some(TimingSupport::SecondaryGtf { .. }) = support {
+            gtf_applying_secondary(hact, vact, rate, support)
+                .map_or(undecoded.clone(), |(t, d)| to_mode(Some(t), d))
+        } else {
+            to_mode(
+                formulas::gtf(hact, vact, rate, false, None),
+                Derivation::Gtf,
+            )
+        }
+    } else {
+        undecoded.clone()
+    };
+    Some(decoded)
+}
+
+/// Default GTF curve first, then the secondary curve when its start
+/// frequency licenses it (upstream `gtfApplyingSecondary`), returning which
+/// curve was used. `None` when the licensed curve has no finite timing; the
+/// default curve is not substituted for it.
+fn gtf_applying_secondary(
+    width: u32,
+    height: u32,
+    refresh_hz: f64,
+    support: Option<&TimingSupport>,
+) -> Option<(formulas::Timing, Derivation)> {
+    let Some(&TimingSupport::SecondaryGtf {
+        start_frequency_khz,
+        c,
+        m,
+        k,
+        j,
+    }) = support
+    else {
+        return None;
+    };
+    let curve = formulas::GtfSecondaryCurve {
+        c,
+        m: f64::from(m),
+        k: f64::from(k),
+        j,
+        start_frequency_khz: u32::from(start_frequency_khz),
+    };
+    let primary = formulas::gtf(width, height, refresh_hz, false, None)?;
+    let hor_freq_khz = primary.pixel_clock_khz as f64 / primary.h_total as f64;
+    if hor_freq_khz < f64::from(curve.start_frequency_khz) {
+        return Some((primary, Derivation::Gtf));
+    }
+    let secondary = formulas::gtf(width, height, refresh_hz, false, Some(&curve))?;
+    Some((secondary, Derivation::GtfSecondary))
+}
+
+/// Decode one CVT 3-byte code into up to five modes, one per supported
+/// refresh bit in byte 2 (upstream `cvtCodeModes`, edid-decode
+/// `detailed_cvt_descriptor`). A refresh whose CVT timing has no finite
+/// answer yields no mode.
+fn cvt_code_modes(code: [u8; 3], block: u32, index: u32) -> Vec<EdidMode> {
+    let [b0, b1, b2] = code;
+    let vact = ((u32::from(b0) | (u32::from(b1 & 0xF0) << 4)) + 1) * 2;
+    let (hratio, vratio) = match b1 & 0x0C {
+        0x00 => (4, 3),
+        0x04 => (16, 9),
+        0x08 => (16, 10),
+        _ => (15, 9),
+    };
+    let hact = 8 * ((vact * hratio / vratio) / 8);
+
+    // (bit in byte 2, refresh Hz, reduced blanking v1)
+    const RATES: [(u8, u8, bool); 5] = [
+        (0x10, 50, false),
+        (0x08, 60, false),
+        (0x04, 75, false),
+        (0x02, 85, false),
+        (0x01, 60, true),
+    ];
+    RATES
+        .iter()
+        .filter(|(bit, _, _)| b2 & bit != 0)
+        .filter_map(|&(_, refresh_hz, reduced_blanking)| {
+            let blanking = if reduced_blanking {
+                formulas::CvtBlanking::ReducedV1
+            } else {
+                formulas::CvtBlanking::Standard
+            };
+            let t = formulas::cvt(hact, vact, f64::from(refresh_hz), blanking, false)?;
+            mode_from_timing(
+                hact,
+                vact,
+                t,
+                ModeSource::CvtCode {
+                    block,
+                    index,
+                    refresh_hz,
+                    reduced_blanking,
+                },
+            )
+        })
+        .collect()
+}
+
+/// 0xF8 CVT 3-byte Timing Codes (upstream `cvtDescriptorModes`): byte 5
+/// must be version 1, then four codes at bytes 6, 9, 12 and 15. An all-zero
+/// code after the first is absent.
+fn cvt_descriptor_modes(d: &[u8; DESCRIPTOR_LEN]) -> Vec<EdidMode> {
+    if d[5] != 1 {
+        return Vec::new();
+    }
+    (0..4u32)
+        .filter_map(|i| {
+            let off = 6 + 3 * i as usize;
+            let code: [u8; 3] = d.get(off..off + 3)?.try_into().ok()?;
+            (i == 0 || code != [0, 0, 0]).then_some((i, code))
+        })
+        .flat_map(|(i, code)| cvt_code_modes(code, 0, i))
+        .collect()
 }
 
 /// 0xF7 Established Timings III (upstream `establishedIIIModes`): descriptor
@@ -578,5 +804,233 @@ mod tests {
             ModeSource::CtaVic { .. } | ModeSource::CtaDetailedTiming { .. } => false,
             _ => true,
         }));
+    }
+
+    fn std_formula(
+        index: u8,
+        dims: (u32, u32, u32, u32),
+        khz: u64,
+        derivation: Derivation,
+    ) -> EdidMode {
+        mode(
+            dims,
+            khz,
+            false,
+            ModeSource::StandardTiming {
+                index,
+                derivation,
+                dmt_id: None,
+            },
+        )
+    }
+
+    /// Upstream `baseBlockG34wStandardTimings`, the non-DMT slot: `81 8a`
+    /// on an EDID 1.3 block decodes through GTF
+    /// (`edid-decode --gtf w=1280,h=1024,fps=70`).
+    #[test]
+    fn g34w_non_dmt_standard_timing_uses_gtf() {
+        let r = parse(&hex(G34W_BASE));
+        assert!(r.modes.contains(&std_formula(
+            7,
+            (1280, 1024, 1728, 1066),
+            128_943,
+            Derivation::Gtf
+        )));
+        assert!(r.undecoded.is_empty());
+    }
+
+    /// Upstream `baseBlockSyntheticCVTRangeLimitsStandardTiming`: EDID 1.4
+    /// with a CVT 0xFD descriptor decodes `81 0a` through CVT
+    /// (`edid-decode --cvt w=1280,h=800,fps=70`).
+    #[test]
+    fn cvt_range_limits_drive_a_non_dmt_standard_timing() {
+        let fd = descriptor(
+            0xFD,
+            &[
+                0x00, 40, 90, 20, 100, 20, 0x04, 0x11, 0x00, 0x00, 0x00, 0x18, 0x00, 60,
+            ],
+        );
+        let r = parse(&with_checksum(base_block(
+            (1, 4),
+            (0, 0, 0),
+            &[(0x81, 0x0A)],
+            &[fd],
+        )));
+        assert!(r.modes.contains(&std_formula(
+            0,
+            (1280, 800, 1696, 836),
+            99_000,
+            Derivation::Cvt
+        )));
+    }
+
+    /// Upstream `baseBlockSyntheticSecondaryGTFStandardTiming`: the
+    /// secondary curve applies above its start frequency.
+    #[test]
+    fn secondary_gtf_applies_above_its_start_frequency() {
+        let fd = descriptor(
+            0xFD,
+            &[
+                0x00, 0x30, 0xA0, 0x1E, 0x79, 0x1C, 0x02, 0x00, 0x28, 0x50, 0x10, 0x0E, 0x80, 0x46,
+            ],
+        );
+        let r = parse(&with_checksum(base_block(
+            (1, 3),
+            (0, 0, 0),
+            &[(0xC2, 0x8F)],
+            &[fd],
+        )));
+        assert!(r.modes.contains(&std_formula(
+            0,
+            (1800, 1440, 2296, 1503),
+            258_817,
+            Derivation::GtfSecondary
+        )));
+    }
+
+    /// Upstream `edidInfoDegenerateSecondaryGTFCurveDoesNotTrap`: a curve
+    /// with no finite timing leaves the standard timing undecoded.
+    #[test]
+    fn degenerate_secondary_curve_leaves_the_timing_undecoded() {
+        let fd = descriptor(
+            0xFD,
+            &[
+                0x00, 0x30, 0xA0, 0x1E, 0x79, 0x1C, 0x02, 0x00, 0x00, 80, 0x58, 0x02, 0, 200,
+            ],
+        );
+        let dtd: [u8; 18] = [
+            0x01, 0x1D, 0x80, 0x18, 0x71, 0x1C, 0x16, 0x20, 0x58, 0x2C, 0x25, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x9E,
+        ];
+        let bytes = with_checksum(base_block((1, 3), (0, 0, 0), &[(0xC2, 0x8F)], &[dtd, fd]));
+        let info = crate::edid::parse(&bytes).unwrap();
+        assert_eq!(
+            info.range_limits.unwrap().timing_support,
+            TimingSupport::SecondaryGtf {
+                start_frequency_khz: 0,
+                c: 40.0,
+                m: 600,
+                k: 0,
+                j: 100.0
+            }
+        );
+        assert_eq!(
+            info.undecoded_standard_timings,
+            vec![StandardTimingId {
+                width: 1800,
+                height: 1440,
+                refresh_hz: 75,
+                source_index: 0
+            }]
+        );
+        assert!(!info
+            .modes
+            .iter()
+            .any(|m| m.width == 1800 && m.height == 1440));
+    }
+
+    /// Upstream `baseBlockSyntheticZeroedSecondaryGTFCurveUsesDefaultCurve`
+    /// (`edid-decode --gtf w=1920,h=1080,fps=108`).
+    #[test]
+    fn zeroed_secondary_curve_uses_the_default_curve() {
+        let fd = descriptor(
+            0xFD,
+            &[
+                0x00, 0x30, 0xA0, 0x1E, 0x79, 0x1C, 0x02, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        );
+        let r = parse(&with_checksum(base_block(
+            (1, 3),
+            (0, 0, 0),
+            &[(0xD1, 0xF0)],
+            &[fd],
+        )));
+        assert!(r.modes.contains(&std_formula(
+            0,
+            (1920, 1080, 2656, 1149),
+            329_588,
+            Derivation::Gtf
+        )));
+    }
+
+    /// EDID 1.4 without a formula-bearing 0xFD, and EDID below 1.2, leave a
+    /// non-DMT standard timing undecoded; aspect bits 00 read 1:1 below 1.3.
+    #[test]
+    fn standard_timing_without_a_licensed_formula_is_undecoded() {
+        let id = |width, height| StandardTimingId {
+            width,
+            height,
+            refresh_hz: 75,
+            source_index: 0,
+        };
+        let r = parse(&with_checksum(base_block(
+            (1, 4),
+            (0, 0, 0),
+            &[(0xC2, 0x8F)],
+            &[],
+        )));
+        assert_eq!(r.undecoded, vec![id(1800, 1440)]);
+        let limits_only = descriptor(0xFD, &[0x00, 0x30, 0xA0, 0x1E, 0x79, 0x1C, 0x01]);
+        let r = parse(&with_checksum(base_block(
+            (1, 4),
+            (0, 0, 0),
+            &[(0xC2, 0x8F)],
+            &[limits_only],
+        )));
+        assert_eq!(r.undecoded, vec![id(1800, 1440)]);
+        let r = parse(&with_checksum(base_block(
+            (1, 1),
+            (0, 0, 0),
+            &[(0xC2, 0x0F)],
+            &[],
+        )));
+        assert_eq!(r.undecoded, vec![id(1800, 1800)]);
+        // EDID 1.2 assumes GTF.
+        let r = parse(&with_checksum(base_block(
+            (1, 2),
+            (0, 0, 0),
+            &[(0xC2, 0x0F)],
+            &[],
+        )));
+        assert!(r.undecoded.is_empty());
+        assert_eq!(r.modes.len(), 1);
+        assert_eq!((r.modes[0].width, r.modes[0].height), (1800, 1800));
+    }
+
+    /// Upstream `baseBlockSyntheticEstablishedIIICVTAndFAStandardTimings`:
+    /// the 0xF8 part (`edid-decode --cvt w=1920,h=1080,fps=<N>[,rb=1]`).
+    #[test]
+    fn cvt_3_byte_codes_decode_to_cvt_modes() {
+        let f8 = descriptor(
+            0xF8,
+            &[0x00, 0x01, 0x1B, 0x24, 0x1F, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let r = parse(&with_checksum(base_block((1, 4), (0, 0, 0), &[], &[f8])));
+        let cvt = |dims, khz, refresh_hz, reduced_blanking| {
+            mode(
+                dims,
+                khz,
+                false,
+                ModeSource::CvtCode {
+                    block: 0,
+                    index: 0,
+                    refresh_hz,
+                    reduced_blanking,
+                },
+            )
+        };
+        let expected = [
+            cvt((1920, 1080, 2544, 1114), 141_500, 50, false),
+            cvt((1920, 1080, 2576, 1120), 173_000, 60, false),
+            cvt((1920, 1080, 2608, 1130), 220_750, 75, false),
+            cvt((1920, 1080, 2624, 1137), 253_250, 85, false),
+            cvt((1920, 1080, 2080, 1111), 138_500, 60, true),
+        ];
+        assert_eq!(r.modes, expected.to_vec());
+
+        // A descriptor version other than 1 is skipped whole.
+        let f8_v2 = descriptor(0xF8, &[0x00, 0x02, 0x1B, 0x24, 0x1F]);
+        let r = parse(&with_checksum(base_block((1, 4), (0, 0, 0), &[], &[f8_v2])));
+        assert!(r.modes.is_empty());
     }
 }
