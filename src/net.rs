@@ -37,7 +37,8 @@ pub struct NetAdapter {
     /// kernel reports `-1` or `0` (no link) or refuses the read.
     pub speed_mbps: Option<u32>,
     /// Negotiated duplex, the kernel token (`full`, `half`). The kernel's
-    /// `unknown` and an unreadable file both fold to `None`.
+    /// `unknown`, an unreadable file and any value without a known
+    /// `speed_mbps` (no link) fold to `None`.
     pub duplex: Option<String>,
     /// Physical link present (`carrier`): `1` is `true`, `0` is `false`.
     /// `None` when the read is refused (interface administratively down) or

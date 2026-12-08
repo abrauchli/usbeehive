@@ -270,6 +270,16 @@ fn duplex_unknown_or_missing_is_none() {
 }
 
 #[test]
+fn duplex_without_a_link_is_none() {
+    // r8152 with no cable: speed -1 but duplex "half".
+    let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+    f.speed = Some("-1");
+    f.duplex = Some("half");
+    f.carrier = Some("0");
+    assert_eq!(read_one(f).duplex, None);
+}
+
+#[test]
 fn carrier_missing_is_none_and_zero_is_false() {
     let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
     f.carrier = None;

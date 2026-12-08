@@ -63,11 +63,12 @@ fn read_adapter(dir: &Path) -> Option<NetAdapter> {
         return None;
     }
     let stats = dir.join("statistics");
+    let speed_mbps = fold_speed(reader::read_int(dir.join("speed")));
     Some(NetAdapter {
         ifname,
         usb_bus_port: usb_bus_port.to_string(),
-        speed_mbps: fold_speed(reader::read_int(dir.join("speed"))),
-        duplex: fold_token(reader::read_attr(dir.join("duplex"))),
+        speed_mbps,
+        duplex: fold_duplex(speed_mbps, reader::read_attr(dir.join("duplex"))),
         carrier: fold_carrier(reader::read_int(dir.join("carrier"))),
         operstate: fold_token(reader::read_attr(dir.join("operstate"))),
         rx_errors: fold_counter(reader::read_attr(stats.join("rx_errors"))),
@@ -97,6 +98,13 @@ fn fold_speed(raw: Option<i64>) -> Option<u32> {
 /// `duplex` / `operstate`: the kernel's `unknown` is no value.
 fn fold_token(raw: Option<String>) -> Option<String> {
     raw.filter(|s| s != "unknown")
+}
+
+/// `duplex`: only with a negotiated link. Without one, `r8152` still
+/// reports `half` from its PHY registers (seen on an RTL8153 with no cable),
+/// which describes no link at all.
+fn fold_duplex(speed_mbps: Option<u32>, raw: Option<String>) -> Option<String> {
+    speed_mbps.and(fold_token(raw))
 }
 
 /// `carrier`: `1` up, `0` down, anything else unknown.
@@ -157,6 +165,17 @@ mod tests {
         );
         assert_eq!(fold_token(Some("unknown".into())), None);
         assert_eq!(fold_token(None), None);
+    }
+
+    #[test]
+    fn duplex_needs_a_link_speed() {
+        assert_eq!(
+            fold_duplex(Some(1000), Some("full".into())).as_deref(),
+            Some("full")
+        );
+        assert_eq!(fold_duplex(Some(1000), Some("unknown".into())), None);
+        assert_eq!(fold_duplex(None, Some("half".into())), None);
+        assert_eq!(fold_duplex(Some(100), None), None);
     }
 
     #[test]
