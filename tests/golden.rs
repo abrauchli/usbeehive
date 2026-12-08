@@ -110,6 +110,11 @@ const SCENARIOS: &[&str] = &[
     "usb_cable_limit_gen1_cable",
     "usb_host_limit_usb2_capability",
     "gen2x2_over_gen2_cable",
+    "usb_device_limit",
+    "usb_hub_limit",
+    "usb_degraded_link",
+    "unknown_cable_no_emarker",
+    "cable_contradicts_active",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1229,19 +1234,7 @@ const BOS_GEN2X2: &[u8] = &[
 fn usb_host_limit_usb2_capability() {
     let root = TempRoot::new("golden-usb_host_limit_usb2_capability");
     let r = root.path();
-    root_hub(r, 1, 480, " 2.00", 0x0002);
-    root_hub(r, 2, 10_000, " 3.20", 0x0003);
-    let usb1_port1 = write_hub_port(r, "usb1", "1-0:1.0", "usb1-port1", "configured", "hotplug");
-    let usb2_port1 = write_hub_port(
-        r,
-        "usb2",
-        "2-0:1.0",
-        "usb2-port1",
-        "not attached",
-        "hotplug",
-    );
-    link_port_peer(&usb1_port1, &usb2_port1);
-    link_port_peer(&usb2_port1, &usb1_port1);
+    let usb1_port1 = xhci_root_hubs(r, "hotplug");
     usb_link_partner(r, "1-1", 1, 480, Some(BOS_LAN_SUPERSPEED));
     link_device_port(r, "1-1", &usb1_port1);
     write_usb_capability(r, "port0", "[usb2]");
@@ -1276,4 +1269,135 @@ fn gen2x2_over_gen2_cable() {
         Some("3.1"),
     );
     render_scenario("gen2x2_over_gen2_cable", r, false);
+}
+
+/// One xHCI controller as Linux shows it: the USB 2 root hub `usb1` (480)
+/// and the SuperSpeed root hub `usb2` (10 Gbps), whose first ports are
+/// companions of one connector. `usb1-port1` gets `connect_type`; returns
+/// its directory.
+fn xhci_root_hubs(r: &Path, connect_type: &str) -> PathBuf {
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    root_hub(r, 2, 10_000, " 3.20", 0x0003);
+    let usb1_port1 = write_hub_port(
+        r,
+        "usb1",
+        "1-0:1.0",
+        "usb1-port1",
+        "configured",
+        connect_type,
+    );
+    let usb2_port1 = write_hub_port(
+        r,
+        "usb2",
+        "2-0:1.0",
+        "usb2-port1",
+        "not attached",
+        connect_type,
+    );
+    link_port_peer(&usb1_port1, &usb2_port1);
+    link_port_peer(&usb2_port1, &usb1_port1);
+    usb1_port1
+}
+
+/// A 5 Gbps SSD on a 10 Gbps port through a Gen 2 cable: the device's own
+/// maximum is the floor (`device_limit`).
+#[test]
+fn usb_device_limit() {
+    let root = TempRoot::new("golden-usb_device_limit");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_LAN_SUPERSPEED));
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_device_limit", r, false);
+}
+
+/// A laptop that routes its Type-C port through a hardwired internal USB 2.0
+/// hub `1-1`: the 10 Gbps SSD `1-1.1` behind it links at 480 Mbps although
+/// the controller's SuperSpeed root hub, the Gen 2 cable and the SSD could
+/// all do more. The hub `bos::attribute` names is the floor (`hub_limit`).
+#[test]
+fn usb_hub_limit() {
+    let root = TempRoot::new("golden-usb_hub_limit");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hardwired");
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x0BDA,
+        product: 0x5411,
+        product_name: "USB2.0 Hub",
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: " 2.10",
+        device_class: 0x09,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "fixed",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    link_device_port(r, "1-1", &usb1_port1);
+    write_maxchild(r, "1-1", 4);
+    let hub_port1 = write_hub_port(r, "1-1", "1-1:1.0", "1-1-port1", "configured", "");
+    usb_link_partner(r, "1-1.1", 1, 480, Some(BOS_GEN2X1));
+    link_device_port(r, "1-1.1", &hub_port1);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_hub_limit", r, false);
+}
+
+/// A 10 Gbps SSD through a Gen 2 cable on a 10 Gbps controller that came up
+/// at 480 Mbps on the USB 2 bus with no hub in between: every known part
+/// supports more, so the link is `degraded`, culprit unknown.
+#[test]
+fn usb_degraded_link() {
+    let root = TempRoot::new("golden-usb_degraded_link");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hotplug");
+    usb_link_partner(r, "1-1", 1, 480, Some(BOS_GEN2X1));
+    link_device_port(r, "1-1", &usb1_port1);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_degraded_link", r, false);
+}
+
+/// A 10 Gbps SSD at 5 Gbps on a 10 Gbps port through a cable without an
+/// e-marker: nothing says whether the cable is the limit (`unknown_cable`).
+#[test]
+fn unknown_cable_no_emarker() {
+    let root = TempRoot::new("golden-unknown_cable_no_emarker");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_GEN2X1));
+    render_scenario("unknown_cable_no_emarker", r, false);
+}
+
+/// A cable whose e-marker claims USB 2.0 only, yet the SSD on it links at
+/// 5 Gbps: one of the two readings is wrong (`cable_contradicts_active`,
+/// with both numbers).
+#[test]
+fn cable_contradicts_active() {
+    let root = TempRoot::new("golden-cable_contradicts_active");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_LAN_SUPERSPEED));
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, 1 << 5, Some("3.1"));
+    render_scenario("cable_contradicts_active", r, false);
 }

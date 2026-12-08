@@ -399,7 +399,7 @@ fn write_data_link<W: Write>(w: &mut W, v: &DataLinkVerdict) -> io::Result<()> {
     )
 }
 
-/// The CLI JSON `dataLink` object: the code (`fine` when nothing limits the
+/// The CLI JSON `dataLink` object of a Type-C port: the code (`fine` when nothing limits the
 /// link), the culprit and the known figures. An unknown figure is an absent
 /// key.
 fn data_link_json(v: &DataLinkVerdict) -> Value {
@@ -792,8 +792,12 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         obj.insert("thunderbolt".into(), tb_json(r, show_raw));
     }
 
-    if let Some(v) = &dev.data_link {
-        obj.insert("dataLink".into(), data_link_json(v));
+    // On the port only, like the CLI "Data link" line (D-13); the attached
+    // entry's copy is the same outcome.
+    if dev.category == Category::TypeCPort {
+        if let Some(v) = &dev.data_link {
+            obj.insert("dataLink".into(), data_link_json(v));
+        }
     }
 
     if let Some(tc) = &dev.typec_port {

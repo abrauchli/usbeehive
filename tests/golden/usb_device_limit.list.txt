@@ -1,0 +1,30 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Samsung Portable SSD
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W
+  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Data link: 5 Gbps — the device's own maximum is 5 Gbps; the host and cable can do 10 Gbps
+
+⟨bold⟩⟨green⟩Portable SSD⟨/⟩
+  Samsung · Mass Storage
+  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩VID:PID 04e8:4001
+  ⟨dim⟩• ⟨/⟩Driver: uas
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896
+  ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Link vs capability: AtCapability
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+

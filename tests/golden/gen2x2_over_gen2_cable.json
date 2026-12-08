@@ -89,14 +89,6 @@
   },
   {
     "category": "usb",
-    "dataLink": {
-      "activeMbps": 20000,
-      "cableMaxMbps": 20000,
-      "code": "fine",
-      "culprit": "none",
-      "deviceMaxMbps": 20000,
-      "hostMaxMbps": 20000
-    },
     "dataRate": {
       "capable_gen": "Gen 2x2",
       "capable_mbps": 20000,

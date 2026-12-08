@@ -19,7 +19,7 @@
 //! `typec_port` entry keeps the same outcome for its "Data link" CLI line and
 //! the cable's trust grade, but publishes no verdict.
 
-use crate::bos::rate_str;
+use crate::bos::{hub_version_label, rate_str};
 use crate::cable::CableInfo;
 use crate::pd::CableSpeed;
 use crate::summary::{Category, DeviceSummary};
@@ -344,6 +344,15 @@ pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
 
 /// Gather the ceilings of the USB link on `port` and classify them. `None`
 /// when the partner enumerated no USB device or its rate is unknown.
+///
+/// - active: the device's `speed` (already aggregate, D-06);
+/// - host: [`host_ceiling_mbps`], capped at 480 Mbps by a USB 2-only
+///   `usb_capability`;
+/// - cable: the e-marker speed for the lanes in use
+///   ([`cable_ceiling_mbps`]);
+/// - device: the BOS maximum;
+/// - hub: the hub `bos::attribute` names, with its id and the
+///   `companion_missing` finding.
 pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
     let dev = topo.usb_for_typec(port)?;
     let active = dev.speed;
@@ -367,14 +376,24 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
             h
         }
     });
+    // The hub on the path comes from the Phase 3 attribution (D-12), never
+    // from a second hub walk.
+    let mut path = LinkPath::default();
+    let mut hub = None;
+    if let Some(mut a) = dev.data_rate() {
+        crate::bos::attribute(&mut a, dev, topo);
+        hub = a.limiting_hub_mbps;
+        path.limiting_hub_id = a.limiting_hub_id;
+        path.companion_missing = a.companion_missing;
+    }
     let ceilings = Ceilings {
         active,
         host,
         cable,
         device,
-        hub: None,
+        hub,
     };
-    classify(&ceilings, &LinkPath::default())
+    classify(&ceilings, &path)
 }
 
 /// A rate as the CLI and verdict prose write it ("5 Gbps", "480 Mbps").
@@ -457,7 +476,12 @@ impl DataLinkVerdict {
             DataLinkCode::HubLimit => {
                 let v = c.hub.unwrap_or(c.active);
                 match &self.path.limiting_hub_id {
-                    Some(id) => format!("the hub {id} caps it at {}", rate_str(v)),
+                    Some(id) => format!(
+                        "the {} hub {} caps it at {}",
+                        hub_version_label(v),
+                        id.strip_prefix("usb:").unwrap_or(id),
+                        rate_str(v)
+                    ),
                     None => format!("a hub on the path caps it at {}", rate_str(v)),
                 }
             }

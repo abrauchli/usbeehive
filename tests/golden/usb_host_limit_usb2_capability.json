@@ -89,14 +89,6 @@
   },
   {
     "category": "usb",
-    "dataLink": {
-      "activeMbps": 480,
-      "cableMaxMbps": 10000,
-      "code": "host_limit",
-      "culprit": "host",
-      "deviceMaxMbps": 5000,
-      "hostMaxMbps": 480
-    },
     "dataRate": {
       "capable_gen": "",
       "capable_mbps": 5000,

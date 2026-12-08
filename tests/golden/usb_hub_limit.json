@@ -1,0 +1,344 @@
+[
+  {
+    "cable": {
+      "current": "3A",
+      "maxWatts": 60,
+      "speed": "USB 3.2 Gen 2 (10 Gbps)",
+      "type": "passive",
+      "vendorId": "0x05ac",
+      "vendorName": "Apple"
+    },
+    "category": "typec",
+    "dataLink": {
+      "activeMbps": 480,
+      "cableMaxMbps": 10000,
+      "code": "hub_limit",
+      "culprit": "hub",
+      "deviceMaxMbps": 10000,
+      "hostMaxMbps": 10000,
+      "hubMaxMbps": 480,
+      "limitingHubId": "usb:1-1"
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1.1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 3.2 Gen 2 (10 Gbps)"
+      ],
+      [
+        "cable_max_current",
+        "3A"
+      ],
+      [
+        "cable_max_power",
+        "60W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Samsung Portable SSD",
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  },
+  {
+    "category": "hub",
+    "deviceClass": "Hub",
+    "deviceSubclass": "",
+    "headline": "USB2.0 Hub",
+    "icon": "network-wired",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "hub",
+    "product": "USB2.0 Hub",
+    "productId": "0x5411",
+    "properties": [
+      [
+        "mount",
+        "fixed"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "port.id",
+        "usb1-port1"
+      ],
+      [
+        "port.peer_id",
+        "usb2-port1"
+      ],
+      [
+        "port.peer_state",
+        "not attached"
+      ],
+      [
+        "port.connect_type",
+        "hardwired"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "hub.ports_total",
+        "4"
+      ],
+      [
+        "hub.ports_used",
+        "1"
+      ],
+      [
+        "hub.power_committed_ma",
+        "896"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Realtek · Hub",
+    "usb": {
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Hub",
+          "driver": "hub"
+        }
+      ],
+      "isHub": true,
+      "manufacturer": "Generic",
+      "maxPowerMA": 0,
+      "product": "USB2.0 Hub",
+      "productId": "0x5411",
+      "removable": "fixed",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x0bda",
+      "version": "2.10"
+    },
+    "usbVersion": "2.1",
+    "vendor": "Generic",
+    "vendorId": "0x0bda"
+  },
+  {
+    "category": "usb",
+    "dataRate": {
+      "capable_gen": "Gen 2x1",
+      "capable_mbps": 10000,
+      "culprit": "hub",
+      "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
+      "functional_floor_mbps": 480,
+      "is_warning": false,
+      "limiting_hub_id": "usb:1-1",
+      "limiting_hub_mbps": 480,
+      "negotiated_mbps": 480,
+      "summary": "Linked at 480 Mbps of an advertised 10 Gbps",
+      "verdict": "BelowCapability"
+    },
+    "deviceClass": "Storage",
+    "deviceSubclass": "scsi",
+    "headline": "Portable SSD",
+    "icon": "drive-removable-media",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "uas",
+    "product": "Portable SSD",
+    "productId": "0x4001",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "896"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "usb_capable_rx_lanes",
+        "1"
+      ],
+      [
+        "usb_capable_tx_lanes",
+        "1"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "10000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed+ 10 Gbps"
+      ],
+      [
+        "usb_capable_gen",
+        "Gen 2x1"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "BelowCapability"
+      ],
+      [
+        "usb_link_limited_by",
+        "USB2.0 Hub (1-1)"
+      ],
+      [
+        "port.id",
+        "1-1-port1"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Samsung · Mass Storage",
+    "usb": {
+      "bos": {
+        "capabilities": [
+          {
+            "baseline_besl": 0,
+            "baseline_besl_valid": false,
+            "besl": true,
+            "bm_attributes": 6,
+            "deep_besl": 0,
+            "deep_besl_valid": false,
+            "kind": "Usb2Extension",
+            "lpm": true
+          },
+          {
+            "functionality_support": 2,
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          },
+          {
+            "kind": "SuperSpeedPlus",
+            "min_functional_ssid": 0,
+            "min_rx_lane_count": 1,
+            "min_tx_lane_count": 1,
+            "sublink_attrs": [
+              {
+                "exponent": "Gbps",
+                "mantissa": 10,
+                "protocol": "SuperSpeedPlus",
+                "ssid": 0,
+                "sublink_type": "SymmetricRx"
+              },
+              {
+                "exponent": "Gbps",
+                "mantissa": 10,
+                "protocol": "SuperSpeedPlus",
+                "ssid": 0,
+                "sublink_type": "SymmetricTx"
+              }
+            ],
+            "sublink_speed_attr_count": 2,
+            "sublink_speed_id_count": 1
+          }
+        ],
+        "num_device_caps": 3,
+        "total_length": 42,
+        "truncated": false
+      },
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Mass Storage",
+          "driver": "uas"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Samsung",
+      "maxPowerMA": 896,
+      "product": "Portable SSD",
+      "productId": "0x4001",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x04e8",
+      "version": "3.20"
+    },
+    "usbVersion": "3.2",
+    "vendor": "Samsung",
+    "vendorId": "0x04e8"
+  }
+]

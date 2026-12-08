@@ -1,0 +1,590 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB-C Port 0",
+    "subtitle": "Samsung Portable SSD",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1.1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 3.2 Gen 2 (10 Gbps)"
+      ],
+      [
+        "cable_max_current",
+        "3A"
+      ],
+      [
+        "cable_max_power",
+        "60W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "DualRole"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port0",
+      "port_name": "port0",
+      "port_number": 0,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "dual",
+      "power_op_mode": "usb_power_delivery",
+      "orientation": "normal",
+      "pd_revision": "3.1",
+      "usb_typec_rev": "",
+      "power_supply": null,
+      "partner": {
+        "type": "device",
+        "pd_name": "",
+        "usb_name": "1-1.1",
+        "identity": null,
+        "altmodes": [],
+        "raw_attributes": {
+          "type": "device"
+        }
+      },
+      "cable": {
+        "type": "passive",
+        "plug_type": "type-c",
+        "identity": {
+          "vendor_id": 1452,
+          "product_id": 0,
+          "vdos": [
+            402654636,
+            0,
+            0,
+            34
+          ]
+        },
+        "pd_revision": "3.1",
+        "raw_attributes": {
+          "plug_type": "type-c",
+          "type": "passive",
+          "usb_power_delivery_revision": "3.1"
+        }
+      },
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "orientation": "normal",
+        "port_type": "dual",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_power_delivery_revision": "3.1"
+      }
+    },
+    "power_delivery": null,
+    "cable": {
+      "is_active": false,
+      "is_passive": true,
+      "cable_type": "passive",
+      "plug_type": "type-c",
+      "speed": "Usb32Gen2",
+      "current_rating": "ThreeAmp",
+      "max_watts": 60,
+      "max_vbus_volts": 20,
+      "epr_capable": false,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
+      "classification": "Emarker",
+      "vpd": null,
+      "vendor_id": 1452,
+      "vendor_name": "Apple",
+      "trust": {
+        "zero_vid": false,
+        "vid_unknown": false,
+        "reserved_bits_set": false
+      },
+      "raw_attributes": {
+        "plug_type": "type-c",
+        "type": "passive",
+        "usb_power_delivery_revision": "3.1"
+      }
+    }
+  },
+  {
+    "category": "Hub",
+    "device_class": "Hub",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB2.0 Hub",
+    "subtitle": "Realtek · Hub",
+    "icon": "network-wired",
+    "vendor": "Generic",
+    "product": "USB2.0 Hub",
+    "vendor_id": 3034,
+    "product_id": 21521,
+    "primary_driver": "hub",
+    "properties": [
+      [
+        "mount",
+        "fixed"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "port.id",
+        "usb1-port1"
+      ],
+      [
+        "port.peer_id",
+        "usb2-port1"
+      ],
+      [
+        "port.peer_state",
+        "not attached"
+      ],
+      [
+        "port.connect_type",
+        "hardwired"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "hub.ports_total",
+        "4"
+      ],
+      [
+        "hub.ports_used",
+        "1"
+      ],
+      [
+        "hub.power_committed_ma",
+        "896"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.1",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1",
+      "bus_port": "1-1",
+      "vendor_id": 3034,
+      "product_id": 21521,
+      "manufacturer": "Generic",
+      "product": "USB2.0 Hub",
+      "serial": "",
+      "version": "2.10",
+      "speed": 480,
+      "max_power_ma": 0,
+      "device_class": 9,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "fixed",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 9,
+          "sub_class": 0,
+          "protocol": 0,
+          "driver": "hub"
+        }
+      ],
+      "children": [
+        {
+          "sysfs_path": "<ROOT>/bus/usb/devices/1-1.1",
+          "bus_port": "1-1.1",
+          "vendor_id": 1256,
+          "product_id": 16385,
+          "manufacturer": "Samsung",
+          "product": "Portable SSD",
+          "serial": "",
+          "version": "3.20",
+          "speed": 480,
+          "max_power_ma": 896,
+          "device_class": 0,
+          "device_sub_class": 0,
+          "device_protocol": 0,
+          "bus_num": 1,
+          "dev_num": 2,
+          "rx_lanes": 0,
+          "tx_lanes": 0,
+          "removable": "removable",
+          "num_interfaces": 1,
+          "num_configurations": 0,
+          "interfaces": [
+            {
+              "number": 0,
+              "class_code": 8,
+              "sub_class": 6,
+              "protocol": 98,
+              "driver": "uas"
+            }
+          ],
+          "children": [],
+          "is_hub": false,
+          "is_root_hub": false,
+          "bos": {
+            "num_device_caps": 3,
+            "total_length": 42,
+            "capabilities": [
+              {
+                "kind": "Usb2Extension",
+                "bm_attributes": 6,
+                "lpm": true,
+                "besl": true,
+                "baseline_besl_valid": false,
+                "deep_besl_valid": false,
+                "baseline_besl": 0,
+                "deep_besl": 0
+              },
+              {
+                "kind": "SuperSpeed",
+                "ltm_capable": true,
+                "speeds_supported": 14,
+                "functionality_support": 2,
+                "u1_dev_exit_lat_us": 10,
+                "u2_dev_exit_lat_us": 2047
+              },
+              {
+                "kind": "SuperSpeedPlus",
+                "sublink_speed_attr_count": 2,
+                "sublink_speed_id_count": 1,
+                "min_functional_ssid": 0,
+                "min_rx_lane_count": 1,
+                "min_tx_lane_count": 1,
+                "sublink_attrs": [
+                  {
+                    "ssid": 0,
+                    "exponent": "Gbps",
+                    "sublink_type": "SymmetricRx",
+                    "protocol": "SuperSpeedPlus",
+                    "mantissa": 10
+                  },
+                  {
+                    "ssid": 0,
+                    "exponent": "Gbps",
+                    "sublink_type": "SymmetricTx",
+                    "protocol": "SuperSpeedPlus",
+                    "mantissa": 10
+                  }
+                ]
+              }
+            ],
+            "truncated": false
+          },
+          "quirks": 0,
+          "port_id": "1-1-port1",
+          "port_peer_id": "",
+          "port_peer_state": "",
+          "port_connect_type": "",
+          "max_child": 0,
+          "ports_used": null,
+          "bm_attributes": 0,
+          "product_db": "",
+          "raw_attributes": {
+            "bDeviceClass": "00",
+            "bMaxPower": "896mA",
+            "bNumInterfaces": "1",
+            "busnum": "1",
+            "devnum": "2",
+            "idProduct": "4001",
+            "idVendor": "04e8",
+            "manufacturer": "Samsung",
+            "product": "Portable SSD",
+            "removable": "removable",
+            "speed": "480",
+            "version": "3.20"
+          }
+        }
+      ],
+      "is_hub": true,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "usb1-port1",
+      "port_peer_id": "usb2-port1",
+      "port_peer_state": "not attached",
+      "port_connect_type": "hardwired",
+      "max_child": 4,
+      "ports_used": 1,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "09",
+        "bMaxPower": "0mA",
+        "bNumInterfaces": "1",
+        "busnum": "1",
+        "devnum": "2",
+        "idProduct": "5411",
+        "idVendor": "0bda",
+        "manufacturer": "Generic",
+        "maxchild": "4",
+        "product": "USB2.0 Hub",
+        "removable": "fixed",
+        "speed": "480",
+        "version": "2.10"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  },
+  {
+    "category": "UsbDevice",
+    "device_class": "Storage",
+    "device_subclass": "scsi",
+    "status": "Connected",
+    "headline": "Portable SSD",
+    "subtitle": "Samsung · Mass Storage",
+    "icon": "drive-removable-media",
+    "vendor": "Samsung",
+    "product": "Portable SSD",
+    "vendor_id": 1256,
+    "product_id": 16385,
+    "primary_driver": "uas",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "896"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "usb_capable_rx_lanes",
+        "1"
+      ],
+      [
+        "usb_capable_tx_lanes",
+        "1"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "10000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed+ 10 Gbps"
+      ],
+      [
+        "usb_capable_gen",
+        "Gen 2x1"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "BelowCapability"
+      ],
+      [
+        "usb_link_limited_by",
+        "USB2.0 Hub (1-1)"
+      ],
+      [
+        "port.id",
+        "1-1-port1"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "3.2",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": {
+      "verdict": "BelowCapability",
+      "negotiated_mbps": 480,
+      "capable_mbps": 10000,
+      "functional_floor_mbps": 480,
+      "capable_gen": "Gen 2x1",
+      "summary": "Linked at 480 Mbps of an advertised 10 Gbps",
+      "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
+      "is_warning": false,
+      "culprit": "hub",
+      "limiting_hub_id": "usb:1-1",
+      "limiting_hub_mbps": 480
+    },
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1.1",
+      "bus_port": "1-1.1",
+      "vendor_id": 1256,
+      "product_id": 16385,
+      "manufacturer": "Samsung",
+      "product": "Portable SSD",
+      "serial": "",
+      "version": "3.20",
+      "speed": 480,
+      "max_power_ma": 896,
+      "device_class": 0,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 8,
+          "sub_class": 6,
+          "protocol": 98,
+          "driver": "uas"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": {
+        "num_device_caps": 3,
+        "total_length": 42,
+        "capabilities": [
+          {
+            "kind": "Usb2Extension",
+            "bm_attributes": 6,
+            "lpm": true,
+            "besl": true,
+            "baseline_besl_valid": false,
+            "deep_besl_valid": false,
+            "baseline_besl": 0,
+            "deep_besl": 0
+          },
+          {
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "functionality_support": 2,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          },
+          {
+            "kind": "SuperSpeedPlus",
+            "sublink_speed_attr_count": 2,
+            "sublink_speed_id_count": 1,
+            "min_functional_ssid": 0,
+            "min_rx_lane_count": 1,
+            "min_tx_lane_count": 1,
+            "sublink_attrs": [
+              {
+                "ssid": 0,
+                "exponent": "Gbps",
+                "sublink_type": "SymmetricRx",
+                "protocol": "SuperSpeedPlus",
+                "mantissa": 10
+              },
+              {
+                "ssid": 0,
+                "exponent": "Gbps",
+                "sublink_type": "SymmetricTx",
+                "protocol": "SuperSpeedPlus",
+                "mantissa": 10
+              }
+            ]
+          }
+        ],
+        "truncated": false
+      },
+      "quirks": 0,
+      "port_id": "1-1-port1",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "00",
+        "bMaxPower": "896mA",
+        "bNumInterfaces": "1",
+        "busnum": "1",
+        "devnum": "2",
+        "idProduct": "4001",
+        "idVendor": "04e8",
+        "manufacturer": "Samsung",
+        "product": "Portable SSD",
+        "removable": "removable",
+        "speed": "480",
+        "version": "3.20"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  }
+]

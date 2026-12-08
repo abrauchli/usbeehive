@@ -1,0 +1,18 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Samsung Portable SSD
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W
+  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Data link: 480 Mbps — slower than the 10 Gbps every known part supports⟨/⟩
+
+⟨green⟩● usb1⟨/⟩  ⟨dim⟩USB 2.0 root⟨/⟩
+⟨green⟩└─ Portable SSD⟨/⟩
+
+⟨dim⟩Link:⟨/⟩  ⟨bright-magenta⟩●⟨/⟩ ⟨dim⟩40G⟨/⟩  ⟨magenta⟩●⟨/⟩ ⟨dim⟩20G⟨/⟩  ⟨bright-blue⟩●⟨/⟩ ⟨dim⟩10G⟨/⟩  ⟨cyan⟩●⟨/⟩ ⟨dim⟩5G⟨/⟩  ⟨green⟩●⟨/⟩ ⟨dim⟩480M⟨/⟩  ⟨yellow⟩●⟨/⟩ ⟨dim⟩12M⟨/⟩  ⟨gray⟩●⟨/⟩ ⟨dim⟩1.5M⟨/⟩   ⟨dim⟩⟨italic⟩italic⟨/⟩⟨dim⟩ = hub⟨/⟩

@@ -1,0 +1,13 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Samsung Portable SSD
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Data link: 5 Gbps — no cable e-marker was read, so the cable may be the limit
+
+⟨bright-blue⟩● usb1⟨/⟩  ⟨dim⟩USB 3.1 root⟨/⟩
+⟨cyan⟩└─ Portable SSD⟨/⟩
+
+⟨dim⟩Link:⟨/⟩  ⟨bright-magenta⟩●⟨/⟩ ⟨dim⟩40G⟨/⟩  ⟨magenta⟩●⟨/⟩ ⟨dim⟩20G⟨/⟩  ⟨bright-blue⟩●⟨/⟩ ⟨dim⟩10G⟨/⟩  ⟨cyan⟩●⟨/⟩ ⟨dim⟩5G⟨/⟩  ⟨green⟩●⟨/⟩ ⟨dim⟩480M⟨/⟩  ⟨yellow⟩●⟨/⟩ ⟨dim⟩12M⟨/⟩  ⟨gray⟩●⟨/⟩ ⟨dim⟩1.5M⟨/⟩   ⟨dim⟩⟨italic⟩italic⟨/⟩⟨dim⟩ = hub⟨/⟩

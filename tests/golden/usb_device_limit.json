@@ -1,0 +1,207 @@
+[
+  {
+    "cable": {
+      "current": "3A",
+      "maxWatts": 60,
+      "speed": "USB 3.2 Gen 2 (10 Gbps)",
+      "type": "passive",
+      "vendorId": "0x05ac",
+      "vendorName": "Apple"
+    },
+    "category": "typec",
+    "dataLink": {
+      "activeMbps": 5000,
+      "cableMaxMbps": 10000,
+      "code": "device_limit",
+      "culprit": "device",
+      "deviceMaxMbps": 5000,
+      "hostMaxMbps": 10000
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 3.2 Gen 2 (10 Gbps)"
+      ],
+      [
+        "cable_max_current",
+        "3A"
+      ],
+      [
+        "cable_max_power",
+        "60W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Samsung Portable SSD",
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  },
+  {
+    "category": "usb",
+    "dataRate": {
+      "capable_gen": "",
+      "capable_mbps": 5000,
+      "culprit": "none",
+      "detail": "",
+      "functional_floor_mbps": 480,
+      "is_warning": false,
+      "negotiated_mbps": 5000,
+      "summary": "Running at its full 5 Gbps capability",
+      "verdict": "AtCapability"
+    },
+    "deviceClass": "Storage",
+    "deviceSubclass": "scsi",
+    "headline": "Portable SSD",
+    "icon": "drive-removable-media",
+    "linkSpeedMbps": 5000,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "uas",
+    "product": "Portable SSD",
+    "productId": "0x4001",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "896"
+      ],
+      [
+        "transport.usb3",
+        "true"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "5000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed 5 Gbps"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "AtCapability"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Samsung · Mass Storage",
+    "usb": {
+      "bos": {
+        "capabilities": [
+          {
+            "baseline_besl": 0,
+            "baseline_besl_valid": false,
+            "besl": true,
+            "bm_attributes": 6,
+            "deep_besl": 0,
+            "deep_besl_valid": false,
+            "kind": "Usb2Extension",
+            "lpm": true
+          },
+          {
+            "functionality_support": 2,
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          }
+        ],
+        "num_device_caps": 2,
+        "total_length": 22,
+        "truncated": false
+      },
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Mass Storage",
+          "driver": "uas"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Samsung",
+      "maxPowerMA": 896,
+      "product": "Portable SSD",
+      "productId": "0x4001",
+      "removable": "removable",
+      "serial": "",
+      "speed": 5000,
+      "speedLabel": "SuperSpeed 5 Gbps",
+      "vendorId": "0x04e8",
+      "version": "3.20"
+    },
+    "usbVersion": "3.2",
+    "vendor": "Samsung",
+    "vendorId": "0x04e8"
+  }
+]

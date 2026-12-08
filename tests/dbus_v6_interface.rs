@@ -1209,3 +1209,98 @@ fn thunderbolt_entries_carry_link_and_chain_keys() {
         .all(|e| !e.id.starts_with("tb:")));
     assert_eq!(v5.snapshot_json_string().unwrap(), "[]");
 }
+
+// --- data link (05-02) ------------------------------------------------------
+
+/// BOS of a USB 3.2 Gen 2x1 device (10 Gbps); same bytes as `BOS_GEN2X1` in
+/// `tests/golden.rs`.
+const BOS_GEN2X1: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, //
+    0x14, 0x10, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, //
+    0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
+];
+
+/// The golden `usb_cable_limit_gen1_cable` setup: a 10 Gbps SSD `1-1` on a
+/// 10 Gbps root hub, linked at 5 Gbps through a Gen 1 e-marked cable.
+fn write_cable_limit(r: &Path) {
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    write_cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "1-1");
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x04E8,
+        product: 0x4001,
+        product_name: "Portable SSD",
+        manufacturer: "Samsung",
+        serial: "",
+        speed_mbps: 5000,
+        max_power_ma: 896,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x62,
+            driver: "uas",
+        }],
+    }
+    .write(r);
+    write_bos(r, "1-1", BOS_GEN2X1);
+    write_cable(r, PASSIVE_CABLE | APPLE_VID, 1 | (1 << 5), "3.1");
+}
+
+#[test]
+fn data_link_verdict_and_path_ceilings_on_attached_entry() {
+    let root = TempRoot::new("dbus6-data-link");
+    let iface = iface_over(&root, write_cable_limit);
+
+    let ssd = entry_by_id(&iface, "usb:1-1");
+    let v = verdict_of(&ssd, "data_link").expect("data_link verdict");
+    assert_eq!(string(&v["code"]), "cable_limit");
+    assert_eq!(string(&v["severity"]), "notice");
+    assert_eq!(string(&v["culprit"]), "cable");
+    assert_eq!(uint(&v["since_generation"]), 1);
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["active_mbps"]), 5000);
+    assert_eq!(uint(&facts["cable_max_mbps"]), 5000);
+    assert_eq!(uint(&facts["host_max_mbps"]), 10_000);
+    assert_eq!(uint(&facts["device_max_mbps"]), 10_000);
+    assert_eq!(facts.len(), 4, "{facts:?}");
+    let summary = string(&v["summary"]);
+    assert!(summary.contains("5 Gbps"), "{summary}");
+
+    let link = section(&ssd, "link");
+    assert_eq!(uint(&link["host_max_mbps"]), 10_000);
+    assert_eq!(uint(&link["cable_max_mbps"]), 5000);
+
+    // The port keeps the outcome for its CLI line but publishes neither the
+    // verdict nor the ceilings (D-04).
+    let port = entry_by_id(&iface, "typec:port0");
+    assert!(verdict_of_opt(&port, "data_link").is_none());
+    if let Some(link) = port.sections.get("link") {
+        let link = dict(link);
+        assert!(!link.contains_key("host_max_mbps"));
+        assert!(!link.contains_key("cable_max_mbps"));
+    }
+}
+
+#[test]
+fn data_link_absent_without_a_type_c_join() {
+    // The hub fixture has no Type-C port: no entry gets a data_link verdict
+    // or path ceilings.
+    let root = TempRoot::new("dbus6-data-link-none");
+    let iface = hub_fixture_iface(&root);
+    for e in iface.entries() {
+        assert!(verdict_of_opt(&e, "data_link").is_none(), "{}", e.id);
+        if let Some(link) = e.sections.get("link") {
+            assert!(!dict(link).contains_key("host_max_mbps"), "{}", e.id);
+        }
+    }
+}

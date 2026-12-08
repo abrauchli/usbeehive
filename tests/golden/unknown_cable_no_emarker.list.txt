@@ -1,0 +1,28 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Samsung Portable SSD
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Data link: 5 Gbps — no cable e-marker was read, so the cable may be the limit
+
+⟨bold⟩⟨green⟩Portable SSD⟨/⟩
+  Samsung · Mass Storage
+  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩VID:PID 04e8:4001
+  ⟨dim⟩• ⟨/⟩Driver: uas
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896
+  ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Capable RX lanes: 1
+  ⟨dim⟩• ⟨/⟩Capable TX lanes: 1
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 10000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed+ 10 Gbps
+  ⟨dim⟩• ⟨/⟩Device generation: Gen 2x1
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+

@@ -6,11 +6,13 @@
 //! `""`, `0` or a sentinel (spec section 3, rule 4). Thunderbolt entries
 //! carry the Thunderbolt link keys (`rx_lanes`, `tx_lanes`,
 //! `rx_lane_speed_mbps`, `tx_lane_speed_mbps`, `tb_generation`, `tb_class`,
-//! `xdomain`, table 4.37). The path ceilings (`host_max_mbps`,
-//! `cable_max_mbps`, `authorized`) come with the data link.
+//! `xdomain`, table 4.37). The path ceilings `host_max_mbps` and
+//! `cable_max_mbps` come from the data link ([`crate::datalink`]) on the
+//! entry attached to a Type-C port; `authorized` comes with the
+//! Thunderbolt data link.
 
 use super::{put, SectionMap};
-use crate::summary::{BuildContext, DeviceSummary};
+use crate::summary::{BuildContext, Category, DeviceSummary};
 use crate::thunderbolt::{TbClass, ThunderboltRouter};
 
 /// Build the `link` section of `s`.
@@ -22,8 +24,10 @@ use crate::thunderbolt::{TbClass, ThunderboltRouter};
 /// `rx_lanes`, `tx_lanes`, `rx_lane_speed_mbps`, `tx_lane_speed_mbps` (each
 /// when the kernel publishes it), `tb_generation` (not on an XDomain peer),
 /// `tb_class` (when a lane speed or a legacy generation classes it) and
-/// `xdomain` (always). Type-C port entries carry no link facts today, so
-/// their section is empty.
+/// `xdomain` (always). The entry attached to a Type-C port adds
+/// `host_max_mbps` and `cable_max_mbps` from its data link, each when
+/// known. Type-C port entries carry no link facts, so their section is
+/// empty (D-04: the data link lives on the attached entry).
 pub(super) fn link(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -69,6 +73,19 @@ pub(super) fn link(
 
     if let Some(r) = &s.tb_router {
         put_tb_link(&mut map, r);
+    }
+
+    if s.category != Category::TypeCPort {
+        if let Some(v) = &s.data_link {
+            for (key, value) in [
+                ("host_max_mbps", v.ceilings.host),
+                ("cable_max_mbps", v.ceilings.cable),
+            ] {
+                if let Some(value) = value.filter(|&m| m > 0) {
+                    put(&mut map, key, value);
+                }
+            }
+        }
     }
 
     Some(("link", map))
@@ -252,6 +269,44 @@ mod tests {
         assert_eq!(get(&map, "xdomain"), Some(&Value::Bool(true)));
         assert!(!map.contains_key("tb_generation"));
         assert_eq!(get(&map, "tb_class"), Some(&Value::from("gen3_class")));
+    }
+
+    #[test]
+    fn path_ceilings_come_from_the_data_link_on_the_attached_entry() {
+        let v = crate::datalink::classify(
+            &crate::datalink::Ceilings {
+                active: 5000,
+                host: Some(10_000),
+                cable: Some(5000),
+                device: None,
+                hub: None,
+            },
+            &crate::datalink::LinkPath::default(),
+        );
+        let mut s = usb(5000, None, 0);
+        s.data_link = v.clone();
+        let (_, map) = link(&s, &BuildContext::default()).unwrap();
+        assert_eq!(get(&map, "host_max_mbps"), Some(&Value::U32(10_000)));
+        assert_eq!(get(&map, "cable_max_mbps"), Some(&Value::U32(5000)));
+
+        // Unknown ceilings are absent.
+        let mut bare = usb(5000, None, 0);
+        bare.data_link = crate::datalink::classify(
+            &crate::datalink::Ceilings {
+                active: 5000,
+                ..Default::default()
+            },
+            &crate::datalink::LinkPath::default(),
+        );
+        let (_, map) = link(&bare, &BuildContext::default()).unwrap();
+        assert!(!map.contains_key("host_max_mbps"));
+        assert!(!map.contains_key("cable_max_mbps"));
+
+        // The port keeps the outcome but publishes no ceilings.
+        let mut port = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
+        port.data_link = v;
+        let (_, map) = link(&port, &BuildContext::default()).unwrap();
+        assert!(map.is_empty(), "{map:?}");
     }
 
     #[test]
