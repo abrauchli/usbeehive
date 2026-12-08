@@ -212,6 +212,13 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `dp_pin_assignment`, `dp_configuration` and `dp_hpd`; a struct literal
   outside the crate must add them (or use `..Default::default()`).
 
+- **Display entries change three public types (breaking, for 0.13).**
+  `Category` is an exhaustive enum and gains `Display`, so an exhaustive
+  `match` on it outside the crate needs a new arm. `DeviceSummary` gains the
+  public field `display` and `Snapshot` gains `displays`; a struct literal
+  of either outside the crate must add them (`Snapshot` also takes
+  `..Default::default()`).
+
 - **The daemon watches the `drm` subsystem**, so monitor hotplug refreshes
   the snapshot. The live mode updates on hotplug and `Refresh` only: a
   resolution change alone sends no uevent.
