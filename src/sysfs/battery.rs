@@ -14,7 +14,8 @@ use std::path::Path;
 
 use super::reader::{self, Sysfs};
 use crate::battery::{
-    BatteryState, BatteryStatus, ChargeBehaviour, ChargeType, PowerSupplies, SupplyKind,
+    microwatts_to_mw, BatteryState, BatteryStatus, ChargeBehaviour, ChargeType, PowerSupplies,
+    SupplyKind,
 };
 
 /// What the supply at `dir` is, or `None` when it is skipped.
@@ -51,6 +52,12 @@ fn read_battery(dir: &Path, name: String) -> BatteryState {
         .map(|b| b.selected)
         .or_else(|| reader::read_attr(dir.join("charge_type")))
         .and_then(|t| ChargeType::from_kernel(&t));
+    // Only a charging battery has power flowing into it.
+    let charge_power_mw = if status == BatteryStatus::Charging {
+        charge_power_mw(dir)
+    } else {
+        None
+    };
     BatteryState {
         name,
         status,
@@ -59,7 +66,21 @@ fn read_battery(dir: &Path, name: String) -> BatteryState {
         charge_behaviour,
         charge_type,
         ac_online: None,
+        charge_power_mw,
     }
+}
+
+/// The battery's power reading in mW: `power_now` (µW), or `current_now`
+/// (µA) × `voltage_now` (µV) when `power_now` is absent.
+fn charge_power_mw(dir: &Path) -> Option<u32> {
+    let uw = reader::read_int(dir.join("power_now")).or_else(|| {
+        let ua = reader::read_int(dir.join("current_now"))?;
+        let uv = reader::read_int(dir.join("voltage_now"))?;
+        // µA × µV = pW; / 10^6 = µW. i128 so no reading overflows.
+        let uw = (i128::from(ua) * i128::from(uv)) / 1_000_000;
+        Some(i64::try_from(uw).unwrap_or(i64::MAX))
+    });
+    microwatts_to_mw(uw)
 }
 
 impl Sysfs {

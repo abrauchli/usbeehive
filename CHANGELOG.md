@@ -60,6 +60,12 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   signal, but now sends the Devices6 `DevicesChanged` / `VerdictChanged`
   signals for the transitions it consumed; Devices6 `Refresh` sends both
   interfaces' signals (WIRE-04).
+- A PPS source PDO without `maximum_power` reports its power from its
+  maximum voltage, capped when power limited (`power_mw` / `powerMW`, the
+  PDO line and `charger_max` can change); on a UCSI port whose charging
+  battery takes more power than the PDO the live voltage points at, no PDO
+  is active, `contract_mw` is 0, `pd_contract` is absent and the charging
+  verdict no longer claims that contract (CHG-02).
 
 ### Added
 
@@ -246,6 +252,24 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   cannot emit the `org.freedesktop.DBus.Deprecated` interface annotation.
 
 ### Fixed
+
+- **PPS charger profiles no longer read as a few watts.** A PPS (or
+  variable) APDO that publishes no `maximum_power` was rated from its
+  minimum voltage, so a 3.3-21 V × 3.25 A profile read 11W. It is now rated
+  from its maximum voltage (68W); when the APDO's `pps_power_limited` is
+  set, the figure is capped at the charger's highest fixed PDO (65W on a
+  65 W charger). An explicit `maximum_power` is used unchanged.
+
+- **No false 15 W contract on a charging laptop.** Some UCSI firmware
+  reports 5 V on the charger port while a PD contract at a higher voltage
+  is in place, so usbeehive marked the 5 V PDO active and reported
+  "Contract limited to 15W". When the system battery is charging with more
+  power (`power_now`, or `current_now` × `voltage_now`) than the PDO the
+  UCSI voltage points at, that reading is impossible: no PDO is marked
+  active, the contract is unknown, the UCSI `pd_contract` and its operating
+  power are dropped, and the charging verdict falls back to the charger's
+  highest offer. A battery charging within the inferred PDO, or one that is
+  discharging or full, keeps the inference as before.
 
 - **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
   PD 2.0 Cable VDOs use bits 10..7 for SuperSpeed directionality, which the

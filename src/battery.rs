@@ -236,6 +236,14 @@ pub struct BatteryState {
     /// [`PowerSupplies::batteries`]; [`PowerSupplies::battery_state`] fills
     /// it from [`PowerSupplies::ac_online`].
     pub ac_online: Option<bool>,
+    /// Power flowing into the battery in mW, only while its status is
+    /// `Charging`: the kernel's `power_now` (microwatts, divided by 1000),
+    /// or `current_now` × `voltage_now` when `power_now` is absent. A
+    /// kernel-derived reading, not a measurement usbeehive makes. For
+    /// several batteries, the sum over the charging ones; `None` when no
+    /// battery is charging or none publishes a reading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charge_power_mw: Option<u32>,
 }
 
 /// Every system battery and the external-supply state, as read from
@@ -293,8 +301,29 @@ impl PowerSupplies {
             charge_behaviour: self.batteries.iter().find_map(|b| b.charge_behaviour),
             charge_type: self.batteries.iter().find_map(|b| b.charge_type),
             ac_online: self.ac_online,
+            charge_power_mw: charge_power_sum(&self.batteries),
         })
     }
+}
+
+/// The summed `charge_power_mw` of the batteries whose status is
+/// `Charging`, saturating; `None` when none of them has a reading.
+fn charge_power_sum(batteries: &[BatteryState]) -> Option<u32> {
+    batteries
+        .iter()
+        .filter(|b| b.status == BatteryStatus::Charging)
+        .filter_map(|b| b.charge_power_mw)
+        .reduce(u32::saturating_add)
+}
+
+/// Convert a kernel power reading in microwatts to milliwatts, saturating
+/// at `u32::MAX`. Zero, negative (some drivers sign the discharge
+/// direction) or absent readings are `None`.
+#[cfg_attr(not(feature = "sysfs"), allow(dead_code))]
+pub(crate) fn microwatts_to_mw(uw: Option<i64>) -> Option<u32> {
+    uw.filter(|&v| v > 0)
+        .map(|v| u32::try_from(v / 1000).unwrap_or(u32::MAX))
+        .filter(|&mw| mw > 0)
 }
 
 #[cfg(test)]
@@ -493,6 +522,65 @@ mod tests {
         assert_eq!(b.name, "BAT0");
         assert_eq!(b.status, BatteryStatus::Discharging);
         assert_eq!(b.ac_online, Some(false));
+    }
+
+    fn charging_at(name: &str, status: BatteryStatus, mw: Option<u32>) -> BatteryState {
+        BatteryState {
+            name: name.into(),
+            status,
+            charge_power_mw: mw,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn charge_power_sums_the_charging_batteries() {
+        let b = aggregate(vec![
+            charging_at("BAT0", BatteryStatus::Charging, Some(20_000)),
+            charging_at("BAT1", BatteryStatus::Charging, Some(9_076)),
+        ])
+        .unwrap();
+        assert_eq!(b.charge_power_mw, Some(29_076));
+
+        // A discharging battery's reading never counts as charge power.
+        let b = aggregate(vec![
+            charging_at("BAT0", BatteryStatus::Charging, Some(20_000)),
+            charging_at("BAT1", BatteryStatus::Discharging, Some(5_000)),
+        ])
+        .unwrap();
+        assert_eq!(b.charge_power_mw, Some(20_000));
+
+        let b = aggregate(vec![
+            charging_at("BAT0", BatteryStatus::Charging, Some(u32::MAX)),
+            charging_at("BAT1", BatteryStatus::Charging, Some(1)),
+        ])
+        .unwrap();
+        assert_eq!(b.charge_power_mw, Some(u32::MAX), "saturating");
+    }
+
+    #[test]
+    fn charge_power_is_none_without_a_charging_battery_or_a_reading() {
+        for status in [
+            BatteryStatus::Discharging,
+            BatteryStatus::Full,
+            BatteryStatus::NotCharging,
+            BatteryStatus::Unknown,
+        ] {
+            let b = aggregate(vec![charging_at("BAT0", status, Some(10_000))]).unwrap();
+            assert_eq!(b.charge_power_mw, None, "{status:?}");
+        }
+        let b = aggregate(vec![charging_at("BAT0", BatteryStatus::Charging, None)]).unwrap();
+        assert_eq!(b.charge_power_mw, None, "no power_now");
+    }
+
+    #[test]
+    fn microwatts_convert_to_milliwatts() {
+        assert_eq!(microwatts_to_mw(Some(29_076_000)), Some(29_076));
+        assert_eq!(microwatts_to_mw(Some(999)), None, "below 1 mW");
+        assert_eq!(microwatts_to_mw(Some(0)), None);
+        assert_eq!(microwatts_to_mw(Some(-5_000_000)), None);
+        assert_eq!(microwatts_to_mw(None), None);
+        assert_eq!(microwatts_to_mw(Some(i64::MAX)), Some(u32::MAX));
     }
 
     #[test]

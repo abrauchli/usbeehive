@@ -69,6 +69,8 @@ mod tests {
             charge_behaviour: Some(ChargeBehaviour::InhibitChargeAwake),
             charge_type: Some(ChargeType::LongLife),
             ac_online: Some(false),
+            // Not a Devices6 battery key (spec table 4): never published.
+            charge_power_mw: Some(29_076),
         }));
         let (name, map) = battery(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "battery");
@@ -82,6 +84,7 @@ mod tests {
         );
         assert_eq!(value(&map, "charge_type"), Value::from("long_life"));
         assert_eq!(value(&map, "ac_online"), Value::from(false));
+        assert!(!map.contains_key("charge_power_mw"));
     }
 
     #[test]

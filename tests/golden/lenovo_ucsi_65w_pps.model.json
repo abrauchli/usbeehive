@@ -22,10 +22,6 @@
         "usb_power_delivery"
       ],
       [
-        "pd_contract",
-        "5.0V @ 3.00A"
-      ],
-      [
         "pd_revision",
         "2.0"
       ],
@@ -37,21 +33,21 @@
     "link_speed_mbps": 0,
     "usb_version": "",
     "power": {
-      "power_in_mw": 15000,
+      "power_in_mw": 65000,
       "power_out_mw": 0,
-      "contract_mw": 15000,
+      "contract_mw": 0,
       "power_role": "Sink"
     },
     "charging_diag": {
-      "bottleneck": "DeviceLimit",
-      "summary": "Contract limited to 15W",
-      "detail": "Negotiated 15W of the 65W the charger offers — often the device's own policy (battery charge limit or thermal)",
+      "bottleneck": "Fine",
+      "summary": "Charging at up to 65W",
+      "detail": "",
       "is_warning": false
     },
     "charging": {
-      "bottleneck": "DeviceLimit",
-      "summary": "Contract limited to 15W",
-      "detail": "Negotiated 15W of the 65W the charger offers; the device sets its own draw",
+      "bottleneck": "Fine",
+      "summary": "Charging at up to 65W",
+      "detail": "",
       "is_warning": false
     },
     "data_rate": null,
@@ -62,7 +58,8 @@
       "charge_end_threshold_pct": null,
       "charge_behaviour": null,
       "charge_type": null,
-      "ac_online": true
+      "ac_online": true,
+      "charge_power_mw": 29076
     },
     "usb_device": null,
     "typec_port": {
@@ -132,7 +129,7 @@
           "max_voltage_mv": 0,
           "current_ma": 3000,
           "power_mw": 15000,
-          "is_active": true,
+          "is_active": false,
           "index": 1
         },
         {
@@ -183,7 +180,7 @@
       ],
       "sink_capabilities": [],
       "max_source_power_mw": 65000,
-      "active_source_pdo_index": 1,
+      "active_source_pdo_index": null,
       "raw_attributes": {}
     },
     "cable": null

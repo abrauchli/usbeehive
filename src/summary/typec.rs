@@ -350,16 +350,43 @@ impl DeviceSummary {
         // publishes which PDOs are *advertised*, not which one is
         // contracted — so without this pass `is_active` is always `false`
         // against real hardware and `active_pdo_index` resolves to `-1`.
+        //
+        // `ucsi_reading_distrusted` is set when the battery proves that
+        // reading wrong (below).
+        let mut ucsi_reading_distrusted = false;
         if let (Some(pd_port), Some(psy)) = (s.power_delivery.as_mut(), port.power_supply.as_ref())
         {
             if psy.online {
                 if let Some(uv) = psy.voltage_now_uv {
                     if uv > 0 {
                         let live_mv = (uv / 1000) as u32;
-                        pd_port.infer_active_source_pdo(live_mv);
+                        if let Some(i) = pd_port.infer_active_source_pdo(live_mv) {
+                            // Physical-impossibility check, not a measurement
+                            // of the contract: a battery charging faster than
+                            // the inferred PDO can supply means the UCSI
+                            // voltage is wrong (seen on a Lenovo reading 5 V
+                            // while its battery took 29 W from a 65 W
+                            // charger). The active PDO is then unknown.
+                            let inferred_mw = pd_port.source_capabilities[i].power_mw;
+                            if ctx
+                                .battery
+                                .and_then(|b| b.charge_power_mw)
+                                .is_some_and(|charge_mw| charge_mw > inferred_mw)
+                            {
+                                for p in pd_port.source_capabilities.iter_mut() {
+                                    p.is_active = false;
+                                }
+                                pd_port.active_source_pdo_index = None;
+                                ucsi_reading_distrusted = true;
+                            }
+                        }
                     }
                 }
             }
+        }
+        if ucsi_reading_distrusted {
+            // The live "PD contract" is the same wrong reading.
+            s.properties.retain(|(k, _)| k != "pd_contract");
         }
 
         // UCSI operating power (`voltage_now × current_now`). NOT a
@@ -376,9 +403,11 @@ impl DeviceSummary {
         // 5V @ 3A into the port, where the only evidence is the online PSY.
         // That PSY reads non-zero only while the partner is actively sourcing
         // (i.e. we are the sink), so attribute it by the power role.
+        // A distrusted UCSI voltage makes this product unknown as well.
         let requested_mw = port
             .power_supply
             .as_ref()
+            .filter(|_| !ucsi_reading_distrusted)
             .and_then(|psy| psy.negotiated_power_mw())
             .filter(|&mw| mw > 0)
             .map(|mw| mw as u32);

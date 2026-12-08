@@ -363,6 +363,7 @@ fn bare_battery_has_unknown_status_and_no_facts() {
             charge_behaviour: None,
             charge_type: None,
             ac_online: None,
+            charge_power_mw: None,
         }
     );
 }
@@ -772,6 +773,140 @@ fn hid_battery_alone_changes_nothing() {
     );
     assert_eq!(charging_of(r), (Bottleneck::Fine, "fine".into()));
     assert!(port_summary(r).battery.is_none());
+}
+
+// ---------------------------------------------------------------------
+// The Lenovo UCSI finding (04-04): a battery charging faster than the PDO
+// the UCSI voltage points at proves that reading wrong.
+// ---------------------------------------------------------------------
+
+/// Index of the active source PDO of the port's PD node, if any.
+fn active_pdo(s: &usbeehive::summary::DeviceSummary) -> Option<usize> {
+    s.power_delivery
+        .as_ref()
+        .expect("pd port")
+        .source_capabilities
+        .iter()
+        .position(|p| p.is_active)
+}
+
+/// Every charging summary and detail text of the port, battery-aware and
+/// frozen Devices5 alike.
+fn charging_texts(s: &usbeehive::summary::DeviceSummary) -> String {
+    [s.charging.as_ref(), s.charging_diag.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|d| format!("{} / {}", d.summary, d.detail))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The Lenovo charger with `BAT0` in `status`, charging at `power_now` µW.
+fn lenovo_with_bat0(root: &Path, status: &str, power_now: &str) {
+    lenovo_ucsi_65w_pps_charger(root);
+    write_bat0(root, &[("status", status), ("power_now", power_now)]);
+}
+
+#[test]
+fn lenovo_battery_charging_at_29w_distrusts_the_5v_ucsi_reading() {
+    let root = TempRoot::new("lenovo-29w");
+    let r = root.path();
+    lenovo_ucsi_65w_pps(r);
+    let s = port_summary(r);
+
+    assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(29_076));
+    assert_eq!(active_pdo(&s), None, "no 15 W contract inferred");
+    assert_eq!(
+        s.power_delivery.as_ref().unwrap().active_source_pdo_index,
+        None
+    );
+    assert_eq!(s.power.contract_mw, 0);
+    assert!(!s.properties.iter().any(|(k, _)| k == "pd_contract"));
+
+    let texts = charging_texts(&s);
+    assert!(!texts.contains("Contract limited to 15W"), "{texts}");
+    assert!(
+        !texts.contains("Device is limiting its draw to 15W"),
+        "{texts}"
+    );
+    assert_eq!(charging_of(r), (Bottleneck::Fine, "fine".into()));
+    assert_eq!(
+        s.charging.as_ref().unwrap().summary,
+        "Charging at up to 65W"
+    );
+}
+
+#[test]
+fn lenovo_battery_charging_below_the_contract_keeps_the_15w_inference() {
+    // 9 W into the battery fits a 15 W contract: nothing is impossible.
+    let root = TempRoot::new("lenovo-9w");
+    let r = root.path();
+    lenovo_with_bat0(r, "Charging", "9000000");
+    let s = port_summary(r);
+
+    assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(9_000));
+    assert_eq!(active_pdo(&s), Some(0), "5 V PDO inferred as before");
+    assert_eq!(s.power.contract_mw, 15_000);
+    assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
+    assert_eq!(
+        charging_of(r),
+        (Bottleneck::DeviceLimit, "device_limit".into())
+    );
+}
+
+#[test]
+fn lenovo_without_a_battery_is_unchanged() {
+    let root = TempRoot::new("lenovo-nobat");
+    let r = root.path();
+    lenovo_ucsi_65w_pps_charger(r);
+    let s = port_summary(r);
+
+    assert!(s.battery.is_none());
+    assert_eq!(active_pdo(&s), Some(0));
+    assert_eq!(s.power.contract_mw, 15_000);
+    assert_eq!(
+        s.charging_diag.as_ref().unwrap().summary,
+        "Contract limited to 15W"
+    );
+}
+
+#[test]
+fn lenovo_discharging_or_full_battery_never_distrusts() {
+    // Only a charging battery proves power flows in; a discharge or a
+    // full battery reading says nothing about the contract.
+    for status in ["Discharging", "Full"] {
+        let root = TempRoot::new("lenovo-nocharge");
+        let r = root.path();
+        lenovo_with_bat0(r, status, "29076000");
+        let s = port_summary(r);
+
+        assert_eq!(
+            s.battery.as_ref().unwrap().charge_power_mw,
+            None,
+            "{status}"
+        );
+        assert_eq!(active_pdo(&s), Some(0), "{status}");
+        assert_eq!(s.power.contract_mw, 15_000, "{status}");
+    }
+}
+
+#[test]
+fn charge_power_falls_back_to_current_times_voltage() {
+    // No `power_now`: 2.5 A at 11.6 V is 29 W.
+    let root = TempRoot::new("lenovo-ixv");
+    let r = root.path();
+    lenovo_ucsi_65w_pps_charger(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Charging"),
+            ("current_now", "2500000"),
+            ("voltage_now", "11600000"),
+        ],
+    );
+    let s = port_summary(r);
+    assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(29_000));
+    assert_eq!(active_pdo(&s), None);
 }
 
 #[cfg(feature = "dbus")]
