@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 09
 current_phase_name: Output polish and release
 status: executing
-stopped_at: Completed 09-02-PLAN.md
-last_updated: "2026-12-08T04:45:45.411Z"
+stopped_at: Completed 09-03-PLAN.md
+last_updated: "2026-12-08T04:52:47.481Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 09 execution started
-state_head: dcff6dac51b5b083c480a792684261d56ce68108
+state_head: 6180fb9c7cc2d2ebe66321ac4165bf87e1588c4d
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 51
-  completed_plans: 46
+  completed_plans: 47
   percent: 33
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 09 (Output polish and release) — EXECUTING
-Plan: 3 of 7
+Plan: 4 of 7
 Status: Ready to execute
 Last activity: 2026-12-08 — Completed 09-01 (F6 no trailing blank line, 97 goldens; F3 shared HOTPLUG_SUBSYSTEMS; F4 spec reconnected notable false; F8 tb:/drm: pairing known limitation; plan suites, clippy, fmt, dbus-smoke green)
 
@@ -93,6 +93,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 07 P01-P05 | see summaries | 5 plans | - |
 | Phase 09 P01 | 5min | 3 tasks | 105 files |
 | Phase 09 P02 | 4min | 2 tasks | 86 files |
+| Phase 09 P03 | 7min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -172,6 +173,8 @@ Recent decisions affecting current work:
 - [Phase 09]: 09-01: tb:/drm: reconnected pairing stays a known limitation (no code change), pinned by tb_and_drm_groups_never_pair
 - [Phase 09]: F7: synthetic PD 3.x cable fixtures use LATENCY_1M; zero_vid_cable and reserved_values_cable are the two reserved-latency pins; active_usb4_cable keeps its invalid termination
 - [Phase 09]: F1: Devices6 power gates requested_mw/contract_mv/requested_ma on distrusted_ucsi_reading and publishes contract_trusted true/false whenever a UCSI reading exists (absent otherwise)
+- [Phase 09]: F2 (inferred): a battery start threshold of 0 or at/above the end threshold counts as unknown; the hedged five-point charge_paused band applies then
+- [Phase 09]: F2: Charge limit reached needs capacity >= end (< 100); the band below it (start threshold, else end-5) is charge_paused and suppresses on_battery_with_charger
 
 ### Pending Todos
 
@@ -197,6 +200,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T04:45:44.742Z
-Stopped at: Completed 09-02-PLAN.md
+Last session: 2026-12-08T04:52:46.899Z
+Stopped at: Completed 09-03-PLAN.md
 Resume file: None
