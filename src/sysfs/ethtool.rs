@@ -6,11 +6,21 @@
 //! the interface's link modes. All bytes are built and parsed by the pure
 //! codec in [`crate::net::ethtool`].
 //!
-//! Bounds: the receive timeout is 200 ms and each request reads at most 4
-//! datagrams, so a probe never hangs. Every failure, a missing family, a
-//! refused or unsupported request (`EPERM`, `EOPNOTSUPP`), a vanished
-//! interface (`ENODEV`), a timeout or an unparsable reply, gives `None` and
-//! no log line: the daemon may probe every 5 s.
+//! Bounds: the socket has a 200 ms send and receive timeout
+//! (`SO_SNDTIMEO`, `SO_RCVTIMEO`) and each request reads at most 4
+//! datagrams, so waiting for socket buffer space or for a reply that never
+//! comes ends after 200 ms. That does **not** bound the kernel's own work:
+//! a generic-netlink request is handled synchronously inside the sender's
+//! `send()`, which takes `rtnl_lock` and calls the driver's
+//! `get_link_ksettings`. On `r8152`, `ax88179` or `cdc_ether` that can mean
+//! a USB runtime resume and control transfers, whose USB-core timeout is
+//! seconds, so a wedged or just-unplugged adapter can block one probe for
+//! that long, and no socket option shortens it. The daemon refreshes under
+//! its state mutex, so such a stall delays its D-Bus replies too. Every
+//! failure, a missing family, a refused or unsupported request (`EPERM`,
+//! `EOPNOTSUPP`), a vanished interface (`ENODEV`), a timeout or an
+//! unparsable reply, gives `None` and no log line: the daemon may probe
+//! every 5 s.
 //!
 //! Callers run this only on a live root ([`super::reader::Sysfs::is_live`]):
 //! it asks the host kernel, not the sysfs tree.
@@ -29,8 +39,9 @@ use crate::net::ethtool::{
     LinkModes,
 };
 
-/// `SO_RCVTIMEO` of the probe socket.
-const RECV_TIMEOUT: Duration = Duration::from_millis(200);
+/// `SO_SNDTIMEO` and `SO_RCVTIMEO` of the probe socket. Neither bounds
+/// the request's handler, which runs inside `send()` (see the module docs).
+const SOCKET_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// Datagrams read per request before giving up.
 const MAX_DATAGRAMS: usize = 4;
@@ -54,7 +65,8 @@ pub(crate) fn link_modes(ifname: &str) -> Option<LinkModes> {
     )
     .ok()?;
     bind(&fd, &SocketAddrNetlink::new(0, 0)).ok()?;
-    sockopt::set_socket_timeout(&fd, Timeout::Recv, Some(RECV_TIMEOUT)).ok()?;
+    sockopt::set_socket_timeout(&fd, Timeout::Send, Some(SOCKET_TIMEOUT)).ok()?;
+    sockopt::set_socket_timeout(&fd, Timeout::Recv, Some(SOCKET_TIMEOUT)).ok()?;
 
     let mut buf = vec![0u8; BUF_LEN];
     let family = round_trip(
@@ -71,7 +83,7 @@ pub(crate) fn link_modes(ifname: &str) -> Option<LinkModes> {
 
 /// Send `request` and return the first of at most [`MAX_DATAGRAMS`]
 /// datagrams that answers `seq`; `None` on a send or receive error,
-/// including the receive timeout.
+/// including either socket timeout.
 fn round_trip<'b>(fd: &OwnedFd, request: &[u8], seq: u32, buf: &'b mut [u8]) -> Option<&'b [u8]> {
     if send(fd, request, SendFlags::empty()).ok()? != request.len() {
         return None;
