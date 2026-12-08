@@ -204,7 +204,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - New Devices6 key `power.contract_trusted` (`b`): `true` when the UCSI
   operating point is trusted, `false` when the summary distrusts it (then
   `requested_mw`, `contract_mv` and `requested_ma` are omitted), absent
-  without a UCSI reading.
+  without a UCSI reading. The summary distrusts a reading that a charging
+  battery proves wrong, and an unconfirmed vSafe5V reading (5 V while the
+  charger offers 9 V or more to a battery-powered sink). A port without USB
+  PD (`typec.power_op_mode` `default`, `typec_1_5a` or `typec_3_0a`) has no
+  contract: it publishes neither the three keys nor `contract_trusted`.
 - New Devices6 key `battery.charge_start_threshold_pct` (`u`, the kernel's
   `charge_control_start_threshold`: the level below which charging begins),
   absent when the driver does not publish it; the CLI model's `battery`
@@ -884,7 +888,9 @@ section 4 tables):
   power are dropped (the Devices6 `charging` verdict publishes no
   `requested_mw` / `requested_ma` from it either), and the charging verdict
   falls back to the charger's highest offer. A battery charging within the inferred PDO, or one that is
-  discharging or full, keeps the inference as before. In `usbeehived`,
+  discharging or full, keeps the inference as before, unless the reading
+  is an unconfirmed vSafe5V contract (see "No stale 5 V contract at a
+  charge limit" below). In `usbeehived`,
   `--watch` and any `DeviceManager` refreshed repeatedly, a distrusted
   reading stays distrusted while the port reads the same voltage, so a
   battery tapering through that PDO's power near full does not flip the
@@ -895,6 +901,45 @@ section 4 tables):
   more than the charger offers at all. A second USB-C charger, or a barrel
   adapter charging faster than the USB-C charger could, keeps the UCSI
   reading, and drops a distrust latched before.
+
+- **No stale 5 V contract at a charge limit.** UCSI firmware can keep
+  reporting the initial vSafe5V contract (5 V × 3 A) after the sink moved
+  to a higher PDO: a Lenovo held at its 80 % limit on a 65 W PPS charger
+  read "PD contract: 5.0V @ 3.00A [negotiated]", since no charging battery
+  contradicted it. A UCSI reading on the vSafe5V PDO (object position 1)
+  is now unconfirmed while the charger offers 9 V or more (a fixed PDO, or
+  a PPS / variable PDO topping out there) and the local side is a
+  battery-powered sink, under the same sole-feed condition as the battery
+  proof. The CLI then shows the charger's claim ("Charging in: up to 65W
+  [charger claim]") with no PD contract line and no active profile marker;
+  Devices6 publishes `power.contract_trusted` false and omits
+  `contract_mv`, `requested_ma` and `requested_mw`; Devices5 drops
+  `pd_contract` and the active PDO, as with the battery proof. The verdict
+  stays "Charge limit reached". A 5 V-only charger, a PPS APDO topping out
+  below 9 V, a sink without a battery, or a second online feed keeps the
+  reading. The distrust is latched like a battery-proven one.
+
+- **No PD contract without USB PD.** A port whose `power_operation_mode`
+  is `default`, `1.5A` or `3.0A` runs on Type-C current, not a PD
+  contract, yet its UCSI supply's 5 V × 0.1 A placeholder read as "PD
+  contract: 5.0V @ 0.10A [negotiated]" and "Charging in: up to 0W". Such a
+  port now publishes no contract: no `pd_contract`, no request figures in
+  the CLI JSON or the `charging` verdict facts, and in Devices6 neither
+  the contract keys nor `power.contract_trusted` (the level is
+  `typec.power_op_mode`). The CLI reads "Charging in: USB default power",
+  "up to 7.5W" or "up to 15W", tagged as the charger's claim. Power
+  figures that are not whole watts print with one decimal everywhere, so
+  no figure reads "0W".
+
+- **On battery behind a weak charger.** A battery discharging while the
+  port's UCSI supply is online and the ACPI AC adapter (every published
+  `Mains` supply) reads offline now gets "Charger connected but running on
+  battery" (warning) ahead of "Charge limit reached" and "Charging
+  paused": the firmware does not count that charger as AC power, so the
+  limit does not explain the discharge. Discharging at the limit while on
+  AC, or with no `Mains` supply published, keeps "Charge limit reached"
+  (D-19); a charge behaviour that holds charge and the on-battery hold keep
+  their precedence.
 
 - **PD 2.0 cables no longer read as 50 V with a reserved-bits trust flag.**
   PD 2.0 Cable VDOs use bits 10..7 for SuperSpeed directionality, which the

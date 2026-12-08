@@ -281,10 +281,10 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 |---|---|
 | `src/pd.rs` | USB-PD VDO bit-field decoders |
 | `src/bos.rs` | USB BOS descriptor decoder + `DataRateAssessment` (capability vs negotiated link speed) |
-| `src/diagnostic.rs` | Charging-bottleneck classifier, battery-aware `CHARGING_RULES` |
+| `src/diagnostic.rs` | Charging-bottleneck classifier, battery-aware `CHARGING_RULES`; a battery discharging while the port's UCSI supply is online and every `Mains` supply reads offline (`BuildContext::mains_online` -> `ChargingInputs::mains_offline`) gets the on-battery warning ahead of limit and paused |
 | `src/battery.rs` | System battery model (`BatteryState`, `PowerSupplies`) and the 5 s on-battery `BatteryHold` |
 | `src/sysfs/battery.rs` | `Sysfs::power_supplies`: batteries and AC supplies by `type` and `scope` |
-| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext`; `typec.rs` infers the active PDO from the UCSI voltage unless a charging battery that only this port can feed proves that reading wrong (kept distrusted while it reads the same and no other feed appears) |
+| `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext`; `typec.rs` infers the active PDO from the UCSI voltage unless a charging battery that only this port can feed proves that reading wrong, or the reading sits on vSafe5V while the charger offers 9 V or more to a battery sink (either kept distrusted while it reads the same and no other feed appears); a port without USB PD (`power_operation_mode` default, 1.5A, 3.0A) has no contract; `ucsi_contract_trust` is the one publish gate (Devices6 power, sources, verdict facts), `distrusted_ucsi_reading` only feeds the latch |
 | `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
 | `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
 | `src/net.rs` + `src/net/ethtool.rs` | `NetAdapter` model, adapter pick, daemon refresh interval; pure genetlink link-mode codec |
