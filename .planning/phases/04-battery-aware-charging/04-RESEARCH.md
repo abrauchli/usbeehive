@@ -609,7 +609,9 @@ Real reference offers: Apple 96 W behind a 3 A cable offers `20V 3A, 15V 3A, 9V 
 | A8 | The precedence of `firmware_charge_limit`, `charging_on_hold` and `not_charging` relative to `charger_held_back`, and cable codes winning over `on_battery_with_charger` | Pattern 2 | Low: pinned by fixtures; easy to reorder |
 | A9 | The −5 point threshold tolerance | Pitfall 4 | Low: info-level wording only |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+> Resolved by CONTEXT D-16 (CHG-05 left out, pending user decision), D-18 (reword to "offers"), D-17 (battery state in Devices6 fingerprint only) and D-19 (keep both inferred battery rules).
 
 1. **CHG-05 rating table has no trustworthy rows (BLOCKING per D-15).**
    - Known: the hint logic is well defined; the WhatCable gates port cleanly.
