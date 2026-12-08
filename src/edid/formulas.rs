@@ -32,7 +32,6 @@ pub(crate) struct Timing {
 /// Which CVT blanking variant to compute (edid-decode's `rb` argument plus
 /// its modifiers; upstream `CVTBlanking`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // v2 and v3 are used by DisplayID (plan 07-03)
 pub(crate) enum CvtBlanking {
     /// Standard blanking (`RB_NONE`).
     Standard,

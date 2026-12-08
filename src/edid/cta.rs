@@ -25,7 +25,8 @@
 use std::ops::Range;
 
 use super::base_block;
-use super::mode::{EdidMode, ModeSource};
+use super::displayid_timing;
+use super::mode::{DisplayIdTimingType, EdidMode, ModeSource};
 use super::tables;
 
 /// One CTA walk's modes (upstream `EDIDCTAParser.Result`, preference lists
@@ -124,10 +125,12 @@ pub(crate) fn data_blocks(bytes: &[u8], range: Range<usize>, block: u32, into: &
             // YCbCr 4:2:0 Video Data Block (extended tag 0x0E):
             // `cta_svd(x, length, true)`.
             (_, Some(0x0E)) => svd(p, block, true, into),
-            // DisplayID Type VII, VIII and X VTDBs (`cta_displayid_type_7`,
-            // `_8`, `_10`): decoded with the DisplayID timing decoders
-            // (07-03 Task 2).
-            (_, Some(0x22 | 0x23 | 0x2A)) => {}
+            // DisplayID Type VII VTDB: `cta_displayid_type_7`.
+            (_, Some(0x22)) => type_vii_vtdb(p, block, into),
+            // DisplayID Type VIII VTDB: `cta_displayid_type_8`.
+            (_, Some(0x23)) => type_viii_vtdb(p, block, into),
+            // DisplayID Type X VTDB: `cta_displayid_type_10`.
+            (_, Some(0x2A)) => type_x_vtdb(p, block, into),
             // Every other block names no mode and is skipped by length alone.
             _ => {}
         }
@@ -168,6 +171,72 @@ fn svd(p: &[u8], block: u32, ycbcr420_only: bool, into: &mut CtaResult) {
                 ycbcr420_only,
             },
         });
+    }
+}
+
+/// `cta_displayid_type_7`: byte 0 is the revision, then exactly one record
+/// of `20 + ((rev & 0x70) >> 4)` bytes in 1 kHz units. A payload shorter
+/// than the revision byte plus that record is an empty data block
+/// (`if (length < 21U + ((x[0] & 0x70) >> 4))`) and gives nothing.
+fn type_vii_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
+    let Some((&revision, record)) = p.split_first() else {
+        return;
+    };
+    if p.len() < 21 + usize::from((revision & 0x70) >> 4) {
+        return;
+    }
+    if let Some(mode) = displayid_timing::type_i_or_vii(record, 1_000, block, 0, true) {
+        into.modes.push(mode);
+    }
+}
+
+/// `cta_displayid_type_8`: byte 0 is the revision; bit 3 selects 2-byte
+/// ids, bits 7-6 the code type. edid-decode decodes this CTA-embedded
+/// variant only for code type 0 (DMT); any other code type gives nothing
+/// for the whole block.
+fn type_viii_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
+    let Some((&revision, ids)) = p.split_first() else {
+        return;
+    };
+    if (revision & 0xC0) >> 6 != 0 {
+        return;
+    }
+    let step = if revision & 0x08 != 0 { 2 } else { 1 };
+    for (index, id) in ids.chunks_exact(step).enumerate() {
+        let id = match *id {
+            [lo, hi] => u16::from_le_bytes([lo, hi]),
+            [b] => u16::from(b),
+            _ => continue,
+        };
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
+        if let Some(mode) = displayid_timing::type_iv_or_viii(
+            0,
+            id,
+            DisplayIdTimingType::TypeVIII,
+            block,
+            index,
+            true,
+        ) {
+            into.modes.push(mode);
+        }
+    }
+}
+
+/// `cta_displayid_type_10`: byte 0 is the revision, record size
+/// `6 + ((rev & 0x70) >> 4)` (6 to 8), then records back to back.
+fn type_x_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
+    let Some((&revision, records)) = p.split_first() else {
+        return;
+    };
+    let record_size = 6 + usize::from((revision & 0x70) >> 4);
+    if !(6..=8).contains(&record_size) {
+        return;
+    }
+    for (index, record) in records.chunks_exact(record_size).enumerate() {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
+        if let Some(mode) = displayid_timing::type_x(record, record_size, block, index, true) {
+            into.modes.push(mode);
+        }
     }
 }
 
@@ -384,5 +453,64 @@ mod tests {
             d[1].source,
             ModeSource::CtaDetailedTiming { block: 1, index: 1 }
         );
+    }
+
+    /// Upstream `ctaTimingsTestEmbeddedDisplayIDVTDBs`.
+    #[test]
+    fn cta_timings_embedded_vtdbs() {
+        let bytes = hex(CTA_TIMINGS_TEST);
+        let r = parse(&bytes, 256, 2);
+        let find = |t: DisplayIdTimingType| {
+            r.modes
+                .iter()
+                .find(|m| {
+                    m.source
+                        == ModeSource::DisplayId {
+                            block: 2,
+                            timing_type: t,
+                            index: 0,
+                            embedded_in_cta: true,
+                        }
+                })
+                .map(|m| (m.width, m.height, m.pixel_clock_hz))
+        };
+        assert_eq!(
+            find(DisplayIdTimingType::TypeVII),
+            Some((5120, 2160, 693_264_000))
+        );
+        assert_eq!(
+            find(DisplayIdTimingType::TypeVIII),
+            Some((1920, 1200, 317_000_000))
+        );
+        assert_eq!(
+            find(DisplayIdTimingType::TypeX),
+            Some((5120, 1440, 383_240_000))
+        );
+    }
+
+    /// Upstream `ctaEmbeddedTypeVIIShortBlockYieldsNoMode`: a Type VII VTDB
+    /// shorter than its revision's record size is an empty data block.
+    #[test]
+    fn a_short_embedded_type_vii_gives_nothing() {
+        let mut block = [0u8; 128];
+        let data = [&[0xE0 | 22, 0x22, 0x70][..], &[0x11; 20]].concat();
+        block[..4].copy_from_slice(&[0x02, 0x03, u8::try_from(4 + data.len()).unwrap(), 0]);
+        block[4..4 + data.len()].copy_from_slice(&data);
+        assert!(parse(&block, 0, 1).modes.is_empty());
+        // The same record with revision 0 (no extra bytes) decodes.
+        block[6] = 0x00;
+        assert_eq!(parse(&block, 0, 1).modes.len(), 1);
+    }
+
+    /// A non-DMT code type in a CTA-embedded Type VIII block gives nothing
+    /// for the whole block.
+    #[test]
+    fn an_embedded_type_viii_with_a_vic_code_type_gives_nothing() {
+        let mut block = [0u8; 128];
+        block[..8].copy_from_slice(&[0x02, 0x03, 8, 0, 0xE3, 0x23, 0x40, 97]);
+        assert!(parse(&block, 0, 1).modes.is_empty());
+        block[6] = 0x00;
+        block[7] = 0x52;
+        assert_eq!(parse(&block, 0, 1).modes[0].pixel_clock_hz, 148_500_000);
     }
 }

@@ -12,9 +12,15 @@
 //!
 //! VTB-EXT (tag 0x10) is recorded as [`BlockKind::Unknown`]: upstream's
 //! `EDIDVTBParser` is not ported (D-03).
+//!
+//! After the walk: the base block's first DTD is the preferred mode, else
+//! the first DisplayID Type I / VII record flagged preferred; and a tiled
+//! topology adds the composite mode (see [`tiled_composite`]).
 
 use super::base_block::{self, BaseBlock};
 use super::cta;
+use super::displayid::{self, TiledTopology};
+use super::mode::{DisplayIdTimingType, ModeSource};
 use super::{BlockFact, BlockKind, EdidMode};
 
 /// Length of every EDID block.
@@ -43,6 +49,10 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
     if bytes.len() < BLOCK_LEN {
         return out;
     }
+    // First block that carries each wins (upstream `displayIDPreferred`,
+    // `tiledTopology`).
+    let mut displayid_preferred = None;
+    let mut tiled_topology = None;
 
     let blocks_present = bytes.len().saturating_sub(BLOCK_LEN) / BLOCK_LEN;
     for ext in 0..blocks_present {
@@ -60,10 +70,17 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
                 out.modes.extend(cta::parse(bytes, start, index).modes);
                 BlockKind::Cta
             }
-            // DisplayID: decoded by the DisplayID parser (plan 07-03).
-            0x70 => BlockKind::DisplayId {
-                version: block.get(1).copied().unwrap_or(0),
-            },
+            // DisplayID: every mode-naming data block, the preferred flag
+            // and the tiled topology.
+            0x70 => {
+                let d = displayid::parse(bytes, start, index);
+                out.modes.extend(d.modes);
+                displayid_preferred = displayid_preferred.or(d.preferred);
+                tiled_topology = tiled_topology.or(d.tiled_topology);
+                BlockKind::DisplayId {
+                    version: block.get(1).copied().unwrap_or(0),
+                }
+            }
             // Block map: the tags it names add nothing the blocks' own tag
             // bytes do not; recorded as a fact only.
             0xF0 => BlockKind::BlockMap,
@@ -78,7 +95,48 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
             checksum_ok: checksum_valid(block),
         });
     }
+
+    if out.base.preferred.is_none() {
+        out.base.preferred = displayid_preferred;
+    }
+    if let Some(composite) = tiled_topology.and_then(|t| tiled_composite(&out.modes, t)) {
+        out.modes.push(composite);
+    }
     out
+}
+
+/// The tiled composite (upstream `EDIDBlockWalker.walk`, rule 4 revised):
+/// with more than one tile, the highest-pixel-clock declared,
+/// non-interlaced mode of exactly the tile's size, from any source, times
+/// the topology (`h_tiles x v_tiles` streams, each carrying that mode).
+/// Both inputs are declared bytes; `None` when no mode matches the tile or
+/// a product does not fit.
+fn tiled_composite(modes: &[EdidMode], t: TiledTopology) -> Option<EdidMode> {
+    let tiles = t.h_tiles.checked_mul(t.v_tiles)?;
+    if tiles <= 1 {
+        return None;
+    }
+    let tile = modes
+        .iter()
+        .filter(|m| m.width == t.tile_width && m.height == t.tile_height && !m.interlaced)
+        .fold(None::<&EdidMode>, |best, m| match best {
+            Some(b) if m.pixel_clock_hz <= b.pixel_clock_hz => Some(b),
+            _ => Some(m),
+        })?;
+    let from: Option<DisplayIdTimingType> = match tile.source {
+        ModeSource::DisplayId { timing_type, .. } => Some(timing_type),
+        _ => None,
+    };
+    Some(EdidMode {
+        width: t.tile_width.checked_mul(t.h_tiles)?,
+        height: t.tile_height.checked_mul(t.v_tiles)?,
+        h_total: tile.h_total.checked_mul(t.h_tiles)?,
+        v_total: tile.v_total.checked_mul(t.v_tiles)?,
+        pixel_clock_hz: tile.pixel_clock_hz.checked_mul(u64::from(tiles))?,
+        interlaced: false,
+        ycbcr420_only: false,
+        source: ModeSource::TiledComposite { tiles, from },
+    })
 }
 
 /// The EDID checksum rule for one block: its 128 bytes sum to 0 mod 256

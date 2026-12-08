@@ -46,6 +46,8 @@
 
 mod base_block;
 mod cta;
+mod displayid;
+mod displayid_timing;
 mod established;
 mod formulas;
 mod mode;
@@ -77,7 +79,8 @@ pub struct EdidInfo {
     /// Duplicates across formats are kept.
     pub modes: Vec<EdidMode>,
     /// The mode the EDID declares preferred: the base block's first
-    /// detailed timing; `None` when it declares none.
+    /// detailed timing, else the first DisplayID Type I or VII record with
+    /// its preferred flag set; `None` when it declares neither.
     pub preferred: Option<EdidMode>,
     /// The base block's own checksum holds.
     pub base_checksum_ok: bool,
@@ -384,6 +387,34 @@ pub(crate) mod testutil {
             d[4 + i] = b;
         }
         d
+    }
+
+    /// A 128-byte DisplayID extension block (upstream
+    /// `EDIDTestBuilder.displayIDBlock`): tag 0x70, `version`, the section
+    /// length, product type 1, extension count 0, the data blocks
+    /// `(tag, revision, payload)` from byte 5, the section checksum, then
+    /// the block checksum at byte 127.
+    pub(crate) fn displayid_block(version: u8, data_blocks: &[(u8, u8, Vec<u8>)]) -> Vec<u8> {
+        let mut b = vec![0u8; 128];
+        b[0] = 0x70;
+        b[1] = version;
+        b[3] = 0x01;
+        let mut off = 5;
+        for (tag, revision, payload) in data_blocks {
+            assert!(
+                off + 3 + payload.len() <= 126,
+                "DisplayID section overflows the block"
+            );
+            b[off] = *tag;
+            b[off + 1] = *revision;
+            b[off + 2] = u8::try_from(payload.len()).unwrap();
+            b[off + 3..off + 3 + payload.len()].copy_from_slice(payload);
+            off += 3 + payload.len();
+        }
+        b[2] = u8::try_from(off - 5).unwrap();
+        let section = b[1..off].iter().fold(0u8, |a, &x| a.wrapping_add(x));
+        b[off] = 0u8.wrapping_sub(section);
+        with_checksum(b)
     }
 
     /// Set the last byte so the buffer sums to 0 mod 256.
@@ -955,6 +986,396 @@ mod tests {
         let r = info.range_limits.as_ref().unwrap();
         assert_eq!(r.max_vertical_hz, 60);
         assert_eq!(r.max_pixel_clock_hz, Some(600_000_000));
+    }
+
+    fn hexv(s: &str) -> Vec<u8> {
+        test_vectors::hex(s)
+    }
+
+    /// G34w base block with byte 126 = 1, then `block`.
+    fn g34w_plus(block: Vec<u8>) -> Vec<u8> {
+        let mut base = hexv(test_vectors::G34W_BASE);
+        base[126] = 1;
+        [testutil::with_checksum(base), block].concat()
+    }
+
+    /// A raw DisplayID block: header, one data block, zero fill.
+    fn raw_displayid(version: u8, section_len: u8, tag: u8, length: u8, payload: &[u8]) -> Vec<u8> {
+        let mut b = vec![0u8; 128];
+        b[..8].copy_from_slice(&[0x70, version, section_len, 0x03, 0x00, tag, 0x00, length]);
+        b[8..8 + payload.len()].copy_from_slice(payload);
+        b
+    }
+
+    const MAG_TYPE_I_4: &str = "a7230104ff099f002f001f009f05540002000400";
+    const HG_TYPE_VII_0: &str = "3f461084ff0e9f002f801f006f083d0002000400";
+
+    fn displayid_source(m: &EdidMode) -> Option<(u32, DisplayIdTimingType, u32)> {
+        match m.source {
+            ModeSource::DisplayId {
+                block,
+                timing_type,
+                index,
+                embedded_in_cta: false,
+            } => Some((block, timing_type, index)),
+            _ => None,
+        }
+    }
+
+    /// Upstream `mag274qDisplayIDTypeITopTiming`.
+    #[test]
+    fn mag274q_displayid_type_i() {
+        let info = parse(&hexv(test_vectors::MAG274Q)).unwrap();
+        assert_eq!(info.monitor_name.as_deref(), Some("MAG274Q QD E2"));
+        let type_i: Vec<u32> = info
+            .modes
+            .iter()
+            .filter_map(displayid_source)
+            .filter(|s| s.0 == 2 && s.1 == DisplayIdTimingType::TypeI)
+            .map(|s| s.2)
+            .collect();
+        assert_eq!(type_i, vec![0, 1, 2, 3]);
+        let up = upstream_top(&info.modes).unwrap();
+        assert_eq!(
+            (up.width, up.height, up.pixel_clock_hz),
+            (2560, 1440, 746_640_000)
+        );
+        assert_eq!(up.refresh_hz().round(), 180.0);
+        assert_eq!(info.top_mode(), Some(up));
+        assert_eq!(
+            info.range_limits.unwrap().max_pixel_clock_hz,
+            Some(720_000_000)
+        );
+    }
+
+    /// Upstream `hg573t42DisplayIDTypeVIIUsesOneKHzUnits`.
+    #[test]
+    fn hg573t42_vic_118_and_type_vii() {
+        let info = parse(&hexv(test_vectors::HG573T42)).unwrap();
+        let up = upstream_top(&info.modes).unwrap();
+        assert_eq!(
+            (up.width, up.height, up.pixel_clock_hz),
+            (3840, 2160, 1_188_000_000)
+        );
+        assert_eq!(up.refresh_hz().round(), 120.0);
+        assert_eq!(
+            up.source,
+            ModeSource::CtaVic {
+                block: 1,
+                vic: 118,
+                native: false,
+                ycbcr420_only: false
+            }
+        );
+        let vii = info
+            .modes
+            .iter()
+            .find(|m| {
+                displayid_source(m).is_some_and(|s| s.1 == DisplayIdTimingType::TypeVII && s.2 == 0)
+            })
+            .unwrap();
+        assert_eq!(
+            (vii.width, vii.height, vii.pixel_clock_hz),
+            (3840, 2160, 1_066_560_000)
+        );
+        assert_eq!(
+            info.range_limits.unwrap().max_pixel_clock_hz,
+            Some(1_280_000_000)
+        );
+    }
+
+    /// Upstream `s2725qcDisplayIDBlockBeyondExtensionCountByteWalked`.
+    #[test]
+    fn s2725qc_walks_the_displayid_block_past_byte_126() {
+        let bytes = hexv(test_vectors::S2725QC);
+        assert_eq!((bytes[126], bytes.len()), (1, 384));
+        let info = parse(&bytes).unwrap();
+        assert_eq!(info.monitor_name.as_deref(), Some("DELL S2725QC"));
+        assert_eq!(info.declared_extension_count, 1);
+        assert_eq!(info.blocks.len(), 2);
+        assert_eq!(info.blocks[1].kind, BlockKind::DisplayId { version: 0x12 });
+        assert!(info
+            .modes
+            .iter()
+            .any(|m| displayid_source(m).is_some_and(|s| s.0 == 2)));
+        let up = upstream_top(&info.modes).unwrap();
+        assert_eq!(
+            (up.width, up.height, up.pixel_clock_hz),
+            (3840, 2160, 1_188_000_000)
+        );
+        assert_eq!(up.refresh_hz().round(), 120.0);
+        assert_eq!(
+            info.range_limits.unwrap().max_pixel_clock_hz,
+            Some(1_190_000_000)
+        );
+    }
+
+    /// Upstream `displayIDTypeVIITagInsideOnePointXSectionDecodesByTag` and
+    /// `displayIDTypeITagInsideTwoPointOhSectionDecodesByTag`.
+    #[test]
+    fn a_data_block_decodes_by_its_own_tag() {
+        let vii = parse(&g34w_plus(raw_displayid(
+            0x12,
+            0x17,
+            0x22,
+            0x14,
+            &hexv(HG_TYPE_VII_0),
+        )))
+        .unwrap();
+        assert_eq!(
+            upstream_top(&vii.modes).unwrap().pixel_clock_hz,
+            1_066_560_000
+        );
+        let i = parse(&g34w_plus(raw_displayid(
+            0x20,
+            0x17,
+            0x03,
+            0x14,
+            &hexv(MAG_TYPE_I_4),
+        )))
+        .unwrap();
+        assert_eq!(upstream_top(&i.modes).unwrap().pixel_clock_hz, 746_640_000);
+    }
+
+    /// Upstream `nonTimingDisplayIDBlockSkipped`,
+    /// `misalignedDisplayIDTimingBlockSkipped`,
+    /// `sectionLengthPastBlockEndClamped`,
+    /// `extensionCountLargerThanBufferWalksOnlyPresentBytes` and
+    /// `dataBlockPayloadOverrunsSectionEndRejected`.
+    #[test]
+    fn malformed_displayid_sections() {
+        let base_top = 319_890_000;
+        let top = |bytes: &[u8]| {
+            upstream_top(&parse(bytes).unwrap().modes)
+                .unwrap()
+                .pixel_clock_hz
+        };
+        let ff = [0xFFu8, 0xFF, 0xFF];
+
+        // Undecoded tag 0x0A: its payload is never read as a timing.
+        assert_eq!(
+            top(&g34w_plus(raw_displayid(0x12, 0x17, 0x0A, 0x14, &ff))),
+            base_top
+        );
+        // 30-byte Type I payload: the one whole record is over the clock cap.
+        let misaligned = g34w_plus(raw_displayid(0x12, 0x21, 0x03, 0x1E, &ff));
+        assert_eq!(top(&misaligned), base_top);
+        assert_eq!(
+            parse(&misaligned).unwrap().modes.len(),
+            parse(&misaligned[..128]).unwrap().modes.len()
+        );
+
+        // Section length 0xFF: clamped to the block, the record still reads.
+        let mut long = raw_displayid(0x12, 0xFF, 0x03, 0x14, &hexv(MAG_TYPE_I_4));
+        long[28..127].fill(0x01);
+        assert_eq!(top(&g34w_plus(long)), 746_640_000);
+
+        // Byte 126 claims three blocks; one is present. Truncated: base only.
+        let mut over = g34w_plus(raw_displayid(0x12, 0x17, 0x03, 0x14, &hexv(MAG_TYPE_I_4)));
+        over[126] = 3;
+        assert_eq!(top(&over), 746_640_000);
+        assert_eq!(top(&over[..200]), base_top);
+
+        // A 40-byte payload in a 23-byte section is rejected whole.
+        let mut second = hexv(MAG_TYPE_I_4);
+        second[..3].copy_from_slice(&[0xFF, 0xFF, 0x0F]);
+        let payload = [hexv(MAG_TYPE_I_4), second].concat();
+        let overrun = g34w_plus(raw_displayid(0x12, 0x17, 0x03, 0x28, &payload));
+        assert_eq!(top(&overrun), base_top);
+        assert!(parse(&overrun)
+            .unwrap()
+            .modes
+            .iter()
+            .all(|m| displayid_source(m).is_none()));
+    }
+
+    /// Upstream `edidInfoPreferredFlagMasksRevisionByte` and
+    /// `edidInfoPreferredModeFromDisplayIDTypeIFlag`: with no base DTD the
+    /// preferred mode is the first DisplayID Type I / VII record flagged
+    /// preferred in a data block of revision below 2.
+    #[test]
+    fn preferred_falls_back_to_a_flagged_displayid_record() {
+        let record = hexv("d0bc0088ff099f0007801f003f0b510000000700");
+        let mut base = testutil::base_block((1, 4), (0, 0, 0), &[], &[]);
+        base[126] = 1;
+        let base = testutil::with_checksum(base);
+        let with = |version, tag, revision| {
+            let ext = testutil::displayid_block(version, &[(tag, revision, record.clone())]);
+            parse(&[base.clone(), ext].concat()).unwrap()
+        };
+
+        let info = with(0x12, 0x03, 0x00);
+        let want = EdidMode {
+            width: 2560,
+            height: 2880,
+            h_total: 2720,
+            v_total: 2962,
+            pixel_clock_hz: 483_370_000,
+            interlaced: false,
+            ycbcr420_only: false,
+            source: ModeSource::DisplayId {
+                block: 1,
+                timing_type: DisplayIdTimingType::TypeI,
+                index: 0,
+                embedded_in_cta: false,
+            },
+        };
+        assert_eq!(info.modes, vec![want.clone()]);
+        assert_eq!(info.preferred, Some(want.clone()));
+        assert_eq!(info.top_mode(), Some(&want));
+
+        let rev2 = with(0x12, 0x03, 0x02);
+        assert_eq!(rev2.modes, vec![want]);
+        assert_eq!(rev2.preferred, None);
+
+        let vii = with(0x20, 0x22, 0x09);
+        let p = vii.preferred.expect("revision byte 0x09 is revision 1");
+        assert_eq!(
+            (p.width, p.height, p.pixel_clock_hz),
+            (2560, 2880, 48_337_000)
+        );
+        assert_eq!((p.h_total, p.v_total), (2720, 2962));
+    }
+
+    /// A base DTD stays preferred over a flagged DisplayID record.
+    #[test]
+    fn a_base_dtd_beats_a_flagged_displayid_record() {
+        let record = hexv("d0bc0088ff099f0007801f003f0b510000000700");
+        let ext = testutil::displayid_block(0x12, &[(0x03, 0x00, record)]);
+        let info = parse(&g34w_plus(ext)).unwrap();
+        let p = info.preferred.unwrap();
+        assert_eq!((p.width, p.height), (3440, 1440));
+    }
+
+    fn composite(info: &EdidInfo) -> &EdidMode {
+        info.modes
+            .iter()
+            .find(|m| matches!(m.source, ModeSource::TiledComposite { .. }))
+            .expect("tiled composite")
+    }
+
+    /// Upstream `walkerDellTileDerivesCompositeFromDisplayIDEntry`.
+    #[test]
+    fn dell_up2715k_composite_from_the_faster_tile_entry() {
+        let info = parse(&hexv(test_vectors::DELL_UP2715K_TILE)).unwrap();
+        let p = info.preferred.as_ref().unwrap();
+        assert_eq!((p.width, p.height), (2560, 1440));
+        let c = composite(&info);
+        assert_eq!(
+            (c.width, c.height, c.h_total, c.v_total),
+            (5120, 2880, 5440, 2962)
+        );
+        assert_eq!(c.pixel_clock_hz, 966_500_000);
+        assert_eq!(
+            c.source,
+            ModeSource::TiledComposite {
+                tiles: 2,
+                from: Some(DisplayIdTimingType::TypeI)
+            }
+        );
+    }
+
+    /// Upstream `walkerLGUltraFine5KComposite`.
+    #[test]
+    fn lg_ultrafine_5k_composite() {
+        let info = parse(&hexv(test_vectors::LG_ULTRAFINE_5K)).unwrap();
+        assert_eq!(info.monitor_name.as_deref(), Some("LG UltraFine"));
+        assert!(!info
+            .modes
+            .iter()
+            .any(|m| (m.width, m.height) == (5120, 2880)
+                && !matches!(m.source, ModeSource::TiledComposite { .. })));
+        let c = composite(&info);
+        assert_eq!(
+            (c.width, c.height, c.h_total, c.v_total),
+            (5120, 2880, 5440, 2962)
+        );
+        assert_eq!(c.pixel_clock_hz, 966_740_000);
+    }
+
+    /// Upstream `edidInfoLGUltraFineTile1ParsesWithoutBaseDTD`: no preferred
+    /// mode, so the composite is the top.
+    #[test]
+    fn lg_ultrafine_5k_tile1_top_is_the_composite() {
+        let info = parse(&hexv(test_vectors::LG_ULTRAFINE_5K_V2_TILE1)).unwrap();
+        assert_eq!(info.preferred, None);
+        let c = composite(&info).clone();
+        assert_eq!(
+            (c.width, c.height, c.pixel_clock_hz),
+            (5120, 2880, 966_740_000)
+        );
+        assert_eq!(info.top_mode(), Some(&c));
+    }
+
+    /// Upstream `walkerSyntheticTiledCompositeIgnoresNonMatchingPreferred`.
+    #[test]
+    fn a_composite_from_a_non_preferred_base_dtd() {
+        let preferred = [
+            0x20, 0x4E, 0x00, 0x30, 0xF2, 0x70, 0xC8, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let second = [
+            0x10, 0x27, 0x00, 0xA0, 0xA0, 0xA0, 0x28, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let mut base = testutil::base_block((1, 4), (0, 0, 0), &[], &[preferred, second]);
+        base[126] = 1;
+        let payload = [
+            vec![0x00, 0x10, 0x00, 0x00, 0xFF, 0x09, 0x9F, 0x05],
+            vec![0; 14],
+        ]
+        .concat();
+        let ext = testutil::displayid_block(0x12, &[(0x12, 0x00, payload)]);
+        let info = parse(&[testutil::with_checksum(base), ext].concat()).unwrap();
+        assert_eq!(
+            info.preferred.as_ref().map(|p| (p.width, p.height)),
+            Some((3840, 2160))
+        );
+        let c = composite(&info);
+        assert_eq!(
+            (c.width, c.height, c.h_total, c.v_total),
+            (5120, 1440, 5440, 1480)
+        );
+        assert_eq!(c.pixel_clock_hz, 200_000_000);
+        assert_eq!(
+            c.source,
+            ModeSource::TiledComposite {
+                tiles: 2,
+                from: None
+            }
+        );
+    }
+
+    /// Upstream `displayIDTiledTopologyStudioDisplay`: the 5120x2880 Type I
+    /// record tops the whole list. D-05a ranks only the preferred picture,
+    /// and this EDID's base DTD 0 is 3840x2160, so its top under D-05a is
+    /// 3840x2160: an under-report (07-RESEARCH A4, the safe direction),
+    /// pinned here so a change to the rule is a visible decision.
+    #[test]
+    fn studio_display_top_under_upstream_and_d05a() {
+        let info = parse(&hexv(test_vectors::STUDIO_DISPLAY)).unwrap();
+        let up = upstream_top(&info.modes).unwrap();
+        assert_eq!((up.width, up.height), (5120, 2880));
+        let p = info.preferred.as_ref().unwrap();
+        assert_eq!((p.width, p.height), (3840, 2160));
+        let top = info.top_mode().unwrap();
+        assert_eq!((top.width, top.height), (3840, 2160));
+    }
+
+    /// Upstream `displayIDVesaDMTBitmapPlanarIX2790`.
+    #[test]
+    fn planar_ix2790_dmt_bitmap() {
+        let info = parse(&hexv(test_vectors::PLANAR_IX2790)).unwrap();
+        let bitmap: Vec<(u32, u32, u32, u32, u64)> = info
+            .modes
+            .iter()
+            .filter(|m| {
+                displayid_source(m).is_some_and(|s| s.1 == DisplayIdTimingType::VesaDmtBitmap)
+            })
+            .map(|m| (m.width, m.height, m.h_total, m.v_total, m.pixel_clock_hz))
+            .collect();
+        assert_eq!(bitmap.len(), 8);
+        assert!(bitmap.contains(&(640, 480, 800, 525, 25_175_000)));
+        assert!(bitmap.contains(&(1680, 1050, 2240, 1089, 146_250_000)));
+        assert!(bitmap.contains(&(1920, 1200, 2592, 1245, 193_250_000)));
     }
 
     #[test]

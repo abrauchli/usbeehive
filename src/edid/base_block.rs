@@ -142,7 +142,7 @@ fn mode_from_totals(totals: established::Totals, source: ModeSource) -> EdidMode
 /// A mode from formula totals; `None` when a total or the clock does not
 /// fit the model (negative or past `u32`), which a finite formula result
 /// for byte-sized inputs never is.
-fn mode_from_timing(
+pub(crate) fn mode_from_timing(
     width: u32,
     height: u32,
     t: formulas::Timing,
