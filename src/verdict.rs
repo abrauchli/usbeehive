@@ -583,7 +583,7 @@ fn battery_facts(
 
 /// `hub_power` producer (spec 7.2): a bus-powered hub's budget against the
 /// `bMaxPower` its children declare. Published only when both figures are
-/// known; the committed figure is a declared maximum, never a measured
+/// known; the committed figure is a declared maximum, not the actual
 /// draw, which is why over budget is a `notice`.
 fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
     let dev = s.usb_device.as_ref()?;
@@ -607,7 +607,8 @@ fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
             format!(
                 "Children declare {committed} mA, more than the {budget} mA this bus-powered hub can offer"
             ),
-            "The figures are declared maxima (bMaxPower), not a measured draw".to_string(),
+            "The figures are the children's declared maxima (bMaxPower), not their actual draw"
+                .to_string(),
         )
     };
     Some(VerdictRef {
@@ -1234,8 +1235,29 @@ mod tests {
         assert_eq!(v[0].culprit, Culprit::Hub);
         assert_eq!(v[0].fact("committed_ma"), Some(&FactValue::UInt(600)));
         assert!(v[0].summary.contains("declare"));
+        assert!(v[0].detail.contains("bMaxPower"), "{}", v[0].detail);
+        assert!(v[0].detail.contains("declared maxima"), "{}", v[0].detail);
         assert_remedy_free(&v[0].summary);
         assert_remedy_free(&v[0].detail);
+    }
+
+    /// CHG-04 (D-13): no hub_power text calls a figure delivered or
+    /// measured; they are declared maxima.
+    #[test]
+    fn hub_power_never_says_delivered_or_measured() {
+        for children in [&[100, 148][..], &[500, 100][..]] {
+            let v = &hub(0xa0, children).verdicts()[0];
+            for t in [&v.summary, &v.detail] {
+                assert_remedy_free(t);
+                let lower = t.to_lowercase();
+                for word in lower.split(|c: char| !c.is_alphanumeric()) {
+                    assert!(
+                        word != "delivered" && word != "measured",
+                        "'{word}' in: {t}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
