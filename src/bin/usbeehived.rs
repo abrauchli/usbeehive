@@ -52,8 +52,9 @@ const SERVICE_FILE_NAME: &str = "usbeehived.service";
 /// `thunderbolt` refreshes the `tb:` entries on router and XDomain hot-plug.
 const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply", "drm", "thunderbolt"];
 
-/// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
-const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
+/// Trailing debounce of the hot-plug loop: about 1.5 s, the settle window
+/// that folds a dock's burst into one refresh (LIVE-01).
+const DAEMON_DEBOUNCE: Duration = Duration::from_millis(1500);
 
 /// Longest a continuous event stream may delay a refresh.
 const DAEMON_MAX_LATENCY: Duration = Duration::from_secs(5);
@@ -143,6 +144,11 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let (quit_tx, quit_rx) = std::sync::mpsc::channel::<()>();
     let watcher_state = state.clone();
     let watcher_conn = connection.clone();
+    // Fault uevents (over-current, Type-C partner add / remove) travel from
+    // the watcher to the fault tracker through a bounded channel: the
+    // watcher never blocks on it (a full channel drops notes) and the
+    // refresh below drains it on this thread.
+    let (oc_tx, oc_rx) = std::sync::mpsc::sync_channel(usbeehive::fault::MAX_PENDING_NOTES);
 
     thread::spawn(move || {
         // The emitter is bound to the connection and the object path, so the
@@ -161,6 +167,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             subsystems: DAEMON_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
             debounce: DAEMON_DEBOUNCE,
             max_latency: DAEMON_MAX_LATENCY,
+            fault_notes: Some(oc_tx),
         };
         // `Timer` refreshes like `Hotplug`. Every refresh, the initial one
         // included, returns the next wake: the earlier of two reasons. 5 s
@@ -182,6 +189,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             // this thread and both `Refresh` methods (WR-01). Devices5
             // signals first, then Devices6 (`plan_v6`).
             let wake = block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
+                state.note_faults(oc_rx.try_iter());
                 let diff = state.refresh();
                 let net_wake = usbeehive::net::next_refresh(
                     &state.manager.snapshot().net_adapters,
@@ -339,6 +347,12 @@ mod tests {
             DAEMON_SUBSYSTEMS,
             ["usb", "typec", "net", "power_supply", "drm", "thunderbolt"]
         );
+    }
+
+    #[test]
+    fn daemon_debounce_is_about_one_and_a_half_seconds() {
+        assert_eq!(DAEMON_DEBOUNCE, Duration::from_millis(1500));
+        assert_eq!(DAEMON_MAX_LATENCY, Duration::from_secs(5));
     }
 
     #[test]

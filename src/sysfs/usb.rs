@@ -76,6 +76,7 @@ struct PortView {
     peer_id: String,
     peer_state: String,
     connect_type: String,
+    over_current_count: Option<u32>,
 }
 
 /// Resolve `<dev>/port`, then `<port>/peer`.
@@ -92,6 +93,11 @@ fn read_port_view(dev_path: &Path) -> PortView {
     };
     view.id = reader::link_target_name(&port_link).unwrap_or_default();
     let port_dir = dev_path.join(&port_link);
+
+    // The port's lifetime over-current counter (u32 in the kernel, wraps to
+    // 0). Anything that does not fit a u32 is treated as unreadable.
+    view.over_current_count =
+        reader::read_int(port_dir.join("over_current_count")).and_then(|n| u32::try_from(n).ok());
 
     // The kernel writes the literal "unknown" on every hub-internal port.
     // Emitting that would put a useless value on most devices; absence
@@ -217,6 +223,7 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         port_peer_id: port.peer_id,
         port_peer_state: port.peer_state,
         port_connect_type: port.connect_type,
+        over_current_count: port.over_current_count,
         max_child: if is_hub {
             reader::read_int(path.join("maxchild")).unwrap_or(0).max(0) as u32
         } else {

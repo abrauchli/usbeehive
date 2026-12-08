@@ -926,3 +926,83 @@ fn hub_occupancy_change_alone_does_not_fire_devicechanged_on_the_hub() {
         d.changed
     );
 }
+
+/// A plain USB 2 device on root port `1-<n>` for the over-current test.
+fn oc_leaf(bus_port: &str, dev_num: u32) -> UsbDeviceFixture<'_> {
+    UsbDeviceFixture {
+        bus_port,
+        vendor: 0x0951,
+        product: 0x1666,
+        product_name: "DataTraveler",
+        manufacturer: "Kingston",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 100,
+        version: "2.00",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num,
+        removable: "removable",
+        interfaces: &[],
+    }
+}
+
+#[test]
+fn over_current_counter_flows_into_a_fault_hint() {
+    // LIVE-02 end to end: the hub port's lifetime `over_current_count`
+    // reads through sysfs into `UsbDevice`, and a rise after the first
+    // observation becomes a fault hint for the device on that port.
+    let root = TempRoot::new("usb-over-current");
+    let r = root.path();
+    UsbDeviceFixture {
+        bus_port: "usb1",
+        vendor: 0x1D6B,
+        product: 0x0002,
+        product_name: "xHCI Host Controller",
+        manufacturer: "Linux",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: "2.00",
+        device_class: 0x09,
+        bus_num: 1,
+        dev_num: 1,
+        removable: "unknown",
+        interfaces: &[],
+    }
+    .write(r);
+    let port1 = write_hub_port(r, "usb1", "1-0:1.0", "usb1-port1", "configured", "hotplug");
+    write_attr(&port1, "over_current_count", "0");
+    oc_leaf("1-1", 2).write(r);
+    link_device_port(r, "1-1", &port1);
+    // No `port` link at all: the counter is unreadable.
+    oc_leaf("1-2", 3).write(r);
+
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    let usb = |mgr: &DeviceManager, bp: &str| {
+        mgr.usb_devices()
+            .iter()
+            .find(|d| d.bus_port == bp)
+            .unwrap()
+            .over_current_count
+    };
+    assert_eq!(usb(&mgr, "1-1"), Some(0));
+    assert_eq!(usb(&mgr, "1-2"), None);
+
+    let hint = |t: &usbeehive::FaultTracker, mgr: &DeviceManager, id: &str| {
+        let s = mgr.devices().iter().find(|s| s.id() == id).unwrap();
+        t.hint(s).and_then(|h| h.over_current_count)
+    };
+    let mut tracker = usbeehive::FaultTracker::default();
+    tracker.observe(mgr.devices(), false, std::time::Duration::ZERO);
+    assert_eq!(hint(&tracker, &mgr, "usb:1-1"), Some(0));
+    assert_eq!(hint(&tracker, &mgr, "usb:1-2"), None);
+
+    write_attr(&port1, "over_current_count", "2");
+    mgr.refresh();
+    assert_eq!(usb(&mgr, "1-1"), Some(2));
+    tracker.observe(mgr.devices(), false, std::time::Duration::ZERO);
+    assert_eq!(hint(&tracker, &mgr, "usb:1-1"), Some(2));
+    assert_eq!(hint(&tracker, &mgr, "usb:1-2"), None);
+}

@@ -101,7 +101,10 @@ pub struct SnapshotDiff {
     /// Verdicts that disappeared from an entry that still exists (Devices6
     /// `VerdictChanged` `cleared`, spec 8.1). A removed entry takes its
     /// verdicts with it and is never listed here. `key` is the last
-    /// fingerprint before the verdict cleared.
+    /// fingerprint before the verdict cleared. Lists every family, raised-only
+    /// ones ([`Family::is_raised_only`]) included, so `since_generation`
+    /// bookkeeping drops them; neither the `Generation` nor Devices6 counts
+    /// those.
     pub verdict_cleared: Vec<VerdictChange>,
     /// Summary ids present in both snapshots whose curated state changed,
     /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
@@ -128,12 +131,18 @@ pub struct SnapshotDiff {
     /// power crossing that PDO's power lists the port in [`Self::changed`]
     /// as well and sends a Devices5 `DeviceChanged`.
     pub state_changed: Vec<String>,
+    /// Summary ids present in both snapshots whose USB `bus_num` or
+    /// `dev_num` changed: a replug or re-enumeration that kept the location,
+    /// and so the id. In current snapshot order. Devices5 does not read it;
+    /// Devices6 plans it as `reconnected` or `changed` (spec 8.2).
+    pub reenumerated: Vec<String>,
 }
 
 impl SnapshotDiff {
-    /// `true` when no entries appeared, disappeared, or changed (on either
-    /// fingerprint, [`Self::changed`] or [`Self::state_changed`]), and no
-    /// verdict transitioned.
+    /// `true` when no entries appeared, disappeared, changed (on either
+    /// fingerprint, [`Self::changed`] or [`Self::state_changed`]) or
+    /// re-enumerated, and no verdict transitioned. A cleared verdict of a
+    /// raised-only family ([`Family::is_raised_only`]) still counts here.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty()
             && self.removed.is_empty()
@@ -147,21 +156,29 @@ impl SnapshotDiff {
             && self.verdict_updated.is_empty()
             && self.verdict_cleared.is_empty()
             && self.state_changed.is_empty()
+            && self.reenumerated.is_empty()
     }
 
     /// `true` exactly for the refreshes that advance the Devices6
-    /// `Generation` (spec 2.3): an entry was added or removed, an entry's
-    /// verdict-free state changed ([`Self::state_changed`]), or a verdict
-    /// of any family was raised, updated or cleared. A `changed` caused only
-    /// by the Devices5 `usb_link_verdict` key, with no verdict transition,
-    /// does not count.
+    /// `Generation` (spec 2.3): an entry was added, removed or
+    /// re-enumerated ([`Self::reenumerated`]), an entry's verdict-free state
+    /// changed ([`Self::state_changed`]), or a verdict of any family was
+    /// raised, updated or cleared. A `changed` caused only by the Devices5
+    /// `usb_link_verdict` key, with no verdict transition, does not count,
+    /// and neither does a cleared verdict of a raised-only family
+    /// ([`Family::is_raised_only`], spec 8.1). [`Self::verdict_cleared`]
+    /// still lists those, so `since_generation` bookkeeping drops them.
     pub fn has_generation_events(&self) -> bool {
         !self.added.is_empty()
             || !self.removed.is_empty()
+            || !self.reenumerated.is_empty()
             || !self.state_changed.is_empty()
             || !self.verdict_raised.is_empty()
             || !self.verdict_updated.is_empty()
-            || !self.verdict_cleared.is_empty()
+            || self
+                .verdict_cleared
+                .iter()
+                .any(|c| !c.family.is_raised_only())
     }
 }
 
@@ -301,6 +318,28 @@ impl Snapshot {
             }
         }
 
+        // Same id, new USB address: a replug or re-enumeration at the same
+        // location (spec 8.2 `reconnected`).
+        let prev_addr: HashMap<String, (u32, u32)> = previous
+            .summaries
+            .iter()
+            .filter_map(|s| {
+                s.usb_device
+                    .as_ref()
+                    .map(|d| (s.id(), (d.bus_num, d.dev_num)))
+            })
+            .collect();
+        let reenumerated: Vec<String> = self
+            .summaries
+            .iter()
+            .filter_map(|s| {
+                let d = s.usb_device.as_ref()?;
+                let id = s.id();
+                let before = prev_addr.get(&id)?;
+                (*before != (d.bus_num, d.dev_num)).then_some(id)
+            })
+            .collect();
+
         SnapshotDiff {
             added,
             removed,
@@ -313,6 +352,7 @@ impl Snapshot {
             verdict_updated,
             verdict_cleared,
             state_changed,
+            reenumerated,
         }
     }
 }
@@ -518,6 +558,9 @@ pub struct DeviceManager {
     sysfs: Sysfs,
     snapshot: Snapshot,
     names: NameDb,
+    /// The fault tracker and the origin of its observation clock, both set
+    /// by [`DeviceManager::enable_fault_tracking`].
+    fault: Option<(crate::fault::FaultTracker, std::time::Instant)>,
 }
 
 impl Default for Sysfs {
@@ -539,6 +582,32 @@ impl DeviceManager {
             sysfs,
             snapshot: Snapshot::default(),
             names: NameDb::default(),
+            fault: None,
+        }
+    }
+
+    /// Track mid-session faults (LIVE-02) from the next refresh on: hub-port
+    /// over-current counter rises and re-enumerations under an attached
+    /// Type-C partner fill [`DeviceSummary::fault`]. The daemon enables it;
+    /// the one-shot CLI never does, so it shows no hint. Calling it again
+    /// keeps the existing tracker and what it has counted.
+    pub fn enable_fault_tracking(&mut self) {
+        if self.fault.is_none() {
+            self.fault = Some((
+                crate::fault::FaultTracker::default(),
+                std::time::Instant::now(),
+            ));
+        }
+    }
+
+    /// Queue a fault uevent note (an `OVER_CURRENT_*` uevent,
+    /// [`crate::fault::OverCurrentNote`], or a Type-C partner `add` /
+    /// `remove`, [`crate::fault::PartnerNote`]) for the next refresh.
+    /// Without fault tracking ([`DeviceManager::enable_fault_tracking`]) the
+    /// note is dropped.
+    pub fn note_fault(&mut self, note: impl Into<crate::fault::FaultNote>) {
+        if let Some((tracker, _)) = self.fault.as_mut() {
+            tracker.note(note);
         }
     }
 
@@ -596,8 +665,18 @@ impl DeviceManager {
     /// `on_battery_with_charger` verdict on this very refresh. Long-running
     /// callers that want the 5 s hold use [`Self::refresh_with_hold`].
     pub fn refresh(&mut self) {
+        self.refresh_with_resume(false);
+    }
+
+    /// [`DeviceManager::refresh`], telling the fault tracker whether this
+    /// refresh falls inside the suspend and resume window. With `resumed`
+    /// set, fault baselines are rebased and nothing is counted, so a device
+    /// the system re-enumerated on resume raises no hint. Without fault
+    /// tracking the flag has no effect.
+    pub fn refresh_with_resume(&mut self, resumed: bool) {
         let raw = self.read_raw();
-        let summaries = raw.build(&self.names, false);
+        let mut summaries = raw.build(&self.names, false);
+        self.track_faults(&mut summaries, resumed);
         self.snapshot = raw.into_snapshot(summaries);
     }
 
@@ -618,6 +697,19 @@ impl DeviceManager {
     /// Returns the instant the caller should refresh again (the hold
     /// deadline), or `None` when no wake is needed.
     pub fn refresh_with_hold(&mut self, hold: &mut BatteryHold, now: Instant) -> Option<Instant> {
+        self.refresh_with_hold_and_resume(hold, now, false)
+    }
+
+    /// [`Self::refresh_with_hold`] and [`Self::refresh_with_resume`] in one
+    /// read: the on-battery hold decides the charging verdict, then the
+    /// fault tracker (when enabled) observes the final summaries with
+    /// `resumed`. The daemon refreshes through this.
+    pub fn refresh_with_hold_and_resume(
+        &mut self,
+        hold: &mut BatteryHold,
+        now: Instant,
+        resumed: bool,
+    ) -> Option<Instant> {
         let raw = self.read_raw();
         let mut summaries = raw.build(&self.names, false);
         let condition = summaries.iter().any(|s| {
@@ -629,8 +721,21 @@ impl DeviceManager {
         if condition && !elapsed {
             summaries = raw.build(&self.names, true);
         }
+        self.track_faults(&mut summaries, resumed);
         self.snapshot = raw.into_snapshot(summaries);
         wake
+    }
+
+    /// Feed `summaries` to the fault tracker, when fault tracking is on, and
+    /// fill their [`DeviceSummary::fault`] hints. Called once per refresh,
+    /// on the final summaries.
+    fn track_faults(&mut self, summaries: &mut [DeviceSummary], resumed: bool) {
+        if let Some((tracker, origin)) = self.fault.as_mut() {
+            // The tracker only compares observation times with each other,
+            // so any monotonic origin will do.
+            tracker.observe(summaries, resumed, origin.elapsed());
+            tracker.apply(summaries);
+        }
     }
 
     /// One read of every backing directory, before any summary is built,
@@ -1990,5 +2095,73 @@ mod tests {
             live_mode_for(&sys, &drm_connector(None, None)),
             LiveMode::Unknown
         );
+    }
+
+    /// One USB device `1-1` on bus 1 with `dev_num`, plus Type-C `port0`.
+    fn numbered_snapshot(dev_num: u32, port_number: i32) -> Snapshot {
+        let devs = [UsbDevice {
+            bus_port: "1-1".into(),
+            product: "Disk".into(),
+            bus_num: 1,
+            dev_num,
+            ..Default::default()
+        }];
+        let ports = [TypeCPort {
+            port_name: "port0".into(),
+            port_number,
+            ..Default::default()
+        }];
+        Snapshot {
+            summaries: build_summaries(&devs, &ports, &[], &[]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn reenumeration_at_the_same_location_is_listed() {
+        let prev = numbered_snapshot(2, 0);
+        let cur = numbered_snapshot(5, 0);
+        let diff = cur.diff(&prev);
+        assert_eq!(diff.reenumerated, vec!["usb:1-1"]);
+        assert!(diff.added.is_empty());
+        assert!(diff.removed.is_empty());
+        assert!(diff.has_generation_events());
+        assert!(!diff.is_empty());
+
+        let mut moved_bus = numbered_snapshot(2, 0);
+        if let Some(d) = moved_bus.summaries[1].usb_device.as_mut() {
+            d.bus_num = 3;
+        }
+        assert_eq!(moved_bus.diff(&prev).reenumerated, vec!["usb:1-1"]);
+    }
+
+    #[test]
+    fn same_dev_num_is_not_a_reenumeration_and_type_c_is_never_listed() {
+        let prev = numbered_snapshot(2, 0);
+        let cur = numbered_snapshot(2, 1);
+        let diff = cur.diff(&prev);
+        assert!(diff.reenumerated.is_empty());
+        assert!(numbered_snapshot(2, 0).diff(&prev).reenumerated.is_empty());
+    }
+
+    #[test]
+    fn a_cleared_raised_only_verdict_does_not_advance_the_generation() {
+        use crate::verdict::{Culprit, Severity, VerdictKey};
+        let cleared = |family| SnapshotDiff {
+            verdict_cleared: vec![VerdictChange {
+                id: "usb:1-1".into(),
+                family,
+                key: VerdictKey {
+                    code: "disconnect_storm",
+                    severity: Severity::Warning,
+                    culprit: Culprit::Unknown,
+                },
+            }],
+            ..Default::default()
+        };
+        let fault = cleared(Family::Fault);
+        assert!(!fault.has_generation_events());
+        assert!(!fault.is_empty());
+        assert!(cleared(Family::Charging).has_generation_events());
     }
 }

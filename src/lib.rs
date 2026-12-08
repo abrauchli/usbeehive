@@ -58,6 +58,7 @@ pub mod diagnostic;
 pub mod display;
 pub mod edid;
 pub mod emarker_silicon;
+pub mod fault;
 pub mod fingerprints;
 pub mod net;
 pub mod pd;
@@ -77,11 +78,14 @@ pub mod verdict;
 pub mod sysfs;
 
 #[cfg(feature = "watch")]
+pub mod resume;
+#[cfg(feature = "watch")]
 pub mod watch;
 
 pub use bos::{BosCapability, BosDescriptors, DataRateAssessment, DataRateVerdict};
 pub use cable::CableInfo;
 pub use diagnostic::{Bottleneck, ChargingDiagnostic};
+pub use fault::{FaultHint, FaultNote, FaultTracker, OverCurrentNote, PartnerNote};
 pub use net::NetAdapter;
 pub use power::{PdoType, PowerDataObject, PowerDeliveryPort};
 pub use summary::{Category, DeviceSummary, Status};

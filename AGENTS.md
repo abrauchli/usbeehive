@@ -42,6 +42,7 @@ usbeehive/
 │   ├── datalink.rs                     # per-port data-link verdict  ← always
 │   ├── trust.rs                        # graded cable trust report  ← always
 │   ├── emarker_silicon.rs              # e-marker chip-maker VIDs   ← always
+│   ├── fault.rs                        # FaultTracker, FaultHint, over-current notes ← always
 │   ├── summary/                        # DeviceSummary              ← always
 │   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
 │   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
@@ -62,13 +63,15 @@ usbeehive/
 │   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
 │   ├── watch.rs                        ← #[cfg(feature = "watch")]
+│   ├── resume.rs                       # suspend detection (BOOTTIME vs MONOTONIC) ← #[cfg(feature = "watch")]
 │   ├── dbus/                           ← #[cfg(feature = "dbus")]
 │   │   ├── mod.rs                      # module docs, BUS_NAME, OBJECT_PATH
 │   │   ├── state.rs                    # State shared by both interfaces
 │   │   ├── v5.rs                       # org.usbeehive.Devices5 (deprecated, frozen)
 │   │   ├── v6.rs                       # org.usbeehive.Devices6, SECTION_BUILDERS, FEATURES
 │   │   ├── v6/                         # one file per Devices6 section (network.rs, battery.rs, …)
-│   │   └── emit.rs                     # pure signal planning + send
+│   │   ├── emit.rs                     # pure signal planning + send
+│   │   └── group.rs                    # pure event grouping and reconnected pairing
 │   └── bin/usbeehived.rs               # D-Bus daemon  ← gated on `dbus`
 ├── tests/
 │   ├── fixture_builder.rs              # programmatic sysfs-tree builder
@@ -80,7 +83,8 @@ usbeehive/
 │   ├── capture.rs                      # gated on `cli` (capture round trip)
 │   ├── golden.rs + golden/             # gated on `cli` (byte-for-byte output)
 │   ├── dbus_interface.rs               # gated on `dbus` (Devices5; frozen, never edit)
-│   └── dbus_v6_interface.rs            # gated on `dbus` (Devices6)
+│   ├── dbus_v6_interface.rs            # gated on `dbus` (Devices6)
+│   └── live_events.rs                  # gated on `dbus` (LIVE-01/02 grouping, reconnected, fault, resume)
 ├── scripts/dbus-smoke.sh               # live daemon on a private bus (dbus-run-session + gdbus)
 ├── examples/{decode_cable_vdo,cable_info,list_devices,snapshot_diff,print_changes,dbus_client}.rs
 ├── CHANGELOG.md / README.md / AGENTS.md / THIRD_PARTY_NOTICES.md
@@ -108,8 +112,9 @@ usbeehive/
 - Rust 2021 edition, MSRV 1.85 (driven by transitive `clap_lex` requiring
   edition 2024). Crate-level `#![warn(missing_docs)]`,
   `#![deny(unsafe_code)]` (re-allowed locally only in `watch`, for
-  `libc::poll` / `libc::signal`, and in `sysfs::kms`, for the DRM ioctls;
-  every `unsafe` block carries a SAFETY comment).
+  `libc::poll` / `libc::signal`, in `resume::sample`, for
+  `libc::clock_gettime`, and in `sysfs::kms`, for the DRM ioctls; every
+  `unsafe` block carries a SAFETY comment).
   `Cargo.toml` sets `resolver = "3"`, so lock updates prefer dependency
   versions whose `rust-version` fits 1.85. Check every `Cargo.lock` change
   with `cargo +1.85 build --locked --all-features`: the daemon's zbus /
@@ -288,6 +293,8 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/usbids.rs` | System `usb.ids` search order, parser and capped loader; `NameDb`, `VendorSource` |
 | `src/fingerprints.rs` | Optional user-fetched cable fingerprints file: path order, tolerant JSON parse, lookup |
 | `src/summary/thunderbolt.rs` | `tb:<route>` entries for Thunderbolt / USB4 routers and XDomain peers |
+| `src/fault.rs` | `FaultTracker`: per-location over-current counts, `OVER_CURRENT_*` and Type-C partner uevent notes (`FaultNote`), re-enumerations under a Type-C partner, `FaultHint` |
+| `src/resume.rs` | `ResumeDetector` + `sample`: suspend from the CLOCK_BOOTTIME / CLOCK_MONOTONIC gap (`SUSPEND_GAP`, `RESUME_SETTLE`) |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
 | `src/sysfs/manager.rs` | `DeviceManager` (`refresh`, `refresh_with_hold`) + `Snapshot` + `SnapshotDiff` fingerprints |
 | `src/sysfs/capture.rs` | `Sysfs::capture_into` — whitelisted, serial-free copy of a sysfs tree (`--capture-sysfs`) |
@@ -296,7 +303,8 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/dbus/v5.rs` | `org.usbeehive.Devices5` (deprecated, frozen) + `DeviceEntry` / `PdoEntry` / `DiagnosticEntry` wire types, `DEVICES5_PROPERTY_KEYS` |
 | `src/dbus/v6.rs` + `src/dbus/v6/` | `org.usbeehive.Devices6`: `Entry`, `SECTION_BUILDERS`, `FEATURES`, one file per section (`v6/battery.rs`: the `battery` section) |
 | `src/dbus/emit.rs` | Pure signal planning (`plan_v5`, `plan_v6`) and `send` |
-| `src/dbus/state.rs` | `State` shared by both interfaces (`Generation`, verdict `since`) |
+| `src/dbus/group.rs` | Pure grouping under the topmost changed ancestor, `reconnected` pairing by location key |
+| `src/dbus/state.rs` | `State` shared by both interfaces (`Generation`, verdict `since`, `resumed`; enables fault tracking, samples the suspend clocks on every refresh) |
 | `src/bin/usbeehived.rs` | D-Bus daemon entrypoint (zbus + hot-plug thread) |
 | `src/output.rs` | CLI text + JSON rendering |
 | `src/main.rs` | CLI parser + dispatch |
@@ -304,6 +312,7 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `tests/golden.rs` + `tests/golden/` | Byte-for-byte golden output tests and their committed views |
 | `tests/dbus_v6_interface.rs` | Devices6 entries, sections, verdicts and signal plans on fixtures |
 | `tests/battery_scenarios.rs` | Power-supply reader, battery verdicts, the on-battery hold, capacity-free fingerprints |
+| `tests/live_events.rs` | LIVE-01/02 scenarios: dock grouping, `reconnected`, `resume`, fault hints over real `State` refreshes |
 | `scripts/dbus-smoke.sh` | Live-bus smoke test of both interfaces |
 
 ## Release

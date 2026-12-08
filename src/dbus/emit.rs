@@ -20,20 +20,29 @@
 //! `CapabilityRestored`, `DataRateDegraded`, `DataRateRestored`.
 //!
 //! [`plan_v6`] plans the Devices6 signals of the same refresh
-//! (DBUS-V6-DESIGN-SPEC 8.1, 8.2, Phase 3 skeleton): `DevicesChanged`
-//! `removed`, then `added`, then `changed`, one event per id, then one
-//! `VerdictChanged` per raised, updated or cleared verdict in snapshot
-//! order. The daemon sends the Devices5 plan first, then the Devices6 plan.
+//! (DBUS-V6-DESIGN-SPEC 8.1, 8.2): `DevicesChanged` `removed`, then
+//! `reconnected`, then `added`, then `changed`, then one `VerdictChanged`
+//! per raised, updated or cleared verdict in snapshot order. Each
+//! `DevicesChanged` carries one group: the changed entries of one kind that
+//! share a topmost changed ancestor, so a dock plugged in is one event, not
+//! one per device. The root is that ancestor (a hub, the SuperSpeed half of
+//! a USB 3 dock, or the Type-C port the dock's partner enumerated on); the
+//! members are the root first, then the others in snapshot order. Unrelated
+//! entries form separate groups. A replug inside one refresh (one settle
+//! window) that keeps the location and the name is one `reconnected` group
+//! instead of a `removed` and an `added`; every id lands in at most one
+//! event of a refresh. The daemon sends the Devices5 plan first, then the
+//! Devices6 plan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use zbus::object_server::SignalEmitter;
 
 use super::v6::{ov, verdict_map, Devices6Iface, SectionMap};
-use super::{DevicesIface, State};
+use super::{group, DevicesIface, State};
 use crate::summary::{is_devices5_id, DeviceSummary};
 use crate::sysfs::manager::SnapshotDiff;
-use crate::verdict::Family;
+use crate::verdict::{Family, VerdictRef};
 
 /// One D-Bus signal to emit, with owned arguments.
 ///
@@ -102,13 +111,17 @@ pub enum Signal {
     DevicesChanged {
         /// The `Generation` after the refresh.
         generation: u32,
-        /// `added`, `removed` or `changed` (spec 4.45).
+        /// `added`, `removed`, `changed` or `reconnected` (spec 4.45).
         kind: String,
-        /// The group root; in the Phase 3 skeleton the one member's id.
+        /// The group root: the topmost changed ancestor of every member.
         root_id: String,
-        /// `(id, headline)` of every member, root first.
+        /// `(id, headline)` of every member: the root first, then the
+        /// others in snapshot order.
         members: Vec<(String, String)>,
-        /// `notable` (`b`) and `reason` (`s`, spec 4.46).
+        /// `notable` (`b`) and `reason` (`s`, spec 4.46); for `reconnected`
+        /// also `previous_ids` (`as`): the id each member had before,
+        /// parallel to `members` (spec 8.2). Other kinds carry no
+        /// `previous_ids`.
         detail: SectionMap,
     },
 }
@@ -126,7 +139,7 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// `reason` of an `added` or `removed` event.
+    /// `reason` of an `added`, `removed` or `reconnected` event.
     fn membership_reason(self) -> &'static str {
         match self {
             Origin::Hotplug => "hotplug",
@@ -151,6 +164,13 @@ struct V6View<'a> {
     generation: u32,
     since: &'a BTreeMap<(String, Family), u32>,
     prior_since: &'a BTreeMap<(String, Family), u32>,
+    /// The refresh fell inside the suspend and resume window
+    /// (`State::resumed`).
+    resumed: bool,
+    /// Bus numbers of the kernel root hubs (`usbN`) in the current snapshot.
+    /// Root hubs are not entries, so this is how pairing tells an idle bus
+    /// from a gone one.
+    live_root_buses: BTreeSet<u32>,
 }
 
 /// Plan the Devices6 signals for `diff`, the diff `state.refresh()` just
@@ -158,7 +178,9 @@ struct V6View<'a> {
 ///
 /// Pure: no locking, no I/O. Reads the current summaries, `state.prior`
 /// (removed headlines, cleared verdicts), `state.generation`,
-/// `state.verdict_since` and `state.prior_since`. A diff without
+/// `state.verdict_since`, `state.prior_since` and `state.resumed`: inside
+/// the resume window every `DevicesChanged` carries `reason` `resume` and
+/// `notable` false (D-04), whatever `origin` says. A diff without
 /// [`SnapshotDiff::has_generation_events`] plans nothing. The initial
 /// enumeration emits nothing either (spec 8.2, no replay): callers skip
 /// the plan of the refresh that set the generation to `1`.
@@ -170,12 +192,40 @@ pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal
             generation: state.generation,
             since: &state.verdict_since,
             prior_since: &state.prior_since,
+            resumed: state.resumed,
+            live_root_buses: state
+                .manager
+                .usb_devices()
+                .iter()
+                .filter(|d| d.is_root_hub)
+                .map(|d| d.bus_num)
+                .collect(),
         },
         diff,
         origin,
     )
 }
 
+/// The Devices6 plan over `view`.
+///
+/// `DevicesChanged` events go out as `removed`, `reconnected`, `added`,
+/// `changed` (spec 8.2), and every id is placed once, in the first of
+/// those kinds that claims it (a `consumed` set): an id both re-enumerated
+/// and state-changed is a `reconnected` only.
+///
+/// `diff.reenumerated` (same id, new USB address) splits by headline: ids
+/// whose headline is the same before and after group into `reconnected`
+/// events whose `previous_ids` equal the member ids (the location kept its
+/// id); ids whose headline changed join `diff.state_changed` as `changed`
+/// (D-07). Removed and added groups that [`group::pair_groups`] pairs (the
+/// same tree back under new bus numbers) follow as `reconnected` events
+/// whose `previous_ids` name the old ids, and leave `removed` and `added`.
+///
+/// Verdicts of a paired new id compare with its previous self (spec 12(c),
+/// Pitfall 6): a `raised` change is skipped when the paired previous id
+/// carried a verdict of the same family with an equal
+/// [`VerdictRef::key`] in `view.prior`. Any other verdict of the new id is
+/// published as usual.
 fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
     if !diff.has_generation_events() {
         return Vec::new();
@@ -183,38 +233,136 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
     let find = |list: &'_ [DeviceSummary], id: &str| -> Option<usize> {
         list.iter().position(|s| s.id() == id)
     };
-    let mut signals = Vec::new();
-    let mut event =
-        |kind: &str, id: &str, summary: Option<&DeviceSummary>, notable: bool, reason: &str| {
-            let headline = summary.map_or_else(|| id.to_string(), |s| s.headline.clone());
-            let mut detail = SectionMap::new();
-            if let Some(v) = ov(notable) {
-                detail.insert("notable".into(), v);
-            }
-            if let Some(v) = ov(reason) {
-                detail.insert("reason".into(), v);
-            }
-            signals.push(Signal::DevicesChanged {
-                generation: view.generation,
-                kind: kind.into(),
-                root_id: id.into(),
-                members: vec![(id.into(), headline)],
-                detail,
-            });
-        };
+    let headline = |list: &'_ [DeviceSummary], id: &str| -> Option<String> {
+        find(list, id).map(|i| list[i].headline.clone())
+    };
+    let prior_parents = group::entry_parents(view.prior);
+    let current_parents = group::entry_parents(view.current);
+    let (membership_reason, change_reason) = reasons(origin, view.resumed);
+    let event = |kind: &str,
+                 g: &group::Group,
+                 list: &[DeviceSummary],
+                 reason: &str,
+                 previous_ids: Option<&[String]>|
+     -> Signal {
+        let summary_of = |id: &str| find(list, id).map(|i| &list[i]);
+        let members = g
+            .members
+            .iter()
+            .map(|id| {
+                let headline = summary_of(id).map_or_else(|| id.clone(), |s| s.headline.clone());
+                (id.clone(), headline)
+            })
+            .collect();
+        // `changed` and `reconnected` are never notable, and nothing is
+        // inside the resume window (D-03).
+        let notable =
+            !view.resumed && matches!(kind, "added" | "removed") && is_notable(summary_of(&g.root));
+        let mut detail = SectionMap::new();
+        if let Some(v) = ov(notable) {
+            detail.insert("notable".into(), v);
+        }
+        if let Some(v) = previous_ids.and_then(|ids| ov(ids.to_vec())) {
+            detail.insert("previous_ids".into(), v);
+        }
+        if let Some(v) = ov(reason) {
+            detail.insert("reason".into(), v);
+        }
+        Signal::DevicesChanged {
+            generation: view.generation,
+            kind: kind.into(),
+            root_id: g.root.clone(),
+            members,
+            detail,
+        }
+    };
 
-    for id in &diff.removed {
-        let s = find(view.prior, id).map(|i| &view.prior[i]);
-        event("removed", id, s, is_notable(s), origin.membership_reason());
+    // Same-id re-enumerations: an unchanged headline is a reconnect, a
+    // changed one a rename reported as `changed` (D-07).
+    let (reconnects, renamed): (Vec<String>, Vec<String>) =
+        diff.reenumerated.iter().cloned().partition(|id| {
+            let before = headline(view.prior, id);
+            before.is_some() && before == headline(view.current, id)
+        });
+
+    // A removed group and an added group that are one tree under new ids
+    // (a dock back on new bus numbers) pair into one `reconnected` event;
+    // their ids are placed there, never in `removed` or `added` (D-07).
+    let pairs = group::pair_groups(
+        &group::group_ids(&diff.removed, view.prior, &prior_parents),
+        view.prior,
+        &group::group_ids(&diff.added, view.current, &current_parents),
+        view.current,
+        &view.live_root_buses,
+    );
+    let previous_of: BTreeMap<&str, &str> = pairs
+        .iter()
+        .flat_map(|p| p.added.members.iter().zip(&p.previous_ids))
+        .map(|(id, prev)| (id.as_str(), prev.as_str()))
+        .collect();
+
+    let mut signals = Vec::new();
+    let mut consumed: BTreeSet<String> = pairs
+        .iter()
+        .flat_map(|p| p.removed.members.iter().chain(&p.added.members))
+        .cloned()
+        .collect();
+    let unplaced = |ids: &mut dyn Iterator<Item = &String>, consumed: &BTreeSet<String>| {
+        let mut seen = BTreeSet::new();
+        ids.filter(|id| !consumed.contains(*id) && seen.insert(id.as_str()))
+            .cloned()
+            .collect::<Vec<String>>()
+    };
+
+    let removed = unplaced(&mut diff.removed.iter(), &consumed);
+    for g in group::group_ids(&removed, view.prior, &prior_parents) {
+        signals.push(event("removed", &g, view.prior, membership_reason, None));
+        consumed.extend(g.members);
     }
-    for id in &diff.added {
-        let s = find(view.current, id).map(|i| &view.current[i]);
-        event("added", id, s, is_notable(s), origin.membership_reason());
+    let reconnects = unplaced(&mut reconnects.iter(), &consumed);
+    for g in group::group_ids(&reconnects, view.current, &current_parents) {
+        signals.push(event(
+            "reconnected",
+            &g,
+            view.current,
+            membership_reason,
+            Some(&g.members),
+        ));
+        consumed.extend(g.members);
     }
-    for id in &diff.state_changed {
-        let s = find(view.current, id).map(|i| &view.current[i]);
-        event("changed", id, s, false, origin.change_reason());
+    for p in &pairs {
+        signals.push(event(
+            "reconnected",
+            &p.added,
+            view.current,
+            membership_reason,
+            Some(&p.previous_ids),
+        ));
     }
+    let added = unplaced(&mut diff.added.iter(), &consumed);
+    for g in group::group_ids(&added, view.current, &current_parents) {
+        signals.push(event("added", &g, view.current, membership_reason, None));
+        consumed.extend(g.members);
+    }
+    let changed = unplaced(&mut diff.state_changed.iter().chain(&renamed), &consumed);
+    for g in group::group_ids(&changed, view.current, &current_parents) {
+        signals.push(event("changed", &g, view.current, change_reason, None));
+        consumed.extend(g.members);
+    }
+
+    // A paired new id compares with its previous self (Pitfall 6): its
+    // previous id carried a verdict of the same family with an equal key.
+    let carried_before = |id: &str, v: &VerdictRef| -> bool {
+        previous_of
+            .get(id)
+            .and_then(|prev| find(view.prior, prev))
+            .is_some_and(|i| {
+                view.prior[i]
+                    .verdicts()
+                    .iter()
+                    .any(|old| old.family == v.family && old.key() == v.key())
+            })
+    };
 
     // Verdict transitions, re-ordered into snapshot order, then family
     // order. A removed entry is not in `current`, so it gets no `cleared`.
@@ -224,7 +372,11 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         (&diff.verdict_updated, "updated"),
         (&diff.verdict_cleared, "cleared"),
     ] {
-        for c in list {
+        // A raised-only family (`fault`) never fires `cleared` (spec 8.1).
+        for c in list
+            .iter()
+            .filter(|c| change != "cleared" || !c.family.is_raised_only())
+        {
             transitions.insert((c.id.as_str(), c.family), change);
         }
     }
@@ -249,6 +401,7 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
             } else {
                 now.iter()
                     .find(|v| v.family == family)
+                    .filter(|v| change != "raised" || !carried_before(&id, v))
                     .map(|v| (v, view.since.get(&key)))
             };
             if let Some((v, since)) = found {
@@ -262,6 +415,17 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         }
     }
     signals
+}
+
+/// `reason` of membership events (`added`, `removed`, `reconnected`) and of
+/// `changed` events: `resume` for every kind inside the resume window
+/// (D-04, D-13), else the [`Origin`] reasons.
+fn reasons(origin: Origin, resumed: bool) -> (&'static str, &'static str) {
+    if resumed {
+        ("resume", "resume")
+    } else {
+        (origin.membership_reason(), origin.change_reason())
+    }
 }
 
 /// `notable` of an added or removed entry: `false` when its port is
@@ -862,6 +1026,8 @@ mod tests {
                 generation: 5,
                 since: &f.since,
                 prior_since: &f.prior_since,
+                resumed: false,
+                live_root_buses: BTreeSet::new(),
             },
             &f.diff,
             origin,
@@ -1024,5 +1190,83 @@ mod tests {
                 verdict: verdict_map(&cam_rate, 5),
             }]
         );
+    }
+
+    #[test]
+    fn v6_cleared_raised_only_verdict_plans_no_verdict_changed() {
+        let mut f = fixture();
+        let baseline = plan(&f, Origin::Hotplug);
+        let charging = verdict(&f.prior[2], Family::Charging);
+        f.diff.verdict_cleared.push(VerdictChange {
+            family: Family::Fault,
+            ..change("typec:port1", Family::Charging, &charging)
+        });
+        let signals = plan(&f, Origin::Hotplug);
+        assert!(!signals
+            .iter()
+            .any(|s| matches!(s, Signal::VerdictChanged { family, .. } if family == "fault")));
+        assert_eq!(signals, baseline);
+
+        // A diff whose only content is that transition plans nothing.
+        f.diff = SnapshotDiff {
+            verdict_cleared: vec![VerdictChange {
+                family: Family::Fault,
+                ..change("typec:port1", Family::Charging, &charging)
+            }],
+            ..Default::default()
+        };
+        assert!(plan(&f, Origin::Hotplug).is_empty());
+    }
+
+    /// D-04, D-13: a refresh inside the resume window reports every
+    /// `DevicesChanged` with `reason` `resume` and `notable` false, whatever
+    /// the origin; the signals are otherwise the same, in the same order.
+    #[test]
+    fn v6_resumed_refresh_reports_reason_resume_and_nothing_notable() {
+        let f = fixture();
+        for origin in [Origin::Hotplug, Origin::Timer, Origin::Method] {
+            let resumed = plan_v6_view(
+                &V6View {
+                    current: &f.current,
+                    prior: &f.prior,
+                    generation: 5,
+                    since: &f.since,
+                    prior_since: &f.prior_since,
+                    resumed: true,
+                    live_root_buses: BTreeSet::new(),
+                },
+                &f.diff,
+                origin,
+            );
+            let plain = plan(&f, origin);
+            assert_eq!(resumed.len(), plain.len());
+            let mut events = 0;
+            for (r, p) in resumed.iter().zip(&plain) {
+                match (r, p) {
+                    (
+                        Signal::DevicesChanged {
+                            generation,
+                            kind,
+                            root_id,
+                            members,
+                            detail: d,
+                        },
+                        Signal::DevicesChanged {
+                            generation: pg,
+                            kind: pk,
+                            root_id: pr,
+                            members: pm,
+                            ..
+                        },
+                    ) => {
+                        events += 1;
+                        assert_eq!((generation, kind, root_id, members), (pg, pk, pr, pm));
+                        assert_eq!(*d, detail(false, "resume"), "{kind} {origin:?}");
+                    }
+                    _ => assert_eq!(r, p),
+                }
+            }
+            assert_eq!(events, 3);
+        }
     }
 }

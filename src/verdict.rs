@@ -45,8 +45,9 @@ pub enum Family {
     /// External monitor mode: the live KMS mode against the monitor's EDID
     /// top mode, on `display` entries. Never names the cable.
     Display,
-    /// Mid-session fault hints, raised only. No producer yet: Phase 8 adds
-    /// it.
+    /// Mid-session fault hints (LIVE-02): hub-port over-current and
+    /// re-enumeration under an attached Type-C partner. Raised only: never
+    /// `cleared` ([`Family::is_raised_only`]).
     Fault,
     /// Bus-powered hub budget against the children's declared draw.
     HubPower,
@@ -78,6 +79,13 @@ impl Family {
             Family::Fault => "fault",
             Family::HubPower => "hub_power",
         }
+    }
+
+    /// `true` for a raised-only family (spec 8.1): its verdict is raised
+    /// and updated, but disappears with its entry or its connection and
+    /// never fires `cleared`. Only [`Family::Fault`].
+    pub fn is_raised_only(self) -> bool {
+        matches!(self, Family::Fault)
     }
 
     /// Position of this family in [`Family::ALL`].
@@ -420,6 +428,7 @@ const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[
     crate::trust::producer,
     network,
     display,
+    fault,
 ];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
@@ -463,6 +472,44 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
         facts.push(("companion_missing".to_string(), FactValue::Bool(true)));
     }
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
+}
+
+/// `fault` producer (spec 7.2): from [`DeviceSummary::fault`], which only
+/// fault tracking fills (the daemon, never the one-shot CLI). Raised only
+/// ([`Family::is_raised_only`]). The wording is hedged (ROADMAP Phase 8
+/// SC3): it reports what the kernel counted during this session, names no
+/// cause, suggests no remedy and states no number (the count is a fact).
+fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
+    let hint = s.fault.as_ref()?;
+    // Over-current wins when both apply (D-11).
+    let (code, severity, summary, detail, fact) = match hint.over_current_count {
+        Some(n) if n > 0 => (
+            "over_current",
+            Severity::Warning,
+            "The hub port reported an over-current condition during this session",
+            "Read from the kernel's over-current counter for this hub port since the \
+             connection was first seen",
+            ("over_current_count", n),
+        ),
+        _ if hint.reenumeration_count > 0 => (
+            "reenumerated",
+            Severity::Notice,
+            "The connection was re-established during this session",
+            "The device enumerated again at the same location while the Type-C partner \
+             stayed attached",
+            ("reenumeration_count", hint.reenumeration_count),
+        ),
+        _ => return None,
+    };
+    Some(VerdictRef {
+        family: Family::Fault,
+        code,
+        severity,
+        culprit: Culprit::Unknown,
+        summary: summary.to_string(),
+        detail: detail.to_string(),
+        facts: vec![(fact.0.to_string(), FactValue::UInt(fact.1))],
+    })
 }
 
 /// `charging` producer (spec 7.2): from the battery-aware
@@ -2161,5 +2208,103 @@ mod tests {
             families,
             [Family::Charging, Family::DataRate, Family::HubPower]
         );
+    }
+
+    fn usb_with_fault(hint: Option<crate::fault::FaultHint>) -> DeviceSummary {
+        let mut s = usb_summary();
+        s.fault = hint;
+        s
+    }
+
+    fn fault_verdict(s: &DeviceSummary) -> Option<VerdictRef> {
+        s.verdicts().into_iter().find(|v| v.family == Family::Fault)
+    }
+
+    #[test]
+    fn fault_over_current_is_a_warning_with_an_unknown_culprit() {
+        let s = usb_with_fault(Some(crate::fault::FaultHint {
+            over_current_count: Some(2),
+            reenumeration_count: 0,
+        }));
+        let v = fault_verdict(&s).expect("fault verdict");
+        assert_eq!(v.code, "over_current");
+        assert_eq!(v.severity, Severity::Warning);
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert_eq!(v.fact("over_current_count"), Some(&FactValue::UInt(2)));
+    }
+
+    #[test]
+    fn fault_publishes_nothing_without_a_rise() {
+        assert!(fault_verdict(&usb_with_fault(None)).is_none());
+        let quiet = usb_with_fault(Some(crate::fault::FaultHint {
+            over_current_count: Some(0),
+            reenumeration_count: 0,
+        }));
+        assert!(fault_verdict(&quiet).is_none());
+    }
+
+    fn hint(over_current: Option<u32>, reenumerations: u32) -> Option<crate::fault::FaultHint> {
+        Some(crate::fault::FaultHint {
+            over_current_count: over_current,
+            reenumeration_count: reenumerations,
+        })
+    }
+
+    #[test]
+    fn fault_reenumerated_is_a_notice_with_an_unknown_culprit() {
+        let v = fault_verdict(&usb_with_fault(hint(None, 1))).expect("fault verdict");
+        assert_eq!(v.code, "reenumerated");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert_eq!(v.fact("reenumeration_count"), Some(&FactValue::UInt(1)));
+        assert!(v.fact("over_current_count").is_none());
+        // A readable counter that did not rise leaves the notice in place.
+        let v = fault_verdict(&usb_with_fault(hint(Some(0), 1))).unwrap();
+        assert_eq!(v.code, "reenumerated");
+    }
+
+    #[test]
+    fn fault_over_current_wins_over_a_reenumeration() {
+        let v = fault_verdict(&usb_with_fault(hint(Some(1), 3))).unwrap();
+        assert_eq!(v.code, "over_current");
+        assert_eq!(v.severity, Severity::Warning);
+        assert!(v.fact("reenumeration_count").is_none());
+    }
+
+    #[test]
+    fn fault_wording_is_hedged_remedy_free_and_states_no_number() {
+        for (h, code, phrase) in [
+            (
+                hint(Some(2), 0),
+                "over_current",
+                "reported an over-current condition",
+            ),
+            (
+                hint(None, 1),
+                "reenumerated",
+                "re-established during this session",
+            ),
+        ] {
+            let v = fault_verdict(&usb_with_fault(h)).unwrap();
+            assert_eq!(v.code, code);
+            assert!(v.summary.contains(phrase), "{}", v.summary);
+            for text in [&v.summary, &v.detail] {
+                assert!(!text.is_empty());
+                assert_remedy_free(text);
+                assert!(!text.to_lowercase().contains("dropped"), "{text}");
+                assert!(!text.bytes().any(|b| b.is_ascii_digit()), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_fault_is_raised_only() {
+        for family in Family::ALL {
+            assert_eq!(
+                family.is_raised_only(),
+                family == Family::Fault,
+                "{family:?}"
+            );
+        }
     }
 }

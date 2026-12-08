@@ -316,6 +316,7 @@ fn summary(info: DisplayInfo) -> DeviceSummary {
         tb_route: None,
         trust: None,
         vendor_db: None,
+        fault: None,
     }
 }
 

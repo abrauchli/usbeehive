@@ -8,9 +8,11 @@
 //! on-battery [`BatteryHold`] with the timer wake it asks for (D-11).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 use std::time::Instant;
 
 use crate::battery::BatteryHold;
+use crate::resume::ResumeDetector;
 use crate::sysfs::manager::{DeviceManager, Snapshot, SnapshotDiff};
 use crate::verdict::Family;
 
@@ -43,12 +45,27 @@ pub struct State {
     /// on-battery hold runs; `None` otherwise. The hot-plug loop hands it to
     /// `run_loop_with` as its timer wake.
     pub battery_wake: Option<Instant>,
+    /// Whether the last refresh fell inside the suspend and resume window
+    /// (LIVE-02, D-13). [`crate::dbus::emit::plan_v6`] then reports every
+    /// Devices6 `DevicesChanged` with `reason` `resume` and `notable`
+    /// false. [`Self::refresh_at`] (and so every [`Self::refresh`]) sets it
+    /// from the clocks, `false` when they cannot be read; tests may also set
+    /// it directly. `false` from [`Self::new`].
+    pub resumed: bool,
+    /// Suspend detection over the clock samples of successive refreshes.
+    resume: ResumeDetector,
 }
 
 impl State {
     /// Build a fresh state around `manager`. The first [`Self::refresh`]
     /// call will treat every device as `added`.
-    pub fn new(manager: DeviceManager) -> Self {
+    ///
+    /// Turns on the manager's fault tracking
+    /// ([`DeviceManager::enable_fault_tracking`], LIVE-02): the daemon's
+    /// state shows mid-session fault hints, while a `DeviceManager` used
+    /// alone (the one-shot CLI) never does.
+    pub fn new(mut manager: DeviceManager) -> Self {
+        manager.enable_fault_tracking();
         State {
             manager,
             previous: Snapshot::default(),
@@ -58,21 +75,71 @@ impl State {
             prior_since: BTreeMap::new(),
             battery_hold: BatteryHold::default(),
             battery_wake: None,
+            resumed: false,
+            resume: ResumeDetector::new(),
+        }
+    }
+
+    /// Queue fault uevent notes (over-current and Type-C partner, see
+    /// [`DeviceManager::note_fault`]) for the fault tracker. Call it before
+    /// [`Self::refresh`]: the notes apply on the next refresh.
+    pub fn note_faults<N>(&mut self, notes: impl IntoIterator<Item = N>)
+    where
+        N: Into<crate::fault::FaultNote>,
+    {
+        for note in notes {
+            self.manager.note_fault(note);
         }
     }
 
     /// Re-enumerate `/sys` through the on-battery hold
-    /// ([`DeviceManager::refresh_with_hold`], storing its wake in
+    /// ([`DeviceManager::refresh_with_hold_and_resume`], storing its wake in
     /// `battery_wake`), advance `previous`, `generation` and
     /// `verdict_since`, and return the diff.
     ///
-    /// The old `previous` moves to `prior` and the old `verdict_since` to
-    /// `prior_since`, so the Devices6 signal planner sees both sides of the
-    /// transition.
+    /// Samples `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` ([`crate::resume::sample`])
+    /// and refreshes through [`Self::refresh_at`], so every refresher (the
+    /// hot-plug loop, its timer, both `Refresh` methods) feeds suspend and
+    /// resume detection (D-13). When the clocks cannot be read, the refresh
+    /// counts as not resumed and the detector keeps its last good sample.
     pub fn refresh(&mut self) -> SnapshotDiff {
-        self.battery_wake = self
-            .manager
-            .refresh_with_hold(&mut self.battery_hold, Instant::now());
+        self.refresh_sampled(crate::resume::sample())
+    }
+
+    /// [`Self::refresh_at`] with `clocks`, or, when the sample failed
+    /// (`None`), a refresh that skips the [`ResumeDetector`] and is not
+    /// resumed.
+    fn refresh_sampled(&mut self, clocks: Option<(Duration, Duration)>) -> SnapshotDiff {
+        match clocks {
+            Some(clocks) => self.refresh_at(clocks),
+            None => self.refresh_resumed(false),
+        }
+    }
+
+    /// [`Self::refresh`] at the given clock sample: `clocks` is
+    /// `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)`.
+    ///
+    /// Sets [`Self::resumed`] from the [`ResumeDetector`], and inside the
+    /// resume window the fault tracker rebases instead of counting
+    /// ([`DeviceManager::refresh_with_hold_and_resume`]). The old `previous` moves
+    /// to `prior` and the old `verdict_since` to `prior_since`, so the
+    /// Devices6 signal planner sees both sides of the transition.
+    ///
+    /// Only [`Self::refresh`] feeds it real clocks; tests pass synthetic
+    /// ones.
+    pub fn refresh_at(&mut self, clocks: (Duration, Duration)) -> SnapshotDiff {
+        let resumed = self.resume.observe(clocks.0, clocks.1);
+        self.refresh_resumed(resumed)
+    }
+
+    /// Refresh with [`Self::resumed`] set to `resumed`.
+    fn refresh_resumed(&mut self, resumed: bool) -> SnapshotDiff {
+        self.resumed = resumed;
+        self.battery_wake = self.manager.refresh_with_hold_and_resume(
+            &mut self.battery_hold,
+            Instant::now(),
+            self.resumed,
+        );
         let diff = self.manager.snapshot().diff(&self.previous);
         self.prior = std::mem::replace(&mut self.previous, self.manager.snapshot().clone());
         self.prior_since = self.verdict_since.clone();
@@ -181,6 +248,50 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(next_generation(7, &v5_only), 7);
+    }
+
+    #[test]
+    fn a_new_state_is_not_resumed() {
+        let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
+        assert!(!State::new(DeviceManager::with_sysfs(sysfs)).resumed);
+    }
+
+    #[test]
+    fn refresh_at_follows_the_resume_window() {
+        let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
+        let mut state = State::new(DeviceManager::with_sysfs(sysfs));
+        let at =
+            |boot: f64, mono: f64| (Duration::from_secs_f64(boot), Duration::from_secs_f64(mono));
+        for ((boot, mono), resumed) in [
+            ((100.0, 100.0), false),
+            ((101.5, 101.5), false),
+            ((163.5, 103.5), true),
+            ((168.5, 108.5), true),
+            ((175.5, 115.5), false),
+        ] {
+            state.refresh_at(at(boot, mono));
+            assert_eq!(state.resumed, resumed, "at ({boot}, {mono})");
+        }
+    }
+
+    /// IN-02: a failed clock read used to yield a zero BOOTTIME, and the
+    /// next good sample then read the whole uptime as a suspend.
+    #[test]
+    fn a_failed_clock_sample_never_reads_as_resume() {
+        let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
+        let at =
+            |boot: f64, mono: f64| (Duration::from_secs_f64(boot), Duration::from_secs_f64(mono));
+        let mut state = State::new(DeviceManager::with_sysfs(sysfs));
+        state.refresh_at(at(1000.0, 1000.0));
+        state.refresh_sampled(None);
+        assert!(!state.resumed);
+        state.refresh_at(at(1001.5, 1001.5));
+        assert!(!state.resumed);
+        // A suspend across the failed sample is still seen at the next good
+        // one, measured from the last good one.
+        state.refresh_sampled(None);
+        state.refresh_at(at(1063.0, 1003.0));
+        assert!(state.resumed);
     }
 
     #[test]

@@ -168,6 +168,31 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - Cable goldens: a PD 3.x Cable VDO whose latency field is the reserved 0
   now raises a `reserved_latency` decode warning, so such cables read
   "warned" (LINK-04).
+- Devices6 `DevicesChanged` is one event per group: entries that changed in
+  one refresh fold under their topmost changed ancestor, and a USB 3 dock's
+  two bus trees (SuperSpeed hub and USB 2 companion) and the Type-C port it
+  is plugged into are one group. A replug inside the settle window is one
+  `kind` `reconnected` event whose `detail.previous_ids` lists each member's
+  id before (parallel to `members`; different ids when the dock came back on
+  new bus numbers). Inside the suspend and resume window every event carries
+  `reason` `resume` and `notable` false (LIVE-01).
+- New verdict family `fault` (LIVE-02): `over_current` (`warning`, fact
+  `over_current_count`) and `reenumerated` (`notice`, fact
+  `reenumeration_count`), culprit `unknown`, hedged fixed wording. A `fault`
+  verdict is only raised, never `cleared`: it goes with the entry, or with
+  the partner on a Type-C port. New kernel keys `kernel.over_current_count`
+  (USB entries whose hub port has a readable counter) and
+  `kernel.reenumeration_count` (Type-C ports with a partner, counting
+  re-enumeration events: a dock whose devices renumber together is one);
+  `Features` lists `verdict:fault`. Fault hints appear only in the daemon;
+  the one-shot CLI and `--json` never show them.
+- `usbeehived` waits about 1.5 s (was 500 ms) after the last uevent before it
+  refreshes, so after a hot-plug its signals arrive about a second later. The
+  5 s cap on a steady burst is unchanged; the library `WatchConfig` default
+  stays 500 ms.
+- New JSON field `usb_device.over_current_count` (the hub port's lifetime
+  `over_current_count`) in SnapshotJson and the model JSON, absent without a
+  readable port counter. Devices5 is unchanged: no new key, no new signal.
 
 ### Added
 
@@ -416,6 +441,40 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `summary::is_devices5_id`, `sysfs::reader::read_all_attrs_except` and
   `dbus::v6::runtime_features`.
 
+- **Live events (LIVE-01).** Devices6 `DevicesChanged` reports a dock
+  hot-plug as one grouped `added` or `removed` event rooted at the dock's
+  topmost changed entry, a quick replug as one `reconnected` event with
+  `previous_ids` (also when the dock returns on new bus numbers: a removed
+  and an added group that match by location, headline and SuperSpeed-ness
+  pair up), and everything that changes around a suspend and resume as
+  `reason` `resume`, not notable. The daemon settles a burst for about
+  1.5 s, and suspend is recognized from the gap between CLOCK_BOOTTIME and
+  CLOCK_MONOTONIC (more than 3 s; the resume window lasts 10 s).
+
+- **Fault hints (LIVE-02).** The daemon tracks hub-port over-current
+  counters and `OVER_CURRENT_*` uevents, and re-enumerations of the same
+  device while its Type-C partner stays attached, and publishes them as the
+  hedged `fault` verdict and the two kernel counts. Nothing is counted
+  inside the resume window, counts present before the daemon first saw a
+  port are a baseline, not a fault, and the one-shot CLI never shows a hint.
+  An over-current count ends with its connection: a device gone from its
+  port for more than 10 s, or a different device there, starts afresh, and
+  an over-current reported on a port where no device was seen is dropped.
+  A re-enumeration counts only for a device seen at the previous refresh,
+  never for a device unplugged and plugged back later, and a Type-C partner
+  `add` or `remove` uevent starts a new connection, so a dock replugged
+  inside one settle window raises nothing.
+
+- **Library API for live events and fault hints.** Modules `fault`
+  (`FaultHint`, `FaultTracker`, `FaultNote`, `OverCurrentNote`,
+  `PartnerNote`, `VANISH_ALLOWANCE`, `port_name_to_bus_port`,
+  `MAX_PENDING_NOTES`) and `resume` (`watch` feature: `ResumeDetector`,
+  `sample`, `SUSPEND_GAP`, `RESUME_SETTLE`);
+  `DeviceManager::enable_fault_tracking`, `note_fault` and
+  `refresh_with_resume`; `Watcher::drain_notes` and
+  `WatchConfig::fault_notes`; `dbus::State::note_faults` and `refresh_at`;
+  `Family::is_raised_only`.
+
 ### Changed
 
 - **`TypeCAltMode` gains public fields (breaking, for 0.13).**
@@ -558,6 +617,15 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   note" / "Cable e-marker warning" lines of a port with a trust report are
   replaced by the "Cable trust" line and its flag lines (Devices5 keeps the
   `cable.trust.*` and `cable.decode_warning` keys).
+
+- **New public fields for live events and fault hints (breaking, for
+  0.13).** `UsbDevice::over_current_count`, `DeviceSummary::fault`,
+  `SnapshotDiff::reenumerated`, `WatchConfig::over_current` and
+  `dbus::State::resumed`. Struct literals outside the crate must add them,
+  or use `..Default::default()` where the type has one (`UsbDevice`,
+  `SnapshotDiff`, `WatchConfig`); `State` is built with `State::new` only.
+  `SnapshotDiff::has_generation_events` no longer counts a `cleared` change
+  of a raised-only family (`fault`).
 
 ### Deprecated
 

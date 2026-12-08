@@ -9,6 +9,7 @@
 #   - Devices6.ListDevices and Devices5.ListDevices succeed
 #   - Devices6.GetDevice on an unknown id fails with
 #     org.usbeehive.Error.NoSuchDevice
+#   - the Devices6 Features property lists verdict:fault (LIVE-02)
 #
 # The daemon reads the host's real /sys, so the script asserts shapes and
 # error names, never device counts. Signal delivery needs a real hot-plug
@@ -110,4 +111,12 @@ fi
 grep -q 'org.usbeehive.Error.NoSuchDevice' <<<"$err" ||
     fail "GetDevice error is not org.usbeehive.Error.NoSuchDevice: $err"
 
-echo "dbus-smoke: OK (Devices5 + Devices6 served, Generation $generation)"
+# 6. The Devices6 Features property advertises the fault verdict family.
+features=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
+    --method org.freedesktop.DBus.Properties.Get \
+    org.usbeehive.Devices6 Features 2>&1) ||
+    fail "Devices6 Features unreadable: $features"
+grep -q "'verdict:fault'" <<<"$features" ||
+    fail "Devices6 Features lacks verdict:fault: $features"
+
+echo "dbus-smoke: OK (Devices5 + Devices6 served, Generation $generation, Features lists verdict:fault)"

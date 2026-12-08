@@ -30,7 +30,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
 - [x] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
-- [ ] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
+- [x] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
 - [ ] **Phase 9: Output polish and release** - Source labels, `--report`, the CHANGELOG wire ledger and the 0.13.0 release gate
 
 ## Phase Details
@@ -182,7 +182,15 @@ Plans:
   2. Removing and re-adding a device at the same location with the same name inside the settle window emits one "reconnected" event, not a remove and an add. The daemon debounce is about 1.5 s.
   3. A hub-port `over_current_count` increase, an `OVER_CURRENT_*` uevent, or a re-enumeration (a new device number at the same location) while the Type-C partner stays attached produces a hedged hint such as "the connection was re-established during this session", never "dropped N times". The one-shot CLI shows no hint.
   4. No fault hint appears for events around suspend and resume.
-**Plans**: TBD
+**Plans**: 6/6 plans executed (hardware UAT pending)
+
+Plans:
+- [x] 08-01 grouping core and `SnapshotDiff.reenumerated` (wave 1)
+- [x] 08-02 fault tracker, resume detector, over-current reader (wave 1)
+- [x] 08-03 `fault` verdict, kernel keys, manager hook (wave 2)
+- [x] 08-04 `reconnected` events and resume reason (wave 2)
+- [x] 08-05 daemon wiring, 1.5 s debounce, end-to-end tests (wave 3)
+- [x] 08-06 smoke, docs, release gate (wave 4)
 
 ### Phase 9: Output polish and release
 **Goal**: Users can tell a cable's or charger's claim from a measurement in every output and can turn an odd cable into a ready-to-file report. usbeehive 0.13.0 ships with every wire change documented.
@@ -242,5 +250,5 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 5. Thunderbolt link, data-link verdict and cable trust | 5/5 | Complete (hardware UAT pending) | 2026-12-07 |
 | 6. Network adapters | 3/3 | In Progress | - |
 | 7. Display and DisplayPort lanes | 5/5 | In Progress | - |
-| 8. Live events | 0/TBD | Not started | - |
+| 8. Live events | 6/6 | Complete (hardware UAT pending) | 2026-12-07 |
 | 9. Output polish and release | 0/TBD | Not started | - |

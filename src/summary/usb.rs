@@ -643,6 +643,7 @@ impl DeviceSummary {
             tb_route: None,
             trust: None,
             vendor_db,
+            fault: None,
         }
     }
 }

@@ -69,6 +69,7 @@ impl DeviceSummary {
                 name: r.vendor_name.clone(),
                 source: VendorSource::Kernel,
             }),
+            fault: None,
         }
     }
 }

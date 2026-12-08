@@ -79,8 +79,8 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Live events (LIVE)
 
-- [ ] **LIVE-01**: Notification grouping in `usbeehived`: changed devices fold under their nearest changed ancestor (one event per dock); remove+add at the same location/name within the settle window pairs as "reconnected"; debounce lengthens from 500 ms to about 1.5 s; exposed as a new additive signal
-- [ ] **LIVE-02**: Mid-session fault hints from hub-port `over_current_count` deltas, `OVER_CURRENT_*` uevents and re-enumerations while the Type-C partner stays attached; suppressed across suspend/resume; never worded as "dropped N times"
+- [x] **LIVE-01**: Notification grouping in `usbeehived`: changed devices fold under their nearest changed ancestor (one event per dock); remove+add at the same location/name within the settle window pairs as "reconnected"; debounce lengthens from 500 ms to about 1.5 s; exposed as a new additive signal
+- [x] **LIVE-02**: Mid-session fault hints from hub-port `over_current_count` deltas, `OVER_CURRENT_*` uevents and re-enumerations while the Type-C partner stays attached; suppressed across suspend/resume; never worded as "dropped N times"
 
 ### Output and release (OUT)
 
@@ -160,8 +160,8 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | DISP-01 | Phase 7 | Complete |
 | DISP-02 | Phase 7 | Complete |
 | DISP-03 | Phase 7 | Complete |
-| LIVE-01 | Phase 8 | Pending |
-| LIVE-02 | Phase 8 | Pending |
+| LIVE-01 | Phase 8 | Complete (hardware UAT pending) |
+| LIVE-02 | Phase 8 | Complete (hardware UAT pending) |
 | OUT-01 | Phase 9 | Pending |
 | OUT-02 | Phase 9 | Pending |
 | OUT-03 | Phase 9 | Pending |

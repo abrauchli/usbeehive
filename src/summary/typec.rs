@@ -106,6 +106,7 @@ impl DeviceSummary {
                 .map(|r| r.route.clone()),
             trust: None,
             vendor_db: None,
+            fault: None,
         };
         // The cable vendor through the name databases (LINK-07) and its
         // name from the user's fingerprints file (LINK-08).

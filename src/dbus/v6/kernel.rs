@@ -5,19 +5,34 @@
 //! same [`crate::usb::UsbDevice::quirk_names`] the CLI and Devices5 use.
 //! Every USB entry carries the key, an empty list when the kernel applied
 //! no quirk. A name outside the table is the table's `unknown` row, never
-//! sent raw. The
-//! fault counters (`over_current_count`, `reenumeration_count`) are
-//! Phase 8 (LIVE-02).
+//! sent raw.
+//!
+//! `over_current_count` (`u`) is the number of over-current events the
+//! USB entry's hub port reported since the connection was first seen,
+//! published on USB entries whose hub port counter is readable (0
+//! included). It comes from [`DeviceSummary::fault`], so it is present only
+//! where fault tracking runs (the daemon).
+//!
+//! `reenumeration_count` (`u`) is the number of re-enumeration events
+//! while the port's partner stayed attached: refreshes in which at least
+//! one device behind the partner came back with a new device number (a
+//! dock whose devices all renumber together is one event). It is the only
+//! key a Type-C port carries, and only a port with a partner, while fault
+//! tracking runs (0 included); every other entry without a USB device has
+//! no `kernel` section.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
 
-/// Build the `kernel` section of `s`: USB device and hub entries.
+/// Build the `kernel` section of `s`: USB device and hub entries, and
+/// Type-C ports with a partner while fault tracking runs.
 pub(super) fn kernel(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
 ) -> Option<(&'static str, SectionMap)> {
-    let dev = s.usb_device.as_ref()?;
+    let Some(dev) = s.usb_device.as_ref() else {
+        return typec_port_kernel(s);
+    };
     let quirks: Vec<String> = dev
         .quirk_names()
         .iter()
@@ -25,6 +40,20 @@ pub(super) fn kernel(
         .collect();
     let mut map = SectionMap::new();
     put(&mut map, "quirks", quirks);
+    if let Some(n) = s.fault.and_then(|f| f.over_current_count) {
+        put(&mut map, "over_current_count", n);
+    }
+    Some(("kernel", map))
+}
+
+/// The `kernel` section of a Type-C port: only `reenumeration_count`, and
+/// only on a port with a partner and a fault hint (D-10).
+fn typec_port_kernel(s: &DeviceSummary) -> Option<(&'static str, SectionMap)> {
+    let port = s.typec_port.as_ref()?;
+    port.partner.as_ref()?;
+    let hint = s.fault?;
+    let mut map = SectionMap::new();
+    put(&mut map, "reenumeration_count", hint.reenumeration_count);
     Some(("kernel", map))
 }
 
@@ -66,7 +95,8 @@ pub(super) fn quirk_token(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::typec::TypeCPort;
+    use crate::fault::FaultHint;
+    use crate::typec::{TypeCPartner, TypeCPort};
     use crate::usb::{quirk_names, UsbDevice, USB_QUIRK_NO_BOS, USB_QUIRK_NO_LPM};
     use zbus::zvariant::Value;
 
@@ -98,6 +128,76 @@ mod tests {
         assert_eq!(quirks_of(0), strings(&[]));
         let port = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
         assert!(kernel(&port, &BuildContext::default()).is_none());
+    }
+
+    fn usb_with_fault(hint: Option<FaultHint>) -> DeviceSummary {
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            ..Default::default()
+        });
+        s.fault = hint;
+        s
+    }
+
+    #[test]
+    fn over_current_count_is_published_only_with_a_readable_counter() {
+        let s = usb_with_fault(Some(FaultHint {
+            over_current_count: Some(3),
+            reenumeration_count: 0,
+        }));
+        let (_, map) = kernel(&s, &BuildContext::default()).unwrap();
+        assert!(map.contains_key("quirks"));
+        assert_eq!(
+            u32::try_from(map["over_current_count"].try_clone().unwrap()).unwrap(),
+            3
+        );
+
+        for hint in [
+            None,
+            Some(FaultHint {
+                over_current_count: None,
+                reenumeration_count: 0,
+            }),
+        ] {
+            let (_, map) = kernel(&usb_with_fault(hint), &BuildContext::default()).unwrap();
+            assert!(map.contains_key("quirks"));
+            assert!(!map.contains_key("over_current_count"), "{hint:?}");
+        }
+    }
+
+    #[test]
+    fn reenumeration_count_is_published_on_a_port_with_a_partner() {
+        let with_partner = TypeCPort {
+            partner: Some(TypeCPartner::default()),
+            ..Default::default()
+        };
+        let mut port = DeviceSummary::from_typec_port(&with_partner, None, None, None);
+        port.fault = Some(FaultHint {
+            over_current_count: None,
+            reenumeration_count: 1,
+        });
+        let (name, map) = kernel(&port, &BuildContext::default()).unwrap();
+        assert_eq!(name, "kernel");
+        assert_eq!(map.len(), 1, "only reenumeration_count");
+        assert_eq!(
+            u32::try_from(map["reenumeration_count"].try_clone().unwrap()).unwrap(),
+            1
+        );
+        // 0 is published too: the port is being watched.
+        port.fault = Some(FaultHint::default());
+        let (_, map) = kernel(&port, &BuildContext::default()).unwrap();
+        assert_eq!(
+            u32::try_from(map["reenumeration_count"].try_clone().unwrap()).unwrap(),
+            0
+        );
+
+        // No hint (tracking off): no section.
+        port.fault = None;
+        assert!(kernel(&port, &BuildContext::default()).is_none());
+        // No partner: no section, whatever the hint.
+        let mut bare = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
+        bare.fault = Some(FaultHint::default());
+        assert!(kernel(&bare, &BuildContext::default()).is_none());
     }
 
     #[test]

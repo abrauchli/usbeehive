@@ -169,6 +169,7 @@ fn run_watch(
         subsystems: WATCH_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
         debounce: Duration::from_millis(500),
         max_latency: Duration::from_secs(5),
+        fault_notes: None,
     };
     let mut hold = BatteryHold::default();
     let mut painted: Option<Vec<u8>> = None;
