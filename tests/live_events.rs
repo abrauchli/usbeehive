@@ -16,7 +16,9 @@
 //! - SC2, `reconnected`: a device or the whole dock replugged at the same
 //!   location inside one refresh is one `reconnected` event with
 //!   `previous_ids`; a replug spread over two refreshes stays a `removed`
-//!   then an `added`.
+//!   then an `added`; a dock whose controller comes back on new bus numbers
+//!   pairs into one `reconnected` group naming the old ids, without
+//!   re-raising the verdicts those ids carried.
 //!
 //! Tests read only `DevicesChanged` events and never assert the total
 //! signal count: verdict signals join the same refreshes.
@@ -74,13 +76,34 @@ fn root_hub(root: &Path, bus: u32, speed_mbps: u32, version: &str, product: u16)
 /// each, `usb1-port1` and `usb2-port1`, companions of one receptacle, plus
 /// an empty Type-C `port0`.
 fn root_hubs(r: &Path) {
-    root_hub(r, 1, 480, " 2.00", 0x0002);
-    root_hub(r, 2, 5000, " 3.10", 0x0003);
-    let usb1_port1 = write_hub_port(r, "usb1", "1-0:1.0", "usb1-port1", "configured", "hotplug");
-    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
-    link_port_peer(&usb1_port1, &usb2_port1);
-    link_port_peer(&usb2_port1, &usb1_port1);
+    root_hub_pair(r, 1, 2);
     write_typec_port(r, "port0", &[]);
+}
+
+/// Root hubs `usb<usb2_bus>` (USB 2) and `usb<ss_bus>` (SuperSpeed), each
+/// with a root port 1, the two ports peer-linked as companions of one
+/// receptacle. A root hub already on disk is kept as it is.
+fn root_hub_pair(r: &Path, usb2_bus: u32, ss_bus: u32) {
+    let mut ports = Vec::new();
+    for (bus, speed, version, product) in [
+        (usb2_bus, 480, " 2.00", 0x0002),
+        (ss_bus, 5000, " 3.10", 0x0003),
+    ] {
+        let hub = format!("usb{bus}");
+        if !r.join("bus/usb/devices").join(&hub).exists() {
+            root_hub(r, bus, speed, version, product);
+        }
+        ports.push(write_hub_port(
+            r,
+            &hub,
+            &format!("{bus}-0:1.0"),
+            &format!("usb{bus}-port1"),
+            "configured",
+            "hotplug",
+        ));
+    }
+    link_port_peer(&ports[0], &ports[1]);
+    link_port_peer(&ports[1], &ports[0]);
 }
 
 /// A plain device at `bus_port`, hung off the hub port `port_dir`.
@@ -165,25 +188,59 @@ fn root_port(r: &Path, bus: u32) -> std::path::PathBuf {
 /// LAN adapter `2-1.1`, and its USB 2 companion hub `1-1` with a 12 Mbps
 /// receiver `1-1.2`.
 fn write_dock(r: &Path) {
+    write_dock_on(r, 1, 2);
+}
+
+/// The dock of [`write_dock`] on root port 1 of buses `usb2_bus` (USB 2
+/// half) and `ss_bus` (SuperSpeed half), writing those root hubs and their
+/// peer-linked root ports when missing: hubs `<ss>-1` and `<usb2>-1`
+/// (devnum 2), LAN adapter `<ss>-1.1` and receiver `<usb2>-1.2` (devnum 3).
+fn write_dock_on(r: &Path, usb2_bus: u32, ss_bus: u32) {
+    root_hub_pair(r, usb2_bus, ss_bus);
+    let ss_hub = format!("{ss_bus}-1");
+    let hs_hub = format!("{usb2_bus}-1");
     write_hub(
         r,
-        "2-1",
+        &ss_hub,
         "USB3.1 Hub",
         5000,
         " 3.20",
+        ss_bus,
         2,
-        2,
-        &root_port(r, 2),
+        &root_port(r, ss_bus),
     );
-    write_hub(r, "1-1", "USB2.1 Hub", 480, " 2.10", 1, 2, &root_port(r, 1));
-    let ss_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
-    let hs_port2 = write_hub_port(r, "1-1", "1-1:1.0", "1-1-port2", "configured", "");
+    write_hub(
+        r,
+        &hs_hub,
+        "USB2.1 Hub",
+        480,
+        " 2.10",
+        usb2_bus,
+        2,
+        &root_port(r, usb2_bus),
+    );
+    let ss_port1 = write_hub_port(
+        r,
+        &ss_hub,
+        &format!("{ss_hub}:1.0"),
+        &format!("{ss_hub}-port1"),
+        "configured",
+        "",
+    );
+    let hs_port2 = write_hub_port(
+        r,
+        &hs_hub,
+        &format!("{hs_hub}:1.0"),
+        &format!("{hs_hub}-port2"),
+        "configured",
+        "",
+    );
     write_leaf(
         r,
-        "2-1.1",
+        &format!("{ss_hub}.1"),
         "USB 10/100/1000 LAN",
         5000,
-        2,
+        ss_bus,
         3,
         0xFF,
         "ax88179_178a",
@@ -191,10 +248,10 @@ fn write_dock(r: &Path) {
     );
     write_leaf(
         r,
-        "1-1.2",
+        &format!("{hs_hub}.2"),
         "Unifying Receiver",
         12,
-        1,
+        usb2_bus,
         3,
         0x03,
         "usbhid",
@@ -528,4 +585,90 @@ fn replug_across_two_refreshes_is_removed_then_added() {
     assert_eq!(added[0].1, "usb:2-1");
     assert_eq!(added[0].2, DOCK_MEMBERS);
     assert!(events.iter().all(|e| e.0 != "reconnected"), "{events:?}");
+}
+
+#[test]
+fn dock_returning_on_new_buses_is_one_reconnected_group() {
+    let root = TempRoot::new("live-dock-new-bus");
+    let r = root.path();
+    let mut state = baseline_with_dock(r);
+    // Bus-powered hubs carry a `hub_power` verdict, which must not be
+    // raised again on the new ids.
+    for hub in ["2-1", "1-1"] {
+        write_bm_attributes(r, hub, 0xa0);
+    }
+    state.refresh();
+
+    // The dock's own controller comes back as buses 3 and 4, all inside
+    // one refresh.
+    remove_dock(r);
+    write_dock_on(r, 3, 4);
+    for hub in ["4-1", "3-1"] {
+        write_bm_attributes(r, hub, 0xa0);
+    }
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "4-1");
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let events = devices_changed_events(&signals);
+    let new_members = ["usb:4-1", "usb:3-1", "usb:3-1.2", "usb:4-1.1"];
+    let reconnected: Vec<_> = events.iter().filter(|e| e.0 == "reconnected").collect();
+    assert_eq!(reconnected.len(), 1, "{events:?}");
+    let (_, root_id, members, detail) = reconnected[0];
+    assert_eq!(root_id, "usb:4-1");
+    assert_eq!(members, &new_members);
+    assert_eq!(previous_ids(detail).unwrap(), DOCK_MEMBERS);
+    assert!(!boolean(&detail["notable"]));
+    for e in events.iter().filter(|e| e.0 == "removed" || e.0 == "added") {
+        assert!(
+            !e.2
+                .iter()
+                .any(|id| DOCK_MEMBERS.contains(&id.as_str()) || new_members.contains(&id.as_str())),
+            "{events:?}"
+        );
+    }
+
+    // No `raised` on a new id repeats a verdict its previous id carried.
+    let carried = |new_id: &str| {
+        let prev = DOCK_MEMBERS[new_members.iter().position(|m| *m == new_id).unwrap()];
+        state
+            .prior
+            .summaries
+            .iter()
+            .find(|s| s.id() == prev)
+            .unwrap()
+            .verdicts()
+            .into_iter()
+            .map(|v| {
+                (
+                    v.family.wire_token().to_string(),
+                    v.code.to_string(),
+                    v.severity.wire_token().unwrap_or("unknown").to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let before: usize = new_members.iter().map(|id| carried(id).len()).sum();
+    assert!(before > 0, "the dock carries verdicts to compare");
+    for s in &signals {
+        let Signal::VerdictChanged {
+            id,
+            family,
+            change,
+            verdict,
+        } = s
+        else {
+            continue;
+        };
+        if change != "raised" || !new_members.contains(&id.as_str()) {
+            continue;
+        }
+        let key = (
+            family.clone(),
+            string(&verdict["code"]),
+            string(&verdict["severity"]),
+        );
+        assert!(!carried(id).contains(&key), "{id} re-raised {key:?}");
+    }
 }

@@ -42,7 +42,7 @@ use super::v6::{ov, verdict_map, Devices6Iface, SectionMap};
 use super::{group, DevicesIface, State};
 use crate::summary::DeviceSummary;
 use crate::sysfs::manager::SnapshotDiff;
-use crate::verdict::Family;
+use crate::verdict::{Family, VerdictRef};
 
 /// One D-Bus signal to emit, with owned arguments.
 ///
@@ -200,7 +200,15 @@ pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal
 /// whose headline is the same before and after group into `reconnected`
 /// events whose `previous_ids` equal the member ids (the location kept its
 /// id); ids whose headline changed join `diff.state_changed` as `changed`
-/// (D-07).
+/// (D-07). Removed and added groups that [`group::pair_groups`] pairs (the
+/// same tree back under new bus numbers) follow as `reconnected` events
+/// whose `previous_ids` name the old ids, and leave `removed` and `added`.
+///
+/// Verdicts of a paired new id compare with its previous self (spec 12(c),
+/// Pitfall 6): a `raised` change is skipped when the paired previous id
+/// carried a verdict of the same family with an equal
+/// [`VerdictRef::key`] in `view.prior`. Any other verdict of the new id is
+/// published as usual.
 fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
     if !diff.has_generation_events() {
         return Vec::new();
@@ -257,8 +265,27 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
             before.is_some() && before == headline(view.current, id)
         });
 
+    // A removed group and an added group that are one tree under new ids
+    // (a dock back on new bus numbers) pair into one `reconnected` event;
+    // their ids are placed there, never in `removed` or `added` (D-07).
+    let pairs = group::pair_groups(
+        &group::group_ids(&diff.removed, view.prior, &prior_parents),
+        view.prior,
+        &group::group_ids(&diff.added, view.current, &current_parents),
+        view.current,
+    );
+    let previous_of: BTreeMap<&str, &str> = pairs
+        .iter()
+        .flat_map(|p| p.added.members.iter().zip(&p.previous_ids))
+        .map(|(id, prev)| (id.as_str(), prev.as_str()))
+        .collect();
+
     let mut signals = Vec::new();
-    let mut consumed: BTreeSet<String> = BTreeSet::new();
+    let mut consumed: BTreeSet<String> = pairs
+        .iter()
+        .flat_map(|p| p.removed.members.iter().chain(&p.added.members))
+        .cloned()
+        .collect();
     let unplaced = |ids: &mut dyn Iterator<Item = &String>, consumed: &BTreeSet<String>| {
         let mut seen = BTreeSet::new();
         ids.filter(|id| !consumed.contains(*id) && seen.insert(id.as_str()))
@@ -288,6 +315,15 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         ));
         consumed.extend(g.members);
     }
+    for p in &pairs {
+        signals.push(event(
+            "reconnected",
+            &p.added,
+            view.current,
+            origin.membership_reason(),
+            Some(&p.previous_ids),
+        ));
+    }
     let added = unplaced(&mut diff.added.iter(), &consumed);
     for g in group::group_ids(&added, view.current, &current_parents) {
         signals.push(event(
@@ -310,6 +346,20 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         ));
         consumed.extend(g.members);
     }
+
+    // A paired new id compares with its previous self (Pitfall 6): its
+    // previous id carried a verdict of the same family with an equal key.
+    let carried_before = |id: &str, v: &VerdictRef| -> bool {
+        previous_of
+            .get(id)
+            .and_then(|prev| find(view.prior, prev))
+            .is_some_and(|i| {
+                view.prior[i]
+                    .verdicts()
+                    .iter()
+                    .any(|old| old.family == v.family && old.key() == v.key())
+            })
+    };
 
     // Verdict transitions, re-ordered into snapshot order, then family
     // order. A removed entry is not in `current`, so it gets no `cleared`.
@@ -348,6 +398,7 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
             } else {
                 now.iter()
                     .find(|v| v.family == family)
+                    .filter(|v| change != "raised" || !carried_before(&id, v))
                     .map(|v| (v, view.since.get(&key)))
             };
             if let Some((v, since)) = found {
