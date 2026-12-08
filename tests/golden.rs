@@ -27,10 +27,13 @@
 //! a non-`/sys` path (each USB device in a `model.json` golden pins
 //! `"product_db": ""`).
 //!
-//! The child also gets `USBEEHIVE_USB_IDS` pointing at the pinned
-//! `tests/golden/usb.ids`. Nothing reads that variable yet: it is a harness
-//! pin for the planned `usb.ids` reader (LINK-07), so the goldens stay
-//! host-independent once vendor names come from a `usb.ids` file.
+//! The child also gets two pinned input files, so the goldens stay
+//! host-independent: `USBEEHIVE_USB_IDS` points at `tests/golden/usb.ids`
+//! (read by the `usb.ids` reader, LINK-07) and
+//! `USBEEHIVE_CABLE_FINGERPRINTS` at the synthetic
+//! `tests/golden/cable-fingerprints.json` (the fingerprints reader,
+//! LINK-08). The in-process model snapshot gets the same two files through
+//! `DeviceManager::with_usb_ids` and `with_fingerprints`.
 //!
 //! The output is then normalized:
 //!
