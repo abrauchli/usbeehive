@@ -45,6 +45,13 @@ Out of scope: new subsystems, per-device Devices5 changes, toast logic in usbee,
 - **D-15:** Pure unit tests per module (grouping, pairing, tracker, resume detector, port-name mapping, fault producer wording). Fixture-driven tests in a new `tests/live_events.rs` (dbus feature) build two snapshots of a dock tree and assert the planned signals (one grouped `added`, one `reconnected`, fault raised, no fault around resume, no hint without tracking). `tests/dbus_interface.rs` stays unedited. No new golden scenarios (CLI output is unchanged); the model goldens must not move.
 - **D-16:** Real-hardware checks (dock hot-plug storm, a genuine over-current, suspend/resume on a UCSI laptop) are recorded as pending human UAT.
 
+### Amendments from research (08-RESEARCH.md), resolving its open questions
+- **D-17:** `entry_parents` also links a USB 2 hub tree under its SuperSpeed twin through `port_id` / `port_peer_id`, so a USB 3 dock on two buses folds into one event (SC1). (inferred, research)
+- **D-18:** `OVER_CURRENT_COUNT` is a lifetime counter: effective count = max(sysfs counter - baseline, uevent count - baseline), same baseline. A uevent for a location with no baseline sets baseline = count - 1 (counts as one event). (supersedes D-09's formula)
+- **D-19:** Tracker baselines are kept per location (bus_port) and per Type-C connection, surviving a device vanishing for a refresh (over-current cuts port power). A rebase (counter drop, resume) keeps the count accumulated so far, so a raised `fault` never vanishes without a connection end. (research)
+- **D-20:** One re-enumeration raises `reenumerated` (notice, hedged wording). Suspend time is read from CLOCK_MONOTONIC and CLOCK_BOOTTIME via libc, not `Instant`. Re-enumeration counts only when the same vendor:product comes back at the location. (research, upstream lesson)
+- **D-21:** Plan split suggested by research: wave 1 grouping+diff field, fault+resume modules and fields; wave 2 verdict/kernel/manager hook, plan_v6 rewrite; wave 3 watcher/state/daemon wiring, `tests/live_events.rs`, docs, gate. Plans in one wave share this worktree, so same-file edits go sequentially.
+
 ### Claude's Discretion
 Names of private helpers, test fixture shapes, exact summary/detail sentences within D-11's hedging rules.
 </decisions>
