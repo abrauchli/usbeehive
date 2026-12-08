@@ -31,6 +31,8 @@ use super::error::{Error, Result};
 #[derive(Debug, Clone)]
 pub struct Sysfs {
     root: PathBuf,
+    /// True only for [`Sysfs::linux`]; see [`Sysfs::is_live`].
+    live: bool,
 }
 
 impl Sysfs {
@@ -38,13 +40,17 @@ impl Sysfs {
     pub fn linux() -> Self {
         Sysfs {
             root: PathBuf::from("/sys"),
+            live: true,
         }
     }
 
     /// Bind to an arbitrary root path. Does not validate that the path
     /// exists; useful for tests where the directory is created on the fly.
     pub fn with_root(root: impl Into<PathBuf>) -> Self {
-        Sysfs { root: root.into() }
+        Sysfs {
+            root: root.into(),
+            live: false,
+        }
     }
 
     /// Like [`Sysfs::with_root`], but returns [`Error::InvalidRoot`] if the
@@ -54,7 +60,18 @@ impl Sysfs {
         if !root.is_dir() {
             return Err(Error::InvalidRoot(root));
         }
-        Ok(Sysfs { root })
+        Ok(Sysfs { root, live: false })
+    }
+
+    /// Whether this handle reads the running system: true only for
+    /// [`Sysfs::linux`], false for [`Sysfs::with_root`] and
+    /// [`Sysfs::try_with_root`] even when their path is `/sys`.
+    ///
+    /// Queries that bypass sysfs and ask the host kernel directly, such as
+    /// the `ethtool` feature's link-mode probe, run only on a live handle,
+    /// so `--sysfs-root`, captures and fixtures never read the host.
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 
     /// Sysfs root path supplied at construction.
@@ -340,6 +357,16 @@ mod tests {
     fn write(p: &Path, s: &str) {
         let mut f = fs::File::create(p).unwrap();
         f.write_all(s.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn only_the_linux_handle_is_live() {
+        assert!(Sysfs::linux().is_live());
+        assert!(Sysfs::default().is_live());
+        assert!(!Sysfs::with_root("/sys").is_live());
+        assert!(!Sysfs::try_with_root("/sys").unwrap().is_live());
+        let d = tmp();
+        assert!(!Sysfs::try_with_root(d.path()).unwrap().is_live());
     }
 
     #[test]

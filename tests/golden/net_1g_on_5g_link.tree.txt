@@ -1,0 +1,4 @@
+⟨cyan⟩● usb3⟨/⟩  ⟨dim⟩USB 3.0 root⟨/⟩
+⟨cyan⟩└─ AX88179A⟨/⟩  ⟨dim⟩(enp0s20f0u3: 1 Gbps Ethernet)⟨/⟩
+
+⟨dim⟩Link:⟨/⟩  ⟨bright-magenta⟩●⟨/⟩ ⟨dim⟩40G⟨/⟩  ⟨magenta⟩●⟨/⟩ ⟨dim⟩20G⟨/⟩  ⟨bright-blue⟩●⟨/⟩ ⟨dim⟩10G⟨/⟩  ⟨cyan⟩●⟨/⟩ ⟨dim⟩5G⟨/⟩  ⟨green⟩●⟨/⟩ ⟨dim⟩480M⟨/⟩  ⟨yellow⟩●⟨/⟩ ⟨dim⟩12M⟨/⟩  ⟨gray⟩●⟨/⟩ ⟨dim⟩1.5M⟨/⟩   ⟨dim⟩⟨italic⟩italic⟨/⟩⟨dim⟩ = hub⟨/⟩

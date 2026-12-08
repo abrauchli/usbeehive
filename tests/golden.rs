@@ -103,6 +103,12 @@ const SCENARIOS: &[&str] = &[
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
     "hostile_strings",
+    "net_2g5_on_usb2_port",
+    "net_1g_on_5g_link",
+    "net_link_down",
+    "net_wireless_dongle",
+    "net_pcie_nic",
+    "net_behind_usb2_hub",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1041,4 +1047,213 @@ fn hostile_strings() {
     write_typec_partner(r, "port0", "device", &[]);
     link_partner_usb(r, "port0", "1-1");
     render_scenario("hostile_strings", r, true);
+}
+
+// ---- USB network adapters (Phase 6, NET-01) ---------------------------------
+
+/// An RTL8156 2.5 GbE adapter (`0bda:8156`, `r8152`) at `bus_port` that
+/// negotiated `speed_mbps` and advertises SuperSpeed in its BOS.
+fn rtl8156_adapter(r: &Path, bus_port: &str, bus: u32, speed_mbps: u32) {
+    UsbDeviceFixture {
+        bus_port,
+        vendor: 0x0BDA,
+        product: 0x8156,
+        product_name: "USB 10/100/1G/2.5G LAN",
+        manufacturer: "Realtek",
+        serial: "",
+        speed_mbps,
+        max_power_ma: 288,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num: bus,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0,
+            driver: "r8152",
+        }],
+    }
+    .write(r);
+    write_bos(r, bus_port, BOS_LAN_SUPERSPEED);
+}
+
+/// The roadmap case: a 2.5 GbE RTL8156 adapter in a USB 2.0-only port
+/// linked at 480 Mbps while its Ethernet side came up at 2.5 Gbps. The USB
+/// link limits throughput (`usb_link_limits`, culprit unknown).
+#[test]
+fn net_2g5_on_usb2_port() {
+    let root = TempRoot::new("golden-net_2g5_on_usb2_port");
+    let r = root.path();
+    root_hub(r, 2, 480, " 2.00", 0x0002);
+    rtl8156_adapter(r, "2-1", 2, 480);
+    write_usb_netdev(
+        r,
+        &NetdevFixture::up("enp0s20f0u1", "2500"),
+        "2-1",
+        "2-1:1.0",
+    );
+    render_scenario("net_2g5_on_usb2_port", r, false);
+}
+
+/// A 1 GbE AX88179 adapter on a 5 Gbps USB link with a gigabit Ethernet
+/// link: the USB link has headroom, so facts only and no verdict.
+#[test]
+fn net_1g_on_5g_link() {
+    let root = TempRoot::new("golden-net_1g_on_5g_link");
+    let r = root.path();
+    root_hub(r, 3, 5000, " 3.10", 0x0003);
+    UsbDeviceFixture {
+        bus_port: "3-1",
+        vendor: 0x0B95,
+        product: 0x1790,
+        product_name: "AX88179A",
+        manufacturer: "ASIX",
+        serial: "",
+        speed_mbps: 5000,
+        max_power_ma: 248,
+        version: " 3.20",
+        device_class: 0xFF,
+        bus_num: 3,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0,
+            driver: "ax88179_178a",
+        }],
+    }
+    .write(r);
+    write_usb_netdev(
+        r,
+        &NetdevFixture::up("enp0s20f0u3", "1000"),
+        "3-1",
+        "3-1:1.0",
+    );
+    render_scenario("net_1g_on_5g_link", r, false);
+}
+
+/// The 2.5 GbE adapter on a 5 Gbps link with no cable in its RJ45 port:
+/// the kernel reports `speed` -1, `duplex` unknown, `carrier` 0 and
+/// `operstate` down. The interface shows, with no speed, no duplex and no
+/// verdict.
+#[test]
+fn net_link_down() {
+    let root = TempRoot::new("golden-net_link_down");
+    let r = root.path();
+    root_hub(r, 3, 5000, " 3.10", 0x0003);
+    rtl8156_adapter(r, "3-1", 3, 5000);
+    let f = NetdevFixture {
+        ifname: "enp0s20f0u3",
+        net_type: 1,
+        speed: Some("-1"),
+        duplex: Some("unknown"),
+        carrier: Some("0"),
+        operstate: Some("down"),
+        rx_errors: Some("0"),
+        tx_errors: Some("0"),
+    };
+    write_usb_netdev(r, &f, "3-1", "3-1:1.0");
+    render_scenario("net_link_down", r, false);
+}
+
+/// A USB Wi-Fi dongle (RTL8811CU on `rtw88_8821cu`): its netdev is type 1
+/// and hangs off a USB interface, but its `wireless/` directory marks it
+/// Wi-Fi, so no network facts appear.
+#[test]
+fn net_wireless_dongle() {
+    let root = TempRoot::new("golden-net_wireless_dongle");
+    let r = root.path();
+    root_hub(r, 2, 480, " 2.00", 0x0002);
+    UsbDeviceFixture {
+        bus_port: "2-1",
+        vendor: 0x0BDA,
+        product: 0xC811,
+        product_name: "802.11ac NIC",
+        manufacturer: "Realtek",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 500,
+        version: " 2.00",
+        device_class: 0x00,
+        bus_num: 2,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0xFF,
+            driver: "rtw88_8821cu",
+        }],
+    }
+    .write(r);
+    let f = NetdevFixture {
+        ifname: "wlp0s20f0u1",
+        net_type: 1,
+        speed: None,
+        duplex: None,
+        carrier: Some("1"),
+        operstate: Some("up"),
+        rx_errors: Some("0"),
+        tx_errors: Some("0"),
+    };
+    write_wireless_usb_netdev(r, &f, "2-1", "2-1:1.0");
+    render_scenario("net_wireless_dongle", r, false);
+}
+
+/// A desktop's onboard PCIe NIC (`enp38s0` on igb) at 1 Gbps next to an
+/// ordinary USB mouse: the PCIe NIC is not USB, so no network facts appear
+/// anywhere.
+#[test]
+fn net_pcie_nic() {
+    let root = TempRoot::new("golden-net_pcie_nic");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x046D,
+        product: 0xC077,
+        product_name: "USB Optical Mouse",
+        manufacturer: "Logitech",
+        serial: "",
+        speed_mbps: 12,
+        max_power_ma: 100,
+        version: " 2.00",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x03,
+            sub_class: 0x01,
+            protocol: 0x02,
+            driver: "usbhid",
+        }],
+    }
+    .write(r);
+    write_pci_netdev(r, &NetdevFixture::up("enp38s0", "1000"), "0000:26:00.0");
+    render_scenario("net_pcie_nic", r, false);
+}
+
+/// The SuperSpeed AX88179A adapter behind a USB 2.0 hub at 480 Mbps with a
+/// gigabit Ethernet link: the hub holds the USB link below the Ethernet
+/// link, so `usb_link_limits` names the hub (`limiting_hub_id` `usb:2-1`).
+#[test]
+fn net_behind_usb2_hub() {
+    let root = TempRoot::new("golden-net_behind_usb2_hub");
+    let r = root.path();
+    write_adapter_behind_usb2_hub(r, BOS_LAN_SUPERSPEED, true);
+    write_usb_netdev(
+        r,
+        &NetdevFixture::up("enp0s20f0u1u1", "1000"),
+        "2-1.1",
+        "2-1.1:1.0",
+    );
+    render_scenario("net_behind_usb2_hub", r, false);
 }

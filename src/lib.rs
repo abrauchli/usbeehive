@@ -53,6 +53,7 @@
 pub mod bos;
 pub mod cable;
 pub mod diagnostic;
+pub mod net;
 pub mod pd;
 pub mod power;
 pub mod summary;
@@ -73,6 +74,7 @@ pub mod watch;
 pub use bos::{BosCapability, BosDescriptors, DataRateAssessment, DataRateVerdict};
 pub use cable::CableInfo;
 pub use diagnostic::{Bottleneck, ChargingDiagnostic};
+pub use net::NetAdapter;
 pub use power::{PdoType, PowerDataObject, PowerDeliveryPort};
 pub use summary::{Category, DeviceSummary, Status};
 pub use thunderbolt::ThunderboltRouter;
@@ -83,7 +85,7 @@ pub use verdict::{Culprit, Family, Severity, VerdictRef};
 #[cfg(feature = "sysfs")]
 pub use sysfs::{
     error::{Error, Result},
-    manager::{build_summaries, DeviceManager, Snapshot, SnapshotDiff},
+    manager::{build_summaries, build_summaries_with_net, DeviceManager, Snapshot, SnapshotDiff},
     reader::Sysfs,
     typec::ucsi_controller,
 };

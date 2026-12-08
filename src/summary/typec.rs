@@ -91,6 +91,7 @@ impl DeviceSummary {
             typec_port: Some(port.clone()),
             power_delivery: pd,
             cable: cable_info,
+            network: None,
         };
 
         if !port.is_connected() {

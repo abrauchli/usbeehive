@@ -60,6 +60,18 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   signal, but now sends the Devices6 `DevicesChanged` / `VerdictChanged`
   signals for the transitions it consumed; Devices6 `Refresh` sends both
   interfaces' signals (WIRE-04).
+- Devices6 gains a `network` section on a USB Ethernet adapter's entry
+  (`ifname`, `speed_mbps`, `duplex`, `carrier`, `operstate`,
+  `rx_errors_count`, `tx_errors_count`, `adapter_max_mbps`) and
+  `verdicts.network` with the codes `usb_link_limits` (NET-01) and
+  `below_adapter_maximum` (NET-02).
+- `Features` gains `network` and `verdict:network`, and `ethtool` in builds
+  with the `ethtool` feature (NET-01, NET-02).
+- A USB Ethernet adapter's entry gains `network` data in SnapshotJson (both
+  interfaces) and `--json`, and `net.*` CLI properties (NET-01).
+- Devices6 `DevicesChanged` `changed` now also fires when an adapter's
+  Ethernet carrier or speed changes or its interface is renamed; Devices5
+  is unchanged (NET-01).
 
 ### Added
 
@@ -148,6 +160,28 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   fire when the partner offers the DisplayPort (`0xFF01`) or Thunderbolt 3
   (`0x8087`) altmode but none of its entries is active. One SVID never
   carries both its active and its advertised key.
+
+- **USB Ethernet adapters (NET-01).** `Sysfs::usb_net_adapters` reads
+  `/sys/class/net` interfaces whose device is a USB interface and joins
+  them to their USB device (`DeviceSummary.network`, `net::NetAdapter`):
+  link speed, duplex, carrier, operstate and error counters. The `network`
+  verdict `usb_link_limits` (notice) fires when the USB link is slower than
+  the Ethernet link, naming a limiting USB 2.0 hub when there is one. The
+  CLI shows the facts in `--list` and `--json` and an interface hint in the
+  tree.
+
+- **`ethtool` feature (NET-02).** Off by default, not implied by `dbus`;
+  pulls in the optional `rustix` (`net`). It reads each USB adapter's
+  supported and advertised link modes over generic netlink
+  (`ETHTOOL_MSG_LINKMODES_GET`, no root), fills `adapter_max_mbps` and
+  raises `below_adapter_maximum` (notice) when the link is below the
+  advertised maximum and USB is not the limit. It runs on the live `/sys`
+  only, never under `--sysfs-root` or on a capture. Library:
+  `net::ethtool` (pure codec), `Sysfs::is_live`.
+
+- **`usbeehived` follows Ethernet links (NET-01, NET-02).** It watches
+  `net` uevents and re-reads every 5 s while a USB network adapter is
+  present, since the kernel sends no uevent on carrier or speed changes.
 
 ### Changed
 

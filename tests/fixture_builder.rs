@@ -437,3 +437,125 @@ pub fn write_pd_port(root: &Path, port_name: &str, parent_port: i32, source_pdos
         }
     }
 }
+
+/// One `class/net/<ifname>` interface. A `None` value leaves its file out,
+/// which models a read the kernel refuses (an administratively down
+/// interface answers `EINVAL` for `speed`, `duplex` and `carrier`).
+pub struct NetdevFixture<'a> {
+    pub ifname: &'a str,
+    /// `type` (`1` Ethernet, `772` loopback, `65534` none).
+    pub net_type: u32,
+    pub speed: Option<&'a str>,
+    pub duplex: Option<&'a str>,
+    pub carrier: Option<&'a str>,
+    pub operstate: Option<&'a str>,
+    /// `statistics/rx_errors`; `statistics/` exists when either counter is
+    /// given.
+    pub rx_errors: Option<&'a str>,
+    pub tx_errors: Option<&'a str>,
+}
+
+impl<'a> NetdevFixture<'a> {
+    /// A USB Ethernet interface with link up at `speed` Mbps, full duplex,
+    /// and no errors.
+    pub fn up(ifname: &'a str, speed: &'a str) -> Self {
+        NetdevFixture {
+            ifname,
+            net_type: 1,
+            speed: Some(speed),
+            duplex: Some("full"),
+            carrier: Some("1"),
+            operstate: Some("up"),
+            rx_errors: Some("0"),
+            tx_errors: Some("0"),
+        }
+    }
+}
+
+/// Write `class/net/<ifname>/` as a real directory with the fixture's
+/// attribute files; returns it. No `device` link.
+fn write_netdev_dir(root: &Path, f: &NetdevFixture<'_>) -> PathBuf {
+    let dir = root.join("class/net").join(f.ifname);
+    fs::create_dir_all(&dir).unwrap();
+    write_attr(&dir, "type", &f.net_type.to_string());
+    let attrs = [
+        ("speed", f.speed),
+        ("duplex", f.duplex),
+        ("carrier", f.carrier),
+        ("operstate", f.operstate),
+    ];
+    for (name, value) in attrs {
+        if let Some(v) = value {
+            write_attr(&dir, name, v);
+        }
+    }
+    let stats = dir.join("statistics");
+    for (name, value) in [("rx_errors", f.rx_errors), ("tx_errors", f.tx_errors)] {
+        if let Some(v) = value {
+            write_attr(&stats, name, v);
+        }
+    }
+    dir
+}
+
+/// Write a USB Ethernet netdev (an `r8152` or `ax88179_178a` adapter):
+/// `class/net/<ifname>/` with an absolute `device` link to the USB
+/// interface directory `bus/usb/devices/<bus_port>/<iface>`, inside that
+/// interface directory a `subsystem` link to `bus/usb`, and the bus's flat
+/// listing `bus/usb/devices/<iface>` as a relative link to it, as on
+/// `/sys` (both created when missing). The reader reads link text only, so
+/// a dangling target is fine.
+pub fn write_usb_netdev(
+    root: &Path,
+    f: &NetdevFixture<'_>,
+    bus_port: &str,
+    iface: &str,
+) -> PathBuf {
+    let dir = write_netdev_dir(root, f);
+    let if_dir = root.join("bus/usb/devices").join(bus_port).join(iface);
+    fs::create_dir_all(&if_dir).unwrap();
+    let subsystem = if_dir.join("subsystem");
+    if subsystem.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(root.join("bus/usb"), subsystem).unwrap();
+    }
+    let listed = root.join("bus/usb/devices").join(iface);
+    if listed.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(Path::new(bus_port).join(iface), listed).unwrap();
+    }
+    std::os::unix::fs::symlink(&if_dir, dir.join("device")).unwrap();
+    dir
+}
+
+/// Write a USB Wi-Fi dongle's netdev (a `wlx…` rtw88 or mt76 dongle): the
+/// USB variant plus the `wireless/` directory every cfg80211 netdev has.
+pub fn write_wireless_usb_netdev(
+    root: &Path,
+    f: &NetdevFixture<'_>,
+    bus_port: &str,
+    iface: &str,
+) -> PathBuf {
+    let dir = write_usb_netdev(root, f, bus_port, iface);
+    fs::create_dir_all(dir.join("wireless")).unwrap();
+    dir
+}
+
+/// Write a PCIe NIC's netdev (`enp38s0` on igb): the `device` link points
+/// at `devices/pci0000:00/<pci_addr>`, whose `subsystem` links to
+/// `bus/pci`.
+pub fn write_pci_netdev(root: &Path, f: &NetdevFixture<'_>, pci_addr: &str) -> PathBuf {
+    let dir = write_netdev_dir(root, f);
+    let pci_dir = root.join("devices/pci0000:00").join(pci_addr);
+    fs::create_dir_all(&pci_dir).unwrap();
+    let subsystem = pci_dir.join("subsystem");
+    if subsystem.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(root.join("bus/pci"), subsystem).unwrap();
+    }
+    std::os::unix::fs::symlink(&pci_dir, dir.join("device")).unwrap();
+    dir
+}
+
+/// Write a virtual netdev (`docker0`, a bridge or a `veth` pair end): the
+/// attributes only, no `device` link.
+pub fn write_virtual_netdev(root: &Path, f: &NetdevFixture<'_>) -> PathBuf {
+    write_netdev_dir(root, f)
+}

@@ -104,7 +104,10 @@ const TREES: &[(&str, Kind)] = &[
 impl Sysfs {
     /// Copy the sysfs attributes usbeehive reads from this root into `dest`,
     /// as a tree that [`Sysfs::with_root`]`(dest)` enumerates the same way
-    /// (minus the stripped serial numbers).
+    /// (minus the stripped serial numbers), except for USB network adapters:
+    /// `class/net` is not copied (interface names can embed a MAC address,
+    /// D-20), so a replayed capture has no `network` data and no `network`
+    /// verdict.
     ///
     /// `dest` is created when missing. An existing non-empty `dest` (or a
     /// non-directory) is refused with [`io::ErrorKind::AlreadyExists`]

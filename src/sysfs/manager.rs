@@ -2,6 +2,7 @@
 //! [`DeviceSummary`] aggregates.
 
 use crate::cable::CableInfo;
+use crate::net::NetAdapter;
 use crate::power::PowerDeliveryPort;
 use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
@@ -26,6 +27,8 @@ pub struct Snapshot {
     pub thunderbolt_routers: Vec<ThunderboltRouter>,
     /// Plain-English summaries (one per non-root-hub device + one per Type-C port).
     pub summaries: Vec<DeviceSummary>,
+    /// USB Ethernet interfaces observed in `/sys/class/net/`.
+    pub net_adapters: Vec<NetAdapter>,
 }
 
 /// What changed between two [`Snapshot`]s.
@@ -89,12 +92,13 @@ pub struct SnapshotDiff {
     /// verdicts with it and is never listed here. `key` is the last
     /// fingerprint before the verdict cleared.
     pub verdict_cleared: Vec<VerdictChange>,
-    /// Summary ids present in both snapshots whose curated state changed,
-    /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
-    /// `changed`, spec 8.2). A verdict-only change reaches Devices6 as a
-    /// verdict transition, not also as a `changed`. Always a subset of
-    /// [`Self::changed`], whose Devices5 fingerprint keeps
-    /// `usb_link_verdict`.
+    /// Summary ids present in both snapshots whose curated state changed
+    /// by the Devices6 fingerprint (`DevicesChanged` kind `changed`, spec
+    /// 8.2). It drops the data-rate verdict, so a verdict-only change
+    /// reaches Devices6 as a verdict transition, not also as a `changed`,
+    /// and it adds the Ethernet `net.carrier` and `net.speed_mbps` (D-20),
+    /// which the Devices5 fingerprint of [`Self::changed`] never reads.
+    /// Computed independently of `changed`: neither is a subset of the other.
     pub state_changed: Vec<String>,
 }
 
@@ -112,6 +116,7 @@ impl SnapshotDiff {
             && self.verdict_raised.is_empty()
             && self.verdict_updated.is_empty()
             && self.verdict_cleared.is_empty()
+            && self.state_changed.is_empty()
     }
 
     /// `true` exactly for the refreshes that advance the Devices6
@@ -187,13 +192,17 @@ impl Snapshot {
             .map(|s| {
                 (
                     s.id(),
-                    (state_fingerprint(s), state_fingerprint_with(s, false)),
+                    (
+                        state_fingerprint(s),
+                        state_fingerprint_with(s, Fingerprint::Devices6),
+                    ),
                 )
             })
             .collect();
 
         // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`);
-        // `state_changed` drops the verdict for Devices6 (spec 8.2).
+        // `state_changed` uses the Devices6 one (no verdict, plus the
+        // Ethernet carrier and speed; spec 8.2, D-20). Each is judged alone.
         let mut changed = Vec::new();
         let mut state_changed = Vec::new();
         for s in &self.summaries {
@@ -205,10 +214,10 @@ impl Snapshot {
             let Some((prev_fp, prev_state_fp)) = prev_fingerprints.get(&id) else {
                 continue;
             };
+            if state_fingerprint_with(s, Fingerprint::Devices6) != *prev_state_fp {
+                state_changed.push(id.clone());
+            }
             if state_fingerprint(s) != *prev_fp {
-                if state_fingerprint_with(s, false) != *prev_state_fp {
-                    state_changed.push(id.clone());
-                }
                 changed.push(id);
             }
         }
@@ -308,6 +317,10 @@ const VERDICT_PROPERTY_KEY: &str = "usb_link_verdict";
 /// - Also excluded: `port.id`, `port.peer_id`, `port.connect_type`,
 ///   `hub.ports_total`, `hub.power_budget_ma`, `product_db` — static, and a
 ///   change to any of them implies a re-enumeration under a new id anyway.
+/// - No `net.*` key is here: Devices5 is frozen. Devices6 adds
+///   [`DEVICES6_NET_PROPERTY_KEYS`]; `net.operstate` and the error counters
+///   stay out of both, since a counter ticks with traffic and operstate
+///   moves with carrier anyway, so either would make `changed` a heartbeat.
 const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
     "data_role",
     "usb_link_verdict",
@@ -316,20 +329,39 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
     "kernel.quirks",
 ];
 
+/// Ethernet keys only the Devices6 fingerprint reads (D-20): carrier and
+/// negotiated speed, the two link facts a consumer re-reads on, and the
+/// interface name, which a rename (`eth0` to `enx…`, a udev rename at
+/// plug-in) changes in the `network` section. The kernel sends no uevent
+/// for carrier or speed, so the daemon's timer refresh finds them; a
+/// rename comes as a `net` uevent. None of them ticks with traffic.
+const DEVICES6_NET_PROPERTY_KEYS: [&str; 3] = ["net.carrier", "net.ifname", "net.speed_mbps"];
+
+/// Which interface a state fingerprint is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fingerprint {
+    /// Devices5 `DeviceChanged`: keeps `usb_link_verdict`, reads no `net.*`
+    /// key (frozen).
+    Devices5,
+    /// Devices6 `DevicesChanged` `changed`: drops `usb_link_verdict`, adds
+    /// [`DEVICES6_NET_PROPERTY_KEYS`].
+    Devices6,
+}
+
 /// Build a deterministic state fingerprint for [`DeviceSummary`] that covers
 /// only the curated user-visible fields. Raw power magnitudes (`power_in_mw`,
 /// `power_out_mw`, `contract_mw`) and raw-magnitude properties (`pd_contract`,
 /// `charger_max`, `usb_max_power_ma`, …) are deliberately excluded so that
 /// the daemon's ~500ms poll jitter does not wake consumers.
 fn state_fingerprint(s: &crate::summary::DeviceSummary) -> String {
-    state_fingerprint_with(s, true)
+    state_fingerprint_with(s, Fingerprint::Devices5)
 }
 
-/// [`state_fingerprint`] with the data-rate verdict key
-/// (`usb_link_verdict`) included or left out. Devices5 `changed` includes
-/// it; Devices6 `changed` leaves it out, since a verdict-only change reaches
-/// Devices6 as a verdict transition (spec 8.2).
-fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bool) -> String {
+/// [`state_fingerprint`] for one interface. Devices5 `changed` includes the
+/// data-rate verdict key (`usb_link_verdict`); Devices6 `changed` leaves it
+/// out, since a verdict-only change reaches Devices6 as a verdict
+/// transition (spec 8.2), and adds [`DEVICES6_NET_PROPERTY_KEYS`] (D-20).
+fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint) -> String {
     // Active PDO index: position of the active entry in source_capabilities.
     let active_pdo: i32 = s
         .power_delivery
@@ -343,10 +375,16 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
     let mut curated_props: Vec<(&str, &str)> = s
         .properties
         .iter()
-        .filter(|(k, _)| {
-            FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) || k.starts_with("transport.")
+        .filter(|(k, _)| match which {
+            Fingerprint::Devices5 => {
+                FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) || k.starts_with("transport.")
+            }
+            Fingerprint::Devices6 => {
+                (FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) && k != VERDICT_PROPERTY_KEY)
+                    || DEVICES6_NET_PROPERTY_KEYS.contains(&k.as_str())
+                    || k.starts_with("transport.")
+            }
         })
-        .filter(|(k, _)| include_verdict || k != VERDICT_PROPERTY_KEY)
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     curated_props.sort_by_key(|(k, _)| *k);
@@ -412,14 +450,22 @@ impl DeviceManager {
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let summaries =
-            build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
+        let mut net_adapters = self.sysfs.usb_net_adapters();
+        carry_link_maxima(&mut net_adapters, &self.snapshot.net_adapters);
+        let summaries = build_summaries_with_net(
+            &usb_devices,
+            &typec_ports,
+            &pd_ports,
+            &thunderbolt_routers,
+            &net_adapters,
+        );
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,
             pd_ports,
             thunderbolt_routers,
             summaries,
+            net_adapters,
         };
     }
 
@@ -459,6 +505,33 @@ impl DeviceManager {
     }
 }
 
+/// Keep the last known `ethtool` maxima of every adapter in `current` that
+/// has none this round, taken from the same adapter (same `ifname` on the
+/// same `usb_bus_port`) in `previous`.
+///
+/// The probe answers `None` both for a permanent cause (no ethtool family,
+/// `EOPNOTSUPP`) and a transient one (a timeout on a busy host, `EBUSY`
+/// mid-resume, a rename race). Treating one failed round as "no maximum"
+/// would clear `below_adapter_maximum` and raise it again on the next good
+/// probe, each time a `VerdictChanged` signal and a Devices6 generation.
+/// An adapter that was never probed successfully has nothing to carry, and
+/// one that leaves the snapshot, or comes back under another name or
+/// port, starts fresh.
+fn carry_link_maxima(current: &mut [NetAdapter], previous: &[NetAdapter]) {
+    for a in current
+        .iter_mut()
+        .filter(|a| a.adapter_max_mbps.is_none() && a.advertised_max_mbps.is_none())
+    {
+        if let Some(p) = previous
+            .iter()
+            .find(|p| p.ifname == a.ifname && p.usb_bus_port == a.usb_bus_port)
+        {
+            a.adapter_max_mbps = p.adapter_max_mbps;
+            a.advertised_max_mbps = p.advertised_max_mbps;
+        }
+    }
+}
+
 /// Build per-device summaries from the structured snapshot inputs. Public so
 /// callers using a non-sysfs backend can still get the aggregate view.
 ///
@@ -471,10 +544,22 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
+    build_summaries_with_net(usb, ports, pd, tb, &[])
+}
+
+/// [`build_summaries`] plus the USB Ethernet interfaces `net`, which join
+/// their USB device's summary as [`DeviceSummary::network`].
+pub fn build_summaries_with_net(
+    usb: &[UsbDevice],
+    ports: &[TypeCPort],
+    pd: &[PowerDeliveryPort],
+    tb: &[ThunderboltRouter],
+    net: &[NetAdapter],
+) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo);
+    let ctx = BuildContext::with_topology(&topo).with_net_adapters(net);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 
@@ -976,6 +1061,46 @@ mod tests {
         assert!(diff.has_generation_events());
     }
 
+    /// `usb:1-1` before and after, differing only in the `net.*` property
+    /// `key` (`before` to `after`).
+    fn net_only_diff(key: &str, before: &str, after: &str) -> SnapshotDiff {
+        let mut prev = usb_snapshot(&["1-1"]);
+        let mut cur = usb_snapshot(&["1-1"]);
+        prev.summaries[0]
+            .properties
+            .push((key.into(), before.into()));
+        cur.summaries[0].properties.push((key.into(), after.into()));
+        cur.diff(&prev)
+    }
+
+    #[test]
+    fn ethernet_carrier_speed_or_name_change_is_state_changed_only() {
+        for (key, before, after) in [
+            ("net.carrier", "true", "false"),
+            ("net.speed_mbps", "1000", "100"),
+            ("net.ifname", "eth0", "enx00e04c680001"),
+        ] {
+            let diff = net_only_diff(key, before, after);
+            assert_eq!(diff.state_changed, vec!["usb:1-1"], "{key}");
+            // Devices5 is frozen: no `DeviceChanged` for a net fact.
+            assert!(diff.changed.is_empty(), "{key}");
+            assert!(!diff.is_empty(), "{key}");
+            assert!(diff.has_generation_events(), "{key}");
+        }
+    }
+
+    #[test]
+    fn ethernet_counters_and_operstate_change_nothing() {
+        for (key, before, after) in [
+            ("net.rx_errors", "0", "7"),
+            ("net.tx_errors", "0", "7"),
+            ("net.operstate", "up", "down"),
+        ] {
+            let diff = net_only_diff(key, before, after);
+            assert!(diff.is_empty(), "{key}: {diff:?}");
+        }
+    }
+
     #[test]
     fn has_generation_events_covers_entries_state_and_verdicts() {
         use crate::bos::DataRateVerdict as V;
@@ -1018,6 +1143,102 @@ mod tests {
         assert!(diff.state_changed.is_empty());
         assert_eq!(diff.verdict_updated.len(), 1);
         assert!(diff.has_generation_events());
+    }
+
+    fn probed_adapter(ifname: &str, bus_port: &str, max: Option<u32>) -> NetAdapter {
+        NetAdapter {
+            ifname: ifname.into(),
+            usb_bus_port: bus_port.into(),
+            speed_mbps: Some(1000),
+            carrier: Some(true),
+            adapter_max_mbps: max,
+            advertised_max_mbps: max,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn link_maxima_carry_over_a_failed_probe_of_the_same_adapter() {
+        let previous = [
+            probed_adapter("enx0", "2-1", Some(2500)),
+            probed_adapter("enx1", "2-2", Some(5000)),
+        ];
+        let mut current = [
+            // Probe failed this round: keeps 2500.
+            probed_adapter("enx0", "2-1", None),
+            // Same name on another port: a different adapter.
+            probed_adapter("enx1", "2-3", None),
+            // Never seen before.
+            probed_adapter("enx2", "2-4", None),
+        ];
+        carry_link_maxima(&mut current, &previous);
+        assert_eq!(current[0].adapter_max_mbps, Some(2500));
+        assert_eq!(current[0].advertised_max_mbps, Some(2500));
+        assert_eq!(current[1].adapter_max_mbps, None);
+        assert_eq!(current[2].adapter_max_mbps, None);
+
+        // A fresh probe result wins over the previous one.
+        let mut current = [probed_adapter("enx0", "2-1", Some(1000))];
+        carry_link_maxima(&mut current, &previous);
+        assert_eq!(current[0].adapter_max_mbps, Some(1000));
+    }
+
+    #[test]
+    fn a_failed_probe_does_not_flap_below_adapter_maximum() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        let tmp = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbee-mgr-net");
+        let root = tmp.path();
+        let usb = root.join("bus/usb/devices/2-1");
+        let iface = usb.join("2-1:1.0");
+        fs::create_dir_all(&iface).unwrap();
+        for (k, v) in [
+            ("idVendor", "0bda"),
+            ("idProduct", "8156"),
+            ("speed", "5000"),
+        ] {
+            fs::write(usb.join(k), v).unwrap();
+        }
+        symlink(root.join("bus/usb"), iface.join("subsystem")).unwrap();
+        symlink("2-1/2-1:1.0", root.join("bus/usb/devices/2-1:1.0")).unwrap();
+        let net = root.join("class/net/enx0");
+        fs::create_dir_all(&net).unwrap();
+        for (k, v) in [("type", "1"), ("speed", "1000"), ("carrier", "1")] {
+            fs::write(net.join(k), v).unwrap();
+        }
+        symlink("../../../2-1:1.0", net.join("device")).unwrap();
+
+        let verdict = |mgr: &DeviceManager| {
+            mgr.devices()
+                .iter()
+                .find(|s| s.id() == "usb:2-1")
+                .expect("usb:2-1")
+                .verdicts()
+                .into_iter()
+                .find(|v| v.family == Family::Network)
+                .map(|v| v.code)
+        };
+
+        let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+        mgr.refresh();
+        assert_eq!(mgr.snapshot().net_adapters.len(), 1);
+        assert_eq!(verdict(&mgr), None, "a fixture root is never probed");
+
+        // As if the last refresh's probe read a 2.5 Gbps adapter.
+        mgr.snapshot.net_adapters[0].adapter_max_mbps = Some(2500);
+        mgr.snapshot.net_adapters[0].advertised_max_mbps = Some(2500);
+        // This refresh's probe gives nothing (a fixture root, like a
+        // timed-out probe on `/sys`): the maxima and the verdict stay.
+        mgr.refresh();
+        assert_eq!(mgr.snapshot().net_adapters[0].adapter_max_mbps, Some(2500));
+        assert_eq!(verdict(&mgr), Some("below_adapter_maximum"));
+        mgr.refresh();
+        assert_eq!(verdict(&mgr), Some("below_adapter_maximum"));
+
+        // The adapter leaves: nothing is remembered for its return.
+        fs::remove_dir_all(&net).unwrap();
+        mgr.refresh();
+        assert!(mgr.snapshot().net_adapters.is_empty());
     }
 
     #[test]

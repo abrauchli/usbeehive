@@ -30,6 +30,7 @@ The Rust rewrite is forked from
 - **Device type**: HID, Audio, Mass Storage, Hub, etc.
 - **Driver**: which kernel driver is handling the device
 - **Topology**: hub hierarchy showing what's plugged into what
+- **USB Ethernet adapters**: link speed, duplex, carrier, interface state and error counters next to the USB device, with a `usb_link_limits` finding when the USB link is slower than the Ethernet link
 
 ### USB-C ports (additional detail)
 - **Port roles**: data role (host/device), power role (source/sink)
@@ -129,6 +130,7 @@ consumers pull in only what they need.
 | `sysfs` | yes | `Sysfs` handle + `DeviceManager` — Linux `/sys` enumeration with injectable root. |
 | `watch` | yes | libudev hotplug monitor: `watch::Watcher` + `watch::run_loop`. |
 | `cli` | yes | The `usbeehive` binary (clap + JSON / text rendering). |
+| `ethtool` | no | Reads each USB Ethernet adapter's supported link modes over generic netlink, without root, adding `adapter_max_mbps` and the `below_adapter_maximum` finding (implies `sysfs`; skipped under `--sysfs-root`). |
 | `dbus` | no | `usbeehive::dbus` interface module + the `usbeehived` daemon binary publishing `org.usbeehive.Devices6` and the deprecated `org.usbeehive.Devices5` on the session bus (implies `watch`). |
 
 Library-only consumers can drop the binary deps:
@@ -217,10 +219,11 @@ Each entry is a typed core plus named sections,
 `(ssssssa{sv})` = `(id, category, status, headline, subtitle, icon,
 sections)`. Sections are dictionaries keyed by section name: `identity`,
 `link`, `topology` (including hub depth), `power` (including the PDO list),
-`typec`, `cable`, `trust`, `kernel` and `verdicts`. Enum values are
+`typec`, `cable`, `trust`, `network`, `kernel` and `verdicts`. Enum values are
 lower_snake_case tokens (`unknown` when the daemon cannot map a value),
 an absent key means unknown, and a flag known to be false is sent as
-`false`. Every verdict (`data_rate`, `charging`, `hub_power`) uses one
+`false`. Every verdict (`data_rate`, `charging`, `hub_power`, `network`
+with `usb_link_limits` and `below_adapter_maximum`) uses one
 envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
 `facts`, `since_generation`. Clients ignore keys, sections and tokens they
 do not know.
@@ -328,8 +331,13 @@ required for basic info:
 | `/sys/class/typec/` | USB-C port state: connection, roles, cable e-marker, partner identity |
 | `/sys/class/usb_power_delivery/` | PD negotiation: PDO list from charger, active profile, PPS ranges |
 | `/sys/class/power_supply/ucsi-source-psy-*` | Live `voltage_now × current_now` charging readout |
+| `/sys/class/net/` | USB Ethernet adapters: speed, duplex, carrier, operstate, error counters |
 
 Hotplug uses `libudev` to detect connect/disconnect events in real time.
+
+With the `ethtool` feature, usbeehive also asks the kernel's `ethtool`
+generic-netlink family for each USB Ethernet adapter's link modes (the
+unprivileged `ETHTOOL_MSG_LINKMODES_GET` query), on the live system only.
 
 Cable speed and power decoding follow the USB Power Delivery spec, ported
 from the original WhatCable's Swift implementation; the Cable VDO layout
@@ -352,6 +360,14 @@ strings as they are, with standard JSON escaping only.
   lie about their capabilities.
 - **Vendor name lookup is not exhaustive.** Common vendors are recognized;
   others show the hex VID.
+- **Network facts can lag.** The kernel sends no uevent when an Ethernet
+  link's carrier or speed changes, so `usbeehived` re-reads every 5 s
+  while a USB network adapter is present. CLI `--watch` re-renders only on
+  USB and Type-C events, so its network facts can be as old as the last
+  such event. Container `net` uevents (Docker bridges, veths) may trigger
+  daemon refreshes that change nothing. `--capture-sysfs` does not copy
+  `/sys/class/net` (interface names can embed a MAC address), so a
+  replayed capture shows no network facts.
 
 ## Credits
 

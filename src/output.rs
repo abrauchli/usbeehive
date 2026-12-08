@@ -8,7 +8,7 @@ use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
-use usbeehive::{DeviceManager, LinkSpeed};
+use usbeehive::{DeviceManager, Family, LinkSpeed, NetAdapter};
 
 /// Escape a device-supplied string for the terminal.
 ///
@@ -103,6 +103,15 @@ fn property_label(key: &str) -> String {
         // Kernel workarounds and hardware-database name.
         "kernel.quirks" => "Kernel workaround".into(),
         "product_db" => "Model (USB database)".into(),
+        // USB network adapter (crate::net). Kernel facts, not verdicts.
+        "net.ifname" => "Network interface".into(),
+        "net.speed_mbps" => "Ethernet speed (Mbps)".into(),
+        "net.duplex" => "Duplex".into(),
+        "net.carrier" => "Carrier".into(),
+        "net.operstate" => "Interface state".into(),
+        "net.rx_errors" => "RX errors".into(),
+        "net.tx_errors" => "TX errors".into(),
+        "net.adapter_max_mbps" => "Adapter maximum (Mbps)".into(),
         other => other.into(),
     }
 }
@@ -263,6 +272,17 @@ fn print_text_iter<W: Write>(
                 writeln!(w, "    {DIM}{}{RESET}", term(&diag.detail))?;
             }
         }
+        // The network verdict as one finding line. A `notice`, so no
+        // warning glyph.
+        for v in dev.verdicts() {
+            if v.family != Family::Network {
+                continue;
+            }
+            writeln!(w, "  {DIM}• {RESET}Network: {}", term(&v.summary))?;
+            if !v.detail.is_empty() {
+                writeln!(w, "    {DIM}{}{RESET}", term(&v.detail))?;
+            }
+        }
         if let Some(pd) = &dev.power_delivery {
             if !pd.source_capabilities.is_empty() {
                 writeln!(w, "  {BOLD}Charger profiles:{RESET}")?;
@@ -321,6 +341,7 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     }
 
     let usb = mgr.usb_devices();
+    let net = &mgr.snapshot().net_adapters;
     let roots = tree_roots(usb);
     if roots.is_empty() {
         if !printed_anything {
@@ -337,7 +358,7 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
         if last_was_root_block {
             writeln!(w)?;
         }
-        print_root(w, root)?;
+        print_root(w, root, net)?;
         last_was_root_block = true;
     }
 
@@ -382,7 +403,22 @@ fn write_power_lines<W: Write>(w: &mut W, power: &PowerSummary) -> io::Result<()
     Ok(())
 }
 
-fn print_root<W: Write>(w: &mut W, dev: &UsbDevice) -> io::Result<()> {
+/// The dim tree hint of a USB device that carries a network interface:
+/// `(<ifname>: <speed> Ethernet)`, or `(<ifname>: no Ethernet link)` when
+/// the carrier is not up or the speed is unknown. Empty without one. The
+/// ifname is user-settable, so it is escaped.
+fn net_hint(net: &[NetAdapter], dev: &UsbDevice) -> String {
+    let Some(n) = usbeehive::net::pick_for_usb(net, &dev.bus_port) else {
+        return String::new();
+    };
+    let link = match n.speed_label() {
+        Some(speed) if n.carrier == Some(true) => format!("{speed} Ethernet"),
+        _ => "no Ethernet link".to_string(),
+    };
+    format!("  {DIM}({}: {link}){RESET}", term(&n.ifname))
+}
+
+fn print_root<W: Write>(w: &mut W, dev: &UsbDevice, net: &[NetAdapter]) -> io::Result<()> {
     let color = speed_color(dev.link_speed_tier());
     if dev.is_root_hub {
         writeln!(
@@ -393,11 +429,16 @@ fn print_root<W: Write>(w: &mut W, dev: &UsbDevice) -> io::Result<()> {
         )?;
     } else {
         let style = if dev.is_hub { ITALIC } else { "" };
-        writeln!(w, "{color}{style}{}{RESET}", term(&dev.display_name()))?;
+        writeln!(
+            w,
+            "{color}{style}{}{RESET}{}",
+            term(&dev.display_name()),
+            net_hint(net, dev)
+        )?;
     }
     let n = dev.children.len();
     for (i, child) in dev.children.iter().enumerate() {
-        print_branch(w, child, "", i + 1 == n, dev)?;
+        print_branch(w, child, "", i + 1 == n, dev, net)?;
     }
     Ok(())
 }
@@ -408,6 +449,7 @@ fn print_branch<W: Write>(
     prefix: &str,
     last: bool,
     parent: &UsbDevice,
+    net: &[NetAdapter],
 ) -> io::Result<()> {
     let connector = if last { "└─ " } else { "├─ " };
     let color = speed_color(dev.link_speed_tier());
@@ -421,6 +463,7 @@ fn print_branch<W: Write>(
             hint = format!("  {DIM}({cls}){RESET}");
         }
     }
+    hint.push_str(&net_hint(net, dev));
 
     // Compare the raw names for the hint above; escape only for printing.
     let name = term(&name);
@@ -429,7 +472,7 @@ fn print_branch<W: Write>(
     let next_prefix = format!("{prefix}{DIM}{}{RESET}", if last { "   " } else { "│  " });
     let n = dev.children.len();
     for (i, child) in dev.children.iter().enumerate() {
-        print_branch(w, child, &next_prefix, i + 1 == n, dev)?;
+        print_branch(w, child, &next_prefix, i + 1 == n, dev, net)?;
     }
     Ok(())
 }
@@ -510,6 +553,49 @@ fn raw_to_value(map: &std::collections::BTreeMap<String, String>) -> Value {
         out.insert(k.clone(), Value::String(v.clone()));
     }
     Value::Object(out)
+}
+
+/// The `--json` `network` object of a USB device carrying `n`.
+fn network_json(dev: &DeviceSummary, n: &NetAdapter) -> Value {
+    let mut net = Map::new();
+    net.insert("ifname".into(), Value::String(n.ifname.clone()));
+    if let Some(v) = n.speed_mbps {
+        net.insert("speedMbps".into(), Value::Number(v.into()));
+    }
+    if let Some(d) = &n.duplex {
+        net.insert("duplex".into(), Value::String(d.clone()));
+    }
+    if let Some(c) = n.carrier {
+        net.insert("carrier".into(), Value::Bool(c));
+    }
+    if let Some(o) = &n.operstate {
+        net.insert("operstate".into(), Value::String(o.clone()));
+    }
+    for (k, v) in [
+        ("rxErrors", n.rx_errors),
+        ("txErrors", n.tx_errors),
+        ("adapterMaxMbps", n.adapter_max_mbps),
+    ] {
+        if let Some(v) = v {
+            net.insert(k.into(), Value::Number(v.into()));
+        }
+    }
+    if let Some(v) = dev
+        .verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Network)
+    {
+        net.insert(
+            "verdict".into(),
+            json!({
+                "code": v.code,
+                "severity": v.severity.wire_token(),
+                "summary": v.summary,
+                "detail": v.detail,
+            }),
+        );
+    }
+    Value::Object(net)
 }
 
 pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
@@ -626,6 +712,12 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         if let Ok(v) = serde_json::to_value(a) {
             obj.insert("dataRate".into(), v);
         }
+    }
+
+    // USB network adapter: kernel facts, each only when known, plus the
+    // network verdict. Absent (not null) without an adapter.
+    if let Some(n) = &dev.network {
+        obj.insert("network".into(), network_json(dev, n));
     }
 
     if let Some(tc) = &dev.typec_port {
@@ -1099,7 +1191,7 @@ mod tests {
             ..Default::default()
         };
         let mut buf = Vec::new();
-        print_root(&mut buf, &root).unwrap();
+        print_root(&mut buf, &root, &[]).unwrap();
         let out = strip_formatter_sgr(&String::from_utf8(buf).unwrap());
         assert!(!out.chars().any(|c| c != '\n' && in_escape_set(c)), "{out}");
         // One line for the root, one for the child.
@@ -1119,5 +1211,36 @@ mod tests {
         // serde escapes C0 itself; RLO stays raw; no `\u{..}` text appears.
         assert!(text.contains("HA\\u001b[2J\\r\\nFAKE\u{202e}Z"), "{text}");
         assert!(!text.contains("\\u{"), "{text}");
+    }
+
+    #[test]
+    fn net_hint_escapes_the_interface_name() {
+        let dev = UsbDevice {
+            bus_port: "2-1".into(),
+            ..Default::default()
+        };
+        let mut n = NetAdapter {
+            ifname: "eth\u{1b}[2J\u{202e}x".into(),
+            usb_bus_port: "2-1".into(),
+            speed_mbps: Some(2500),
+            carrier: Some(true),
+            ..Default::default()
+        };
+        let hint = net_hint(std::slice::from_ref(&n), &dev);
+        assert!(
+            hint.contains("eth\\u{1B}[2J\\u{202E}x: 2.5 Gbps Ethernet"),
+            "{hint}"
+        );
+        assert!(!hint.contains('\u{202e}'), "{hint}");
+        assert_eq!(
+            hint.matches('\u{1b}').count(),
+            2,
+            "only DIM and RESET: {hint}"
+        );
+
+        n.carrier = Some(false);
+        let hint = net_hint(std::slice::from_ref(&n), &dev);
+        assert!(hint.contains(": no Ethernet link)"), "{hint}");
+        assert!(net_hint(&[], &dev).is_empty());
     }
 }

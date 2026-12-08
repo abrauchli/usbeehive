@@ -581,6 +581,13 @@ impl DeviceSummary {
             properties.push(("product_db".into(), dev.product_db.clone()));
         }
 
+        // The USB Ethernet interface this device carries (Phase 6, NET-01).
+        // Every key is present only when the kernel reported its value.
+        let network = crate::net::pick_for_usb(ctx.net_adapters, &dev.bus_port).cloned();
+        if let Some(n) = &network {
+            push_net_properties(&mut properties, n);
+        }
+
         DeviceSummary {
             category: if dev.is_hub {
                 Category::Hub
@@ -608,8 +615,30 @@ impl DeviceSummary {
             typec_port: None,
             power_delivery: None,
             cable: None,
+            network,
         }
     }
+}
+
+/// The `net.*` properties of a USB Ethernet interface, in a fixed order,
+/// each only when known.
+fn push_net_properties(properties: &mut Vec<(String, String)>, n: &crate::net::NetAdapter) {
+    properties.push(("net.ifname".into(), n.ifname.clone()));
+    let mut put = |key: &str, value: Option<String>| {
+        if let Some(v) = value {
+            properties.push((key.into(), v));
+        }
+    };
+    put("net.speed_mbps", n.speed_mbps.map(|v| v.to_string()));
+    put("net.duplex", n.duplex.clone());
+    put("net.carrier", n.carrier.map(|v| v.to_string()));
+    put("net.operstate", n.operstate.clone());
+    put("net.rx_errors", n.rx_errors.map(|v| v.to_string()));
+    put("net.tx_errors", n.tx_errors.map(|v| v.to_string()));
+    put(
+        "net.adapter_max_mbps",
+        n.adapter_max_mbps.map(|v| v.to_string()),
+    );
 }
 
 #[cfg(test)]
