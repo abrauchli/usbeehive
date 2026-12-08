@@ -5,8 +5,9 @@
 //! rule). Qualification reads link **text** only, never a canonical path:
 //! the kernel follows the intermediate `device` link during path lookup,
 //! so `<if>/device/subsystem` names the bus of the device the interface
-//! hangs off. That works the same on `/sys`, on a capture and on a fixture
-//! with dangling links.
+//! hangs off. That works the same on `/sys` and on a fixture with
+//! dangling links. A `--capture-sysfs` capture has no `class/net` (D-20,
+//! see [`Sysfs::capture_into`]), so it lists no adapter.
 //!
 //! Exclusions: a `wireless/` directory or a `phy80211` link marks a Wi-Fi
 //! interface (a USB Wi-Fi dongle included); a `device` link to anything but
@@ -17,8 +18,8 @@
 //! ([`Sysfs::is_live`]), each qualifying adapter's `adapter_max_mbps` and
 //! `advertised_max_mbps` come from an unprivileged generic-netlink
 //! link-mode query (`sysfs/ethtool.rs`). Without the feature, on a
-//! `--sysfs-root`, a capture or a fixture, both stay `None`, so fixture
-//! output never depends on the host.
+//! `--sysfs-root` or a fixture, both stay `None`, so fixture output never
+//! depends on the host.
 //!
 //! Assumption (A4): every USB network driver binds its netdev to a USB
 //! **interface** (`2-1:1.0`). A driver that binds it to the USB device
