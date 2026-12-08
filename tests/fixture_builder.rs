@@ -500,9 +500,11 @@ fn write_netdev_dir(root: &Path, f: &NetdevFixture<'_>) -> PathBuf {
 
 /// Write a USB Ethernet netdev (an `r8152` or `ax88179_178a` adapter):
 /// `class/net/<ifname>/` with an absolute `device` link to the USB
-/// interface directory `bus/usb/devices/<bus_port>/<iface>` and, inside that
-/// interface directory, a `subsystem` link to `bus/usb` (created when
-/// missing). The reader reads link text only, so a dangling target is fine.
+/// interface directory `bus/usb/devices/<bus_port>/<iface>`, inside that
+/// interface directory a `subsystem` link to `bus/usb`, and the bus's flat
+/// listing `bus/usb/devices/<iface>` as a relative link to it, as on
+/// `/sys` (both created when missing). The reader reads link text only, so
+/// a dangling target is fine.
 pub fn write_usb_netdev(
     root: &Path,
     f: &NetdevFixture<'_>,
@@ -515,6 +517,10 @@ pub fn write_usb_netdev(
     let subsystem = if_dir.join("subsystem");
     if subsystem.symlink_metadata().is_err() {
         std::os::unix::fs::symlink(root.join("bus/usb"), subsystem).unwrap();
+    }
+    let listed = root.join("bus/usb/devices").join(iface);
+    if listed.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(Path::new(bus_port).join(iface), listed).unwrap();
     }
     std::os::unix::fs::symlink(&if_dir, dir.join("device")).unwrap();
     dir

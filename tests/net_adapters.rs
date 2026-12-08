@@ -210,6 +210,42 @@ fn pcie_thunderbolt_and_virtual_netdevs_are_skipped() {
     assert!(adapters(r).is_empty());
 }
 
+/// Real sysfs links are relative: `class/net/<if>/device` reads
+/// `../../../2-1:1.0`, a target that does not exist next to a fixture's
+/// `class/net`. Only the link text is read, and the bus comes from the
+/// root's own `bus/usb/devices/2-1:1.0`, so the adapter still joins.
+#[test]
+fn a_relative_device_link_qualifies_by_its_text() {
+    let root = TempRoot::new("net-relative");
+    let r = root.path();
+    rtl8156(r, "2-1", 5000);
+    let dir = fixture_builder::write_usb_netdev(
+        r,
+        &NetdevFixture::up("enx00e04c680001", "1000"),
+        "2-1",
+        "2-1:1.0",
+    );
+    std::fs::remove_file(dir.join("device")).unwrap();
+    std::os::unix::fs::symlink("../../../2-1:1.0", dir.join("device")).unwrap();
+
+    let list = adapters(r);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].usb_bus_port, "2-1");
+}
+
+/// An interface-shaped `device` link whose name this root's USB bus does
+/// not list is no USB adapter, wherever the link points (here a host
+/// path, which is never followed).
+#[test]
+fn an_interface_the_usb_bus_does_not_list_is_skipped() {
+    let root = TempRoot::new("net-unlisted");
+    let r = root.path();
+    let dir = r.join("class/net/enx0");
+    fixture_builder::write_attr(&dir, "type", "1");
+    std::os::unix::fs::symlink("/sys/bus/usb/devices/2-1:1.0", dir.join("device")).unwrap();
+    assert!(adapters(r).is_empty());
+}
+
 #[test]
 fn non_ethernet_types_are_skipped() {
     let root = TempRoot::new("net-type");

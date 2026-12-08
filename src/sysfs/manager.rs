@@ -1200,12 +1200,13 @@ mod tests {
             fs::write(usb.join(k), v).unwrap();
         }
         symlink(root.join("bus/usb"), iface.join("subsystem")).unwrap();
+        symlink("2-1/2-1:1.0", root.join("bus/usb/devices/2-1:1.0")).unwrap();
         let net = root.join("class/net/enx0");
         fs::create_dir_all(&net).unwrap();
         for (k, v) in [("type", "1"), ("speed", "1000"), ("carrier", "1")] {
             fs::write(net.join(k), v).unwrap();
         }
-        symlink(&iface, net.join("device")).unwrap();
+        symlink("../../../2-1:1.0", net.join("device")).unwrap();
 
         let verdict = |mgr: &DeviceManager| {
             mgr.devices()

@@ -2,12 +2,15 @@
 //!
 //! [`Sysfs::usb_net_adapters`] walks `class/net` and keeps only the
 //! interfaces that belong to a USB device (see [`crate::net`] for the join
-//! rule). Qualification reads link **text** only, never a canonical path:
-//! the kernel follows the intermediate `device` link during path lookup,
-//! so `<if>/device/subsystem` names the bus of the device the interface
-//! hangs off. That works the same on `/sys` and on a fixture with
-//! dangling links. A `--capture-sysfs` capture has no `class/net` (D-20,
-//! see [`Sysfs::capture_into`]), so it lists no adapter.
+//! rule). Qualification reads link **text** only and never follows the
+//! interface's `device` link: its target's last component names the
+//! device (`2-1:1.0`), and the bus comes from the USB bus's own listing,
+//! `bus/usb/devices/<name>/subsystem` under this root. On `/sys` the
+//! `device` link is relative (`../../../2-1:1.0`); on a fixture it may be
+//! absolute or dangling. Either way only its text is read, so a
+//! `--sysfs-root` never reaches a host path through it. A
+//! `--capture-sysfs` capture has no `class/net` (D-20, see
+//! [`Sysfs::capture_into`]), so it lists no adapter.
 //!
 //! Exclusions: a `wireless/` directory or a `phy80211` link marks a Wi-Fi
 //! interface (a USB Wi-Fi dongle included); a `device` link to anything but
@@ -44,9 +47,10 @@ impl Sysfs {
     /// feature on a live root, each adapter's link-mode maxima are filled
     /// too.
     pub fn usb_net_adapters(&self) -> Vec<NetAdapter> {
+        let usb_devices = self.usb_devices_dir();
         let mut out: Vec<NetAdapter> = reader::subdirs(self.root().join("class/net"))
             .iter()
-            .filter_map(|dir| read_adapter(dir))
+            .filter_map(|dir| read_adapter(dir, &usb_devices))
             .collect();
         out.sort_by(|a, b| a.ifname.cmp(&b.ifname));
         #[cfg(feature = "ethtool")]
@@ -63,8 +67,9 @@ impl Sysfs {
 }
 
 /// One `class/net/<if>` directory as a [`NetAdapter`], or `None` when it
-/// does not qualify as a USB Ethernet interface.
-fn read_adapter(dir: &Path) -> Option<NetAdapter> {
+/// does not qualify as a USB Ethernet interface. `usb_devices` is the
+/// root's `bus/usb/devices`.
+fn read_adapter(dir: &Path, usb_devices: &Path) -> Option<NetAdapter> {
     let ifname = dir.file_name()?.to_string_lossy().into_owned();
     if reader::read_int(dir.join("type")) != Some(ARPHRD_ETHER) {
         return None;
@@ -78,7 +83,7 @@ fn read_adapter(dir: &Path) -> Option<NetAdapter> {
     }
     let device = reader::link_target_name(&reader::read_link(dir.join("device"))?)?;
     let usb_bus_port = usb_interface_parent(&device)?;
-    if reader::resolve_link(dir.join("device/subsystem")).as_deref() != Some("usb") {
+    if reader::resolve_link(usb_devices.join(&device).join("subsystem")).as_deref() != Some("usb") {
         return None;
     }
     let stats = dir.join("statistics");
