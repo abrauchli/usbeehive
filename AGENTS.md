@@ -235,7 +235,7 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext` |
 | `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
 | `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
-| `src/fault.rs` | `FaultTracker`: per-location over-current counts, `OVER_CURRENT_*` uevent notes, re-enumerations under a Type-C partner, `FaultHint` |
+| `src/fault.rs` | `FaultTracker`: per-location over-current counts, `OVER_CURRENT_*` and Type-C partner uevent notes (`FaultNote`), re-enumerations under a Type-C partner, `FaultHint` |
 | `src/resume.rs` | `ResumeDetector` + `sample`: suspend from the CLOCK_BOOTTIME / CLOCK_MONOTONIC gap (`SUSPEND_GAP`, `RESUME_SETTLE`) |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
 | `src/sysfs/manager.rs` | `DeviceManager` + `Snapshot` |

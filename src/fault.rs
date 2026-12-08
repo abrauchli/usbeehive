@@ -48,11 +48,16 @@
 //!   plus the same for its companion twin on the other bus (the kernel links
 //!   only one half of a USB 3 partner, and a partner may sit behind an
 //!   internal hub, `2-2.1`). USB-A devices never count.
-//! - One count when a device already seen comes back with a new
-//!   `(bus_num, dev_num)` and the same `vid:pid`; a different `vid:pid` is a
-//!   user swapping devices, not a fault. A device absent for a refresh keeps
-//!   its record, so its return still counts.
+//! - One count when a device seen at the previous observation is there
+//!   again with a new `(bus_num, dev_num)` and the same `vid:pid`; a
+//!   different `vid:pid` is a user swapping devices, not a fault. A device
+//!   absent at the previous observation primes afresh on return: a device
+//!   unplugged and plugged back later is not a fault, and a hint is better
+//!   missed than wrong.
 //! - A partner detach or (re)attach starts a new connection: counts reset.
+//!   A [`PartnerNote`] (the partner's `add` or `remove` uevent) does the
+//!   same when the snapshots never show the port without a partner, as
+//!   for a dock replugged inside one settle window.
 //!
 //! # Resume
 //!
@@ -118,6 +123,61 @@ impl OverCurrentNote {
         }
         let count = count.parse().ok()?;
         Some(OverCurrentNote { bus_port, count })
+    }
+}
+
+/// A Type-C partner registered on or unregistered from a port (a `typec`
+/// `add` or `remove` uevent of a `typec_partner` device): that port's
+/// partner connection ended or began, whatever the next snapshot shows.
+///
+/// A dock unplugged and plugged back inside one settle window looks
+/// continuously attached in the snapshots; this note is what tells the
+/// tracker it was a new connection, so its devices' new device numbers are
+/// not counted as re-enumerations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartnerNote {
+    /// The Type-C port's name, e.g. `"port0"` for partner `port0-partner`.
+    pub port_name: String,
+}
+
+impl PartnerNote {
+    /// Parse a partner uevent: `devtype` must be `typec_partner` and
+    /// `sysname` `port<digits>-partner` (the kernel's `"%s-partner"` after
+    /// the port name, at most 10 digits). Anything else is `None`. The
+    /// caller checks that the action is `add` or `remove`.
+    pub fn from_uevent(devtype: &str, sysname: &str) -> Option<Self> {
+        if devtype != "typec_partner" {
+            return None;
+        }
+        let port_name = sysname.strip_suffix("-partner")?;
+        let number = port_name.strip_prefix("port")?;
+        if number.len() > 10 || !is_digits(number) {
+            return None;
+        }
+        Some(PartnerNote {
+            port_name: port_name.to_string(),
+        })
+    }
+}
+
+/// One uevent fact queued for [`FaultTracker::note`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FaultNote {
+    /// A hub port reported over-current.
+    OverCurrent(OverCurrentNote),
+    /// A Type-C partner came or went.
+    Partner(PartnerNote),
+}
+
+impl From<OverCurrentNote> for FaultNote {
+    fn from(note: OverCurrentNote) -> Self {
+        FaultNote::OverCurrent(note)
+    }
+}
+
+impl From<PartnerNote> for FaultNote {
+    fn from(note: PartnerNote) -> Self {
+        FaultNote::Partner(note)
     }
 }
 
@@ -214,6 +274,9 @@ impl OcState {
     }
 }
 
+/// `bus_port` to `(bus_num, dev_num, vendor_id, product_id)`.
+type Seen = BTreeMap<String, (u32, u32, u16, u16)>;
+
 /// Re-enumeration bookkeeping for one Type-C partner connection.
 #[derive(Debug, Default)]
 struct Session {
@@ -225,8 +288,8 @@ struct Session {
     /// Kept for the whole connection, so a twin absent for an observation
     /// still covers its tree.
     tops: BTreeSet<String>,
-    /// `bus_port` to `(bus_num, dev_num, vendor_id, product_id)` last seen.
-    seen: BTreeMap<String, (u32, u32, u16, u16)>,
+    /// The partner's devices at the latest observation.
+    seen: Seen,
     /// Re-enumerations counted per `bus_port`.
     counts: BTreeMap<String, u32>,
 }
@@ -270,20 +333,33 @@ pub struct FaultTracker {
     over_current: BTreeMap<String, OcState>,
     /// Pending uevent notes: location to the highest count seen.
     notes: BTreeMap<String, u32>,
+    /// Pending partner notes: Type-C ports whose partner came or went.
+    partner_notes: BTreeSet<String>,
     /// Re-enumeration sessions by Type-C `port_name`.
     sessions: BTreeMap<String, Session>,
 }
 
 impl FaultTracker {
-    /// Queue one over-current uevent for the next [`FaultTracker::observe`].
+    /// Queue one uevent note ([`OverCurrentNote`] or [`PartnerNote`]) for
+    /// the next [`FaultTracker::observe`].
     ///
-    /// Notes coalesce per location to the highest count; at most
-    /// [`MAX_PENDING_NOTES`] distinct locations are queued.
-    pub fn note(&mut self, note: OverCurrentNote) {
-        if let Some(c) = self.notes.get_mut(&note.bus_port) {
-            *c = (*c).max(note.count);
-        } else if self.notes.len() < MAX_PENDING_NOTES {
-            self.notes.insert(note.bus_port, note.count);
+    /// Over-current notes coalesce per location to the highest count, and
+    /// partner notes per port; at most [`MAX_PENDING_NOTES`] distinct
+    /// locations and as many ports are queued.
+    pub fn note(&mut self, note: impl Into<FaultNote>) {
+        match note.into() {
+            FaultNote::OverCurrent(note) => {
+                if let Some(c) = self.notes.get_mut(&note.bus_port) {
+                    *c = (*c).max(note.count);
+                } else if self.notes.len() < MAX_PENDING_NOTES {
+                    self.notes.insert(note.bus_port, note.count);
+                }
+            }
+            FaultNote::Partner(note) => {
+                if self.partner_notes.len() < MAX_PENDING_NOTES {
+                    self.partner_notes.insert(note.port_name);
+                }
+            }
         }
     }
 
@@ -306,7 +382,7 @@ impl FaultTracker {
             .collect();
 
         self.observe_over_current(&present, rebase_only, resumed, now);
-        self.observe_sessions(summaries, &present, rebase_only, resumed);
+        self.observe_sessions(summaries, &present, rebase_only);
         self.primed = true;
     }
 
@@ -405,7 +481,6 @@ impl FaultTracker {
         summaries: &[DeviceSummary],
         present: &BTreeMap<&str, &UsbDevice>,
         rebase_only: bool,
-        resumed: bool,
     ) {
         // Type-C ports with a partner, by port name, with the partner's
         // `usb_name`. A port without one (or gone) ends its session.
@@ -418,8 +493,13 @@ impl FaultTracker {
                     .map(|partner| (p.port_name.as_str(), partner.usb_name.as_str()))
             })
             .collect();
-        self.sessions
-            .retain(|name, _| partners.contains_key(name.as_str()));
+        // A partner that came or went since the last observation ends its
+        // session even when the port has a partner again (a dock replugged
+        // inside one settle window): the session below starts afresh.
+        let partner_notes = std::mem::take(&mut self.partner_notes);
+        self.sessions.retain(|name, _| {
+            partners.contains_key(name.as_str()) && !partner_notes.contains(name)
+        });
         for (name, usb_name) in &partners {
             let session = self.sessions.entry((*name).to_string()).or_default();
             if !session.usb_name.is_empty() && session.usb_name != *usb_name {
@@ -435,26 +515,27 @@ impl FaultTracker {
             }
         }
 
+        // `seen` holds the devices of the previous observation only: a
+        // device absent at that observation primes afresh on return, so a
+        // device unplugged and plugged back later is never counted.
+        let mut previous: BTreeMap<String, Seen> = self
+            .sessions
+            .iter_mut()
+            .map(|(name, s)| (name.clone(), std::mem::take(&mut s.seen)))
+            .collect();
         for (loc, dev) in present {
-            let Some(session) = self.sessions.values_mut().find(|s| s.covers(loc)) else {
+            let Some((name, session)) = self.sessions.iter_mut().find(|(_, s)| s.covers(loc))
+            else {
                 continue;
             };
             let now = (dev.bus_num, dev.dev_num, dev.vendor_id, dev.product_id);
-            let prev = session.seen.insert((*loc).to_string(), now);
+            session.seen.insert((*loc).to_string(), now);
+            let prev = previous.get_mut(name).and_then(|seen| seen.remove(*loc));
             let renumbered = prev.is_some_and(|p| (p.0, p.1) != (now.0, now.1));
             let same_device = prev.is_some_and(|p| (p.2, p.3) == (now.2, now.3));
             if renumbered && same_device && !rebase_only {
                 let c = session.counts.entry((*loc).to_string()).or_default();
                 *c = c.saturating_add(1);
-            }
-        }
-
-        if resumed {
-            // A device that returns after the resume window primes afresh.
-            for session in self.sessions.values_mut() {
-                session
-                    .seen
-                    .retain(|loc, _| present.contains_key(loc.as_str()));
             }
         }
     }
@@ -1174,8 +1255,10 @@ mod tests {
         );
     }
 
+    /// WR-04 (2): a device unplugged from an attached dock and plugged back
+    /// later (absent at an observation in between) is not a fault.
     #[test]
-    fn a_device_absent_for_one_observe_counts_on_return() {
+    fn a_device_absent_at_the_previous_observe_primes_afresh() {
         let mut t = FaultTracker::default();
         let p = || Some(port0(Some("2-1")));
         let hub = at("2-1", 2, 0x2109);
@@ -1188,9 +1271,69 @@ mod tests {
         );
         obs(&mut t, p(), std::slice::from_ref(&hub), false, "2-1.1");
         assert_eq!(
-            obs(&mut t, p(), &[hub, at("2-1.1", 4, 0x0bda)], false, "2-1.1"),
+            obs(
+                &mut t,
+                p(),
+                &[hub.clone(), at("2-1.1", 4, 0x0bda)],
+                false,
+                "2-1.1"
+            ),
+            (Some(0), Some(0))
+        );
+        // Present at the previous observation: a new number counts.
+        assert_eq!(
+            obs(&mut t, p(), &[hub, at("2-1.1", 5, 0x0bda)], false, "2-1.1"),
             (Some(1), Some(1))
         );
+    }
+
+    /// WR-04 (1): a dock replugged inside one settle window looks
+    /// continuously attached; the partner's uevent note starts a new
+    /// connection, so its devices' new numbers count nothing.
+    #[test]
+    fn a_partner_note_starts_a_new_connection() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        let dock = |n| [at("2-1", n, 0x2109), at("2-1.1", n + 1, 0x0bda)];
+        obs(&mut t, p(), &dock(2), false, "2-1.1");
+        assert_eq!(obs(&mut t, p(), &dock(4), false, "2-1.1").0, Some(1));
+        // Unplugged and plugged back between two refreshes.
+        t.note(PartnerNote::from_uevent("typec_partner", "port0-partner").unwrap());
+        assert_eq!(
+            obs(&mut t, p(), &dock(6), false, "2-1.1"),
+            (Some(0), Some(0))
+        );
+        // A note for another port leaves this one alone.
+        t.note(PartnerNote {
+            port_name: "port1".into(),
+        });
+        assert_eq!(obs(&mut t, p(), &dock(8), false, "2-1.1").0, Some(1));
+    }
+
+    #[test]
+    fn partner_notes_parse_only_typec_partners() {
+        assert_eq!(
+            PartnerNote::from_uevent("typec_partner", "port12-partner"),
+            Some(PartnerNote {
+                port_name: "port12".into()
+            })
+        );
+        for (devtype, sysname) in [
+            ("typec_port", "port0"),
+            ("typec_cable", "port0-cable"),
+            ("typec_partner", "port0"),
+            ("typec_partner", "port-partner"),
+            ("typec_partner", "portx-partner"),
+            ("typec_partner", "port0-partner-x"),
+            ("typec_partner", "port12345678901-partner"),
+            ("", "port0-partner"),
+        ] {
+            assert_eq!(
+                PartnerNote::from_uevent(devtype, sysname),
+                None,
+                "{devtype:?} {sysname:?}"
+            );
+        }
     }
 
     #[test]

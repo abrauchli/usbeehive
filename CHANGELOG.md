@@ -192,14 +192,19 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   An over-current count ends with its connection: a device gone from its
   port for more than 10 s, or a different device there, starts afresh, and
   an over-current reported on a port where no device was seen is dropped.
+  A re-enumeration counts only for a device seen at the previous refresh,
+  never for a device unplugged and plugged back later, and a Type-C partner
+  `add` or `remove` uevent starts a new connection, so a dock replugged
+  inside one settle window raises nothing.
 
 - **Library API for live events and fault hints.** Modules `fault`
-  (`FaultHint`, `FaultTracker`, `OverCurrentNote`, `VANISH_ALLOWANCE`,
-  `port_name_to_bus_port`, `MAX_PENDING_NOTES`) and `resume` (`watch`
-  feature: `ResumeDetector`, `sample`, `SUSPEND_GAP`, `RESUME_SETTLE`);
-  `DeviceManager::enable_fault_tracking`, `note_over_current` and
-  `refresh_with_resume`; `Watcher::drain_notes`;
-  `dbus::State::note_over_current` and `refresh_at`;
+  (`FaultHint`, `FaultTracker`, `FaultNote`, `OverCurrentNote`,
+  `PartnerNote`, `VANISH_ALLOWANCE`, `port_name_to_bus_port`,
+  `MAX_PENDING_NOTES`) and `resume` (`watch` feature: `ResumeDetector`,
+  `sample`, `SUSPEND_GAP`, `RESUME_SETTLE`);
+  `DeviceManager::enable_fault_tracking`, `note_fault` and
+  `refresh_with_resume`; `Watcher::drain_notes` and
+  `WatchConfig::fault_notes`; `dbus::State::note_faults` and `refresh_at`;
   `Family::is_raised_only`.
 
 ### Changed

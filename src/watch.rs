@@ -82,7 +82,7 @@ use std::time::{Duration, Instant};
 
 use udev::MonitorBuilder;
 
-use crate::fault::OverCurrentNote;
+use crate::fault::{FaultNote, OverCurrentNote, PartnerNote};
 
 /// Outcome of a single [`Watcher::wait`] call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,18 +143,19 @@ impl Watcher {
     /// value confirms that at least one matching kernel event arrived.
     /// Most callers can ignore the count and just re-enumerate.
     ///
-    /// Over-current notes carried by the events are discarded; use
+    /// Fault notes carried by the events are discarded; use
     /// [`Watcher::drain_notes`] to keep them.
     pub fn drain(&mut self) -> usize {
         self.drain_notes().0
     }
 
     /// Consume any pending events, like [`Watcher::drain`], and also return
-    /// an [`OverCurrentNote`] for every event that carries both
-    /// `OVER_CURRENT_PORT` and `OVER_CURRENT_COUNT` (the kernel's hub-port
-    /// over-current uevent). Events whose two values do not parse give no
-    /// note but still count.
-    pub fn drain_notes(&mut self) -> (usize, Vec<OverCurrentNote>) {
+    /// the [`FaultNote`]s they carry: an [`OverCurrentNote`] for every event
+    /// that carries both `OVER_CURRENT_PORT` and `OVER_CURRENT_COUNT` (the
+    /// kernel's hub-port over-current uevent), and a [`PartnerNote`] for
+    /// every `add` or `remove` of a `typec` partner. Events that give no
+    /// note still count.
+    pub fn drain_notes(&mut self) -> (usize, Vec<FaultNote>) {
         let mut count = 0;
         let mut notes = Vec::new();
         for event in self.socket.iter() {
@@ -163,7 +164,19 @@ impl Watcher {
                 event.property_value("OVER_CURRENT_PORT"),
                 event.property_value("OVER_CURRENT_COUNT"),
             ) {
-                notes.push(note);
+                notes.push(note.into());
+            }
+            let add_or_remove = matches!(
+                event.event_type(),
+                udev::EventType::Add | udev::EventType::Remove
+            );
+            if let Some(note) = partner_note_from(
+                add_or_remove,
+                event.subsystem(),
+                event.devtype(),
+                event.sysname(),
+            ) {
+                notes.push(note.into());
             }
         }
         (count, notes)
@@ -334,22 +347,22 @@ pub struct WatchConfig {
     /// Upper bound from the first pending event to its refresh, however
     /// often events keep arriving.
     pub max_latency: Duration,
-    /// Where over-current notes ([`Watcher::drain_notes`]) go, sent as the
-    /// events arrive, before the refresh they trigger. A bounded channel,
-    /// because the loop must never block on it: a full or closed channel
-    /// drops the notes. `None` drops them all.
-    pub over_current: Option<SyncSender<OverCurrentNote>>,
+    /// Where fault notes ([`Watcher::drain_notes`]: over-current and Type-C
+    /// partner uevents) go, sent as the events arrive, before the refresh
+    /// they trigger. A bounded channel, because the loop must never block on
+    /// it: a full or closed channel drops the notes. `None` drops them all.
+    pub fault_notes: Option<SyncSender<FaultNote>>,
 }
 
 impl Default for WatchConfig {
-    /// `usb` + `typec`, 500 ms debounce, 5 s max latency, no over-current
+    /// `usb` + `typec`, 500 ms debounce, 5 s max latency, no fault-note
     /// sink.
     fn default() -> Self {
         WatchConfig {
             subsystems: WatcherConfig::default().subsystems,
             debounce: Duration::from_millis(500),
             max_latency: Duration::from_secs(5),
-            over_current: None,
+            fault_notes: None,
         }
     }
 }
@@ -361,11 +374,26 @@ fn note_from(port: Option<&OsStr>, count: Option<&OsStr>) -> Option<OverCurrentN
     OverCurrentNote::from_uevent(port?.to_str()?, count?.to_str()?)
 }
 
+/// The partner note of one uevent: `Some` only for an `add` or `remove`
+/// (`add_or_remove`) in the `typec` subsystem whose `DEVTYPE` and sysname
+/// parse ([`PartnerNote::from_uevent`]).
+fn partner_note_from(
+    add_or_remove: bool,
+    subsystem: Option<&OsStr>,
+    devtype: Option<&OsStr>,
+    sysname: &OsStr,
+) -> Option<PartnerNote> {
+    if !add_or_remove || subsystem? != "typec" {
+        return None;
+    }
+    PartnerNote::from_uevent(devtype?.to_str()?, sysname.to_str()?)
+}
+
 /// Send `notes` to `sink` without blocking: stop at the first note the
 /// channel cannot take (full or disconnected) and drop the rest. Never
 /// `send`: the daemon drains the receiver on the thread that runs this
 /// loop, so a blocking send would deadlock.
-fn forward_notes(sink: Option<&SyncSender<OverCurrentNote>>, notes: Vec<OverCurrentNote>) {
+fn forward_notes(sink: Option<&SyncSender<FaultNote>>, notes: Vec<FaultNote>) {
     let Some(sink) = sink else {
         return;
     };
@@ -436,7 +464,7 @@ fn poll_timeout_ms(deadline: Option<Instant>, now: Instant) -> i32 {
 ///     subsystems: vec!["usb".into(), "typec".into()],
 ///     debounce: Duration::from_millis(500),
 ///     max_latency: Duration::from_secs(5),
-///     over_current: None,
+///     fault_notes: None,
 /// };
 /// run_loop_with(config, |reason| {
 ///     println!("refresh because: {reason:?}");
@@ -497,7 +525,7 @@ where
         }
         if (pfds[0].revents & libc::POLLIN) != 0 {
             let (_, notes) = watcher.drain_notes();
-            forward_notes(config.over_current.as_ref(), notes);
+            forward_notes(config.fault_notes.as_ref(), notes);
             timing.on_event(Instant::now());
         }
         if let Some(reason) = timing.due(Instant::now()) {
@@ -681,7 +709,7 @@ mod tests {
         assert_eq!(cfg.subsystems, vec!["usb".to_string(), "typec".to_string()]);
         assert_eq!(cfg.debounce, Duration::from_millis(500));
         assert_eq!(cfg.max_latency, Duration::from_secs(5));
-        assert!(cfg.over_current.is_none());
+        assert!(cfg.fault_notes.is_none());
     }
 
     fn os(s: &str) -> Option<&OsStr> {
@@ -715,11 +743,38 @@ mod tests {
         assert_eq!(note_from(os("not-a-port"), os("3")), None);
     }
 
-    fn note(bus_port: &str, count: u32) -> OverCurrentNote {
+    fn note(bus_port: &str, count: u32) -> FaultNote {
         OverCurrentNote {
             bus_port: bus_port.into(),
             count,
         }
+        .into()
+    }
+
+    #[test]
+    fn partner_note_from_takes_typec_partner_adds_and_removes() {
+        let partner = |add_or_remove, subsystem, devtype| {
+            partner_note_from(
+                add_or_remove,
+                subsystem,
+                devtype,
+                OsStr::new("port1-partner"),
+            )
+        };
+        let typec = os("typec");
+        let devtype = os("typec_partner");
+        assert_eq!(
+            partner(true, typec, devtype),
+            Some(PartnerNote {
+                port_name: "port1".into()
+            })
+        );
+        // A `change` (identity discovered, role swap) is not a new partner.
+        assert_eq!(partner(false, typec, devtype), None);
+        assert_eq!(partner(true, os("usb"), devtype), None);
+        assert_eq!(partner(true, None, devtype), None);
+        assert_eq!(partner(true, typec, os("typec_cable")), None);
+        assert_eq!(partner(true, typec, None), None);
     }
 
     #[test]

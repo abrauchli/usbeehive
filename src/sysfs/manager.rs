@@ -464,10 +464,12 @@ impl DeviceManager {
         }
     }
 
-    /// Queue an `OVER_CURRENT_*` uevent for the next refresh. Without fault
-    /// tracking ([`DeviceManager::enable_fault_tracking`]) the note is
-    /// dropped.
-    pub fn note_over_current(&mut self, note: crate::fault::OverCurrentNote) {
+    /// Queue a fault uevent note (an `OVER_CURRENT_*` uevent,
+    /// [`crate::fault::OverCurrentNote`], or a Type-C partner `add` /
+    /// `remove`, [`crate::fault::PartnerNote`]) for the next refresh.
+    /// Without fault tracking ([`DeviceManager::enable_fault_tracking`]) the
+    /// note is dropped.
+    pub fn note_fault(&mut self, note: impl Into<crate::fault::FaultNote>) {
         if let Some((tracker, _)) = self.fault.as_mut() {
             tracker.note(note);
         }

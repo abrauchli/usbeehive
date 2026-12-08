@@ -62,9 +62,10 @@
 //!   before it refreshes (5 s at most during a steady burst), so one dock
 //!   plug is one refresh.
 //! - **Fault hints.** [`State::new`] enables the [`crate::fault`] tracker on
-//!   its `DeviceManager`; the daemon forwards `OVER_CURRENT_*` uevents
-//!   through [`State::note_over_current`]. The tracker raises the `fault`
-//!   verdict (`over_current`, `reenumerated`) and the `kernel` keys
+//!   its `DeviceManager`; the daemon forwards `OVER_CURRENT_*` uevents and
+//!   Type-C partner `add` / `remove` uevents through [`State::note_faults`]
+//!   (a dock replugged inside one settle window is a new connection, not a
+//!   re-enumeration). The tracker raises the `fault` verdict (`over_current`, `reenumerated`) and the `kernel` keys
 //!   `over_current_count` and `reenumeration_count`. A `fault` verdict is
 //!   only raised, never `cleared`; nothing is counted inside the resume
 //!   window, and the one-shot CLI, which never enables tracking, shows none.

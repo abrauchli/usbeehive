@@ -68,14 +68,15 @@ impl State {
         }
     }
 
-    /// Queue over-current uevent notes for the fault tracker. Call it before
+    /// Queue fault uevent notes (over-current and Type-C partner, see
+    /// [`DeviceManager::note_fault`]) for the fault tracker. Call it before
     /// [`Self::refresh`]: the notes apply on the next refresh.
-    pub fn note_over_current(
-        &mut self,
-        notes: impl IntoIterator<Item = crate::fault::OverCurrentNote>,
-    ) {
+    pub fn note_faults<N>(&mut self, notes: impl IntoIterator<Item = N>)
+    where
+        N: Into<crate::fault::FaultNote>,
+    {
         for note in notes {
-            self.manager.note_over_current(note);
+            self.manager.note_fault(note);
         }
     }
 

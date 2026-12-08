@@ -140,9 +140,10 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let (quit_tx, quit_rx) = std::sync::mpsc::channel::<()>();
     let watcher_state = state.clone();
     let watcher_conn = connection.clone();
-    // Over-current uevents travel from the watcher to the fault tracker
-    // through a bounded channel: the watcher never blocks on it (a full
-    // channel drops notes) and the refresh below drains it on this thread.
+    // Fault uevents (over-current, Type-C partner add / remove) travel from
+    // the watcher to the fault tracker through a bounded channel: the
+    // watcher never blocks on it (a full channel drops notes) and the
+    // refresh below drains it on this thread.
     let (oc_tx, oc_rx) = std::sync::mpsc::sync_channel(usbeehive::fault::MAX_PENDING_NOTES);
 
     thread::spawn(move || {
@@ -162,7 +163,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             subsystems: DAEMON_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
             debounce: DAEMON_DEBOUNCE,
             max_latency: DAEMON_MAX_LATENCY,
-            over_current: Some(oc_tx),
+            fault_notes: Some(oc_tx),
         };
         // `Timer` refreshes like `Hotplug`; the daemon requests no timer
         // wakes yet, so every call returns `Ok(None)`.
@@ -178,7 +179,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             // this thread and both `Refresh` methods (WR-01). Devices5
             // signals first, then Devices6 (`plan_v6`).
             block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
-                state.note_over_current(oc_rx.try_iter());
+                state.note_faults(oc_rx.try_iter());
                 let diff = state.refresh();
                 if matches!(reason, RefreshReason::Initial) {
                     // Baseline-prime: don't fire signals for the devices

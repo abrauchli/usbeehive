@@ -20,7 +20,7 @@
 //!   pairs into one `reconnected` group naming the old ids, without
 //!   re-raising the verdicts those ids carried.
 //! - SC3, fault hints: an `OVER_CURRENT_*` uevent note fed through
-//!   `State::note_over_current` together with the hub port's counter rise
+//!   `State::note_faults` together with the hub port's counter rise
 //!   raises one `fault` `over_current` warning counting one event; a
 //!   re-enumeration under the attached Type-C partner raises a hedged
 //!   `reenumerated` notice, which a partner detach ends without a
@@ -49,7 +49,7 @@ use std::time::Duration;
 use usbeehive::dbus::emit::{self, Origin, Signal};
 use usbeehive::dbus::v6::SectionMap;
 use usbeehive::dbus::State;
-use usbeehive::fault::OverCurrentNote;
+use usbeehive::fault::{OverCurrentNote, PartnerNote};
 use usbeehive::sysfs::manager::SnapshotDiff;
 use usbeehive::{DeviceManager, Family, Sysfs};
 use zbus::zvariant::OwnedValue;
@@ -844,7 +844,7 @@ fn over_current_uevent_raises_a_warning_fault() {
     steady.refresh(&mut state);
 
     // The uevent and the counter rise are one event (D-18).
-    state.note_over_current([OverCurrentNote::from_uevent(
+    state.note_faults([OverCurrentNote::from_uevent(
         "/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/2-1-port1",
         "3",
     )
@@ -867,7 +867,7 @@ fn over_current_uevent_raises_a_warning_fault() {
 
     // A note for a port with no counter file: a known connection with no
     // baseline counts one.
-    state.note_over_current([OverCurrentNote::from_uevent("1-1-port2", "7").unwrap()]);
+    state.note_faults([OverCurrentNote::from_uevent("1-1-port2", "7").unwrap()]);
     let diff = steady.refresh(&mut state);
     let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
     assert_eq!(faults.len(), 1, "{faults:?}");
@@ -903,6 +903,30 @@ fn reenumeration_under_an_attached_partner_raises_a_hedged_notice() {
             "{f:?}"
         );
         assert_eq!(uint(&f.facts["reenumeration_count"]), 1, "{f:?}");
+    }
+}
+
+#[test]
+fn dock_replugged_inside_one_window_raises_no_fault() {
+    let root = TempRoot::new("live-partner-replug");
+    let r = root.path();
+    let mut steady = Steady::new();
+    let mut state = primed_dock(r, true, &mut steady);
+
+    // The partner went and came back between two refreshes: its uevents
+    // reach the tracker, every dock device has a new number.
+    state.note_faults([
+        PartnerNote::from_uevent("typec_partner", "port0-partner").unwrap(),
+        PartnerNote::from_uevent("typec_partner", "port0-partner").unwrap(),
+    ]);
+    for (bus_port, dev_num) in [("2-1", 6), ("1-1", 6), ("2-1.1", 7), ("1-1.2", 7)] {
+        bump_devnum(r, bus_port, dev_num);
+    }
+    let diff = steady.refresh(&mut state);
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    assert!(fault_changes(&signals).is_empty(), "{signals:?}");
+    for id in DOCK_MEMBERS.iter().copied().chain(["typec:port0"]) {
+        assert!(!has_fault_verdict(&state, id), "{id}");
     }
 }
 
@@ -961,7 +985,7 @@ fn no_hint_without_fault_tracking() {
     mgr.refresh();
     mgr.refresh();
 
-    mgr.note_over_current(OverCurrentNote::from_uevent("2-1-port1", "3").unwrap());
+    mgr.note_fault(OverCurrentNote::from_uevent("2-1-port1", "3").unwrap());
     write_over_current(&dock_ss_port1(r), 3);
     bump_devnum(r, "2-1.1", 9);
     mgr.refresh();
@@ -1010,7 +1034,7 @@ fn no_fault_hint_around_suspend_and_resume() {
 
     write_over_current(&dock_ss_port1(r), 5);
     bump_devnum(r, "2-1.1", 9);
-    state.note_over_current([OverCurrentNote::from_uevent("2-1-port1", "5").unwrap()]);
+    state.note_faults([OverCurrentNote::from_uevent("2-1-port1", "5").unwrap()]);
     let diff = state.refresh_at(clocks(168.5, 108.5));
     let events = assert_quiet_resume(&state, &diff);
     assert!(
