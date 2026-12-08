@@ -44,13 +44,10 @@ use zbus::blocking::connection;
 
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
-/// udev subsystems the daemon watches. Feature phases append here
-/// (Phase 7 `drm`: a display plug or unplug). `net` brings netdev add, remove
-/// and rename; carrier and speed changes send no uevent, so the timer of
-/// [`usbeehive::net::next_refresh`] covers those. `power_supply` follows the
-/// battery and the AC supplies (D-12); a capacity tick alone signals nothing.
-/// `thunderbolt` refreshes the `tb:` entries on router and XDomain hot-plug.
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply", "drm", "thunderbolt"];
+/// udev subsystems the daemon watches: the shared
+/// [`usbeehive::watch::HOTPLUG_SUBSYSTEMS`], which `usbeehive --watch`
+/// follows too. Feature phases append there.
+const DAEMON_SUBSYSTEMS: &[&str] = usbeehive::watch::HOTPLUG_SUBSYSTEMS;
 
 /// Trailing debounce of the hot-plug loop: about 1.5 s, the settle window
 /// that folds a dock's burst into one refresh (LIVE-01).

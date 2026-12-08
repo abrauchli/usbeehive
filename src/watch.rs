@@ -337,6 +337,17 @@ impl Debounce {
     }
 }
 
+/// The udev subsystems both `usbeehived` and `usbeehive --watch` follow.
+///
+/// `net` brings netdev add, remove and rename; carrier and speed changes
+/// send no uevent, and only the daemon has a refresh timer for them
+/// ([`crate::net::next_refresh`]). `power_supply` follows the battery and
+/// the AC supplies (a capacity tick alone changes nothing), `drm` a monitor
+/// plug or unplug, and `thunderbolt` router and XDomain hot-plug.
+/// [`WatchConfig::default`] stays `usb` and `typec`.
+pub const HOTPLUG_SUBSYSTEMS: &[&str] =
+    &["usb", "typec", "net", "power_supply", "drm", "thunderbolt"];
+
 /// Configuration for [`run_loop_with`].
 #[derive(Debug, Clone)]
 pub struct WatchConfig {
@@ -710,6 +721,18 @@ mod tests {
         assert_eq!(cfg.debounce, Duration::from_millis(500));
         assert_eq!(cfg.max_latency, Duration::from_secs(5));
         assert!(cfg.fault_notes.is_none());
+    }
+
+    #[test]
+    fn hotplug_subsystems_match_the_daemon_and_default_stays_usb_typec() {
+        assert_eq!(
+            HOTPLUG_SUBSYSTEMS,
+            &["usb", "typec", "net", "power_supply", "drm", "thunderbolt"]
+        );
+        assert_eq!(
+            WatchConfig::default().subsystems,
+            vec!["usb".to_string(), "typec".to_string()]
+        );
     }
 
     fn os(s: &str) -> Option<&OsStr> {

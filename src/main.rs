@@ -140,13 +140,6 @@ fn run_capture(source: &Sysfs, dir: &Path) {
     );
 }
 
-/// udev subsystems `--watch` follows: the library default (`usb`, `typec`)
-/// plus `power_supply`, so battery and AC changes repaint (D-12). Kept next
-/// to the daemon's `DAEMON_SUBSYSTEMS`; the library `WatchConfig::default`
-/// stays `usb` and `typec`.
-#[cfg(feature = "watch")]
-const WATCH_SUBSYSTEMS: &[&str] = &["usb", "typec", "power_supply"];
-
 /// `--watch`: re-render on every debounced uevent burst and at the
 /// on-battery hold deadline (D-11), through its own `BatteryHold`.
 ///
@@ -154,6 +147,10 @@ const WATCH_SUBSYSTEMS: &[&str] = &["usb", "typec", "power_supply"];
 /// or when the rendered output differs from what was painted last. A
 /// `power_supply` capacity tick renders the same output and paints
 /// nothing.
+///
+/// It follows the daemon's subsystems (`usbeehive::watch::HOTPLUG_SUBSYSTEMS`);
+/// since it repaints only when the rendered frame differs, `net`, `drm` and
+/// `thunderbolt` events that change nothing paint nothing.
 #[cfg(feature = "watch")]
 fn run_watch(
     mgr: &mut DeviceManager,
@@ -163,10 +160,10 @@ fn run_watch(
 ) -> io::Result<()> {
     use std::time::{Duration, Instant};
     use usbeehive::battery::BatteryHold;
-    use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
+    use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig, HOTPLUG_SUBSYSTEMS};
 
     let config = WatchConfig {
-        subsystems: WATCH_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
+        subsystems: HOTPLUG_SUBSYSTEMS.iter().map(|s| s.to_string()).collect(),
         debounce: Duration::from_millis(500),
         max_latency: Duration::from_secs(5),
         fault_notes: None,

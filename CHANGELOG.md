@@ -271,9 +271,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   instant to look again. `usbeehived` and `usbeehive --watch` wake
   themselves at that instant; `DeviceManager::refresh` never holds.
 
-- **`power_supply` uevents.** `usbeehived` (`DAEMON_SUBSYSTEMS`) and
-  `usbeehive --watch` (`WATCH_SUBSYSTEMS`) also follow `power_supply`, so a
-  battery or AC change is picked up without a USB event. The library
+- **`power_supply` uevents.** `usbeehived` and `usbeehive --watch` (both
+  through `usbeehive::watch::HOTPLUG_SUBSYSTEMS`) also follow
+  `power_supply`, so a battery or AC change is picked up without a USB
+  event. The library
   `WatchConfig::default` stays `usb` and `typec`.
 
 - **`scripts/dbus-smoke.sh`.** Builds `usbeehived`, runs it on a private
@@ -484,6 +485,12 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `--list --raw` and the default tree stop after their last line; scripts
   that counted lines see one fewer. Blank lines between entries and blocks
   are unchanged.
+
+- **`usbeehive --watch` follows the daemon's uevent subsystems.** It also
+  follows `net`, `drm` and `thunderbolt`, the daemon's list
+  (`usbeehive::watch::HOTPLUG_SUBSYSTEMS`), so adapter, monitor and
+  Thunderbolt hot-plugs repaint. A frame that renders the same paints
+  nothing.
 
 - **`TypeCAltMode` gains public fields (breaking, for 0.13).**
   `dp_pin_assignment`, `dp_configuration` and `dp_hpd`; a struct literal

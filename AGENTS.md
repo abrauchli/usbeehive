@@ -265,10 +265,8 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
   (`src/summary/context.rs`, `#[non_exhaustive]`), filled in
   `sysfs/manager.rs`, read in `from_usb_device_in` / `from_typec_port_in`;
   whole-snapshot indexes go into `topology.rs`.
-- **New uevent subsystem:** one entry in `DAEMON_SUBSYSTEMS`
-  (`src/bin/usbeehived.rs`).
-  `--watch` keeps its own `WATCH_SUBSYSTEMS` list in `src/main.rs`; add
-  the entry there too when the CLI should repaint on it.
+- **New uevent subsystem:** one entry in `HOTPLUG_SUBSYSTEMS`
+  (`src/watch.rs`), which both `usbeehived` and `--watch` follow.
 - **Devices5 is frozen:** never add to `DEVICES5_PROPERTY_KEYS`, and never
   edit `tests/dbus_interface.rs` or a Devices5 doc comment (they render
   into its pinned introspection XML).
