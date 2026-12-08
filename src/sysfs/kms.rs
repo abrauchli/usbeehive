@@ -7,12 +7,23 @@
 //! normally readable by the seat user through a logind ACL. When the node
 //! cannot be opened the outcome is [`LiveMode::NotPermitted`].
 //!
-//! Two rules keep the read from disturbing the display stack:
+//! Three rules keep the read from disturbing the display stack:
 //!
 //! - Opening a card node while no compositor holds DRM master (a VT switch,
-//!   a headless box) makes this process master, which would block the
-//!   compositor's own `SET_MASTER`. `DROP_MASTER` runs right after the open
-//!   and the descriptor closes as soon as the read is done.
+//!   a text console, a headless box) makes this process master, which would
+//!   block the compositor's own `SET_MASTER`. `DROP_MASTER` runs right after
+//!   the open and the descriptor closes as soon as the read is done.
+//! - A successful `DROP_MASTER` means the open made us master, so no display
+//!   server holds the card. If no other process has it open either, our
+//!   close is the card's last close, and the kernel's `drm_lastclose`
+//!   restores the fbdev console mode (a commit that can flicker or re-light
+//!   a blanked console). That case reads [`LiveMode::Unknown`] without the
+//!   mode reads, and the card is left alone for [`MASTERLESS_BACKOFF`]: a
+//!   console or headless box pays that restore at most once a minute per
+//!   card, not on every refresh. Without root nothing can tell beforehand
+//!   whether another process holds the card, so the first open cannot be
+//!   avoided; holding the card open instead would stop the restore when a
+//!   compositor later exits.
 //! - `GETCONNECTOR` with a zero mode count asks the kernel to re-probe the
 //!   connector when the caller is master (slow, may flicker). It is always
 //!   called with a mode count of 1 and a one-mode scratch buffer.
@@ -28,6 +39,8 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::display::LiveMode;
 
@@ -275,26 +288,74 @@ fn read(k: &mut impl Kms, connector_id: u32) -> LiveMode {
     }
 }
 
+/// How long a card found without a DRM master is left alone: no open, so no
+/// last-close console restore (module doc), and the live mode reads
+/// [`LiveMode::Unknown`].
+const MASTERLESS_BACKOFF: Duration = Duration::from_secs(60);
+
+/// Cards whose open made this process DRM master, and when.
+struct Masterless(Vec<(String, Instant)>);
+
+impl Masterless {
+    /// `card` was found without a master less than [`MASTERLESS_BACKOFF`]
+    /// before `now`.
+    fn recent(&self, card: &str, now: Instant) -> bool {
+        self.0
+            .iter()
+            .any(|(c, at)| c == card && now.saturating_duration_since(*at) < MASTERLESS_BACKOFF)
+    }
+
+    /// Record that `card` had no master at `now`.
+    fn note(&mut self, card: &str, now: Instant) {
+        self.0.retain(|(c, _)| c != card);
+        self.0.push((card.to_string(), now));
+    }
+}
+
+/// Process-wide: the card's master state is the machine's, not a manager's.
+static MASTERLESS: Mutex<Masterless> = Mutex::new(Masterless(Vec::new()));
+
+fn masterless() -> std::sync::MutexGuard<'static, Masterless> {
+    MASTERLESS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The read on an open card: when the open made us master (no display
+/// server holds the card) it reads `unknown` without the mode reads.
+fn read_opened(k: &mut impl Kms, became_master: bool, connector_id: u32) -> LiveMode {
+    if became_master {
+        return LiveMode::Unknown;
+    }
+    read(k, connector_id)
+}
+
 /// The live mode of connector `connector_id` on `/dev/dri/<card>`.
 ///
 /// `card` must be `card` plus digits (the connector name's prefix); any other
 /// name reads `unknown` without touching `/dev`. Opened with the caller's
 /// rights only; refusal reads `not_permitted`. DRM master, if the open
-/// granted it, is dropped at once, and the node closes on return.
+/// granted it, is dropped at once, the read is skipped (`unknown`) and the
+/// card is not opened again for [`MASTERLESS_BACKOFF`]; the node closes on
+/// return.
 pub(crate) fn read_live(card: &str, connector_id: u32) -> LiveMode {
     let Some(path) = card_path(card) else {
         return LiveMode::Unknown;
     };
+    if masterless().recent(card, Instant::now()) {
+        return LiveMode::Unknown;
+    }
     let file = match OpenOptions::new().read(true).write(true).open(&path) {
         Ok(f) => f,
         Err(e) => return errno_status(&e),
     };
-    let mut card = Card(file);
+    let mut fd = Card(file);
     // SAFETY: DROP_MASTER takes no argument (a null pointer is passed and
-    // never read). It fails with EINVAL when we are not master, which is the
-    // usual case under a compositor and is ignored.
-    let _ = unsafe { card.ioctl(DROP_MASTER, std::ptr::null_mut::<u8>()) };
-    read(&mut card, connector_id)
+    // never read). It succeeds only when the open made us master; under a
+    // compositor it fails (EINVAL, or EACCES without CAP_SYS_ADMIN).
+    let became_master = unsafe { fd.ioctl(DROP_MASTER, std::ptr::null_mut::<u8>()) }.is_ok();
+    if became_master {
+        masterless().note(card, Instant::now());
+    }
+    read_opened(&mut fd, became_master, connector_id)
 }
 
 #[cfg(test)]
@@ -470,6 +531,37 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn became_master_skips_the_reads() {
+        // A fake that would answer not_permitted if any read ran.
+        let mut k = Fake {
+            fail_at: Some((0, libc::EACCES)),
+            ..driven()
+        };
+        assert_eq!(read_opened(&mut k, true, 129), LiveMode::Unknown);
+        assert_eq!(read_opened(&mut k, false, 129), LiveMode::NotPermitted);
+        assert!(matches!(
+            read_opened(&mut driven(), false, 129),
+            LiveMode::Read { .. }
+        ));
+    }
+
+    #[test]
+    fn masterless_cards_back_off_per_card() {
+        let t0 = Instant::now();
+        let mut m = Masterless(Vec::new());
+        assert!(!m.recent("card0", t0));
+        m.note("card0", t0);
+        assert!(m.recent("card0", t0));
+        assert!(m.recent("card0", t0 + MASTERLESS_BACKOFF - Duration::from_secs(1)));
+        assert!(!m.recent("card0", t0 + MASTERLESS_BACKOFF));
+        assert!(!m.recent("card1", t0));
+        // A later note replaces the earlier one.
+        m.note("card0", t0 + MASTERLESS_BACKOFF);
+        assert_eq!(m.0.len(), 1);
+        assert!(m.recent("card0", t0 + MASTERLESS_BACKOFF));
     }
 
     #[test]

@@ -190,7 +190,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   KMS ioctls on `/dev/dri/cardN`: no root, DRM master dropped at once,
   never a forced connector probe. Refusal reads `not_permitted`; a monitor
   no pipe drives reads `not_driven`; replayed trees (`--sysfs-root`) read
-  `not_live` with or without the feature.
+  `not_live` with or without the feature. When no display server holds the
+  card (a text console, a headless box) the read stays `unknown` and the
+  card is left alone for a minute: closing it there runs the kernel's
+  last-close console restore, so that happens at most once a minute per
+  card.
 
 - **DisplayPort lane count (LINK-09).** `TypeCAltMode::dp_lanes` reads 4
   for pin C/E and 2 for pin D on an entered, configured DP altmode.

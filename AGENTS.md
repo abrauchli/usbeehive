@@ -82,7 +82,7 @@ usbeehive/
 | `watch` | yes | `udev`, `libc` | libudev hotplug (`Watcher`, `run_loop`) — implies `sysfs` |
 | `cli` | yes | `clap`, `serde_json` | `usbeehive` binary — implies `sysfs` |
 | `dbus` | no | `zbus`, `serde_json` | `usbeehive::dbus` module + `usbeehived` daemon publishing `org.usbeehive.Devices6` and the deprecated, frozen `org.usbeehive.Devices5` on one path — implies `watch` |
-| `drm` | no | `libc` | KMS live-mode read on `/dev/dri/cardN` for the display verdict (read-only ioctls, no root, drops DRM master at once) — implies `sysfs` |
+| `drm` | no | `libc` | KMS live-mode read on `/dev/dri/cardN` for the display verdict (read-only ioctls, no root, drops DRM master at once; with no display server on the card it reads `unknown` and backs off a minute, since its close runs the kernel's last-close console restore) — implies `sysfs` |
 
 `watch` and `cli` both transitively enable `sysfs`; `dbus` enables `watch`
 (and therefore `sysfs`). Pure-decoder consumers go
