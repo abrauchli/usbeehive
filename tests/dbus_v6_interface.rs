@@ -1100,25 +1100,21 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     let iface = hub_fixture_iface(&root);
     // The `Features` property returns exactly this list.
     let features = usbeehive::dbus::v6::FEATURES;
-    assert_eq!(
-        features,
-        [
-            "identity",
-            "link",
-            "topology",
-            "power",
-            "typec",
-            "cable",
-            "trust",
-            "network",
-            "kernel",
-            "verdicts",
-            "verdict:charging",
-            "verdict:data_rate",
-            "verdict:network",
-            "verdict:hub_power",
-        ]
-    );
+    let mut expected = vec![
+        "identity", "link", "topology", "power", "typec", "cable", "trust", "network", "kernel",
+        "verdicts",
+    ];
+    // The capability name exists only in builds with the feature.
+    if cfg!(feature = "ethtool") {
+        expected.push("ethtool");
+    }
+    expected.extend([
+        "verdict:charging",
+        "verdict:data_rate",
+        "verdict:network",
+        "verdict:hub_power",
+    ]);
+    assert_eq!(features, expected.as_slice());
     // Every section an entry carries is listed.
     for e in iface.entries() {
         for name in e.sections.keys() {
