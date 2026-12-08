@@ -29,7 +29,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 4: Battery-aware charging** - Charging verdicts that know battery state, charge limits and holds, plus the charger hold-back hint
 - [ ] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
-- [ ] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
+- [x] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
 - [ ] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
 - [ ] **Phase 9: Output polish and release** - Source labels, `--report`, the CHANGELOG wire ledger and the 0.13.0 release gate
 
@@ -148,10 +148,10 @@ Plans:
 
 Plans:
 - [x] 07-01-PLAN.md — LINK-09: DP lane count from the entered altmode's pin assignment, CLI/Devices6/capture, two golden scenarios (wave 1)
-- [ ] 07-02-PLAN.md — DISP-01: EDID base block, DMT/VIC tables, GTF/CVT port, zeroed-serial fixture, THIRD_PARTY_NOTICES (wave 1)
-- [ ] 07-03-PLAN.md — DISP-01: CTA and DisplayID parsers, native-picture top mode (D-05a), no-panic suite (wave 2)
-- [ ] 07-04-PLAN.md — DISP-02: `drm:` display entries in CLI and Devices6, Devices5 frozen, daemon watches drm, Type-C join (wave 3)
-- [ ] 07-05-PLAN.md — DISP-03: display verdict, `drm` feature KMS live read, CI and docs, release gate (wave 4)
+- [x] 07-02-PLAN.md — DISP-01: EDID base block, DMT/VIC tables, GTF/CVT port, zeroed-serial fixture, THIRD_PARTY_NOTICES (wave 1)
+- [x] 07-03-PLAN.md — DISP-01: CTA and DisplayID parsers, native-picture top mode (D-05a), no-panic suite (wave 2)
+- [x] 07-04-PLAN.md — DISP-02: `drm:` display entries in CLI and Devices6, Devices5 frozen, daemon watches drm, Type-C join (wave 3)
+- [x] 07-05-PLAN.md — DISP-03: display verdict, `drm` feature KMS live read, CI and docs, release gate (wave 4)
 
 ### Phase 8: Live events
 **Goal**: The daemon reports one grouped event per dock and pairs quick replugs as reconnections. It flags a connection that misbehaved mid-session without overstating the evidence.
