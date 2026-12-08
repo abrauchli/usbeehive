@@ -314,6 +314,29 @@ pub fn cable_current_label(c: CableCurrent) -> &'static str {
     }
 }
 
+/// Headline aggregate (Devices6 `cable.speed_mbps`) of a cable speed in Mbps; `None` for a reserved
+/// encoding.
+pub(crate) fn cable_speed_mbps(s: CableSpeed) -> Option<u32> {
+    match s {
+        CableSpeed::Usb20 => Some(480),
+        CableSpeed::Usb32Gen1 => Some(5_000),
+        CableSpeed::Usb32Gen2 => Some(10_000),
+        CableSpeed::Usb4Gen3 => Some(40_000),
+        CableSpeed::Usb4Gen4 => Some(80_000),
+        CableSpeed::Reserved(_) => None,
+    }
+}
+
+/// A cable current rating in mA (Devices6 `cable.max_current_ma`); `None` for the reserved encoding.
+pub(crate) fn cable_current_ma(c: CableCurrent) -> Option<u32> {
+    match c {
+        CableCurrent::UsbDefault => Some(900),
+        CableCurrent::ThreeAmp => Some(3_000),
+        CableCurrent::FiveAmp => Some(5_000),
+        CableCurrent::Reserved(_) => None,
+    }
+}
+
 /// Numeric ampere figure for a [`CableCurrent`].
 ///
 /// `0.0` means unknown: [`CableCurrent::Reserved`] carries no rating.

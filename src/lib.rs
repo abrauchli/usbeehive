@@ -63,6 +63,7 @@ pub mod fingerprints;
 pub mod net;
 pub mod pd;
 pub mod power;
+pub mod sources;
 pub mod summary;
 pub mod thunderbolt;
 pub mod topology;

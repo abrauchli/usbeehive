@@ -8,7 +8,7 @@
 //! 4.14); a key whose value is unknown is left out (spec section 3, rule 4).
 
 use super::{dict_list, put, SectionMap};
-use crate::power::{PdoType, PowerDataObject};
+use crate::power::{micro_to_milli, PdoType, PowerDataObject};
 use crate::summary::{BuildContext, DeviceSummary, PowerRole};
 
 /// Build the `power` section of `s`.
@@ -115,15 +115,6 @@ fn pdo_map(p: &PowerDataObject) -> SectionMap {
     put(&mut m, "power_mw", p.power_mw);
     put(&mut m, "active", p.is_active);
     m
-}
-
-/// A positive micro-unit reading in milli-units, `None` when missing,
-/// non-positive or out of `u32` range.
-fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
-    micro
-        .filter(|&v| v > 0)
-        .and_then(|v| u32::try_from(v / 1000).ok())
-        .filter(|&v| v > 0)
 }
 
 /// Spec table 4.5. `None` for [`PowerRole::Unknown`]: it means "no PD

@@ -15,22 +15,10 @@
 use super::identity::vendor_source_token;
 use super::{put, SectionMap};
 use crate::cable::CableInfo;
-use crate::pd::{CableCurrent, CablePlug, CableSpeed};
-use crate::summary::{BuildContext, DeviceSummary};
-use crate::typec::TypeCIdentity;
+use crate::pd::{cable_current_ma, cable_speed_mbps, CableCurrent, CablePlug, CableSpeed};
+use crate::summary::{cable_identity, BuildContext, DeviceSummary};
 use crate::usbids::VendorSource;
 use crate::vendor;
-
-/// The cable's SOP' identity, when its VDOs were read.
-pub(super) fn cable_identity(s: &DeviceSummary) -> Option<&TypeCIdentity> {
-    s.typec_port
-        .as_ref()?
-        .cable
-        .as_ref()?
-        .identity
-        .as_ref()
-        .filter(|id| !id.vdos.is_empty())
-}
 
 /// Build the `cable` section of `s`: Type-C port entries with a cable
 /// attached.
@@ -127,19 +115,6 @@ pub(super) fn cable_speed_token(s: CableSpeed) -> &'static str {
     }
 }
 
-/// Headline aggregate of a cable speed in Mbps; `None` for a reserved
-/// encoding.
-pub(super) fn cable_speed_mbps(s: CableSpeed) -> Option<u32> {
-    match s {
-        CableSpeed::Usb20 => Some(480),
-        CableSpeed::Usb32Gen1 => Some(5_000),
-        CableSpeed::Usb32Gen2 => Some(10_000),
-        CableSpeed::Usb4Gen3 => Some(40_000),
-        CableSpeed::Usb4Gen4 => Some(80_000),
-        CableSpeed::Reserved(_) => None,
-    }
-}
-
 /// Spec table 4.39.
 pub(super) fn plug_token(p: CablePlug) -> &'static str {
     match p {
@@ -159,20 +134,10 @@ pub(super) fn cable_current_token(c: CableCurrent) -> &'static str {
     }
 }
 
-/// A cable current rating in mA; `None` for the reserved encoding.
-pub(super) fn cable_current_ma(c: CableCurrent) -> Option<u32> {
-    match c {
-        CableCurrent::UsbDefault => Some(900),
-        CableCurrent::ThreeAmp => Some(3_000),
-        CableCurrent::FiveAmp => Some(5_000),
-        CableCurrent::Reserved(_) => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::typec::{TypeCCable, TypeCPort};
+    use crate::typec::{TypeCCable, TypeCIdentity, TypeCPort};
     use zbus::zvariant::Value;
 
     fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {

@@ -37,6 +37,15 @@ impl PdoType {
     }
 }
 
+/// A positive micro-unit reading in milli-units, `None` when missing,
+/// non-positive or out of `u32` range.
+pub(crate) fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
+    micro
+        .filter(|&v| v > 0)
+        .and_then(|v| u32::try_from(v / 1000).ok())
+        .filter(|&v| v > 0)
+}
+
 /// One PDO published by a USB-PD source or sink.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct PowerDataObject {

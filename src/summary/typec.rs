@@ -630,6 +630,17 @@ impl DeviceSummary {
     }
 }
 
+/// The cable's SOP' identity, when its VDOs were read.
+pub(crate) fn cable_identity(s: &DeviceSummary) -> Option<&crate::typec::TypeCIdentity> {
+    s.typec_port
+        .as_ref()?
+        .cable
+        .as_ref()?
+        .identity
+        .as_ref()
+        .filter(|id| !id.vdos.is_empty())
+}
+
 /// The (port number, UCSI voltage in mV) of a Type-C summary whose UCSI
 /// voltage reading was distrusted: the reading points at a source PDO, yet
 /// the summary carries no active PDO, because the battery charged faster

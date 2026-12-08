@@ -15,6 +15,7 @@
 //! counters already saturate at `u32::MAX` in the model.
 
 use super::{put, SectionMap};
+use crate::net::duplex_token;
 use crate::summary::{BuildContext, DeviceSummary};
 
 /// Build the `network` section of `s`: a USB entry with a joined netdev.
@@ -47,17 +48,6 @@ pub(super) fn network(
         put(&mut map, "adapter_max_mbps", v);
     }
     Some(("network", map))
-}
-
-/// Spec table 4.33, from the kernel `duplex`; the kernel's own `unknown`
-/// publishes no key.
-pub(super) fn duplex_token(kernel: &str) -> Option<&'static str> {
-    match kernel {
-        "full" => Some("full"),
-        "half" => Some("half"),
-        "" | "unknown" => None,
-        _ => Some("unknown"),
-    }
 }
 
 /// Spec table 4.34, from the kernel `operstate` (RFC 2863 names); the

@@ -117,6 +117,17 @@ pub fn pick_for_usb<'a>(adapters: &'a [NetAdapter], bus_port: &str) -> Option<&'
         })
 }
 
+/// Devices6 `network.duplex`, spec table 4.33, from the kernel `duplex`; the kernel's own `unknown`
+/// publishes no key.
+pub(crate) fn duplex_token(kernel: &str) -> Option<&'static str> {
+    match kernel {
+        "full" => Some("full"),
+        "half" => Some("half"),
+        "" | "unknown" => None,
+        _ => Some("unknown"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
