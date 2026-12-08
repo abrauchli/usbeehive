@@ -167,10 +167,30 @@ fn live_from_modeinfo(m: &DrmModeModeinfo) -> Option<LiveMode> {
 }
 
 /// The three mode-setting reads, so the chain is testable without a device.
+///
+/// Each method takes ids only and builds its uapi request itself, so no
+/// caller can hand the kernel a pointer or count (WR-04): the memory the
+/// kernel may write is owned by the method for the whole call.
 trait Kms {
-    fn get_connector(&mut self, c: &mut DrmModeGetConnector) -> io::Result<()>;
-    fn get_encoder(&mut self, e: &mut DrmModeGetEncoder) -> io::Result<()>;
-    fn get_crtc(&mut self, c: &mut DrmModeCrtc) -> io::Result<()>;
+    /// The connector's current encoder id, `0` for none (`GETCONNECTOR`).
+    fn connector_encoder(&mut self, connector_id: u32) -> io::Result<u32>;
+    /// The encoder's current CRTC id, `0` for none (`GETENCODER`).
+    fn encoder_crtc(&mut self, encoder_id: u32) -> io::Result<u32>;
+    /// The CRTC's mode, `None` when the CRTC has no valid mode (`GETCRTC`).
+    fn crtc_mode(&mut self, crtc_id: u32) -> io::Result<Option<DrmModeModeinfo>>;
+}
+
+/// The `GETCONNECTOR` request for `connector_id`: zero encoder and property
+/// counts, so the kernel writes no array there, and a mode count of 1 over
+/// `scratch`. Never a zero mode count: that asks the kernel to re-probe the
+/// connector when the caller is master (slow, may flicker).
+fn connector_request(connector_id: u32, scratch: &mut [DrmModeModeinfo; 1]) -> DrmModeGetConnector {
+    DrmModeGetConnector {
+        connector_id,
+        count_modes: 1,
+        modes_ptr: scratch.as_mut_ptr() as u64,
+        ..Default::default()
+    }
 }
 
 /// An open card node.
@@ -183,7 +203,9 @@ impl Card {
     /// # Safety
     ///
     /// `arg` must be a valid, exclusive pointer to a value of the uapi type
-    /// whose size `request` encodes, alive for the duration of the call.
+    /// whose size `request` encodes, alive for the duration of the call, and
+    /// every user pointer inside it must describe live, writable memory of
+    /// the count it is paired with.
     unsafe fn ioctl<T>(&self, request: libc::Ioctl, arg: *mut T) -> io::Result<()> {
         // SAFETY: the caller guarantees `arg` points at the struct the
         // request encodes; the fd is open for the lifetime of `self`.
@@ -196,69 +218,61 @@ impl Card {
 }
 
 impl Kms for Card {
-    fn get_connector(&mut self, c: &mut DrmModeGetConnector) -> io::Result<()> {
-        // SAFETY: `c` is an exclusive borrow of a 80-byte
-        // drm_mode_get_connector (size checked above) that outlives the call.
-        // Its counts for encoders and properties are 0, so the kernel writes
-        // no array; `count_modes` is 1 and `modes_ptr` points at a live
-        // one-element DrmModeModeinfo (68 bytes) owned by `read`.
-        unsafe { self.ioctl(GETCONNECTOR, c) }
+    fn connector_encoder(&mut self, connector_id: u32) -> io::Result<u32> {
+        let mut scratch = [DrmModeModeinfo::default()];
+        let mut c = connector_request(connector_id, &mut scratch);
+        // SAFETY: `c` is a local 80-byte drm_mode_get_connector (size
+        // checked above). `connector_request` sets the encoder and property
+        // counts to 0, so the kernel writes no array there, and pairs
+        // `count_modes` 1 with `modes_ptr` at `scratch`, a local one-element
+        // DrmModeModeinfo (68 bytes). Both outlive the call.
+        unsafe { self.ioctl(GETCONNECTOR, &mut c) }?;
+        Ok(c.encoder_id)
     }
 
-    fn get_encoder(&mut self, e: &mut DrmModeGetEncoder) -> io::Result<()> {
-        // SAFETY: `e` is an exclusive borrow of a 20-byte
-        // drm_mode_get_encoder (size checked above) that outlives the call;
-        // it holds no pointers.
-        unsafe { self.ioctl(GETENCODER, e) }
+    fn encoder_crtc(&mut self, encoder_id: u32) -> io::Result<u32> {
+        let mut e = DrmModeGetEncoder {
+            encoder_id,
+            ..Default::default()
+        };
+        // SAFETY: `e` is a local 20-byte drm_mode_get_encoder (size checked
+        // above) that outlives the call; it holds no pointers.
+        unsafe { self.ioctl(GETENCODER, &mut e) }?;
+        Ok(e.crtc_id)
     }
 
-    fn get_crtc(&mut self, c: &mut DrmModeCrtc) -> io::Result<()> {
-        // SAFETY: `c` is an exclusive borrow of a 104-byte drm_mode_crtc
-        // (size checked above) that outlives the call. GETCRTC only reads
-        // `crtc_id` and writes the fixed fields; it never follows
-        // `set_connectors_ptr` (that is SETCRTC's input).
-        unsafe { self.ioctl(GETCRTC, c) }
+    fn crtc_mode(&mut self, crtc_id: u32) -> io::Result<Option<DrmModeModeinfo>> {
+        let mut c = DrmModeCrtc {
+            crtc_id,
+            ..Default::default()
+        };
+        // SAFETY: `c` is a local 104-byte drm_mode_crtc (size checked above)
+        // that outlives the call. GETCRTC only reads `crtc_id` and writes the
+        // fixed fields; it never follows `set_connectors_ptr` (null here;
+        // that is SETCRTC's input).
+        unsafe { self.ioctl(GETCRTC, &mut c) }?;
+        Ok((c.mode_valid != 0).then_some(c.mode))
     }
 }
 
 /// Connector, then its encoder, then its CRTC. No encoder, no CRTC or an
 /// inactive CRTC reads `not_driven`.
 fn read(k: &mut impl Kms, connector_id: u32) -> LiveMode {
-    let mut scratch = [DrmModeModeinfo::default()];
-    let mut c = DrmModeGetConnector {
-        connector_id,
-        // Never 0: a zero mode count forces a probe when we are master.
-        count_modes: 1,
-        modes_ptr: scratch.as_mut_ptr() as u64,
-        ..Default::default()
+    let encoder_id = match k.connector_encoder(connector_id) {
+        Ok(0) => return LiveMode::NotDriven,
+        Ok(id) => id,
+        Err(e) => return errno_status(&e),
     };
-    if let Err(e) = k.get_connector(&mut c) {
-        return errno_status(&e);
-    }
-    if c.encoder_id == 0 {
-        return LiveMode::NotDriven;
-    }
-    let mut e = DrmModeGetEncoder {
-        encoder_id: c.encoder_id,
-        ..Default::default()
+    let crtc_id = match k.encoder_crtc(encoder_id) {
+        Ok(0) => return LiveMode::NotDriven,
+        Ok(id) => id,
+        Err(e) => return errno_status(&e),
     };
-    if let Err(err) = k.get_encoder(&mut e) {
-        return errno_status(&err);
+    match k.crtc_mode(crtc_id) {
+        Ok(Some(mode)) => live_from_modeinfo(&mode).unwrap_or(LiveMode::Unknown),
+        Ok(None) => LiveMode::NotDriven,
+        Err(e) => errno_status(&e),
     }
-    if e.crtc_id == 0 {
-        return LiveMode::NotDriven;
-    }
-    let mut crtc = DrmModeCrtc {
-        crtc_id: e.crtc_id,
-        ..Default::default()
-    };
-    if let Err(err) = k.get_crtc(&mut crtc) {
-        return errno_status(&err);
-    }
-    if crtc.mode_valid == 0 {
-        return LiveMode::NotDriven;
-    }
-    live_from_modeinfo(&crtc.mode).unwrap_or(LiveMode::Unknown)
 }
 
 /// The live mode of connector `connector_id` on `/dev/dri/<card>`.
@@ -409,7 +423,6 @@ mod tests {
         mode_valid: u32,
         mode: DrmModeModeinfo,
         fail_at: Option<(u8, i32)>,
-        seen_count_modes: Option<u32>,
     }
 
     impl Fake {
@@ -422,22 +435,17 @@ mod tests {
     }
 
     impl Kms for Fake {
-        fn get_connector(&mut self, c: &mut DrmModeGetConnector) -> io::Result<()> {
-            self.seen_count_modes = Some(c.count_modes);
+        fn connector_encoder(&mut self, _connector_id: u32) -> io::Result<u32> {
             self.fail(0)?;
-            c.encoder_id = self.encoder_id;
-            Ok(())
+            Ok(self.encoder_id)
         }
-        fn get_encoder(&mut self, e: &mut DrmModeGetEncoder) -> io::Result<()> {
+        fn encoder_crtc(&mut self, _encoder_id: u32) -> io::Result<u32> {
             self.fail(1)?;
-            e.crtc_id = self.crtc_id;
-            Ok(())
+            Ok(self.crtc_id)
         }
-        fn get_crtc(&mut self, c: &mut DrmModeCrtc) -> io::Result<()> {
+        fn crtc_mode(&mut self, _crtc_id: u32) -> io::Result<Option<DrmModeModeinfo>> {
             self.fail(2)?;
-            c.mode_valid = self.mode_valid;
-            c.mode = self.mode;
-            Ok(())
+            Ok((self.mode_valid != 0).then_some(self.mode))
         }
     }
 
@@ -462,7 +470,17 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(k.seen_count_modes, Some(1), "never a zero mode count");
+    }
+
+    #[test]
+    fn connector_request_owns_its_buffer() {
+        let mut scratch = [DrmModeModeinfo::default()];
+        let c = connector_request(129, &mut scratch);
+        assert_eq!(c.connector_id, 129);
+        assert_eq!(c.count_modes, 1, "never a zero mode count");
+        assert_eq!(c.modes_ptr, scratch.as_ptr() as u64);
+        assert_eq!((c.count_encoders, c.encoders_ptr), (0, 0));
+        assert_eq!((c.count_props, c.props_ptr, c.prop_values_ptr), (0, 0, 0));
     }
 
     #[test]
