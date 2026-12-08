@@ -448,9 +448,10 @@ fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io:
     {
         writeln!(w, "  {DIM}• {RESET}Cable fingerprint: {}", term(name))?;
     }
-    // LINK-05: a green "proven"; a warned state or an EPR contradiction is
-    // yellow (no red tier). The flags below keep their own colors.
-    let (color, reset) = if r.epr_contradiction() {
+    // LINK-05: a green "proven"; a warned state, an EPR contradiction or a
+    // proven cable that still carries a warning is yellow (no red tier). The
+    // flags below keep their own colors.
+    let (color, reset) = if r.epr_contradiction() || r.warnings() > 0 {
         (YELLOW, RESET)
     } else {
         match r.state {

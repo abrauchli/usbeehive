@@ -1468,6 +1468,14 @@ contradicted by a 20 V maximum is a possible safety issue and warns). The proven
 | `epr_contradiction` | `warning` | `cable` | `cable_max_vbus_mv` (20000) | Phase 5 (LINK-04: trust flag `epr_with_20v_max`; takes precedence over `warned`) | none |
 | `not_read` | `info` | `unknown` | none | Phase 5 (LINK-04: no VDOs read, so no flags) | none |
 
+A `proven` cable keeps `proven` over `warned` (D-15: the rate really ran) but
+never hides its flags: the verdict always carries `notes_count` and
+`warnings_count` next to the proof facts, and while any flag has severity
+`warning` it reads `notice` with culprit `cable` instead of `info` / `none`
+(still below `warning`, U-02). The `proven_power_mw` proof reads the PD
+contract (the selected source PDO), not the sink's requested current, and
+never lifts a warned cable.
+
 #### `network`
 
 On `usb_device` entries with a `network` section.

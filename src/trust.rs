@@ -28,6 +28,13 @@
 //! (inferred, research A5): EPR contradiction, then proven, warned, noted,
 //! clean. The weaker contract proof never lifts a warned cable.
 //!
+//! Proven does not hide warnings (WR-05). A cable the link proved keeps
+//! `proven` over `warned` (D-15: the rate really ran), but its flags stay in
+//! `trust.flags`, the `cable_trust` verdict always carries `notes_count` and
+//! `warnings_count`, and with a warning-severity flag the verdict reads
+//! `notice` with culprit `cable` (still below `warning`, D-02) and the CLI
+//! line is yellow, not green.
+//!
 //! The `cable_trust` verdict (spec 7.2) is derived from the stored report by
 //! this module's producer in the verdict `PRODUCERS` table; it lives on the
 //! Type-C port entry ([`crate::DeviceSummary::verdicts`]).
@@ -291,7 +298,7 @@ impl TrustReport {
                     rate_label(mbps)
                 ),
                 (None, Some(mw)) => format!(
-                    "proven, the {} W PD contract meets this cable's rating (a contract, not a test)",
+                    "proven, the negotiated {} W PD contract meets this cable's rating (a contract, not a test)",
                     mw / 1000
                 ),
                 (None, None) => "proven".into(),
@@ -502,13 +509,16 @@ impl Verdict for TrustReport {
         Some(TrustReport::code(self))
     }
 
-    /// Spec 7.2: only `epr_contradiction` reaches `warning` (D-02).
+    /// Spec 7.2: only `epr_contradiction` reaches `warning` (D-02). A
+    /// proven cable that still carries a warning-severity flag reads
+    /// `notice`, like a warned one, so the verdict alone never looks clean.
     fn severity(&self) -> Severity {
         if self.epr_contradiction() {
             return Severity::Warning;
         }
         match self.state {
             TrustState::Warned => Severity::Notice,
+            TrustState::Proven if self.warnings() > 0 => Severity::Notice,
             TrustState::Proven | TrustState::Clean | TrustState::Noted | TrustState::NotRead => {
                 Severity::Info
             }
@@ -520,6 +530,7 @@ impl Verdict for TrustReport {
             return Culprit::Cable;
         }
         match self.state {
+            TrustState::Proven if self.warnings() > 0 => Culprit::Cable,
             TrustState::Proven | TrustState::Clean => Culprit::None,
             TrustState::Noted | TrustState::Warned => Culprit::Cable,
             TrustState::NotRead => Culprit::Unknown,
@@ -562,13 +573,17 @@ pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
                 if let Some(c) = r.cable_max_mbps {
                     facts.push(("cable_max_mbps".into(), FactValue::UInt(c)));
                 }
+                // A proof does not hide the flags (WR-05): the counts stay
+                // in the facts.
+                facts.push(("notes_count".into(), count(r.notes())));
+                facts.push(("warnings_count".into(), count(r.warnings())));
                 match (r.proven_speed_mbps, r.proven_power_mw) {
                     (Some(mbps), _) => format!(
                         "The link negotiated {} over the cable, meeting its rating",
                         rate_label(mbps)
                     ),
                     (None, Some(mw)) => format!(
-                        "The {} W PD contract meets the cable's rating (a contract, not a test of the cable)",
+                        "The negotiated {} W PD contract meets the cable's rating (a contract, not a test of the cable)",
                         mw / 1000
                     ),
                     (None, None) => "The cable met its rating".to_string(),
@@ -993,21 +1008,65 @@ mod tests {
             [
                 ("proven_speed_mbps".into(), FactValue::UInt(10_000)),
                 ("cable_max_mbps".into(), FactValue::UInt(10_000)),
+                ("notes_count".into(), FactValue::UInt(0)),
+                ("warnings_count".into(), FactValue::UInt(0)),
             ]
         );
         assert!(v.summary.contains("negotiated"), "{}", v.summary);
 
         let r = graded_with_power(2 | (2 << 5) | (1 << 13), 20, 5, Some(&pd_with(20, 5)));
         let text = r.state_sentence();
-        assert!(text.contains("100 W PD contract"), "{text}");
+        assert!(text.contains("negotiated 100 W PD contract"), "{text}");
         let v = producer(&summary_with(r)).unwrap();
         assert_eq!(
             v.facts,
-            [("proven_power_mw".into(), FactValue::UInt(100_000))]
+            [
+                ("proven_power_mw".into(), FactValue::UInt(100_000)),
+                ("notes_count".into(), FactValue::UInt(0)),
+                ("warnings_count".into(), FactValue::UInt(0)),
+            ]
         );
         for t in [text, v.summary, v.detail] {
             assert!(!t.to_lowercase().contains("delivered"), "{t}");
         }
+    }
+
+    #[test]
+    fn proven_does_not_hide_warnings_from_the_verdict() {
+        // Zero VID with a reserved latency: two warnings (see above), and a
+        // link that carried the rated speed proves the cable anyway (D-15).
+        let r = graded_with_link(
+            vec![PASSIVE_HDR, 0, 0, 2 | (1 << 5)],
+            &link(DataLinkCode::Fine, 10_000, Some(10_000)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+        let v = producer(&summary_with(r)).unwrap();
+        // Still below `warning` (D-02), but not a clean green verdict.
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("proven", Severity::Notice, Culprit::Cable)
+        );
+        assert_eq!(
+            v.facts,
+            [
+                ("proven_speed_mbps".into(), FactValue::UInt(10_000)),
+                ("cable_max_mbps".into(), FactValue::UInt(10_000)),
+                ("notes_count".into(), FactValue::UInt(0)),
+                ("warnings_count".into(), FactValue::UInt(2)),
+            ]
+        );
+        // Note-only flags leave a proven verdict at info.
+        let r = graded_with_link(
+            vec![PASSIVE_HDR, 0, 0, CLEAN_VDO],
+            &link(DataLinkCode::Fine, 10_000, Some(10_000)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!((r.notes(), r.warnings()), (1, 0));
+        let v = producer(&summary_with(r)).unwrap();
+        assert_eq!((v.severity, v.culprit), (Severity::Info, Culprit::None));
+        assert!(v
+            .facts
+            .contains(&("notes_count".into(), FactValue::UInt(1))));
     }
 
     fn summary_with(report: TrustReport) -> DeviceSummary {

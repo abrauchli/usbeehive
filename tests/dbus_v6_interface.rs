@@ -1264,7 +1264,11 @@ fn cable_trust_states_and_flags() {
         cable_trust_verdict(&port),
         (
             triple("proven", "info", "none"),
-            vec![("proven_power_mw".into(), 100_000)]
+            vec![
+                ("notes_count".into(), 0),
+                ("proven_power_mw".into(), 100_000),
+                ("warnings_count".into(), 0)
+            ]
         )
     );
     let v = verdict_of(&port, "cable_trust").unwrap();
@@ -1273,7 +1277,8 @@ fn cable_trust_states_and_flags() {
     assert!(!summary.contains("delivered"), "{summary}");
 
     // Golden `usb_cable_limit_gen1_cable`: the link runs at the cable's
-    // 5 Gbps rating, which proves it; its reserved-latency flag stays.
+    // 5 Gbps rating, which proves it; its reserved-latency flag stays, in
+    // the flags and in the verdict (notice, culprit cable, one warning).
     let root = TempRoot::new("dbus6-trust-proven-link");
     let iface = iface_over(&root, write_cable_limit);
     let port = entry_by_id(&iface, "typec:port0");
@@ -1285,10 +1290,12 @@ fn cable_trust_states_and_flags() {
     assert_eq!(
         cable_trust_verdict(&port),
         (
-            triple("proven", "info", "none"),
+            triple("proven", "notice", "cable"),
             vec![
                 ("cable_max_mbps".into(), 5000),
-                ("proven_speed_mbps".into(), 5000)
+                ("notes_count".into(), 0),
+                ("proven_speed_mbps".into(), 5000),
+                ("warnings_count".into(), 1)
             ]
         )
     );
