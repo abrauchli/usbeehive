@@ -103,6 +103,7 @@ const SCENARIOS: &[&str] = &[
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
     "hostile_strings",
+    "battery_full",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -443,6 +444,25 @@ fn epr_charger_epr_cable() {
     let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
     cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     render_scenario("epr_charger_epr_cable", r, false);
+}
+
+/// A laptop left on its 140 W charger at 100 %: the EPR charger and cable of
+/// `epr_charger_epr_cable` plus a full `BAT0` and an online `AC`.
+#[test]
+fn battery_full() {
+    let root = TempRoot::new("golden-battery_full");
+    let r = root.path();
+    cable_port(r);
+    epr_charger(r);
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    write_power_supply(
+        r,
+        "BAT0",
+        &[("type", "Battery"), ("status", "Full"), ("capacity", "100")],
+    );
+    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "1")]);
+    render_scenario("battery_full", r, false);
 }
 
 /// The same 140 W charger with a 50 V 5 A cable that lacks the EPR bit, so it

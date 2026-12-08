@@ -3,7 +3,7 @@
 
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerRole, PowerSummary, Status};
 use crate::cable::CableInfo;
-use crate::diagnostic::ChargingDiagnostic;
+use crate::diagnostic::{ChargingDiagnostic, ChargingInputs};
 use crate::pd::{decode_id_header, decode_ufp_vdo_highest_speed, product_type_label, ProductType};
 use crate::power::PowerDeliveryPort;
 use crate::typec::{TypeCPort, TypeCPowerSupply};
@@ -83,6 +83,7 @@ impl DeviceSummary {
             usb_version: String::new(),
             power: PowerSummary::default(),
             charging_diag: None,
+            charging: None,
             // Type-C port entries carry no data-rate assessment: the BOS
             // belongs to the enumerated USB device, which gets its own
             // summary entry (correlated via the `usb_device` property).
@@ -474,6 +475,19 @@ impl DeviceSummary {
             sink_power_mw = mw;
             s.status = Status::Charging;
         }
+
+        // The battery-aware verdict for the CLI and Devices6, once the status
+        // is final. `charging_diag` above stays the frozen Devices5 value.
+        let charging = ChargingDiagnostic::evaluate_with_battery(&ChargingInputs {
+            pd_port: s.power_delivery.as_ref(),
+            cable: s.cable.as_ref(),
+            requested_mw: requested_mw.unwrap_or(0),
+            requested_ma,
+            battery: ctx.battery,
+            port_has_charger: s.status == Status::Charging,
+            on_battery_pending: false,
+        });
+        s.charging = charging;
 
         let role = if sink_power_mw > 0 {
             PowerRole::Sink

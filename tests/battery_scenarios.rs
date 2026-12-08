@@ -10,7 +10,9 @@ use fixture_builder::*;
 use std::path::Path;
 
 use usbeehive::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
+use usbeehive::diagnostic::Bottleneck;
 use usbeehive::summary::Category;
+use usbeehive::verdict::{Culprit, FactValue, Family, Severity};
 use usbeehive::{DeviceManager, Sysfs};
 
 /// An empty Type-C `port0`, the summary that carries `battery`.
@@ -363,6 +365,121 @@ fn bare_battery_has_unknown_status_and_no_facts() {
             ac_online: None,
         }
     );
+}
+
+// --- battery-aware charging verdicts (CHG-02) ----------------------------
+
+/// Apple's USB-IF vendor ID.
+const APPLE_VID: u32 = 0x05AC;
+/// ID header product type (bits 29..27): passive cable.
+const PASSIVE_CABLE: u32 = 3 << 27;
+
+fn fixed_pdo(voltage_mv: u32, current_ma: u32) -> PdoFixture {
+    PdoFixture {
+        voltage_mv,
+        current_ma,
+        power_mw: voltage_mv * current_ma / 1000,
+        kind: "fixed_supply",
+        min_voltage_mv: 0,
+        max_voltage_mv: 0,
+    }
+}
+
+/// The 140 W EPR charger PDOs: 5/9/15 V at 3 A, 20/28 V at 5 A.
+fn epr_charger_pdos() -> [PdoFixture; 5] {
+    [
+        fixed_pdo(5000, 3000),
+        fixed_pdo(9000, 3000),
+        fixed_pdo(15_000, 3000),
+        fixed_pdo(20_000, 5000),
+        fixed_pdo(28_000, 5000),
+    ]
+}
+
+/// `port0-cable`: passive, Type-C plug, the given Cable VDO.
+fn write_cable_vdo(root: &Path, vdo: u32) {
+    write_typec_cable(
+        root,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", PASSIVE_CABLE | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+            ("product_type_vdo1", vdo),
+        ],
+    );
+    write_cable_pd_revision(root, "port0", "3.1");
+}
+
+/// The golden `epr_charger_epr_cable` layout: the sink port0 of a laptop
+/// with a 140 W EPR charger through a 240 W EPR cable. No UCSI supply, so
+/// no PDO is active and nothing is requested.
+fn write_epr_charger_epr_cable(root: &Path) {
+    write_typec_port(
+        root,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(root, "port0", "device", &[]);
+    write_pd_port(root, "pd0", 0, &epr_charger_pdos());
+    write_cable_vdo(root, 2 | (2 << 5) | (3 << 9) | (1 << 17));
+}
+
+/// The refreshed `typec_port` summary of `root`.
+fn port_summary(root: &Path) -> usbeehive::summary::DeviceSummary {
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    mgr.refresh();
+    mgr.devices()
+        .iter()
+        .find(|s| s.category == Category::TypeCPort)
+        .expect("typec_port summary")
+        .clone()
+}
+
+#[test]
+fn full_battery_on_a_charger_port_is_battery_full() {
+    // A laptop left on its 140 W charger at 100 %.
+    let root = TempRoot::new("chg-full");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[("type", "Battery"), ("status", "Full"), ("capacity", "100")],
+    );
+    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "1")]);
+    let s = port_summary(r);
+
+    let charging = s.charging.as_ref().expect("charging verdict");
+    assert_eq!(charging.bottleneck, Bottleneck::BatteryFull);
+    assert_eq!(charging.summary, "Battery full");
+    // Devices5's value is the frozen classifier, untouched by the battery.
+    let legacy = s.charging_diag.as_ref().expect("charging_diag");
+    assert_eq!(legacy.bottleneck, Bottleneck::Fine);
+    assert_eq!(legacy.summary, "Charging at up to 140W");
+
+    let v = s.verdicts();
+    let v = v
+        .iter()
+        .find(|v| v.family == Family::Charging)
+        .expect("charging verdict");
+    assert_eq!(v.code, "battery_full");
+    assert_eq!(v.severity, Severity::Info);
+    assert_eq!(v.culprit, Culprit::Battery);
+    assert_eq!(
+        v.fact("battery_status"),
+        Some(&FactValue::Str("full".into()))
+    );
+    assert_eq!(v.fact("capacity_pct"), Some(&FactValue::UInt(100)));
 }
 
 #[cfg(feature = "dbus")]

@@ -48,6 +48,12 @@
       "detail": "",
       "is_warning": false
     },
+    "charging": {
+      "bottleneck": "Fine",
+      "summary": "Charging at up to 60W",
+      "detail": "",
+      "is_warning": false
+    },
     "data_rate": null,
     "usb_device": null,
     "typec_port": {

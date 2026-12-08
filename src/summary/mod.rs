@@ -219,6 +219,13 @@ pub struct DeviceSummary {
     /// Computed charging diagnostic. Present only when the port is
     /// actively sinking PD power.
     pub charging_diag: Option<ChargingDiagnostic>,
+    /// The battery-aware charging verdict
+    /// ([`ChargingDiagnostic::evaluate_with_battery`]) that the CLI and
+    /// Devices6 show. [`Self::charging_diag`] stays the frozen Devices5
+    /// value. `None` when no charging verdict applies; left out of the JSON
+    /// then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charging: Option<ChargingDiagnostic>,
     /// Computed **data-rate** assessment — negotiated link speed versus what
     /// the device's BOS says it can do. Present only for USB devices that
     /// published a Binary Object Store; `None` on USB 2.0-only devices and

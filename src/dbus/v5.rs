@@ -321,6 +321,7 @@ impl DevicesIface {
             .cloned()
             .map(|mut s| {
                 s.battery = None;
+                s.charging = None;
                 s
             })
             .collect();

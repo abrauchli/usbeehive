@@ -3,9 +3,16 @@
 //! Looks at a [`PowerDeliveryPort`] (charger advertisement + active contract)
 //! plus the optional cable view, and produces a [`ChargingDiagnostic`] that
 //! identifies the limiting factor.
+//!
+//! Two entry points: [`ChargingDiagnostic::evaluate`] is the frozen
+//! classifier whose text Devices5 publishes (`charging_diag`), and
+//! [`ChargingDiagnostic::evaluate_with_battery`] is its battery-aware sibling
+//! for the CLI and Devices6 (`charging`). The sibling runs an ordered rule
+//! list over the base classification; the first rule that answers wins.
 
 use serde::Serialize;
 
+use crate::battery::{BatteryState, BatteryStatus};
 use crate::cable::CableInfo;
 use crate::power::PowerDeliveryPort;
 
@@ -30,6 +37,74 @@ pub enum Bottleneck {
     SinkLimit,
     /// Charging is at the charger's maximum.
     Fine,
+    /// The system battery is full and the charger keeps it topped up. Only
+    /// from [`ChargingDiagnostic::evaluate_with_battery`].
+    BatteryFull,
+}
+
+/// Everything [`ChargingDiagnostic::evaluate_with_battery`] looks at.
+///
+/// `#[non_exhaustive]` so a later rule can add an input without reshaping
+/// the callers: outside this crate, start from [`ChargingInputs::default()`]
+/// and set fields on it.
+#[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
+pub struct ChargingInputs<'a> {
+    /// The port's USB PD view (charger advertisement and active contract).
+    /// `None` without a PD port: then only the battery rules can answer.
+    pub pd_port: Option<&'a PowerDeliveryPort>,
+    /// The decoded cable, if its e-marker was read.
+    pub cable: Option<&'a CableInfo>,
+    /// RDO operating power in mW (UCSI `voltage_now × current_now`), the
+    /// draw ceiling the sink requested; `0` = unknown.
+    pub requested_mw: u32,
+    /// RDO operating current in mA (UCSI `current_now`); `0` = unknown.
+    pub requested_ma: u32,
+    /// The system battery state, `None` without a system battery.
+    pub battery: Option<&'a BatteryState>,
+    /// `true` when this port itself has a charger (the summary status is
+    /// charging). The battery rules only speak for a charger port.
+    pub port_has_charger: bool,
+    /// `true` while the daemon or `--watch` on-battery hold has not yet
+    /// elapsed: `on_battery_with_charger` is held back meanwhile. One-shot
+    /// callers leave it `false` and get the answer at once.
+    pub on_battery_pending: bool,
+}
+
+/// One battery-aware charging rule: given the inputs and the base
+/// classification, return the verdict it decides on, or `None` to pass.
+type ChargingRule =
+    fn(&ChargingInputs<'_>, Option<&ChargingDiagnostic>) -> Option<ChargingDiagnostic>;
+
+/// The battery-aware charging rules, in precedence order. The first rule
+/// that returns `Some` decides; when none does, the base classification
+/// stands.
+const CHARGING_RULES: &[ChargingRule] = &[battery_explains];
+
+/// The battery explains the charging state: a full battery on a charger
+/// port.
+fn battery_explains(
+    inputs: &ChargingInputs<'_>,
+    _base: Option<&ChargingDiagnostic>,
+) -> Option<ChargingDiagnostic> {
+    let battery = inputs.battery?;
+    if !inputs.port_has_charger {
+        return None;
+    }
+    match battery.status {
+        BatteryStatus::Full => Some(ChargingDiagnostic {
+            bottleneck: Bottleneck::BatteryFull,
+            summary: "Battery full".into(),
+            detail: match battery.capacity_pct {
+                Some(pct) => {
+                    format!("The battery is full at {pct}%; the charger keeps it topped up")
+                }
+                None => "The battery is full; the charger keeps it topped up".into(),
+            },
+            is_warning: false,
+        }),
+        _ => None,
+    }
 }
 
 /// Result of [`ChargingDiagnostic::evaluate`].
@@ -148,6 +223,23 @@ impl ChargingDiagnostic {
                 is_warning: false,
             })
         }
+    }
+
+    /// The battery-aware sibling of [`Self::evaluate`], for the CLI and
+    /// Devices6.
+    ///
+    /// The base is [`Self::evaluate`] on `inputs.pd_port` (`None` without a
+    /// PD port); then the ordered battery rules run and the first that
+    /// answers replaces the base. Without a battery, or on a port without a
+    /// charger, the result is the base.
+    pub fn evaluate_with_battery(inputs: &ChargingInputs<'_>) -> Option<ChargingDiagnostic> {
+        let base = inputs.pd_port.and_then(|pd| {
+            Self::evaluate(pd, inputs.cable, inputs.requested_mw, inputs.requested_ma)
+        });
+        CHARGING_RULES
+            .iter()
+            .find_map(|rule| rule(inputs, base.as_ref()))
+            .or(base)
     }
 }
 
@@ -332,5 +424,81 @@ mod tests {
         let d = ChargingDiagnostic::evaluate(&port, None, 0, 0).unwrap();
         assert_eq!(d.bottleneck, Bottleneck::DeviceLimit);
         assert!(d.detail.contains("battery charge limit or thermal"));
+    }
+
+    // ---- evaluate_with_battery -------------------------------------------
+
+    /// The golden 140 W EPR charger: 5/9/15 V at 3 A, 20/28 V at 5 A, no
+    /// PDO active.
+    fn charger_140w() -> PowerDeliveryPort {
+        pd(vec![
+            pdo_with_current(15_000, 3_000, false),
+            pdo_with_current(27_000, 3_000, false),
+            pdo_with_current(45_000, 3_000, false),
+            pdo_with_current(100_000, 5_000, false),
+            pdo_with_current(140_000, 5_000, false),
+        ])
+    }
+
+    fn epr_cable() -> CableInfo {
+        CableInfo {
+            max_watts: 240,
+            ..Default::default()
+        }
+    }
+
+    fn battery(status: BatteryStatus, capacity: Option<u8>) -> BatteryState {
+        BatteryState {
+            name: "BAT0".into(),
+            status,
+            capacity_pct: capacity,
+            ac_online: Some(true),
+            ..Default::default()
+        }
+    }
+
+    fn inputs<'a>(
+        pd_port: &'a PowerDeliveryPort,
+        cable: Option<&'a CableInfo>,
+        battery: Option<&'a BatteryState>,
+    ) -> ChargingInputs<'a> {
+        ChargingInputs {
+            pd_port: Some(pd_port),
+            cable,
+            battery,
+            port_has_charger: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn full_battery_on_a_charger_port_is_battery_full() {
+        let port = charger_140w();
+        let cable = epr_cable();
+        let bat = battery(BatteryStatus::Full, Some(100));
+        let d = ChargingDiagnostic::evaluate_with_battery(&inputs(&port, Some(&cable), Some(&bat)))
+            .unwrap();
+        assert_eq!(d.bottleneck, Bottleneck::BatteryFull);
+        assert!(!d.is_warning);
+        assert_eq!(d.summary, "Battery full");
+        assert!(d.detail.contains("100%"), "{}", d.detail);
+    }
+
+    #[test]
+    fn no_battery_gives_exactly_the_legacy_answer() {
+        let port = charger_140w();
+        let cable = epr_cable();
+        for (requested_mw, requested_ma) in [(0, 0), (15_000, 750), (60_000, 3_000)] {
+            let mut i = inputs(&port, Some(&cable), None);
+            i.requested_mw = requested_mw;
+            i.requested_ma = requested_ma;
+            let new = ChargingDiagnostic::evaluate_with_battery(&i).unwrap();
+            let old = ChargingDiagnostic::evaluate(&port, Some(&cable), requested_mw, requested_ma)
+                .unwrap();
+            assert_eq!(new.bottleneck, old.bottleneck);
+            assert_eq!(new.summary, old.summary);
+            assert_eq!(new.detail, old.detail);
+            assert_eq!(new.is_warning, old.is_warning);
+        }
     }
 }

@@ -603,6 +603,7 @@ impl DeviceSummary {
             usb_version: canonical_usb_version(&dev.version),
             power: PowerSummary::default(),
             charging_diag: None,
+            charging: None,
             data_rate,
             battery: None,
             usb_device: Some(dev.clone()),

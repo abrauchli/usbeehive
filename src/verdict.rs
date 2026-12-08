@@ -362,6 +362,7 @@ impl Verdict for ChargingDiagnostic {
             Bottleneck::DeviceLimit => Some("device_limit"),
             Bottleneck::SinkLimit => Some("sink_limit"),
             Bottleneck::Fine => Some("fine"),
+            Bottleneck::BatteryFull => Some("battery_full"),
         }
     }
 
@@ -369,7 +370,10 @@ impl Verdict for ChargingDiagnostic {
         match self.bottleneck {
             Bottleneck::CableLimit | Bottleneck::CableNoEMarker => Severity::Warning,
             Bottleneck::DeviceLimit | Bottleneck::ChargerLimit => Severity::Notice,
-            Bottleneck::SinkLimit | Bottleneck::Fine | Bottleneck::NoCharger => Severity::Info,
+            Bottleneck::SinkLimit
+            | Bottleneck::Fine
+            | Bottleneck::NoCharger
+            | Bottleneck::BatteryFull => Severity::Info,
         }
     }
 
@@ -379,6 +383,7 @@ impl Verdict for ChargingDiagnostic {
             Bottleneck::DeviceLimit => Culprit::Device,
             Bottleneck::SinkLimit => Culprit::Sink,
             Bottleneck::ChargerLimit => Culprit::Charger,
+            Bottleneck::BatteryFull => Culprit::Battery,
             Bottleneck::Fine | Bottleneck::NoCharger => Culprit::None,
         }
     }
@@ -432,16 +437,20 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
 }
 
-/// `charging` producer (spec 7.2): from [`DeviceSummary::charging_diag`].
+/// `charging` producer (spec 7.2): from the battery-aware
+/// [`DeviceSummary::charging`], falling back to
+/// [`DeviceSummary::charging_diag`] when only that is set (a summary built
+/// by hand).
 ///
 /// [`ChargingDiagnostic`] carries no figures, so the facts are recomputed
 /// from the same summary inputs `from_typec_port_in` hands to
-/// [`ChargingDiagnostic::evaluate`]: the cable's e-marker watts, the
-/// charger's highest source PDO, the active PDO (the contract) and the
-/// UCSI power-supply request. The diagnostic's own text states findings
-/// without remedies, so it is reused as is.
+/// [`ChargingDiagnostic::evaluate_with_battery`]: the cable's e-marker
+/// watts, the charger's highest source PDO, the active PDO (the contract),
+/// the UCSI power-supply request and [`DeviceSummary::battery`]. The
+/// diagnostic's own text states findings without remedies, so it is reused
+/// as is.
 fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
-    let d = s.charging_diag.as_ref()?;
+    let d = s.charging.as_ref().or(s.charging_diag.as_ref())?;
     let cable_max_mw = s
         .cable
         .as_ref()
@@ -476,13 +485,40 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
         ],
         Bottleneck::SinkLimit => &[("requested_mw", requested_mw), ("contract_mw", contract_mw)],
         Bottleneck::Fine => &[("contract_mw", contract_mw)],
-        Bottleneck::NoCharger | Bottleneck::ChargerLimit => &[],
+        Bottleneck::NoCharger | Bottleneck::ChargerLimit | Bottleneck::BatteryFull => &[],
     };
     let mut facts = Vec::new();
     for (key, value) in wanted {
         known_uint(&mut facts, key, *value);
     }
+    battery_facts(&mut facts, d.bottleneck, s.battery.as_ref());
     envelope(d, d.summary.clone(), d.detail.clone(), facts)
+}
+
+/// The battery facts of a battery charging code (spec 7.1, 7.2), in table
+/// order. Tokens come from the 4.26-4.28 `wire_token` maps; a percentage of
+/// `0` is a real value and kept, an unread one is left out.
+fn battery_facts(
+    facts: &mut Vec<(String, FactValue)>,
+    bottleneck: Bottleneck,
+    battery: Option<&crate::battery::BatteryState>,
+) {
+    let Some(b) = battery else {
+        return;
+    };
+    let status = || {
+        (
+            "battery_status".to_string(),
+            FactValue::Str(b.status.wire_token().to_string()),
+        )
+    };
+    let capacity = b
+        .capacity_pct
+        .map(|pct| ("capacity_pct".to_string(), FactValue::UInt(pct.into())));
+    if bottleneck == Bottleneck::BatteryFull {
+        facts.push(status());
+        facts.extend(capacity);
+    }
 }
 
 /// `hub_power` producer (spec 7.2): a bus-powered hub's budget against the

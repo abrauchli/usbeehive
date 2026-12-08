@@ -68,6 +68,12 @@
       "detail": "Cable rated for 100W, but charger can deliver 140W",
       "is_warning": true
     },
+    "charging": {
+      "bottleneck": "CableLimit",
+      "summary": "Cable is limiting charging speed",
+      "detail": "Cable rated for 100W, but charger can deliver 140W",
+      "is_warning": true
+    },
     "data_rate": null,
     "usb_device": null,
     "typec_port": {
