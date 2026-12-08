@@ -521,8 +521,9 @@ fn devices6_fingerprint(s: &DeviceSummary) -> String {
 }
 
 /// The battery facts a Devices6 consumer re-reads on: the wire tokens of
-/// the status, charge behaviour and charge type, the end threshold and AC
-/// online, joined with `|`; empty without a battery (D-12).
+/// the status, charge behaviour and charge type, the start and end
+/// thresholds and AC online, joined with `|`; empty without a battery
+/// (D-12).
 ///
 /// Never the capacity or the charge power: both move while nobody touches
 /// the machine, and a `power_supply` uevent for a 1 % tick must not wake
@@ -532,10 +533,12 @@ fn battery_fingerprint(s: &DeviceSummary) -> String {
         return String::new();
     };
     format!(
-        "{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}",
         b.status.wire_token(),
         b.charge_behaviour.map_or("", |c| c.wire_token()),
         b.charge_type.map_or("", |c| c.wire_token()),
+        b.charge_start_threshold_pct
+            .map_or(String::new(), |t| t.to_string()),
         b.charge_end_threshold_pct
             .map_or(String::new(), |t| t.to_string()),
         b.ac_online.map_or("", |on| if on { "1" } else { "0" }),

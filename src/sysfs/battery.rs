@@ -62,6 +62,7 @@ fn read_battery(dir: &Path, name: String) -> BatteryState {
         name,
         status,
         capacity_pct: percent(dir, "capacity"),
+        charge_start_threshold_pct: percent(dir, "charge_control_start_threshold"),
         charge_end_threshold_pct: percent(dir, "charge_control_end_threshold"),
         charge_behaviour,
         charge_type,

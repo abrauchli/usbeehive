@@ -4,6 +4,7 @@
 //!
 //! Keys: `battery.name`, `battery.status` (table 4.26),
 //! `battery.capacity_pct`, `battery.charge_end_threshold_pct`,
+//! `battery.charge_start_threshold_pct`,
 //! `battery.charge_behaviour` (table 4.27), `battery.charge_type` (table
 //! 4.28) and `battery.ac_online`. An absent fact gives no key; an unmapped
 //! kernel value was already mapped to `unknown` by [`crate::battery`].
@@ -28,6 +29,9 @@ pub(super) fn battery(
     }
     if let Some(pct) = b.charge_end_threshold_pct {
         put(&mut map, "charge_end_threshold_pct", u32::from(pct));
+    }
+    if let Some(pct) = b.charge_start_threshold_pct {
+        put(&mut map, "charge_start_threshold_pct", u32::from(pct));
     }
     if let Some(behaviour) = b.charge_behaviour {
         put(&mut map, "charge_behaviour", behaviour.wire_token());
@@ -65,6 +69,7 @@ mod tests {
             name: "BAT0".into(),
             status: BatteryStatus::NotCharging,
             capacity_pct: Some(80),
+            charge_start_threshold_pct: Some(75),
             charge_end_threshold_pct: Some(0),
             charge_behaviour: Some(ChargeBehaviour::InhibitChargeAwake),
             charge_type: Some(ChargeType::LongLife),
@@ -77,6 +82,10 @@ mod tests {
         assert_eq!(value(&map, "name"), Value::from("BAT0"));
         assert_eq!(value(&map, "status"), Value::from("not_charging"));
         assert_eq!(value(&map, "capacity_pct"), Value::from(80u32));
+        assert_eq!(
+            value(&map, "charge_start_threshold_pct"),
+            Value::from(75u32)
+        );
         assert_eq!(value(&map, "charge_end_threshold_pct"), Value::from(0u32));
         assert_eq!(
             value(&map, "charge_behaviour"),

@@ -241,6 +241,7 @@ fn two_battery_thinkpad_aggregates() {
                     ("type", "Battery"),
                     ("status", "Discharging"),
                     ("capacity", "61"),
+                    ("charge_control_start_threshold", "70"),
                     ("charge_control_end_threshold", "75"),
                 ],
             ),
@@ -250,6 +251,7 @@ fn two_battery_thinkpad_aggregates() {
                     ("type", "Battery"),
                     ("status", "Full"),
                     ("capacity", "100"),
+                    ("charge_control_start_threshold", "75"),
                     ("charge_control_end_threshold", "80"),
                 ],
             ),
@@ -260,6 +262,7 @@ fn two_battery_thinkpad_aggregates() {
     assert_eq!(b.name, "BAT0");
     assert_eq!(b.status, BatteryStatus::Discharging);
     assert_eq!(b.capacity_pct, Some(81));
+    assert_eq!(b.charge_start_threshold_pct, Some(70), "the lowest start");
     assert_eq!(b.charge_end_threshold_pct, Some(75));
     assert_eq!(b.ac_online, Some(false));
 }
@@ -289,6 +292,41 @@ fn zero_end_threshold_is_kept() {
     )
     .expect("battery");
     assert_eq!(b.charge_end_threshold_pct, Some(0));
+}
+
+#[test]
+fn start_threshold_is_read_and_range_checked() {
+    // thinkpad_acpi: charging restarts below `charge_control_start_threshold`.
+    let b = battery_with(
+        "bat-start",
+        &[(
+            "BAT0",
+            &[
+                ("type", "Battery"),
+                ("charge_control_start_threshold", "75"),
+                ("charge_control_end_threshold", "80"),
+            ],
+        )],
+    )
+    .expect("battery");
+    assert_eq!(b.charge_start_threshold_pct, Some(75));
+    // Missing: most drivers publish only the end threshold, or neither.
+    let b = battery_with("bat-start-none", &[("BAT0", &[("type", "Battery")])]).expect("battery");
+    assert_eq!(b.charge_start_threshold_pct, None);
+    for (i, start) in ["101", "abc", "-1"].into_iter().enumerate() {
+        let b = battery_with(
+            &format!("bat-start-bad-{i}"),
+            &[(
+                "BAT0",
+                &[
+                    ("type", "Battery"),
+                    ("charge_control_start_threshold", start),
+                ],
+            )],
+        )
+        .expect("battery");
+        assert_eq!(b.charge_start_threshold_pct, None, "{start}");
+    }
 }
 
 #[test]
@@ -359,6 +397,7 @@ fn bare_battery_has_unknown_status_and_no_facts() {
             name: "BAT0".into(),
             status: BatteryStatus::Unknown,
             capacity_pct: None,
+            charge_start_threshold_pct: None,
             charge_end_threshold_pct: None,
             charge_behaviour: None,
             charge_type: None,
@@ -1439,6 +1478,33 @@ fn an_end_threshold_change_on_an_idle_port_is_a_devices6_state_change() {
 }
 
 #[test]
+fn a_start_threshold_change_on_an_idle_port_is_a_devices6_state_change() {
+    let root = TempRoot::new("fp-start-threshold");
+    let r = root.path();
+    write_port0(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Discharging"),
+            ("capacity", "70"),
+            ("charge_control_start_threshold", "75"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || {
+        write_bat0(r, &[("charge_control_start_threshold", "40")])
+    });
+    assert_eq!(diff.state_changed, vec!["typec:port0".to_string()]);
+    assert!(
+        diff.changed.is_empty(),
+        "Devices5 changed: {:?}",
+        diff.changed
+    );
+    assert!(!diff.is_empty());
+}
+
+#[test]
 fn a_devices5_visible_change_is_in_both_lists() {
     let root = TempRoot::new("fp-role");
     let r = root.path();
@@ -1501,6 +1567,17 @@ mod devices6 {
         assert_eq!(string(&b["charge_type"]), "standard");
         assert!(boolean(&b["ac_online"]));
         assert!(!b.contains_key("charge_behaviour"));
+        assert!(!b.contains_key("charge_start_threshold_pct"));
+    }
+
+    #[test]
+    fn a_known_start_threshold_is_a_u32_key() {
+        let root = TempRoot::new("bat-dbus6-start");
+        write_laptop_at_limit(root.path());
+        write_bat0(root.path(), &[("charge_control_start_threshold", "75")]);
+        let b = battery_section(&port_entry(root.path())).expect("battery section");
+        assert_eq!(uint(&b["charge_start_threshold_pct"]), 75);
+        assert_eq!(uint(&b["charge_end_threshold_pct"]), 80);
     }
 
     #[test]

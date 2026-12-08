@@ -288,6 +288,12 @@ pub struct BatteryState {
     /// Kernel `capacity` in percent, only when within 0..=100. For several
     /// batteries, the rounded mean of the known values.
     pub capacity_pct: Option<u8>,
+    /// Kernel `charge_control_start_threshold` in percent, only when within
+    /// 0..=100: the capacity below which the firmware starts charging again
+    /// after it stopped at the end threshold. For several batteries, the
+    /// lowest known value. Left out of the serialized model when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charge_start_threshold_pct: Option<u8>,
     /// Kernel `charge_control_end_threshold` in percent, only when within
     /// 0..=100. For several batteries, the lowest known value.
     pub charge_end_threshold_pct: Option<u8>,
@@ -338,7 +344,7 @@ impl PowerSupplies {
     /// Several batteries (a two-battery ThinkPad) aggregate: `name` of the
     /// first battery, the status that ranks highest in Discharging >
     /// Charging > Not charging > Full > Unknown, the rounded mean of the
-    /// known capacities, the lowest known end threshold, and the first
+    /// known capacities, the lowest known start and end thresholds, and the first
     /// known charge behaviour and charge type. `ac_online` comes from
     /// [`Self::ac_online`].
     pub fn battery_state(&self) -> Option<BatteryState> {
@@ -366,6 +372,11 @@ impl PowerSupplies {
             name: first.name.clone(),
             status,
             capacity_pct,
+            charge_start_threshold_pct: self
+                .batteries
+                .iter()
+                .filter_map(|b| b.charge_start_threshold_pct)
+                .min(),
             charge_end_threshold_pct: self
                 .batteries
                 .iter()
@@ -535,6 +546,19 @@ mod tests {
         // (100 + 61) / 2 = 80.5, rounded half up.
         assert_eq!(b.capacity_pct, Some(81));
         assert_eq!(b.charge_end_threshold_pct, Some(75));
+    }
+
+    #[test]
+    fn the_lowest_known_start_threshold_wins() {
+        let mut b0 = bat("BAT0", BatteryStatus::Full, Some(100), Some(80));
+        b0.charge_start_threshold_pct = Some(75);
+        let mut b1 = bat("BAT1", BatteryStatus::Full, Some(100), Some(80));
+        b1.charge_start_threshold_pct = Some(70);
+        let b2 = bat("BAT2", BatteryStatus::Full, Some(100), None);
+        let b = aggregate(vec![b0, b1, b2]).unwrap();
+        assert_eq!(b.charge_start_threshold_pct, Some(70));
+        let b = aggregate(vec![bat("BAT0", BatteryStatus::Full, None, None)]).unwrap();
+        assert_eq!(b.charge_start_threshold_pct, None);
     }
 
     #[test]
