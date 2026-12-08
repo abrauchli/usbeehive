@@ -1109,7 +1109,7 @@ section 3; enum columns point at the table in section 4.
 | `battery.status` | `s` | enum 4.26 | 1 | Phase 4 (CHG-01) | battery and charging | new | No system battery |
 | `battery.capacity_pct` | `u` | percent | 1 | Phase 4 (CHG-01) | battery and charging | new | No `capacity` |
 | `battery.charge_end_threshold_pct` | `u` | percent | 1 | Phase 4 (CHG-01) | battery and charging | new | No `charge_control_end_threshold` (vendor limits without a number stay hedged, CHG-02) |
-| `battery.charge_start_threshold_pct` | `u` | percent, the level below which charging begins (kernel `charge_control_start_threshold`) | 1 | Phase 9 (F2) | battery and charging | new | No `charge_control_start_threshold`, or out of 0..=100 (not published by the driver) |
+| `battery.charge_start_threshold_pct` | `u` | percent, the level below which charging begins (kernel `charge_control_start_threshold`), published as read: 0 is thinkpad_acpi's firmware default (charging starts anywhere below the end threshold), and the `charging` verdict treats it as no start threshold | 1 | Phase 9 (F2) | battery and charging | new | No `charge_control_start_threshold`, or out of 0..=100 (not published by the driver) |
 | `battery.charge_behaviour` | `s` | enum 4.27 | 1 | Phase 4 (CHG-01) | battery and charging | new | No `charge_behaviour` |
 | `battery.charge_type` | `s` | enum 4.28 | 1 | Phase 4 (CHG-01) | battery and charging | new | No `charge_types` or `charge_type`, or `N/A` |
 | `battery.ac_online` | `b` | any `type=Mains` supply (or USB-C supply) online | 1 | Phase 4 (CHG-01) | battery and charging | new | No AC supply published |

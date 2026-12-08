@@ -8,6 +8,11 @@
 //! `battery.charge_behaviour` (table 4.27), `battery.charge_type` (table
 //! 4.28) and `battery.ac_online`. An absent fact gives no key; an unmapped
 //! kernel value was already mapped to `unknown` by [`crate::battery`].
+//! `charge_start_threshold_pct` is published as the driver reads it,
+//! including 0, which thinkpad_acpi reads when the firmware default applies
+//! (charging starts anywhere below the end threshold). The `charging`
+//! verdict treats 0, like a start at or above the end threshold, as no
+//! start threshold and leaves it out of its facts.
 //! Several batteries arrive aggregated
 //! ([`crate::battery::PowerSupplies::battery_state`]).
 
