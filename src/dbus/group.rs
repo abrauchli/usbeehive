@@ -13,9 +13,9 @@
 //! `previous_ids` instead of a `removed` and an `added`. It pairs only on a
 //! full match: equal root headline and [`location_key`] (the location with
 //! the bus number dropped), a one to one member match by location key,
-//! headline and SuperSpeed-ness, and an old bus that holds no entries any
-//! more. Anything ambiguous stays unpaired, so a client never maps a
-//! different device onto an old id.
+//! headline and SuperSpeed-ness, and an old bus that is gone (no root hub
+//! and no entries any more). Anything ambiguous stays unpaired, so a client
+//! never maps a different device onto an old id.
 //!
 //! Like [`crate::topology`], this module does no I/O and owns no data
 //! beyond the id strings it returns: it reads the summary slices it is
@@ -23,7 +23,7 @@
 //! culprit of a verdict, even where it comes from a firmware-described join
 //! such as the USB `port/peer` companion link.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::summary::DeviceSummary;
 
@@ -267,8 +267,12 @@ fn usb_bus(s: &DeviceSummary) -> Option<u32> {
 ///    matches a distinct removed member with equal location key, headline
 ///    and SuperSpeed-ness (so the two halves of a USB 3 hub, which share a
 ///    location and often a name, map SuperSpeed to SuperSpeed);
-/// 3. no USB entry in `current` sits on the bus of any removed USB member:
-///    the old bus is gone.
+/// 3. the bus of every removed USB member is gone: no root hub of
+///    `live_root_buses` (the bus numbers of the current snapshot's kernel
+///    root hubs `usbN`) and no USB entry of `current` is on it. Root hubs
+///    are not entries, so a bus that is merely idle (its only device just
+///    moved to another controller's port of the same number) has no entry
+///    left but still has its root hub, and must not pair.
 ///
 /// Anything ambiguous or partial stays unpaired, a plain `removed` plus
 /// `added`. Each group is used at most once; pairs follow `removed` order.
@@ -278,6 +282,7 @@ pub(super) fn pair_groups(
     prior: &[DeviceSummary],
     added: &[Group],
     current: &[DeviceSummary],
+    live_root_buses: &BTreeSet<u32>,
 ) -> Vec<Pair> {
     let find = |list: &'_ [DeviceSummary], id: &str| -> Option<usize> {
         list.iter().position(|s| s.id() == id)
@@ -304,7 +309,7 @@ pub(super) fn pair_groups(
             .members
             .iter()
             .filter_map(|id| find(prior, id).and_then(|i| usb_bus(&prior[i])))
-            .all(|b| !live_buses.contains_key(&b));
+            .all(|b| !live_buses.contains_key(&b) && !live_root_buses.contains(&b));
         if !old_bus_gone {
             continue;
         }
@@ -574,7 +579,7 @@ mod tests {
     fn a_tree_returning_on_a_new_bus_pairs_with_previous_ids() {
         let removed = [group(&["usb:2-1", "usb:2-1.1"])];
         let added = [group(&["usb:4-1", "usb:4-1.1"])];
-        let pairs = pair_groups(&removed, &hub_tree(2), &added, &hub_tree(4));
+        let pairs = pair_groups(&removed, &hub_tree(2), &added, &hub_tree(4), &no_roots());
         assert_eq!(
             pairs,
             vec![Pair {
@@ -591,7 +596,32 @@ mod tests {
         let added = [group(&["usb:4-1", "usb:4-1.1"])];
         let mut current = hub_tree(4);
         current.push(usb_at("2-2", 5000, "Disk"));
-        assert!(pair_groups(&removed, &hub_tree(2), &added, &current).is_empty());
+        assert!(pair_groups(&removed, &hub_tree(2), &added, &current, &no_roots()).is_empty());
+    }
+
+    /// No kernel root hub in the current snapshot.
+    fn no_roots() -> BTreeSet<u32> {
+        BTreeSet::new()
+    }
+
+    /// WR-06: a USB 3 stick moved from PCH port `2-1` to TCSS port `4-1`
+    /// inside one window. Bus 2 has no entry left but its root hub is still
+    /// there: the stick is a new device on a different port, not a
+    /// `reconnected` one.
+    #[test]
+    fn no_pair_while_the_old_bus_root_hub_is_present() {
+        let prior = vec![usb_at("2-1", 5000, "Flash Disk")];
+        let current = vec![usb_at("4-1", 5000, "Flash Disk")];
+        let removed = [group(&["usb:2-1"])];
+        let added = [group(&["usb:4-1"])];
+        let live: BTreeSet<u32> = [1, 2, 3, 4].into();
+        assert!(pair_groups(&removed, &prior, &added, &current, &live).is_empty());
+        // Bus 2's root hub gone with its controller: the same tree pairs.
+        let live: BTreeSet<u32> = [1, 3, 4].into();
+        assert_eq!(
+            pair_groups(&removed, &prior, &added, &current, &live).len(),
+            1
+        );
     }
 
     #[test]
@@ -600,18 +630,18 @@ mod tests {
         let added = [group(&["usb:4-1", "usb:4-1.1"])];
         let mut current = hub_tree(4);
         current[1] = usb_at("4-1.1", 5000, "Disk");
-        assert!(pair_groups(&removed, &hub_tree(2), &added, &current).is_empty());
+        assert!(pair_groups(&removed, &hub_tree(2), &added, &current, &no_roots()).is_empty());
         // A root headline differs.
         let mut current = hub_tree(4);
         current[0] = usb_at("4-1", 5000, "Other hub");
-        assert!(pair_groups(&removed, &hub_tree(2), &added, &current).is_empty());
+        assert!(pair_groups(&removed, &hub_tree(2), &added, &current, &no_roots()).is_empty());
     }
 
     #[test]
     fn no_pair_when_member_counts_differ() {
         let removed = [group(&["usb:2-1", "usb:2-1.1"])];
         let added = [group(&["usb:4-1"])];
-        assert!(pair_groups(&removed, &hub_tree(2), &added, &hub_tree(4)).is_empty());
+        assert!(pair_groups(&removed, &hub_tree(2), &added, &hub_tree(4), &no_roots()).is_empty());
     }
 
     #[test]
@@ -621,7 +651,7 @@ mod tests {
         let current = vec![usb_at("4-1", 5000, "Hub"), usb_at("3-1", 480, "Hub")];
         let removed = [group(&["usb:2-1", "usb:1-1"])];
         let added = [group(&["usb:4-1", "usb:3-1"])];
-        let pairs = pair_groups(&removed, &prior, &added, &current);
+        let pairs = pair_groups(&removed, &prior, &added, &current, &no_roots());
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].previous_ids, ids(&["usb:2-1", "usb:1-1"]));
 
@@ -631,7 +661,7 @@ mod tests {
             root: "usb:2-1".into(),
             members: ids(&["usb:1-1", "usb:2-1"]),
         }];
-        let pairs = pair_groups(&removed, &prior, &added, &current);
+        let pairs = pair_groups(&removed, &prior, &added, &current, &no_roots());
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].previous_ids, ids(&["usb:2-1", "usb:1-1"]));
     }
@@ -648,7 +678,7 @@ mod tests {
             group(&["usb:4-1", "usb:4-1.1"]),
             group(&["usb:6-1", "usb:6-1.1"]),
         ];
-        let pairs = pair_groups(&removed, &prior, &added, &current);
+        let pairs = pair_groups(&removed, &prior, &added, &current, &no_roots());
         let shape: Vec<(&str, &str)> = pairs
             .iter()
             .map(|p| (p.removed.root.as_str(), p.added.root.as_str()))

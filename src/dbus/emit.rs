@@ -167,6 +167,10 @@ struct V6View<'a> {
     /// The refresh fell inside the suspend and resume window
     /// (`State::resumed`).
     resumed: bool,
+    /// Bus numbers of the kernel root hubs (`usbN`) in the current snapshot.
+    /// Root hubs are not entries, so this is how pairing tells an idle bus
+    /// from a gone one.
+    live_root_buses: BTreeSet<u32>,
 }
 
 /// Plan the Devices6 signals for `diff`, the diff `state.refresh()` just
@@ -189,6 +193,13 @@ pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal
             since: &state.verdict_since,
             prior_since: &state.prior_since,
             resumed: state.resumed,
+            live_root_buses: state
+                .manager
+                .usb_devices()
+                .iter()
+                .filter(|d| d.is_root_hub)
+                .map(|d| d.bus_num)
+                .collect(),
         },
         diff,
         origin,
@@ -282,6 +293,7 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         view.prior,
         &group::group_ids(&diff.added, view.current, &current_parents),
         view.current,
+        &view.live_root_buses,
     );
     let previous_of: BTreeMap<&str, &str> = pairs
         .iter()
@@ -968,6 +980,7 @@ mod tests {
                 since: &f.since,
                 prior_since: &f.prior_since,
                 resumed: false,
+                live_root_buses: BTreeSet::new(),
             },
             &f.diff,
             origin,
@@ -1173,6 +1186,7 @@ mod tests {
                     since: &f.since,
                     prior_since: &f.prior_since,
                     resumed: true,
+                    live_root_buses: BTreeSet::new(),
                 },
                 &f.diff,
                 origin,

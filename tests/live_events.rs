@@ -716,9 +716,12 @@ fn dock_returning_on_new_buses_is_one_reconnected_group() {
     }
     state.refresh();
 
-    // The dock's own controller comes back as buses 3 and 4, all inside
-    // one refresh.
+    // The dock's own controller (buses 1 and 2 here) goes away with its
+    // root hubs and comes back as buses 3 and 4, all inside one refresh.
     remove_dock(r);
+    for root_hub in ["usb1", "usb2"] {
+        std::fs::remove_dir_all(r.join("bus/usb/devices").join(root_hub)).unwrap();
+    }
     write_dock_on(r, 3, 4);
     for hub in ["4-1", "3-1"] {
         write_bm_attributes(r, hub, 0xa0);
