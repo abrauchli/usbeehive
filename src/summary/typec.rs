@@ -63,7 +63,7 @@ impl DeviceSummary {
         pd: Option<PowerDeliveryPort>,
         cable_info: Option<CableInfo>,
         usb: Option<&UsbDevice>,
-        _ctx: &BuildContext<'_>,
+        ctx: &BuildContext<'_>,
     ) -> DeviceSummary {
         let mut s = DeviceSummary {
             category: Category::TypeCPort,
@@ -87,6 +87,8 @@ impl DeviceSummary {
             // belongs to the enumerated USB device, which gets its own
             // summary entry (correlated via the `usb_device` property).
             data_rate: None,
+            // Every port carries the system battery, connected or not.
+            battery: ctx.battery.cloned(),
             usb_device: None,
             typec_port: Some(port.clone()),
             power_delivery: pd,

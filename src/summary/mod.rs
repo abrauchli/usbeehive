@@ -229,6 +229,14 @@ pub struct DeviceSummary {
     /// and keyed on the summary [`Self::id`]. See [`crate::bos`].
     #[serde(default)]
     pub data_rate: Option<crate::bos::DataRateAssessment>,
+    /// The system battery state, set on every [`Category::TypeCPort`]
+    /// summary while a system battery exists and `None` otherwise (and
+    /// always `None` on USB device summaries). Feeds Devices6 (the
+    /// `battery` section), the CLI model dump and the Devices6 change
+    /// fingerprint; Devices5 never publishes it. Left out of the JSON when
+    /// `None`. See [`crate::battery`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<crate::battery::BatteryState>,
 
     /// Original USB device, if this summary describes one.
     pub usb_device: Option<UsbDevice>,

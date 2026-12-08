@@ -604,6 +604,7 @@ impl DeviceSummary {
             power: PowerSummary::default(),
             charging_diag: None,
             data_rate,
+            battery: None,
             usb_device: Some(dev.clone()),
             typec_port: None,
             power_delivery: None,

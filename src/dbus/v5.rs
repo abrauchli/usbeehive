@@ -311,7 +311,20 @@ impl DevicesIface {
     /// `SnapshotJson` returns over the wire.
     pub fn snapshot_json_string(&self) -> Result<String, serde_json::Error> {
         let state = self.state.lock().expect("state mutex poisoned");
-        serde_json::to_string(state.manager.devices())
+        // Devices5 is frozen (D-17): summaries go out without the fields
+        // later phases added for Devices6 and the CLI, so the payload stays
+        // byte-identical.
+        let frozen: Vec<DeviceSummary> = state
+            .manager
+            .devices()
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.battery = None;
+                s
+            })
+            .collect();
+        serde_json::to_string(&frozen)
     }
 
     /// Helper for tests / in-process clients. Returns the same payload as

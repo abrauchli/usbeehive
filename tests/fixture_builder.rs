@@ -272,6 +272,20 @@ pub fn write_ucsi_source_psy(
     dir
 }
 
+/// Helper: write a power-supply directory at
+/// `<root>/class/power_supply/<name>/` with one file per field (a system
+/// battery such as `BAT0`, an AC adapter such as `ACAD`, or a HID battery
+/// with `scope` `Device`). Plain directories are enough: the reader
+/// follows symlinks either way.
+pub fn write_power_supply(root: &Path, name: &str, fields: &[(&str, &str)]) -> PathBuf {
+    let dir = root.join("class/power_supply").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    for (k, v) in fields {
+        write_attr(&dir, k, v);
+    }
+    dir
+}
+
 /// Helper: write a Thunderbolt / USB4 router under
 /// `<root>/bus/thunderbolt/devices/<route>/` with at minimum a `generation`
 /// attribute. Tests can pass extra attrs (vendor_name, device_name, …).

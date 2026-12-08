@@ -1,6 +1,7 @@
 //! Top-level snapshot: enumerate USB + Type-C + PD via [`Sysfs`], build
 //! [`DeviceSummary`] aggregates.
 
+use crate::battery::BatteryState;
 use crate::cable::CableInfo;
 use crate::power::PowerDeliveryPort;
 use crate::summary::BuildContext;
@@ -412,8 +413,14 @@ impl DeviceManager {
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let summaries =
-            build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
+        let battery = self.sysfs.power_supplies().battery_state();
+        let summaries = build_summaries_with(
+            &usb_devices,
+            &typec_ports,
+            &pd_ports,
+            &thunderbolt_routers,
+            battery.as_ref(),
+        );
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,
@@ -465,16 +472,31 @@ impl DeviceManager {
 /// `tb` carries the Thunderbolt / USB4 router list — used to derive the
 /// `transport.usb4` property on Type-C ports when both ends of the link
 /// negotiated USB4. Pass `&[]` if you don't have the data.
+///
+/// Builds without power-supply state: no summary carries
+/// [`DeviceSummary::battery`].
 pub fn build_summaries(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
+    build_summaries_with(usb, ports, pd, tb, None)
+}
+
+/// [`build_summaries`] with the system battery state, which every Type-C
+/// port summary carries.
+fn build_summaries_with(
+    usb: &[UsbDevice],
+    ports: &[TypeCPort],
+    pd: &[PowerDeliveryPort],
+    tb: &[ThunderboltRouter],
+    battery: Option<&BatteryState>,
+) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo);
+    let ctx = BuildContext::with_topology(&topo).with_battery(battery);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 

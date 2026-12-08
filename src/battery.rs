@@ -1,0 +1,335 @@
+//! The system battery and the external power supplies, as the Linux
+//! `power_supply` class publishes them.
+//!
+//! Pure model, no IO: the sysfs reader (`Sysfs::power_supplies`, behind the
+//! `sysfs` feature) fills a [`PowerSupplies`], and
+//! [`PowerSupplies::battery_state`] folds it into the one [`BatteryState`]
+//! the Type-C port summaries carry.
+//!
+//! Supplies are chosen by their `type` ([`SupplyKind::from_type`]) and
+//! `scope`, never by name: battery names vary (`BAT0`, `BAT1`, `CMB0`,
+//! `macsmc-battery`) and so do AC adapter names (`AC`, `ACAD`, `ADP1`). A
+//! `scope=Device` supply (a HID mouse or keyboard battery) is not a system
+//! supply and never reaches this model.
+//!
+//! Every kernel string maps through an explicit `match`; anything outside
+//! the known set is the `Unknown` variant, never the raw string. The
+//! `wire_token` functions return the Devices6 tokens of
+//! DBUS-V6-DESIGN-SPEC tables 4.26 (status), 4.27 (charge behaviour) and
+//! 4.28 (charge type). Devices5 never publishes this state.
+
+use serde::Serialize;
+
+/// Kernel `power_supply` `status` of a battery (spec table 4.26).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatteryStatus {
+    /// `Charging`: the battery is charging.
+    Charging,
+    /// `Discharging`: the system runs on the battery.
+    Discharging,
+    /// `Not charging`: on external power, the battery is not charging
+    /// (a charge limit, a hold or an inhibit).
+    NotCharging,
+    /// `Full`: the battery is full.
+    Full,
+    /// `Unknown`, an absent attribute or any other string. Never a fault.
+    #[default]
+    Unknown,
+}
+
+impl BatteryStatus {
+    /// Map a kernel `status` string (surrounding whitespace ignored).
+    pub fn from_kernel(s: &str) -> Self {
+        match s.trim() {
+            "Charging" => BatteryStatus::Charging,
+            "Discharging" => BatteryStatus::Discharging,
+            "Not charging" => BatteryStatus::NotCharging,
+            "Full" => BatteryStatus::Full,
+            _ => BatteryStatus::Unknown,
+        }
+    }
+
+    /// The Devices6 token (spec table 4.26).
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            BatteryStatus::Charging => "charging",
+            BatteryStatus::Discharging => "discharging",
+            BatteryStatus::NotCharging => "not_charging",
+            BatteryStatus::Full => "full",
+            BatteryStatus::Unknown => "unknown",
+        }
+    }
+
+    /// Aggregation rank: Discharging > Charging > Not charging > Full >
+    /// Unknown. The highest rank of several batteries wins.
+    fn rank(self) -> u8 {
+        match self {
+            BatteryStatus::Discharging => 4,
+            BatteryStatus::Charging => 3,
+            BatteryStatus::NotCharging => 2,
+            BatteryStatus::Full => 1,
+            BatteryStatus::Unknown => 0,
+        }
+    }
+}
+
+/// The selected value of the bracketed kernel `charge_behaviour`
+/// (spec table 4.27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeBehaviour {
+    /// `auto`: normal charging.
+    Auto,
+    /// `inhibit-charge`: charging inhibited.
+    InhibitCharge,
+    /// `inhibit-charge-awake`: charging inhibited while the system is awake.
+    InhibitChargeAwake,
+    /// `force-discharge`: discharging even on external power.
+    ForceDischarge,
+    /// Any other value.
+    Unknown,
+}
+
+impl ChargeBehaviour {
+    /// Map the selected kernel `charge_behaviour` value.
+    pub fn from_kernel(s: &str) -> Self {
+        match s.trim() {
+            "auto" => ChargeBehaviour::Auto,
+            "inhibit-charge" => ChargeBehaviour::InhibitCharge,
+            "inhibit-charge-awake" => ChargeBehaviour::InhibitChargeAwake,
+            "force-discharge" => ChargeBehaviour::ForceDischarge,
+            _ => ChargeBehaviour::Unknown,
+        }
+    }
+
+    /// The Devices6 token (spec table 4.27).
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            ChargeBehaviour::Auto => "auto",
+            ChargeBehaviour::InhibitCharge => "inhibit_charge",
+            ChargeBehaviour::InhibitChargeAwake => "inhibit_charge_awake",
+            ChargeBehaviour::ForceDischarge => "force_discharge",
+            ChargeBehaviour::Unknown => "unknown",
+        }
+    }
+
+    /// `true` when the behaviour keeps the battery from charging on
+    /// external power (`inhibit-charge`, `inhibit-charge-awake`,
+    /// `force-discharge`).
+    pub fn holds_charge(self) -> bool {
+        match self {
+            ChargeBehaviour::InhibitCharge
+            | ChargeBehaviour::InhibitChargeAwake
+            | ChargeBehaviour::ForceDischarge => true,
+            ChargeBehaviour::Auto | ChargeBehaviour::Unknown => false,
+        }
+    }
+}
+
+/// The selected kernel `charge_types` value, or the plain `charge_type`
+/// (spec table 4.28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeType {
+    /// `Trickle`.
+    Trickle,
+    /// `Fast`.
+    Fast,
+    /// `Standard`.
+    Standard,
+    /// `Adaptive`: firmware-managed charging.
+    Adaptive,
+    /// `Custom`: custom thresholds.
+    Custom,
+    /// `Long_Life` (`charge_types`) or `Long Life` (`charge_type`): a
+    /// capped charge set by firmware.
+    LongLife,
+    /// `Bypass`: the battery is bypassed, the system runs from AC.
+    Bypass,
+    /// `Unknown` or any other value.
+    Unknown,
+}
+
+impl ChargeType {
+    /// Map a kernel charge type. `N/A` is `None` (the key is left out);
+    /// any other unmapped value is `Some(ChargeType::Unknown)`.
+    pub fn from_kernel(s: &str) -> Option<Self> {
+        Some(match s.trim() {
+            "N/A" => return None,
+            "Trickle" => ChargeType::Trickle,
+            "Fast" => ChargeType::Fast,
+            "Standard" => ChargeType::Standard,
+            "Adaptive" => ChargeType::Adaptive,
+            "Custom" => ChargeType::Custom,
+            "Long_Life" | "Long Life" => ChargeType::LongLife,
+            "Bypass" => ChargeType::Bypass,
+            _ => ChargeType::Unknown,
+        })
+    }
+
+    /// The Devices6 token (spec table 4.28).
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            ChargeType::Trickle => "trickle",
+            ChargeType::Fast => "fast",
+            ChargeType::Standard => "standard",
+            ChargeType::Adaptive => "adaptive",
+            ChargeType::Custom => "custom",
+            ChargeType::LongLife => "long_life",
+            ChargeType::Bypass => "bypass",
+            ChargeType::Unknown => "unknown",
+        }
+    }
+}
+
+/// What a `power_supply` entry is, from its kernel `type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupplyKind {
+    /// `Battery`: a battery (a system battery once `scope` is not
+    /// `Device`).
+    Battery,
+    /// An external supply that can power the system: `Mains`, the `USB*`
+    /// types, `BrickID` or `Wireless`.
+    External,
+}
+
+impl SupplyKind {
+    /// Map a kernel `type`. `UPS`, `Unknown` and anything else are `None`
+    /// (ignored).
+    pub fn from_type(s: &str) -> Option<Self> {
+        match s.trim() {
+            "Battery" => Some(SupplyKind::Battery),
+            "Mains" | "USB" | "USB_C" | "USB_PD" | "USB_PD_DRP" | "USB_DCP" | "USB_CDP"
+            | "USB_ACA" | "BrickID" | "Wireless" => Some(SupplyKind::External),
+            _ => None,
+        }
+    }
+}
+
+/// The state of a system battery, or the aggregate of several
+/// ([`PowerSupplies::battery_state`]).
+///
+/// A missing or unparsable attribute is `None` (`status` is
+/// [`BatteryStatus::Unknown`]), never an error.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct BatteryState {
+    /// Kernel supply name, e.g. `BAT0`. For several batteries, the first
+    /// by name.
+    pub name: String,
+    /// Kernel `status`.
+    pub status: BatteryStatus,
+    /// Kernel `capacity` in percent, only when within 0..=100. For several
+    /// batteries, the rounded mean of the known values.
+    pub capacity_pct: Option<u8>,
+    /// Kernel `charge_control_end_threshold` in percent, only when within
+    /// 0..=100. For several batteries, the lowest known value.
+    pub charge_end_threshold_pct: Option<u8>,
+    /// Selected kernel `charge_behaviour`, when published.
+    pub charge_behaviour: Option<ChargeBehaviour>,
+    /// Selected kernel `charge_types` (or plain `charge_type`); `None` when
+    /// neither is published or the value is `N/A`.
+    pub charge_type: Option<ChargeType>,
+    /// `Some(true)` when an external supply is online, `Some(false)` when
+    /// external supplies exist and none is online, `None` when no external
+    /// supply is published. The reader leaves it `None` on each battery of
+    /// [`PowerSupplies::batteries`]; [`PowerSupplies::battery_state`] fills
+    /// it from [`PowerSupplies::ac_online`].
+    pub ac_online: Option<bool>,
+}
+
+/// Every system battery and the external-supply state, as read from
+/// `class/power_supply`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PowerSupplies {
+    /// System batteries, sorted by name.
+    pub batteries: Vec<BatteryState>,
+    /// `Some(true)` if any external supply (`Mains`, `USB*`, ...) is online,
+    /// `Some(false)` if external supplies exist and none is online, `None`
+    /// if none is published.
+    pub ac_online: Option<bool>,
+}
+
+impl PowerSupplies {
+    /// The one battery state the summaries carry, or `None` without a
+    /// system battery.
+    ///
+    /// Several batteries (a two-battery ThinkPad) aggregate: `name` of the
+    /// first battery, the status that ranks highest in Discharging >
+    /// Charging > Not charging > Full > Unknown, the rounded mean of the
+    /// known capacities, the lowest known end threshold, and the first
+    /// known charge behaviour and charge type. `ac_online` comes from
+    /// [`Self::ac_online`].
+    pub fn battery_state(&self) -> Option<BatteryState> {
+        let first = self.batteries.first()?;
+        let status = self
+            .batteries
+            .iter()
+            .map(|b| b.status)
+            .max_by_key(|s| s.rank())
+            .unwrap_or_default();
+        let capacities: Vec<u32> = self
+            .batteries
+            .iter()
+            .filter_map(|b| b.capacity_pct.map(u32::from))
+            .collect();
+        let capacity_pct = if capacities.is_empty() {
+            None
+        } else {
+            let n = capacities.len() as u32;
+            let sum: u32 = capacities.iter().sum();
+            // Round half up: (2 * sum + n) / (2 * n).
+            u8::try_from((2 * sum + n) / (2 * n)).ok()
+        };
+        Some(BatteryState {
+            name: first.name.clone(),
+            status,
+            capacity_pct,
+            charge_end_threshold_pct: self
+                .batteries
+                .iter()
+                .filter_map(|b| b.charge_end_threshold_pct)
+                .min(),
+            charge_behaviour: self.batteries.iter().find_map(|b| b.charge_behaviour),
+            charge_type: self.batteries.iter().find_map(|b| b.charge_type),
+            ac_online: self.ac_online,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_aggregation_prefers_discharging() {
+        let supplies = PowerSupplies {
+            batteries: vec![
+                BatteryState {
+                    name: "BAT0".into(),
+                    status: BatteryStatus::Full,
+                    ..Default::default()
+                },
+                BatteryState {
+                    name: "BAT1".into(),
+                    status: BatteryStatus::Discharging,
+                    ..Default::default()
+                },
+            ],
+            ac_online: Some(false),
+        };
+        let b = supplies.battery_state().unwrap();
+        assert_eq!(b.name, "BAT0");
+        assert_eq!(b.status, BatteryStatus::Discharging);
+        assert_eq!(b.ac_online, Some(false));
+    }
+
+    #[test]
+    fn no_battery_is_no_state() {
+        let supplies = PowerSupplies {
+            batteries: Vec::new(),
+            ac_online: Some(true),
+        };
+        assert_eq!(supplies.battery_state(), None);
+    }
+}

@@ -28,6 +28,7 @@ use super::{emit, State};
 use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
+mod battery;
 mod cable;
 mod identity;
 mod kernel;
@@ -120,6 +121,7 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     cable::cable,
     trust::trust,
     kernel::kernel,
+    battery::battery,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
@@ -136,6 +138,7 @@ pub const FEATURES: &[&str] = &[
     "cable",
     "trust",
     "kernel",
+    "battery",
     "verdicts",
     "verdict:charging",
     "verdict:data_rate",
@@ -432,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn features_list_the_phase_3_sections_and_families() {
+    fn features_list_the_populated_sections_and_families() {
         assert_eq!(
             FEATURES,
             [
@@ -444,13 +447,14 @@ mod tests {
                 "cable",
                 "trust",
                 "kernel",
+                "battery",
                 "verdicts",
                 "verdict:charging",
                 "verdict:data_rate",
                 "verdict:hub_power",
             ]
         );
-        assert_eq!(SECTION_BUILDERS.len(), 8, "one builder per a{{sv}} section");
+        assert_eq!(SECTION_BUILDERS.len(), 9, "one builder per a{{sv}} section");
     }
 
     #[test]

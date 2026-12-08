@@ -1,5 +1,6 @@
 //! The shared, read-only input every summary builder receives.
 
+use crate::battery::BatteryState;
 use crate::topology::Topology;
 
 /// Context for [`super::DeviceSummary::from_usb_device_in`] and
@@ -24,6 +25,10 @@ pub struct BuildContext<'a> {
     /// Index over the whole snapshot. `None` builds without any
     /// cross-device facts (no hub depth, for one).
     pub topology: Option<&'a Topology<'a>>,
+    /// The system battery state (several batteries aggregated), read from
+    /// `class/power_supply`. `None` without a system battery; Type-C port
+    /// summaries copy it into [`super::DeviceSummary::battery`].
+    pub battery: Option<&'a BatteryState>,
 }
 
 impl<'a> BuildContext<'a> {
@@ -31,6 +36,13 @@ impl<'a> BuildContext<'a> {
     pub fn with_topology(topology: &'a Topology<'a>) -> Self {
         BuildContext {
             topology: Some(topology),
+            ..Default::default()
         }
+    }
+
+    /// This context with `battery` as the system battery state.
+    pub fn with_battery(mut self, battery: Option<&'a BatteryState>) -> Self {
+        self.battery = battery;
+        self
     }
 }

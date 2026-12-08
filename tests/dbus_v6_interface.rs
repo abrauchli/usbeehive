@@ -1100,6 +1100,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "cable",
             "trust",
             "kernel",
+            "battery",
             "verdicts",
             "verdict:charging",
             "verdict:data_rate",

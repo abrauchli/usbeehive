@@ -16,6 +16,7 @@
 //! println!("{} devices", mgr.devices().len());
 //! ```
 
+pub mod battery;
 pub mod capture;
 pub mod error;
 pub mod manager;
