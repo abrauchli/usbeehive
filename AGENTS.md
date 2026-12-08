@@ -33,6 +33,9 @@ usbeehive/
 │   ├── thunderbolt.rs                  # Thunderbolt / USB4 types   ← always
 │   ├── topology.rs                     # Topology: hub chains, hub depth, joins ← always
 │   ├── verdict.rs                      # verdict envelope, Family, PRODUCERS ← always
+│   ├── display.rs                      # DisplayInfo, DrmConnector, LiveMode ← always
+│   ├── edid/                           # pure EDID parsers ported from WhatCable ← always
+│   │                                   #   (edid-decode lineage, attribution headers)
 │   ├── summary/                        # DeviceSummary              ← always
 │   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
 │   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
@@ -41,6 +44,8 @@ usbeehive/
 │   ├── sysfs/                          ← #[cfg(feature = "sysfs")]
 │   │   ├── mod.rs / reader.rs          # Sysfs handle + read helpers
 │   │   ├── usb.rs / typec.rs / power.rs / thunderbolt.rs # impl Sysfs::*
+│   │   ├── drm.rs                      # Sysfs::drm_connectors (class/drm)
+│   │   ├── kms.rs                      # live mode over KMS ioctls ← #[cfg(feature = "drm")]
 │   │   ├── manager.rs                  # DeviceManager + Snapshot + SnapshotDiff
 │   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
@@ -64,7 +69,7 @@ usbeehive/
 │   └── dbus_v6_interface.rs            # gated on `dbus` (Devices6)
 ├── scripts/dbus-smoke.sh               # live daemon on a private bus (dbus-run-session + gdbus)
 ├── examples/{decode_cable_vdo,cable_info,list_devices,snapshot_diff,print_changes,dbus_client}.rs
-├── CHANGELOG.md / README.md / AGENTS.md
+├── CHANGELOG.md / README.md / AGENTS.md / THIRD_PARTY_NOTICES.md
 └── .github/workflows/{ci,release}.yml
 ```
 
@@ -77,6 +82,7 @@ usbeehive/
 | `watch` | yes | `udev`, `libc` | libudev hotplug (`Watcher`, `run_loop`) — implies `sysfs` |
 | `cli` | yes | `clap`, `serde_json` | `usbeehive` binary — implies `sysfs` |
 | `dbus` | no | `zbus`, `serde_json` | `usbeehive::dbus` module + `usbeehived` daemon publishing `org.usbeehive.Devices6` and the deprecated, frozen `org.usbeehive.Devices5` on one path — implies `watch` |
+| `drm` | no | `libc` | KMS live-mode read on `/dev/dri/cardN` for the display verdict (read-only ioctls, no root, drops DRM master at once) — implies `sysfs` |
 
 `watch` and `cli` both transitively enable `sysfs`; `dbus` enables `watch`
 (and therefore `sysfs`). Pure-decoder consumers go
@@ -86,8 +92,9 @@ usbeehive/
 
 - Rust 2021 edition, MSRV 1.85 (driven by transitive `clap_lex` requiring
   edition 2024). Crate-level `#![warn(missing_docs)]`,
-  `#![deny(unsafe_code)]` (the watch module re-allows unsafe locally to
-  call `libc::poll` / `libc::signal`).
+  `#![deny(unsafe_code)]` (re-allowed locally only in `watch`, for
+  `libc::poll` / `libc::signal`, and in `sysfs::kms`, for the DRM ioctls;
+  every `unsafe` block carries a SAFETY comment).
   `Cargo.toml` sets `resolver = "3"`, so lock updates prefer dependency
   versions whose `rust-version` fits 1.85. Check every `Cargo.lock` change
   with `cargo +1.85 build --locked --all-features`: the daemon's zbus /
@@ -104,6 +111,8 @@ usbeehive/
   `vdos[3]` is the Cable VDO.
 - Source files derived from the original Swift code keep the attribution
   header noting the WhatCable / Zetaphor port lineage where applicable.
+  Ported `src/edid/` files keep their WhatCable / edid-decode header; a new
+  ported file also gets a line in `THIRD_PARTY_NOTICES.md`.
 - Prefer `Option<T>` and `Result<T, E>` over sentinel values; prefer
   iterator chains over manual loops where the chain is clearer.
 - Use `serde` derive for any type that may end up in `--json` output.
@@ -122,6 +131,7 @@ cargo build --release --no-default-features                    # library, pure d
 cargo test                                         # full suite, requires libudev-dev
 cargo test --no-default-features                   # decoders only, no libudev
 cargo test --no-default-features --features dbus   # daemon + D-Bus interface paths
+cargo test --features drm                          # KMS live-mode code (layouts, refresh math)
 ```
 
 ### Golden output tests
@@ -264,6 +274,8 @@ cargo clippy --all-targets --all-features -- -D warnings  # also lint the dbus/d
 cargo test                                         # full suite (includes the golden tests)
 cargo test --no-default-features                   # pure-decoder build
 cargo test --no-default-features --features dbus   # daemon + DeviceChanged signal paths
+cargo test --features drm                          # KMS live-mode code (CI: test matrix)
+cargo clippy --all-targets --features drm -- -D warnings  # lint the drm code with its tests (CI: lint)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus/ (CI: docs)
 cargo +1.85 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
