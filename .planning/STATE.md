@@ -5,10 +5,10 @@ milestone_name: WhatCable sync
 current_phase: 04
 current_phase_name: Battery-aware charging
 status: executing
-stopped_at: Completed 04-04-PLAN.md
+stopped_at: Completed 04-03-PLAN.md
 last_updated: "2026-12-07T23:36:55.533Z"
 last_activity: 2026-12-08
-last_activity_desc: "Completed 04-04 (PPS power from the maximum voltage with the pps_power_limited cap; battery-aware distrust of the UCSI voltage for active-PDO inference)"
+last_activity_desc: "Completed 04-03 (5 s on-battery hold in usbeehived and --watch, power_supply subscriptions, capacity-free Devices6 fingerprint, UCSI distrust latch, Phase 4 docs, gate green); all 4 Phase 4 plans executed, ready for verification"
 state_head: db74e4f74231156869be984f788c5f7c9b1641d4
 progress:
   total_phases: 9
@@ -29,9 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 04 (Battery-aware charging) — EXECUTING
-Plan: 4 of 4 (04-01, 04-02, 04-04 complete; 04-03 next)
-Status: 04-04 executed; hardware UAT pending (user's Lenovo UCSI laptop with its 65 W charger)
-Last activity: 2026-12-08 — Completed 04-04 (CHG-02 real-hardware fixes: PPS APDO rated from its maximum voltage, capped by `pps_power_limited` (65W, not 11W); a charging battery above the UCSI-inferred PDO clears the bogus 15 W contract; Lenovo golden; suites 522 / 294 / 582)
+Plan: 4 of 4 (all executed: 04-01, 04-02, 04-04, 04-03)
+Status: all 4 plans executed, ready for verification; hardware UAT pending (user's UCSI laptop with a USB-C charger: battery verdicts, the 5 s hold on the bus and in --watch, no repaint on capacity ticks, the Lenovo 65 W findings)
+Last activity: 2026-12-08 — Completed 04-03 (CHG-03: `BatteryHold` + `refresh_with_hold`, daemon timer wake, `power_supply` in `DAEMON_SUBSYSTEMS` and `--watch`, Devices6-only capacity-free battery fingerprint, `--watch` repaints only on change; Rule 1 fix: a distrusted UCSI reading stays distrusted while it reads the same; Phase 4 docs; gate 533 / 297 / 596 + MSRV + dbus-smoke green)
+Earlier: 2026-12-08 — Completed 04-04 (CHG-02 real-hardware fixes: PPS APDO rated from its maximum voltage, capped by `pps_power_limited` (65W, not 11W); a charging battery above the UCSI-inferred PDO clears the bogus 15 W contract; Lenovo golden; suites 522 / 294 / 582)
 Earlier: 2026-12-08 — Completed 04-02 (CHG-02 battery-aware `charging` verdict via ordered CHARGING_RULES, `DeviceSummary.charging`, CHG-04 "offers" wording and delivered/measured golden scan; Devices5 byte-identical; suites 508 / 291 / 569)
 Earlier: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` section, `battery` in FEATURES, capture of batteries and AC supplies; suites 466 / 269 / 532; no golden change)
 
