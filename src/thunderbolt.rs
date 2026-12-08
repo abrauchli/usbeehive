@@ -65,6 +65,36 @@ pub struct ThunderboltRouter {
     pub key_present: bool,
     /// `true` for an XDomain (host-to-host) peer rather than a router.
     pub xdomain: bool,
+    /// The router's `usb4_port<N>` children, in adapter order. On a host
+    /// router their `connector` link names the Type-C port behind lane
+    /// adapter N.
+    pub usb4_ports: Vec<Usb4Port>,
+}
+
+/// One `usb4_port<N>` child of a router (kernel
+/// `Documentation/ABI/testing/sysfs-bus-thunderbolt`).
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct Usb4Port {
+    /// The lane adapter number N from the directory name.
+    pub adapter: u32,
+    /// Basename of the `connector` link target (`"port0"`): the Type-C
+    /// port wired to this adapter. `None` when the kernel has no link.
+    pub connector: Option<String>,
+}
+
+/// Ceiling in Mbps of a router of `generation` (D-10): generation 1 gives
+/// 10000, 2 gives 20000, 3 gives 40000. Generation 4 covers both USB4 v1
+/// (40 Gbps) and v2 (80 Gbps), so it maps to 80000 only when a link in the
+/// domain was seen at 40 Gb/s per lane (`lane_40g_seen`), and to `None`
+/// otherwise (Pitfall 7: never 40000 blindly). Anything else is `None`.
+pub fn tb_generation_ceiling_mbps(generation: u8, lane_40g_seen: bool) -> Option<u32> {
+    match generation {
+        1 => Some(10_000),
+        2 => Some(20_000),
+        3 => Some(40_000),
+        4 if lane_40g_seen => Some(80_000),
+        _ => None,
+    }
 }
 
 impl ThunderboltRouter {
@@ -261,6 +291,18 @@ mod tests {
         assert_eq!(r.link_mbps(), Some(40_000));
         r.rx_lane_speed_mbps = Some(u32::MAX);
         assert_eq!(r.link_mbps(), None);
+    }
+
+    #[test]
+    fn generation_ceiling_never_guesses_generation_4() {
+        assert_eq!(tb_generation_ceiling_mbps(1, false), Some(10_000));
+        assert_eq!(tb_generation_ceiling_mbps(2, false), Some(20_000));
+        assert_eq!(tb_generation_ceiling_mbps(3, false), Some(40_000));
+        assert_eq!(tb_generation_ceiling_mbps(3, true), Some(40_000));
+        assert_eq!(tb_generation_ceiling_mbps(4, false), None);
+        assert_eq!(tb_generation_ceiling_mbps(4, true), Some(80_000));
+        assert_eq!(tb_generation_ceiling_mbps(0, true), None);
+        assert_eq!(tb_generation_ceiling_mbps(5, true), None);
     }
 
     #[test]

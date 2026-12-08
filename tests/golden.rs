@@ -107,6 +107,7 @@ const SCENARIOS: &[&str] = &[
     "tb_dock_gen3_40g",
     "tb_xdomain_peer",
     "tb_chain_two_routers",
+    "tb_dock_joined_port",
     "usb_cable_limit_gen1_cable",
     "usb_host_limit_usb2_capability",
     "gen2x2_over_gen2_cable",
@@ -1124,9 +1125,11 @@ fn tb_xdomain_peer() {
     render_scenario("tb_xdomain_peer", r, false);
 }
 
-/// A daisy chain: a TB3 dock `0-1` on the USB4 host `0-0`, and a TB3 SSD
-/// `0-301` plugged into the dock's downstream port, both at two lanes of
-/// 20 Gb/s. The route string gives the SSD depth 2.
+/// A daisy chain: a TB3 dock `0-1` on the USB4 host `0-0`, and an older
+/// Thunderbolt 2 class SSD `0-301` (generation 2) plugged into the dock's
+/// downstream port, both at two lanes of 20 Gb/s. The route string gives
+/// the SSD depth 2, and the dock's link compares against the end of the
+/// chain: the SSD's 20 Gbps is the floor (`device_limit`, multi-hop).
 #[test]
 fn tb_chain_two_routers() {
     let root = TempRoot::new("golden-tb_chain_two_routers");
@@ -1140,9 +1143,47 @@ fn tb_chain_two_routers() {
     write_thunderbolt_router(r, "0-0", 4, &[]);
     let dock = write_thunderbolt_router(r, "0-1", 3, &link);
     write_attr(&dock, "device_name", "TB3 Dock");
-    let ssd = write_thunderbolt_router(r, "0-301", 3, &link);
-    write_attr(&ssd, "device_name", "TB3 SSD");
+    let ssd = write_thunderbolt_router(r, "0-301", 2, &link);
+    write_attr(&ssd, "device_name", "TB2 SSD");
     render_scenario("tb_chain_two_routers", r, false);
+}
+
+/// A TB3 dock on the laptop's Type-C port `port0` through a USB4 Gen 3
+/// passive cable: the USB4 host router `0-0` links its `usb4_port1` to
+/// `port0`, and the dock `0-1` behind adapter 1 trained two lanes of
+/// 20 Gb/s. The port shows "Thunderbolt route 0-1" and the dock's data link
+/// (at the full rate of the cable and the dock) sits under the port.
+#[test]
+fn tb_dock_joined_port() {
+    let root = TempRoot::new("golden-tb_dock_joined_port");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        3 | (1 << 5),
+        Some("3.1"),
+    );
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_usb4_port(r, "0-0", 1, Some("port0"));
+    write_usb4_port(r, "0-0", 2, None);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+            ("authorized", "1"),
+        ],
+    );
+    render_scenario("tb_dock_joined_port", r, false);
 }
 
 // --- Data-link scenarios (LINK-02, LINK-03) -----------------------------

@@ -260,7 +260,8 @@ fn print_text_iter<W: Write>(
             // descriptor value (bMaxPower), so don't multiply.
             write_property(w, key, value)?;
         }
-        if dev.category == Category::TypeCPort {
+        write_tb_route(w, dev)?;
+        if shows_data_link(dev, devices) {
             if let Some(v) = &dev.data_link {
                 write_data_link(w, v)?;
             }
@@ -331,7 +332,7 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     }
     for s in mgr.devices() {
         if let Some(r) = &s.tb_router {
-            print_tb_summary(w, s, r)?;
+            print_tb_summary(w, s, r, shows_data_link(s, mgr.devices()))?;
             printed_anything = true;
         }
     }
@@ -373,10 +374,37 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     for (key, value) in &dev.properties {
         write_property(w, key, value)?;
     }
+    write_tb_route(w, dev)?;
     if let Some(v) = &dev.data_link {
         write_data_link(w, v)?;
     }
     Ok(())
+}
+
+/// "Thunderbolt route 0-1" under a Type-C port joined to a router (D-07).
+fn write_tb_route<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
+    match &dev.tb_route {
+        Some(route) => writeln!(w, "  {DIM}• {RESET}Thunderbolt route {}", term(route)),
+        None => Ok(()),
+    }
+}
+
+/// `true` when `dev` renders its own "Data link" line (D-13): a Type-C
+/// port always, a Thunderbolt entry only when no Type-C port in `devices`
+/// is joined to it (then the line sits under that port), so each verdict
+/// shows once. USB entries never: their verdict is the port's.
+fn shows_data_link(dev: &DeviceSummary, devices: &[DeviceSummary]) -> bool {
+    match dev.category {
+        Category::TypeCPort => true,
+        Category::ThunderboltDevice | Category::ThunderboltPeer => {
+            dev.tb_router.as_ref().is_some_and(|r| {
+                !devices.iter().any(|d| {
+                    d.category == Category::TypeCPort && d.tb_route.as_deref() == Some(&r.route)
+                })
+            })
+        }
+        Category::UsbDevice | Category::Hub => false,
+    }
 }
 
 /// The "Data link" bullet under a Type-C port (D-13): the active rate and
@@ -440,12 +468,17 @@ fn print_tb_summary<W: Write>(
     w: &mut W,
     dev: &DeviceSummary,
     r: &ThunderboltRouter,
+    show_link: bool,
 ) -> io::Result<()> {
     writeln!(w, "{BOLD}{MAGENTA}{}{RESET}", term(&dev.headline))?;
     if !dev.subtitle.is_empty() {
         writeln!(w, "  {}", term(&dev.subtitle))?;
     }
-    write_tb_lines(w, r)
+    write_tb_lines(w, r)?;
+    match &dev.data_link {
+        Some(v) if show_link => write_data_link(w, v),
+        _ => Ok(()),
+    }
 }
 
 /// Gb/s text for a per-lane rate in Mbps: `20000` gives `"20"`, `12500`
@@ -617,10 +650,20 @@ fn first_class_name(dev: &UsbDevice) -> String {
 
 /// Render the manager's snapshot as pretty-printed JSON.
 pub fn print_json<W: Write>(w: &mut W, mgr: &DeviceManager, show_raw: bool) -> io::Result<()> {
-    let arr: Vec<Value> = mgr
-        .devices()
+    let devices = mgr.devices();
+    let arr: Vec<Value> = devices
         .iter()
-        .map(|d| device_json(d, show_raw))
+        .map(|d| {
+            let mut v = device_json(d, show_raw);
+            // A Thunderbolt entry carries `dataLink` only when no port shows
+            // it (the same rule as the text views).
+            if d.tb_router.is_some() && shows_data_link(d, devices) {
+                if let (Some(dl), Some(o)) = (&d.data_link, v.as_object_mut()) {
+                    o.insert("dataLink".into(), data_link_json(dl));
+                }
+            }
+            v
+        })
         .collect();
     let s = serde_json::to_string_pretty(&arr).unwrap();
     writeln!(w, "{s}")
@@ -832,6 +875,11 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
             t.as_object_mut()
                 .unwrap()
                 .insert("powerSupply".into(), Value::Object(ps));
+        }
+        if let Some(route) = &dev.tb_route {
+            t.as_object_mut()
+                .unwrap()
+                .insert("thunderboltRoute".into(), Value::String(route.clone()));
         }
         if show_raw {
             t.as_object_mut()

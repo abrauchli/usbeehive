@@ -296,6 +296,63 @@ impl<'a> Topology<'a> {
         parse_tb_route(route).map(|(_, hops)| route_depth(hops))
     }
 
+    // Thunderbolt joins
+
+    /// The router (or XDomain peer) on the far end of Type-C `port`: the
+    /// non-host entry at depth 1 behind the host adapter whose
+    /// `usb4_port<N>/connector` names `port` (D-07). `None` when no host
+    /// router links a `usb4_port` to the port, or nothing is attached there.
+    ///
+    /// Two independent joins (Pitfall 4): the host router's `usb4_portN`
+    /// gives the adapter N, and the depth-1 router whose route low byte is N
+    /// sits behind it. \[ASSUMED: a route byte is the downstream adapter
+    /// number of that hop, and `connector` names the Type-C port; hardware
+    /// UAT pending.\]
+    pub fn router_for_typec(&self, port: &TypeCPort) -> Option<&'a ThunderboltRouter> {
+        if port.port_name.is_empty() {
+            return None;
+        }
+        self.tb.iter().filter(|h| h.is_host).find_map(|host| {
+            let adapter = host
+                .usb4_ports
+                .iter()
+                .find(|u| u.connector.as_deref() == Some(port.port_name.as_str()))?
+                .adapter;
+            self.tb.iter().find(|r| {
+                !r.is_host
+                    && r.domain == host.domain
+                    && parse_tb_route(&r.route).is_some_and(|(_, hops)| {
+                        route_depth(hops) == 1 && hops == u64::from(adapter)
+                    })
+            })
+        })
+    }
+
+    /// The Type-C port a depth-1 router (`"0-1"`) is attached through: the
+    /// reverse of [`Self::router_for_typec`]. `None` for any other depth, a
+    /// name that is not a route, and when the host router of its domain has
+    /// no `usb4_port` with a `connector` for its adapter.
+    pub fn typec_port_for_router(&self, route: &str) -> Option<&'a TypeCPort> {
+        let (domain, hops) = parse_tb_route(route)?;
+        if route_depth(hops) != 1 {
+            return None;
+        }
+        let name = self
+            .tb
+            .iter()
+            .filter(|h| h.is_host && h.domain == domain)
+            .flat_map(|h| h.usb4_ports.iter())
+            .find(|u| u64::from(u.adapter) == hops)?
+            .connector
+            .as_deref()?;
+        self.ports.iter().find(|p| p.port_name == name)
+    }
+
+    /// The routers of `domain`, host and XDomain peers included.
+    pub fn tb_routers_in(&self, domain: u32) -> impl Iterator<Item = &'a ThunderboltRouter> + '_ {
+        self.tb.iter().filter(move |r| r.domain == domain)
+    }
+
     // DRM joins
     //
     // The DRM connector join (a DisplayPort or HDMI connector to the Type-C
@@ -584,6 +641,71 @@ mod tests {
             assert_eq!(Topology::tb_depth(bad), None, "{bad}");
             assert_eq!(Topology::tb_parent_route(bad), None, "{bad}");
         }
+    }
+
+    fn tb(route: &str, usb4_ports: &[(u32, Option<&str>)]) -> ThunderboltRouter {
+        let (domain, hops) = parse_tb_route(route).unwrap();
+        ThunderboltRouter {
+            route: route.into(),
+            domain,
+            is_host: hops == 0,
+            generation: 3,
+            usb4_ports: usb4_ports
+                .iter()
+                .map(|&(adapter, c)| crate::thunderbolt::Usb4Port {
+                    adapter,
+                    connector: c.map(Into::into),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn named_port(name: &str) -> TypeCPort {
+        TypeCPort {
+            port_name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn thunderbolt_router_joins_its_typec_port() {
+        let ports = [
+            named_port("port0"),
+            named_port("port1"),
+            named_port("port2"),
+        ];
+        let routers = [
+            tb("0-0", &[(1, Some("port0")), (3, Some("port1")), (5, None)]),
+            tb("0-1", &[]),
+            tb("0-301", &[]),
+            tb("1-0", &[(1, Some("port2"))]),
+        ];
+        let t = Topology::build(&[], &ports, &[], &routers);
+        let route = |p: &TypeCPort| t.router_for_typec(p).map(|r| r.route.as_str());
+        assert_eq!(route(&ports[0]), Some("0-1"));
+        // port1 is wired to adapter 3, but nothing is attached there; the
+        // depth-2 router 0-301 behind adapter 3 of 0-1 never joins a port.
+        assert_eq!(route(&ports[1]), None);
+        // Domain 1 has no router behind its adapter 1.
+        assert_eq!(route(&ports[2]), None);
+        assert_eq!(route(&named_port("port9")), None);
+        assert_eq!(route(&named_port("")), None);
+
+        let port = |r: &str| t.typec_port_for_router(r).map(|p| p.port_name.as_str());
+        assert_eq!(port("0-1"), Some("port0"));
+        assert_eq!(port("0-3"), Some("port1"));
+        assert_eq!(port("0-301"), None);
+        assert_eq!(port("0-0"), None);
+        assert_eq!(port("0-5"), None, "usb4_port5 has no connector");
+        assert_eq!(port("1-1"), Some("port2"));
+        assert_eq!(port("bad"), None);
+
+        // Without any usb4_port link there is no join.
+        let bare = [tb("0-0", &[]), tb("0-1", &[])];
+        let t = Topology::build(&[], &ports, &[], &bare);
+        assert!(t.router_for_typec(&ports[0]).is_none());
+        assert!(t.typec_port_for_router("0-1").is_none());
     }
 
     #[test]

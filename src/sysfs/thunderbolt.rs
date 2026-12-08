@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::thunderbolt::{parse_tb_lane_speed_mbps, ThunderboltRouter};
+use crate::thunderbolt::{parse_tb_lane_speed_mbps, ThunderboltRouter, Usb4Port};
 use crate::topology::parse_tb_route;
 
 use super::reader::{self, Sysfs};
@@ -75,7 +75,30 @@ fn from_sysfs(path: &Path, name: &str) -> Option<ThunderboltRouter> {
         // Presence only: the key content is never read.
         key_present: reader::path_exists(path.join("key")),
         xdomain,
+        usb4_ports: read_usb4_ports(path),
     })
+}
+
+/// The `usb4_port<N>` children of a router, in adapter order. `connector`
+/// is read with [`reader::resolve_link`] only: the basename of the link
+/// text, never followed (T-05-10).
+fn read_usb4_ports(path: &Path) -> Vec<Usb4Port> {
+    let mut ports: Vec<Usb4Port> = reader::subdirs(path)
+        .into_iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_str()?;
+            let n = name.strip_prefix("usb4_port")?;
+            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(Usb4Port {
+                adapter: n.parse().ok()?,
+                connector: reader::resolve_link(p.join("connector")),
+            })
+        })
+        .collect();
+    ports.sort_by_key(|u| u.adapter);
+    ports
 }
 
 /// `true` when the generation-less entry at `path` is an XDomain peer.
@@ -322,6 +345,41 @@ mod tests {
             .map(|r| r.route)
             .collect();
         assert_eq!(routes, ["0-0"]);
+    }
+
+    #[test]
+    fn usb4_port_connector_names_the_typec_port() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("tb-usb4-port");
+        let host = d.path().join("0-0");
+        write_router(d.path(), "0-0", 4, &[]);
+        let p1 = host.join("usb4_port1");
+        fs::create_dir_all(&p1).unwrap();
+        std::os::unix::fs::symlink("../../../../../class/typec/port0", p1.join("connector"))
+            .unwrap();
+        // A port without a connector link, and dirs that are not usb4 ports.
+        fs::create_dir_all(host.join("usb4_port3")).unwrap();
+        fs::create_dir_all(host.join("usb4_portx")).unwrap();
+        fs::create_dir_all(host.join("usb4_port")).unwrap();
+        fs::create_dir_all(host.join("power")).unwrap();
+        let routers = enumerate_in(d.path());
+        assert_eq!(
+            routers[0].usb4_ports,
+            [
+                Usb4Port {
+                    adapter: 1,
+                    connector: Some("port0".into()),
+                },
+                Usb4Port {
+                    adapter: 3,
+                    connector: None,
+                },
+            ]
+        );
+        // The usb4_port dirs never land in raw_attributes.
+        assert!(routers[0]
+            .raw_attributes
+            .keys()
+            .all(|k| !k.contains("usb4")));
     }
 
     #[test]

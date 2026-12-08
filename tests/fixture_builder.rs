@@ -301,6 +301,26 @@ pub fn write_thunderbolt_router(
     dir
 }
 
+/// Helper: write `usb4_port<adapter>/` under the host router `host_route`
+/// (`<root>/bus/thunderbolt/devices/<host>/usb4_port<adapter>/`) and, when
+/// `typec_port` is given, its `connector` symlink to
+/// `../../../../../class/typec/<port>` the way the kernel links it. Only the
+/// target's basename is read.
+pub fn write_usb4_port(root: &Path, host_route: &str, adapter: u32, typec_port: Option<&str>) {
+    let dir = root
+        .join("bus/thunderbolt/devices")
+        .join(host_route)
+        .join(format!("usb4_port{adapter}"));
+    fs::create_dir_all(&dir).unwrap();
+    if let Some(port) = typec_port {
+        std::os::unix::fs::symlink(
+            format!("../../../../../class/typec/{port}"),
+            dir.join("connector"),
+        )
+        .unwrap();
+    }
+}
+
 /// Helper: write an XDomain (host-to-host) peer under
 /// `<root>/bus/thunderbolt/devices/<route>/`: `maxhopid` plus `fields`, and
 /// no `generation` (the kernel publishes none for a peer).

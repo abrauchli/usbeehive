@@ -256,6 +256,12 @@ pub struct DeviceSummary {
     /// serialized: Devices5 `SnapshotJson` stays byte-identical.
     #[serde(skip)]
     pub data_link: Option<crate::datalink::DataLinkVerdict>,
+    /// Route of the Thunderbolt router attached through this Type-C port
+    /// ([`crate::topology::Topology::router_for_typec`]), stored at build
+    /// time so the CLI and Devices6 `topology.via` read one join. Not
+    /// serialized: Devices5 `SnapshotJson` stays byte-identical.
+    #[serde(skip)]
+    pub tb_route: Option<String>,
 }
 
 impl DeviceSummary {

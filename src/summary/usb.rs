@@ -435,8 +435,11 @@ impl DeviceSummary {
         // The data link of the Type-C port this device's partner enumerated
         // as: computed from raw data through the topology, so it does not
         // depend on the order summaries are built in (D-04).
+        // A port joined to a Thunderbolt router carries a Thunderbolt link:
+        // its verdict lives on the `tb:` entry, never on a USB device.
         let data_link = ctx.topology.and_then(|topo| {
             topo.typec_port_for_usb(&dev.bus_port)
+                .filter(|port| topo.router_for_typec(port).is_none())
                 .and_then(|port| crate::datalink::assess_port(port, topo))
         });
         let mut data_rate = dev.data_rate();
@@ -617,6 +620,7 @@ impl DeviceSummary {
             cable: None,
             tb_router: None,
             data_link,
+            tb_route: None,
         }
     }
 }

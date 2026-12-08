@@ -23,6 +23,7 @@ use crate::bos::{hub_version_label, rate_str};
 use crate::cable::CableInfo;
 use crate::pd::CableSpeed;
 use crate::summary::{Category, DeviceSummary};
+use crate::thunderbolt::{tb_generation_ceiling_mbps, ThunderboltRouter};
 use crate::topology::Topology;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
@@ -271,8 +272,10 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
     }
 
     // 7. At the floor: the floor holds the link back only when another known
-    //    part is faster.
-    let faster = caps.iter().any(|&(_, v)| meaningfully_slower(expected, v));
+    //    part is faster. On a multi-hop chain the link itself demonstrably
+    //    carried more than an end device below it can take.
+    let faster = caps.iter().any(|&(_, v)| meaningfully_slower(expected, v))
+        || (p.multi_hop && meaningfully_slower(expected, active));
     if !faster {
         return done(DataLinkCode::Fine, seen);
     }
@@ -353,7 +356,14 @@ pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
 /// - device: the BOS maximum;
 /// - hub: the hub `bos::attribute` names, with its id and the
 ///   `companion_missing` finding.
+///
+/// A port whose host router links a `usb4_port` to it carries a Thunderbolt
+/// link instead: that link is assessed by [`assess_router`] on the router
+/// behind it, and the USB path is not consulted.
 pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
+    if let Some(r) = topo.router_for_typec(port) {
+        return assess_router(r, topo);
+    }
     let dev = topo.usb_for_typec(port)?;
     let active = dev.speed;
     if active == 0 {
@@ -394,6 +404,84 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
         hub,
     };
     classify(&ceilings, &path)
+}
+
+/// Gather the ceilings of the Thunderbolt link of router `r` and classify
+/// them. Only the router on a host port (depth 1) carries the link verdict;
+/// deeper routers, host routers and XDomain peers give `None`.
+///
+/// - active: per-lane rx speed times rx lanes ([`ThunderboltRouter::link_mbps`]);
+/// - host: [`tb_generation_ceiling_mbps`] of the domain's host router;
+/// - device: the same mapping on the end of the chain below `r` (the
+///   deepest router whose route descends from it), `multi_hop` when that is
+///   not `r` itself (D-09);
+/// - cable: the e-marker figure of the Type-C port the router is joined to
+///   ([`Topology::typec_port_for_router`]), `None` without a join;
+/// - a known active rate makes the link live, which floors the cable figure.
+///
+/// A generation 4 ceiling is known only when some router in the domain
+/// reports 40 Gb/s per lane (Pitfall 7).
+pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
+    if r.is_host || r.xdomain || Topology::tb_depth(&r.route) != Some(1) {
+        return None;
+    }
+    let active = r.link_mbps().unwrap_or(0);
+    let lane_40g_seen = topo
+        .tb_routers_in(r.domain)
+        .any(|x| x.rx_lane_speed_mbps == Some(40_000));
+    let ceiling = |x: &ThunderboltRouter| tb_generation_ceiling_mbps(x.generation, lane_40g_seen);
+    let host = topo
+        .tb_routers_in(r.domain)
+        .find(|h| h.is_host)
+        .and_then(ceiling);
+    let end = chain_end(r, topo);
+    let device = ceiling(end);
+    let cable = topo
+        .typec_port_for_router(&r.route)
+        .and_then(|p| p.cable.as_ref())
+        .and_then(|c| CableInfo::from_typec_cable(c).speed)
+        .and_then(|s| cable_ceiling_mbps(s, active, r.rx_lanes.unwrap_or(0)));
+    let path = LinkPath {
+        live_tb: active > 0,
+        multi_hop: end.route != r.route,
+        lanes: r.rx_lanes,
+        ..Default::default()
+    };
+    classify(
+        &Ceilings {
+            active,
+            host,
+            cable,
+            device,
+            hub: None,
+        },
+        &path,
+    )
+}
+
+/// The router at the end of the chain below `r`: the deepest non-host,
+/// non-XDomain router whose parent walk reaches `r` (the first in route
+/// order on a tie), or `r` itself when nothing hangs off it.
+fn chain_end<'a>(r: &'a ThunderboltRouter, topo: &Topology<'a>) -> &'a ThunderboltRouter {
+    let descends = |x: &ThunderboltRouter| {
+        let mut route = Topology::tb_parent_route(&x.route);
+        while let Some(p) = route {
+            if p == r.route {
+                return true;
+            }
+            route = Topology::tb_parent_route(&p);
+        }
+        false
+    };
+    topo.tb_routers_in(r.domain)
+        .filter(|x| !x.is_host && !x.xdomain && descends(x))
+        .fold(r, |best, x| {
+            if Topology::tb_depth(&x.route) > Topology::tb_depth(&best.route) {
+                x
+            } else {
+                best
+            }
+        })
 }
 
 /// A rate as the CLI and verdict prose write it ("5 Gbps", "480 Mbps").
@@ -471,7 +559,12 @@ impl DataLinkVerdict {
             }
             DataLinkCode::DeviceLimit => {
                 let v = c.device.unwrap_or(c.active);
-                format!("the device's own maximum is {}{}", rate_str(v), others(v))
+                let whose = if self.path.multi_hop {
+                    "the maximum of the device at the end of the chain"
+                } else {
+                    "the device's own maximum"
+                };
+                format!("{whose} is {}{}", rate_str(v), others(v))
             }
             DataLinkCode::HubLimit => {
                 let v = c.hub.unwrap_or(c.active);
@@ -1025,6 +1118,17 @@ mod tests {
                 Culprit::Device,
             ),
             row(
+                "a multi-hop end device below the link is the floor without a host figure",
+                ceil(40_000, None, None, Some(20_000)),
+                LinkPath {
+                    multi_hop: true,
+                    live_tb: true,
+                    ..Default::default()
+                },
+                Some(DeviceLimit),
+                Culprit::Device,
+            ),
+            row(
                 "tie: device before host",
                 ceil(5000, Some(5000), Some(10_000), Some(5000)),
                 d(),
@@ -1149,6 +1253,96 @@ mod tests {
             speed,
             ..Default::default()
         }
+    }
+
+    fn tb_router(
+        route: &str,
+        generation: u8,
+        lane: Option<u32>,
+        lanes: Option<u32>,
+    ) -> ThunderboltRouter {
+        let (domain, hops) = crate::topology::parse_tb_route(route).unwrap();
+        ThunderboltRouter {
+            route: route.into(),
+            domain,
+            is_host: hops == 0,
+            generation,
+            rx_lane_speed_mbps: lane,
+            rx_lanes: lanes,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn thunderbolt_link_at_the_full_rate_is_fine() {
+        let tb = [
+            tb_router("0-0", 3, None, None),
+            tb_router("0-1", 3, Some(20_000), Some(2)),
+        ];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!(v.ceilings.active, 40_000);
+        assert_eq!(v.ceilings.host, Some(40_000));
+        assert_eq!(v.ceilings.device, Some(40_000));
+        assert_eq!(v.ceilings.cable, None);
+        assert!(v.path.live_tb);
+        assert!(!v.path.multi_hop);
+        assert_eq!(v.code, DataLinkCode::Fine);
+        // The host router itself carries no link verdict.
+        assert!(assess_router(&tb[0], &topo).is_none());
+    }
+
+    #[test]
+    fn multi_hop_compares_against_the_end_of_the_chain() {
+        let tb = [
+            tb_router("0-0", 3, None, None),
+            tb_router("0-1", 3, Some(20_000), Some(2)),
+            tb_router("0-301", 2, Some(10_000), Some(2)),
+        ];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!(v.ceilings.device, Some(20_000));
+        assert!(v.path.multi_hop);
+        assert_eq!(v.code, DataLinkCode::DeviceLimit);
+        // The router deeper in the chain carries none.
+        assert!(assess_router(&tb[2], &topo).is_none());
+    }
+
+    #[test]
+    fn generation_4_needs_a_40g_lane_for_a_ceiling() {
+        let tb = [
+            tb_router("0-0", 4, None, None),
+            tb_router("0-1", 4, Some(20_000), Some(2)),
+        ];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!((v.ceilings.host, v.ceilings.device), (None, None));
+        let tb = [
+            tb_router("0-0", 4, None, None),
+            tb_router("0-1", 4, Some(40_000), Some(2)),
+        ];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!(v.ceilings.host, Some(80_000));
+        assert_eq!(v.code, DataLinkCode::Fine);
+    }
+
+    #[test]
+    fn a_joined_port_is_assessed_through_its_router() {
+        let mut host = tb_router("0-0", 3, None, None);
+        host.usb4_ports = vec![crate::thunderbolt::Usb4Port {
+            adapter: 1,
+            connector: Some("port0".into()),
+        }];
+        let tb = [host, tb_router("0-1", 3, Some(20_000), Some(2))];
+        let ports = [TypeCPort {
+            port_name: "port0".into(),
+            ..Default::default()
+        }];
+        let topo = Topology::build(&[], &ports, &[], &tb);
+        let v = assess_port(&ports[0], &topo).unwrap();
+        assert_eq!(v.ceilings.active, 40_000);
+        assert!(v.path.live_tb);
     }
 
     #[test]

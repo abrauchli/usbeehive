@@ -14,10 +14,11 @@ impl DeviceSummary {
     /// The category is [`Category::ThunderboltPeer`] for an XDomain peer and
     /// [`Category::ThunderboltDevice`] otherwise. `link_speed_mbps` is the
     /// aggregate rate (per-lane speed times lanes), zero when unknown. The
-    /// context is unused for now; the Thunderbolt data link reads it.
+    /// context's topology gives the Thunderbolt data link
+    /// ([`crate::datalink::assess_router`]).
     pub fn from_thunderbolt_router_in(
         r: &ThunderboltRouter,
-        _ctx: &BuildContext<'_>,
+        ctx: &BuildContext<'_>,
     ) -> DeviceSummary {
         let (category, fallback) = if r.xdomain {
             (Category::ThunderboltPeer, "Thunderbolt peer")
@@ -53,7 +54,11 @@ impl DeviceSummary {
             power_delivery: None,
             cable: None,
             tb_router: Some(r.clone()),
-            data_link: None,
+            // Only the router on a host port gets one (D-04).
+            data_link: ctx
+                .topology
+                .and_then(|t| crate::datalink::assess_router(r, t)),
+            tb_route: None,
         }
     }
 }

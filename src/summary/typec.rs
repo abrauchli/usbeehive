@@ -95,6 +95,10 @@ impl DeviceSummary {
             data_link: ctx
                 .topology
                 .and_then(|t| crate::datalink::assess_port(port, t)),
+            tb_route: ctx
+                .topology
+                .and_then(|t| t.router_for_typec(port))
+                .map(|r| r.route.clone()),
         };
 
         if !port.is_connected() {

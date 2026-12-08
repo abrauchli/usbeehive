@@ -1,6 +1,12 @@
 [
   {
     "category": "thunderbolt",
+    "dataLink": {
+      "activeMbps": 40000,
+      "code": "device_limit",
+      "culprit": "device",
+      "deviceMaxMbps": 20000
+    },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
     "headline": "TB3 Dock",
@@ -37,7 +43,7 @@
     "category": "thunderbolt",
     "deviceClass": "Unknown",
     "deviceSubclass": "",
-    "headline": "TB3 SSD",
+    "headline": "TB2 SSD",
     "icon": "thunderbolt",
     "linkSpeedMbps": 40000,
     "power": {
@@ -47,15 +53,15 @@
       "powerRole": "Unknown"
     },
     "primaryDriver": "",
-    "product": "TB3 SSD",
+    "product": "TB2 SSD",
     "productId": "0x0000",
     "properties": [],
     "status": "Connected",
     "subtitle": "",
     "thunderbolt": {
-      "class": "USB4 40 Gbps (Thunderbolt 4 class)",
+      "class": "Thunderbolt 1/2 class",
       "depth": 2,
-      "generation": 3,
+      "generation": 2,
       "route": "0-301",
       "rxLaneSpeedMbps": 20000,
       "rxLanes": 2,

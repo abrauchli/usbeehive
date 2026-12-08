@@ -1,6 +1,12 @@
 [
   {
     "category": "thunderbolt",
+    "dataLink": {
+      "activeMbps": 40000,
+      "code": "fine",
+      "culprit": "none",
+      "deviceMaxMbps": 40000
+    },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
     "headline": "TB3 Dock",
