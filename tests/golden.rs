@@ -105,6 +105,7 @@ const SCENARIOS: &[&str] = &[
     "altmode_dp_active_tb_advertised",
     "hostile_strings",
     "tb_dock_gen3_40g",
+    "tb_xdomain_peer",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1081,4 +1082,35 @@ fn tb_dock_gen3_40g() {
         ],
     );
     render_scenario("tb_dock_gen3_40g", r, true);
+}
+
+/// Two laptops cabled together (host-to-host networking): the local host
+/// router `0-0` and the other laptop as XDomain peer `0-1`, whose vendor name
+/// carries a hostile bidi override. The peer's service `0-1.1` and a retimer
+/// `0-0:1.1` share the bus directory and must never become entries.
+#[test]
+fn tb_xdomain_peer() {
+    let root = TempRoot::new("golden-tb_xdomain_peer");
+    let r = root.path();
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_xdomain_peer(
+        r,
+        "0-1",
+        &[
+            ("device_name", "Other Laptop"),
+            ("vendor_name", "Example\u{202E}Corp"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+        ],
+    );
+    let tb = r.join("bus/thunderbolt/devices");
+    let service = tb.join("0-1.1");
+    fs::create_dir_all(&service).unwrap();
+    write_attr(&service, "key", "x");
+    let retimer = tb.join("0-0:1.1");
+    fs::create_dir_all(&retimer).unwrap();
+    write_attr(&retimer, "vendor", "0x8087");
+    render_scenario("tb_xdomain_peer", r, false);
 }

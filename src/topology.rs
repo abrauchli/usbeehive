@@ -288,8 +288,9 @@ impl<'a> Topology<'a> {
 }
 
 /// Split a Thunderbolt router name `<domain>-<hex route>` into its domain
-/// and route. Checked parsing only: anything else gives `None`.
-fn parse_tb_route(name: &str) -> Option<(u32, u64)> {
+/// and route. Checked parsing only: anything else gives `None`, which keeps
+/// XDomain services (`0-1.1`) and retimers (`0-0:1.1`) out.
+pub(crate) fn parse_tb_route(name: &str) -> Option<(u32, u64)> {
     let (domain, route) = name.split_once('-')?;
     if domain.is_empty()
         || !domain.bytes().all(|b| b.is_ascii_digit())

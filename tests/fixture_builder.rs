@@ -290,6 +290,19 @@ pub fn write_thunderbolt_router(
     dir
 }
 
+/// Helper: write an XDomain (host-to-host) peer under
+/// `<root>/bus/thunderbolt/devices/<route>/`: `maxhopid` plus `fields`, and
+/// no `generation` (the kernel publishes none for a peer).
+pub fn write_xdomain_peer(root: &Path, route: &str, fields: &[(&str, &str)]) -> PathBuf {
+    let dir = root.join("bus/thunderbolt/devices").join(route);
+    fs::create_dir_all(&dir).unwrap();
+    write_attr(&dir, "maxhopid", "15");
+    for (k, v) in fields {
+        write_attr(&dir, k, v);
+    }
+    dir
+}
+
 /// Helper: write a Type-C cable directory `<port>-cable` with VDOs.
 pub fn write_typec_cable(
     root: &Path,

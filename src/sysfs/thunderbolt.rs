@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::thunderbolt::{parse_tb_lane_speed_mbps, ThunderboltRouter};
+use crate::topology::parse_tb_route;
 
 use super::reader::{self, Sysfs};
 
@@ -14,26 +15,37 @@ pub(crate) const PRIVATE_ATTRS: &[&str] = &["unique_id", "key", "boot_acl"];
 
 impl Sysfs {
     /// Walk this sysfs root's Thunderbolt devices directory and return every
-    /// router (host adapters and connected devices). Empty `Vec` when the
-    /// subsystem isn't loaded.
+    /// router (host adapters and connected devices) and XDomain peer
+    /// (`xdomain` set). XDomain services and retimers are skipped. Empty
+    /// `Vec` when the subsystem isn't loaded.
     pub fn thunderbolt_routers(&self) -> Vec<ThunderboltRouter> {
         enumerate_in(&self.thunderbolt_dir())
     }
 }
 
+/// `uevent` line naming an XDomain (host-to-host) peer.
+const XDOMAIN_DEVTYPE: &str = "DEVTYPE=thunderbolt_xdomain";
+
 fn from_sysfs(path: &Path, name: &str) -> Option<ThunderboltRouter> {
-    // Route format: `<domain>-<segment>[-<segment>...]`. Strip any non-router
-    // entries first (the bus directory exposes service nodes too — they
-    // don't carry a `generation` attribute).
-    let (domain_str, _rest) = name.split_once('-')?;
-    let domain: u32 = domain_str.parse().ok()?;
-    let generation = reader::read_int(path.join("generation")).map(|v| v.clamp(0, 255) as u8)?;
-    if generation == 0 {
+    // Name grammar first: `<domain>-<hex route>` (kernel `"%u-%llx"`). It
+    // rejects XDomain services (`0-1.1`) and retimers (`0-0:1.1`), which
+    // share the bus directory.
+    let (domain, hops) = parse_tb_route(name)?;
+
+    // A router has a non-zero `generation`. Without one, keep the entry
+    // (with `xdomain: true`) only when it is an XDomain peer: `maxhopid`
+    // exists, or its `uevent` names the xdomain device type. Anything else
+    // is skipped.
+    let generation = reader::read_int(path.join("generation"))
+        .map(|v| v.clamp(0, 255) as u8)
+        .unwrap_or(0);
+    let xdomain = generation == 0 && is_xdomain_peer(path);
+    if generation == 0 && !xdomain {
         return None;
     }
 
-    // Host adapter route always terminates in `-0` (`0-0`, `1-0`, …).
-    let is_host = name.rsplit('-').next() == Some("0");
+    // Host adapter: route 0 (`0-0`, `1-0`, …). A peer is never a host.
+    let is_host = hops == 0 && !xdomain;
 
     let vendor_id = reader::read_hex(path.join("vendor"))
         .map(|v| (v & 0xFFFF) as u16)
@@ -62,8 +74,15 @@ fn from_sysfs(path: &Path, name: &str) -> Option<ThunderboltRouter> {
         authorized: reader::read_int(path.join("authorized")).map(|v| v != 0),
         // Presence only: the key content is never read.
         key_present: reader::path_exists(path.join("key")),
-        xdomain: false,
+        xdomain,
     })
+}
+
+/// `true` when the generation-less entry at `path` is an XDomain peer.
+fn is_xdomain_peer(path: &Path) -> bool {
+    reader::path_exists(path.join("maxhopid"))
+        || reader::read_attr(path.join("uevent"))
+            .is_some_and(|u| u.lines().any(|l| l.trim() == XDOMAIN_DEVTYPE))
 }
 
 /// Per-lane Mbps from `rx_speed` / `tx_speed`; `None` when absent or garbled.
@@ -141,7 +160,7 @@ mod tests {
             4,
             &[("vendor_name", "OWC"), ("unique_id", "abcd")],
         );
-        write_router(d.path(), "0-1-1", 3, &[]);
+        write_router(d.path(), "0-301", 3, &[]);
         // Subsystem link without a generation file → ignored.
         fs::create_dir_all(d.path().join("domain0")).unwrap();
 
@@ -157,7 +176,7 @@ mod tests {
         assert!(!dev.is_host);
         assert_eq!(dev.unique_id, "abcd");
 
-        let nested = routers.iter().find(|r| r.route == "0-1-1").unwrap();
+        let nested = routers.iter().find(|r| r.route == "0-301").unwrap();
         assert!(!nested.is_host);
         assert_eq!(nested.generation, 3);
     }
@@ -223,6 +242,86 @@ mod tests {
         assert_eq!((b.rx_lanes, b.tx_lanes), (None, None));
         // Absent `authorized` is not `false`.
         assert_eq!(b.authorized, None);
+    }
+
+    /// An XDomain peer dir: no `generation`, the given extra attributes.
+    fn write_peer(base: &Path, name: &str, extras: &[(&str, &str)]) {
+        let dir = base.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for (k, v) in extras {
+            write_file(&dir.join(k), v);
+        }
+    }
+
+    #[test]
+    fn xdomain_peers_are_kept() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("tb-xd");
+        write_router(d.path(), "0-0", 4, &[]);
+        write_peer(
+            d.path(),
+            "0-1",
+            &[
+                ("maxhopid", "15"),
+                ("device_name", "Other Laptop"),
+                ("rx_speed", "20.0 Gb/s"),
+                ("rx_lanes", "2"),
+            ],
+        );
+        let routers = enumerate_in(d.path());
+        assert_eq!(routers.len(), 2);
+        let peer = routers.iter().find(|r| r.route == "0-1").unwrap();
+        assert!(peer.xdomain);
+        assert!(!peer.is_host);
+        assert_eq!(peer.generation, 0);
+        assert_eq!(peer.domain, 0);
+        assert_eq!(peer.device_name, "Other Laptop");
+        assert_eq!(peer.link_mbps(), Some(40_000));
+        assert_eq!(peer.authorized, None);
+        let host = routers.iter().find(|r| r.route == "0-0").unwrap();
+        assert!(!host.xdomain);
+    }
+
+    #[test]
+    fn xdomain_detected_from_uevent_devtype() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("tb-xd-uevent");
+        write_peer(
+            d.path(),
+            "1-3",
+            &[(
+                "uevent",
+                "DEVTYPE=thunderbolt_xdomain\nDRIVER=thunderbolt-net\n",
+            )],
+        );
+        // A DEVTYPE that only starts with the xdomain token does not count.
+        write_peer(
+            d.path(),
+            "1-5",
+            &[("uevent", "DEVTYPE=thunderbolt_xdomain_service\n")],
+        );
+        let routers = enumerate_in(d.path());
+        assert_eq!(routers.len(), 1);
+        assert_eq!(routers[0].route, "1-3");
+        assert_eq!(routers[0].domain, 1);
+        assert!(routers[0].xdomain);
+    }
+
+    #[test]
+    fn services_and_retimers_are_skipped() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("tb-svc");
+        write_router(d.path(), "0-0", 4, &[]);
+        write_peer(d.path(), "0-1.1", &[("maxhopid", "15"), ("key", "x")]);
+        write_peer(
+            d.path(),
+            "0-0:1.1",
+            &[("maxhopid", "15"), ("vendor", "0x8087")],
+        );
+        write_router(d.path(), "0-0:1.1x", 4, &[]);
+        write_peer(d.path(), "domain0", &[("maxhopid", "15")]);
+        let routes: Vec<_> = enumerate_in(d.path())
+            .into_iter()
+            .map(|r| r.route)
+            .collect();
+        assert_eq!(routes, ["0-0"]);
     }
 
     #[test]

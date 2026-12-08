@@ -1,0 +1,6 @@
+⟨bold⟩⟨magenta⟩Other Laptop⟨/⟩
+  Example\u{202E}Corp
+  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (USB4 40 Gbps (Thunderbolt 4 class))
+  ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
+  ⟨dim⟩• ⟨/⟩Host-to-host (XDomain) link
+
