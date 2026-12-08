@@ -482,6 +482,298 @@ fn full_battery_on_a_charger_port_is_battery_full() {
     assert_eq!(v.fact("capacity_pct"), Some(&FactValue::UInt(100)));
 }
 
+/// The UCSI sink-limit layout: port0 under a UCSI controller with the 140 W
+/// EPR charger and EPR cable, its UCSI supply online at 28 V / 0.25 A, so
+/// the 140 W contract is active and the laptop requests 7 W (`SinkLimit`
+/// without a battery).
+fn write_ucsi_sink_limit(root: &Path) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        root,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(root, "port0", "device", &[]);
+    write_ucsi_source_psy(
+        root,
+        controller,
+        1,
+        &[
+            ("online", "1"),
+            ("voltage_now", "28000000"),
+            ("current_now", "250000"),
+        ],
+    );
+    write_pd_port(root, "pd0", 0, &epr_charger_pdos());
+    write_cable_vdo(root, 2 | (2 << 5) | (3 << 9) | (1 << 17));
+}
+
+/// A 50 V 5 A cable without the EPR bit (100 W) on the 140 W charger.
+fn write_epr_charger_spr_cable(root: &Path) {
+    write_epr_charger_epr_cable(root);
+    write_cable_vdo(root, 2 | (2 << 5) | (3 << 9));
+}
+
+fn write_bat0(root: &Path, fields: &[(&str, &str)]) {
+    let mut all = vec![("type", "Battery")];
+    all.extend_from_slice(fields);
+    write_power_supply(root, "BAT0", &all);
+}
+
+fn write_ac(root: &Path) {
+    write_power_supply(root, "AC", &[("type", "Mains"), ("online", "1")]);
+}
+
+/// The battery-aware `charging` of the port and the code of its charging
+/// verdict.
+fn charging_of(root: &Path) -> (Bottleneck, String) {
+    let s = port_summary(root);
+    let b = s.charging.as_ref().expect("charging").bottleneck;
+    let code = s
+        .verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Charging)
+        .expect("charging verdict")
+        .code
+        .to_string();
+    (b, code)
+}
+
+#[test]
+fn thinkpad_at_its_threshold_on_a_dock_is_charge_limit_reached() {
+    let root = TempRoot::new("chg-limit");
+    let r = root.path();
+    write_ucsi_sink_limit(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Not charging"),
+            ("capacity", "80"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    write_ac(r);
+    let s = port_summary(r);
+    assert_eq!(
+        s.charging_diag.as_ref().unwrap().bottleneck,
+        Bottleneck::SinkLimit,
+        "the fixture really is the hedged SinkLimit case"
+    );
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::ChargeLimitReached,
+            "charge_limit_reached".into()
+        )
+    );
+}
+
+#[test]
+fn discharging_at_the_threshold_is_charge_limit_reached() {
+    let root = TempRoot::new("chg-limit-dis");
+    let r = root.path();
+    write_ucsi_sink_limit(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Discharging"),
+            ("capacity", "79"),
+            ("charge_control_end_threshold", "80"),
+        ],
+    );
+    write_ac(r);
+    assert_eq!(charging_of(r).0, Bottleneck::ChargeLimitReached);
+}
+
+#[test]
+fn ideapad_conservation_mode_is_firmware_charge_limit() {
+    let root = TempRoot::new("chg-longlife");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Not charging"),
+            ("capacity", "79"),
+            ("charge_types", "Fast Standard [Long_Life]"),
+        ],
+    );
+    write_ac(r);
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::FirmwareChargeLimit,
+            "firmware_charge_limit".into()
+        )
+    );
+}
+
+#[test]
+fn inhibit_charge_is_charging_on_hold() {
+    let root = TempRoot::new("chg-hold");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Not charging"),
+            ("capacity", "55"),
+            ("charge_behaviour", "auto [inhibit-charge] force-discharge"),
+        ],
+    );
+    write_ac(r);
+    assert_eq!(
+        charging_of(r),
+        (Bottleneck::ChargingOnHold, "charging_on_hold".into())
+    );
+}
+
+#[test]
+fn force_discharge_is_charging_on_hold_not_on_battery() {
+    let root = TempRoot::new("chg-force");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Discharging"),
+            ("capacity", "60"),
+            ("charge_behaviour", "auto inhibit-charge [force-discharge]"),
+        ],
+    );
+    write_ac(r);
+    assert_eq!(charging_of(r).0, Bottleneck::ChargingOnHold);
+}
+
+#[test]
+fn unexplained_not_charging_is_not_charging() {
+    let root = TempRoot::new("chg-not");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(r, &[("status", "Not charging"), ("capacity", "60")]);
+    write_ac(r);
+    assert_eq!(
+        charging_of(r),
+        (Bottleneck::NotCharging, "not_charging".into())
+    );
+}
+
+#[test]
+fn discharging_on_a_charger_is_on_battery_with_charger_at_once() {
+    // One-shot: no hold, the warning appears on the first refresh.
+    let root = TempRoot::new("chg-onbat");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(r, &[("status", "Discharging"), ("capacity", "60")]);
+    write_ac(r);
+    let s = port_summary(r);
+    let v = s
+        .verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Charging)
+        .unwrap();
+    assert_eq!(v.code, "on_battery_with_charger");
+    assert_eq!(v.severity, Severity::Warning);
+    assert_eq!(v.culprit, Culprit::Unknown);
+    assert_eq!(v.fact("charger_max_mw"), Some(&FactValue::UInt(140_000)));
+}
+
+#[test]
+fn cable_limit_wins_over_a_full_battery() {
+    let root = TempRoot::new("chg-cable-full");
+    let r = root.path();
+    write_epr_charger_spr_cable(r);
+    write_bat0(r, &[("status", "Full"), ("capacity", "100")]);
+    write_ac(r);
+    assert_eq!(
+        charging_of(r),
+        (Bottleneck::CableLimit, "cable_limit".into())
+    );
+}
+
+#[test]
+fn cable_limit_wins_over_discharging() {
+    let root = TempRoot::new("chg-cable-dis");
+    let r = root.path();
+    write_epr_charger_spr_cable(r);
+    write_bat0(r, &[("status", "Discharging"), ("capacity", "60")]);
+    write_ac(r);
+    assert_eq!(charging_of(r).0, Bottleneck::CableLimit);
+}
+
+#[test]
+fn unknown_and_charging_status_keep_the_base_verdict() {
+    for (i, status) in ["Unknown", "Charging"].into_iter().enumerate() {
+        let root = TempRoot::new(&format!("chg-base-{i}"));
+        let r = root.path();
+        write_ucsi_sink_limit(r);
+        write_bat0(
+            r,
+            &[
+                ("status", status),
+                ("capacity", "80"),
+                ("charge_control_end_threshold", "80"),
+            ],
+        );
+        write_ac(r);
+        assert_eq!(
+            charging_of(r),
+            (Bottleneck::SinkLimit, "sink_limit".into()),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn no_battery_keeps_the_previous_verdict() {
+    for (i, layout) in [
+        write_ucsi_sink_limit as fn(&Path),
+        write_epr_charger_epr_cable,
+        write_epr_charger_spr_cable,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = TempRoot::new(&format!("chg-nobat-{i}"));
+        layout(root.path());
+        let s = port_summary(root.path());
+        let legacy = s.charging_diag.as_ref().unwrap();
+        let charging = s.charging.as_ref().unwrap();
+        assert_eq!(charging.bottleneck, legacy.bottleneck);
+        assert_eq!(charging.summary, legacy.summary);
+        assert_eq!(charging.is_warning, legacy.is_warning);
+    }
+}
+
+#[test]
+fn hid_battery_alone_changes_nothing() {
+    // A Bluetooth mouse battery on a desktop: scope Device, never the system
+    // battery, so the verdict stays the charger's.
+    let root = TempRoot::new("chg-hid");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_power_supply(
+        r,
+        "hid-00:00:00:00:00:00-battery",
+        &[
+            ("scope", "Device"),
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "40"),
+        ],
+    );
+    assert_eq!(charging_of(r), (Bottleneck::Fine, "fine".into()));
+    assert!(port_summary(r).battery.is_none());
+}
+
 #[cfg(feature = "dbus")]
 mod devices6 {
     use super::*;
@@ -541,9 +833,106 @@ mod devices6 {
     }
 
     #[test]
+    fn charge_limit_reached_is_the_devices6_charging_verdict() {
+        let root = TempRoot::new("chg-dbus6");
+        let r = root.path();
+        write_ucsi_sink_limit(r);
+        write_bat0(
+            r,
+            &[
+                ("status", "Not charging"),
+                ("capacity", "80"),
+                ("charge_control_end_threshold", "80"),
+            ],
+        );
+        write_ac(r);
+        let e = port_entry(r);
+        let list: Vec<OwnedValue> = Vec::try_from(
+            e.sections
+                .get("verdicts")
+                .expect("verdicts")
+                .try_clone()
+                .unwrap(),
+        )
+        .unwrap();
+        let v = list
+            .iter()
+            .map(|v| HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap()).unwrap())
+            .find(|v| string(&v["family"]) == "charging")
+            .expect("charging verdict");
+        assert_eq!(string(&v["code"]), "charge_limit_reached");
+        assert_eq!(string(&v["severity"]), "info");
+        assert_eq!(string(&v["culprit"]), "battery");
+        let facts =
+            HashMap::<String, OwnedValue>::try_from(v["facts"].try_clone().unwrap()).unwrap();
+        assert_eq!(uint(&facts["capacity_pct"]), 80);
+        assert_eq!(uint(&facts["charge_end_threshold_pct"]), 80);
+    }
+
+    #[test]
     fn features_list_battery_after_kernel() {
         let f = usbeehive::dbus::v6::FEATURES;
         let kernel = f.iter().position(|&n| n == "kernel").unwrap();
         assert_eq!(f[kernel + 1], "battery");
+    }
+}
+
+/// Devices5 is frozen (D-17): a system battery changes nothing it publishes.
+#[cfg(feature = "dbus")]
+mod devices5_isolation {
+    use super::*;
+
+    use std::sync::{Arc, Mutex};
+
+    use usbeehive::dbus::{DevicesIface, State};
+
+    fn iface(root: &Path) -> DevicesIface {
+        let mut state = State::new(DeviceManager::with_sysfs(Sysfs::with_root(root)));
+        state.refresh();
+        DevicesIface {
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+
+    /// `ListDevices`, `Diagnose(0)` and `SnapshotJson`, serialized.
+    fn devices5_view(root: &Path) -> (String, String, String) {
+        let iface = iface(root);
+        (
+            serde_json::to_string(&iface.snapshot_entries()).unwrap(),
+            serde_json::to_string(&iface.diagnose_port(0)).unwrap(),
+            iface.snapshot_json_string().unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_battery_changes_nothing_on_devices5() {
+        let root = TempRoot::new("chg-dbus5");
+        let r = root.path();
+        write_ucsi_sink_limit(r);
+
+        let diag = iface(r).diagnose_port(0);
+        assert_eq!(diag.bottleneck, "SinkLimit");
+        assert!(
+            diag.detail
+                .contains("often a battery charge limit or thermal policy"),
+            "{}",
+            diag.detail
+        );
+        let before = devices5_view(r);
+
+        write_bat0(
+            r,
+            &[
+                ("status", "Not charging"),
+                ("capacity", "80"),
+                ("charge_control_end_threshold", "80"),
+            ],
+        );
+        write_ac(r);
+        let after = devices5_view(r);
+        assert_eq!(before.0, after.0, "ListDevices");
+        assert_eq!(before.1, after.1, "Diagnose");
+        assert_eq!(before.2, after.2, "SnapshotJson");
+        assert_eq!(iface(r).diagnose_port(0).bottleneck, "SinkLimit");
     }
 }

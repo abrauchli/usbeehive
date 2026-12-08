@@ -363,17 +363,29 @@ impl Verdict for ChargingDiagnostic {
             Bottleneck::SinkLimit => Some("sink_limit"),
             Bottleneck::Fine => Some("fine"),
             Bottleneck::BatteryFull => Some("battery_full"),
+            Bottleneck::ChargeLimitReached => Some("charge_limit_reached"),
+            Bottleneck::FirmwareChargeLimit => Some("firmware_charge_limit"),
+            Bottleneck::ChargingOnHold => Some("charging_on_hold"),
+            Bottleneck::NotCharging => Some("not_charging"),
+            Bottleneck::OnBatteryWithCharger => Some("on_battery_with_charger"),
         }
     }
 
     fn severity(&self) -> Severity {
         match self.bottleneck {
-            Bottleneck::CableLimit | Bottleneck::CableNoEMarker => Severity::Warning,
-            Bottleneck::DeviceLimit | Bottleneck::ChargerLimit => Severity::Notice,
+            Bottleneck::CableLimit
+            | Bottleneck::CableNoEMarker
+            | Bottleneck::OnBatteryWithCharger => Severity::Warning,
+            Bottleneck::DeviceLimit | Bottleneck::ChargerLimit | Bottleneck::ChargingOnHold => {
+                Severity::Notice
+            }
             Bottleneck::SinkLimit
             | Bottleneck::Fine
             | Bottleneck::NoCharger
-            | Bottleneck::BatteryFull => Severity::Info,
+            | Bottleneck::BatteryFull
+            | Bottleneck::ChargeLimitReached
+            | Bottleneck::FirmwareChargeLimit
+            | Bottleneck::NotCharging => Severity::Info,
         }
     }
 
@@ -383,7 +395,12 @@ impl Verdict for ChargingDiagnostic {
             Bottleneck::DeviceLimit => Culprit::Device,
             Bottleneck::SinkLimit => Culprit::Sink,
             Bottleneck::ChargerLimit => Culprit::Charger,
-            Bottleneck::BatteryFull => Culprit::Battery,
+            Bottleneck::BatteryFull
+            | Bottleneck::ChargeLimitReached
+            | Bottleneck::FirmwareChargeLimit
+            | Bottleneck::ChargingOnHold
+            | Bottleneck::NotCharging => Culprit::Battery,
+            Bottleneck::OnBatteryWithCharger => Culprit::Unknown,
             Bottleneck::Fine | Bottleneck::NoCharger => Culprit::None,
         }
     }
@@ -485,13 +502,25 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
         ],
         Bottleneck::SinkLimit => &[("requested_mw", requested_mw), ("contract_mw", contract_mw)],
         Bottleneck::Fine => &[("contract_mw", contract_mw)],
-        Bottleneck::NoCharger | Bottleneck::ChargerLimit | Bottleneck::BatteryFull => &[],
+        // Battery codes: their facts come from `battery_facts` below.
+        Bottleneck::NoCharger
+        | Bottleneck::ChargerLimit
+        | Bottleneck::BatteryFull
+        | Bottleneck::ChargeLimitReached
+        | Bottleneck::FirmwareChargeLimit
+        | Bottleneck::ChargingOnHold
+        | Bottleneck::NotCharging
+        | Bottleneck::OnBatteryWithCharger => &[],
     };
     let mut facts = Vec::new();
     for (key, value) in wanted {
         known_uint(&mut facts, key, *value);
     }
     battery_facts(&mut facts, d.bottleneck, s.battery.as_ref());
+    if d.bottleneck == Bottleneck::OnBatteryWithCharger {
+        known_uint(&mut facts, "charger_max_mw", charger_max_mw);
+        known_uint(&mut facts, "requested_mw", requested_mw);
+    }
     envelope(d, d.summary.clone(), d.detail.clone(), facts)
 }
 
@@ -515,9 +544,40 @@ fn battery_facts(
     let capacity = b
         .capacity_pct
         .map(|pct| ("capacity_pct".to_string(), FactValue::UInt(pct.into())));
-    if bottleneck == Bottleneck::BatteryFull {
-        facts.push(status());
-        facts.extend(capacity);
+    let threshold = b.charge_end_threshold_pct.map(|pct| {
+        (
+            "charge_end_threshold_pct".to_string(),
+            FactValue::UInt(pct.into()),
+        )
+    });
+    let charge_type = b.charge_type.map(|t| {
+        (
+            "charge_type".to_string(),
+            FactValue::Str(t.wire_token().to_string()),
+        )
+    });
+    let behaviour = b.charge_behaviour.map(|t| {
+        (
+            "charge_behaviour".to_string(),
+            FactValue::Str(t.wire_token().to_string()),
+        )
+    });
+    match bottleneck {
+        Bottleneck::BatteryFull | Bottleneck::NotCharging => {
+            facts.push(status());
+            facts.extend(capacity);
+        }
+        Bottleneck::ChargeLimitReached => {
+            facts.extend(capacity);
+            facts.extend(threshold);
+        }
+        Bottleneck::FirmwareChargeLimit => {
+            facts.extend(charge_type);
+            facts.extend(capacity);
+        }
+        Bottleneck::ChargingOnHold => facts.extend(behaviour),
+        Bottleneck::OnBatteryWithCharger => facts.push(status()),
+        _ => {}
     }
 }
 
@@ -995,6 +1055,141 @@ mod tests {
             });
             assert!(s.verdicts().is_empty());
         }
+    }
+
+    // ---- charging, battery-aware ------------------------------------------
+
+    use crate::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
+    use crate::summary::BuildContext;
+
+    fn bat(status: BatteryStatus, capacity: Option<u8>, end: Option<u8>) -> BatteryState {
+        BatteryState {
+            name: "BAT0".into(),
+            status,
+            capacity_pct: capacity,
+            charge_end_threshold_pct: end,
+            ac_online: Some(true),
+            ..Default::default()
+        }
+    }
+
+    /// The charging verdict of a 140 W charger port (no PDO active) with
+    /// the UCSI request `psy` and the system battery `b`.
+    fn battery_verdict(psy: Option<(i64, i64)>, b: &BatteryState) -> VerdictRef {
+        let pd = charger(vec![
+            pdo(5_000, 3_000, false),
+            pdo(20_000, 5_000, false),
+            pdo(28_000, 5_000, false),
+        ]);
+        let ctx = BuildContext::default().with_battery(Some(b));
+        let s = DeviceSummary::from_typec_port_in(&port(psy), Some(pd), None, None, &ctx);
+        let v: Vec<VerdictRef> = s
+            .verdicts()
+            .into_iter()
+            .filter(|v| v.family == Family::Charging)
+            .collect();
+        assert_eq!(v.len(), 1, "one charging verdict expected");
+        assert_remedy_free(&v[0].summary);
+        assert_remedy_free(&v[0].detail);
+        v[0].clone()
+    }
+
+    fn str_fact(s: &str) -> Option<FactValue> {
+        Some(FactValue::Str(s.into()))
+    }
+
+    #[test]
+    fn charging_battery_full() {
+        let v = battery_verdict(None, &bat(BatteryStatus::Full, Some(100), None));
+        assert_eq!(v.code, "battery_full");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::Battery);
+        let keys: Vec<&str> = v.facts.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["battery_status", "capacity_pct"]);
+        assert_eq!(v.fact("battery_status").cloned(), str_fact("full"));
+        assert_eq!(v.fact("capacity_pct"), Some(&FactValue::UInt(100)));
+    }
+
+    #[test]
+    fn charging_charge_limit_reached() {
+        let v = battery_verdict(None, &bat(BatteryStatus::NotCharging, Some(80), Some(80)));
+        assert_eq!(v.code, "charge_limit_reached");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::Battery);
+        assert_eq!(
+            uint_facts(&v),
+            [("capacity_pct", 80), ("charge_end_threshold_pct", 80)]
+        );
+    }
+
+    #[test]
+    fn charging_firmware_charge_limit() {
+        let mut b = bat(BatteryStatus::NotCharging, Some(79), None);
+        b.charge_type = Some(ChargeType::LongLife);
+        let v = battery_verdict(None, &b);
+        assert_eq!(v.code, "firmware_charge_limit");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::Battery);
+        let keys: Vec<&str> = v.facts.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["charge_type", "capacity_pct"]);
+        assert_eq!(v.fact("charge_type").cloned(), str_fact("long_life"));
+        assert_eq!(v.fact("capacity_pct"), Some(&FactValue::UInt(79)));
+    }
+
+    #[test]
+    fn charging_charging_on_hold() {
+        let mut b = bat(BatteryStatus::NotCharging, Some(55), None);
+        b.charge_behaviour = Some(ChargeBehaviour::InhibitCharge);
+        let v = battery_verdict(None, &b);
+        assert_eq!(v.code, "charging_on_hold");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(v.culprit, Culprit::Battery);
+        assert_eq!(v.facts.len(), 1);
+        assert_eq!(
+            v.fact("charge_behaviour").cloned(),
+            str_fact("inhibit_charge")
+        );
+    }
+
+    #[test]
+    fn charging_not_charging() {
+        let v = battery_verdict(None, &bat(BatteryStatus::NotCharging, Some(60), None));
+        assert_eq!(v.code, "not_charging");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::Battery);
+        assert_eq!(v.fact("battery_status").cloned(), str_fact("not_charging"));
+        assert_eq!(v.fact("capacity_pct"), Some(&FactValue::UInt(60)));
+    }
+
+    #[test]
+    fn charging_on_battery_with_charger() {
+        // A 20 V / 0.75 A request: 15 W.
+        let b = bat(BatteryStatus::Discharging, Some(60), None);
+        let v = battery_verdict(Some((20_000_000, 750_000)), &b);
+        assert_eq!(v.code, "on_battery_with_charger");
+        assert_eq!(v.severity, Severity::Warning);
+        assert_eq!(v.culprit, Culprit::Unknown);
+        let keys: Vec<&str> = v.facts.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["battery_status", "charger_max_mw", "requested_mw"]);
+        assert_eq!(v.fact("battery_status").cloned(), str_fact("discharging"));
+        assert_eq!(v.fact("charger_max_mw"), Some(&FactValue::UInt(140_000)));
+        assert_eq!(v.fact("requested_mw"), Some(&FactValue::UInt(15_000)));
+
+        // An unknown request is left out, not sent as 0.
+        let v = battery_verdict(None, &b);
+        assert_eq!(v.code, "on_battery_with_charger");
+        assert!(v.fact("requested_mw").is_none());
+    }
+
+    #[test]
+    fn charging_zero_percent_facts_are_kept() {
+        // 0 % is a reading, not an unknown.
+        let v = battery_verdict(None, &bat(BatteryStatus::NotCharging, Some(0), Some(0)));
+        assert_eq!(v.code, "charge_limit_reached");
+        assert_eq!(
+            uint_facts(&v),
+            [("capacity_pct", 0), ("charge_end_threshold_pct", 0)]
+        );
     }
 
     // ---- hub_power ------------------------------------------------------

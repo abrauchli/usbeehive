@@ -485,7 +485,7 @@ impl DeviceSummary {
             requested_ma,
             battery: ctx.battery,
             port_has_charger: s.status == Status::Charging,
-            on_battery_pending: false,
+            on_battery_pending: ctx.on_battery_pending,
         });
         s.charging = charging;
 

@@ -29,6 +29,11 @@ pub struct BuildContext<'a> {
     /// `class/power_supply`. `None` without a system battery; Type-C port
     /// summaries copy it into [`super::DeviceSummary::battery`].
     pub battery: Option<&'a BatteryState>,
+    /// `true` while the daemon or `--watch` on-battery hold has not yet
+    /// elapsed, so the `on_battery_with_charger` charging verdict is held
+    /// back. `false`, the default, answers at once, as one-shot `usbeehive`
+    /// does (D-11).
+    pub on_battery_pending: bool,
 }
 
 impl<'a> BuildContext<'a> {
@@ -43,6 +48,12 @@ impl<'a> BuildContext<'a> {
     /// This context with `battery` as the system battery state.
     pub fn with_battery(mut self, battery: Option<&'a BatteryState>) -> Self {
         self.battery = battery;
+        self
+    }
+
+    /// This context with the on-battery hold pending (`true`) or elapsed.
+    pub fn with_on_battery_pending(mut self, pending: bool) -> Self {
+        self.on_battery_pending = pending;
         self
     }
 }

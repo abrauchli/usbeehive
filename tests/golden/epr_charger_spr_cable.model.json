@@ -71,7 +71,7 @@
     "charging": {
       "bottleneck": "CableLimit",
       "summary": "Cable is limiting charging speed",
-      "detail": "Cable rated for 100W, but charger can deliver 140W",
+      "detail": "Cable rated for 100W; the charger offers 140W",
       "is_warning": true
     },
     "data_rate": null,
