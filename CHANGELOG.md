@@ -119,7 +119,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - Connected external monitors are entries with `drm:` ids
   (`drm:card1-HDMI-A-1`) and category `display` in `--list`, the tree (a
   "Displays" block after the USB tree), `--json` (a `display` object with
-  connector, EDID facts, top mode, live mode status and a `verdict`) and
+  connector, EDID facts, top mode, `tileSize` on a tiled monitor, live mode
+  status and a `verdict`) and
   Devices6. Devices5 never lists, counts, serializes or signals them
   (DISP-02).
 - Devices6 gains the `display` section, `topology.via` on a monitor joined
@@ -547,6 +548,16 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   preferred mode's width and height (when any exist), rather than the
   largest scaler-accepted format, so an ultrawide does not report a 4K TV
   mode (D-05a).
+
+- **The native picture includes every DisplayID-preferred size.** A
+  DisplayID Type I / VII record flagged preferred counts as native next to
+  the base block's preferred size, so an Apple Studio Display reports a top
+  mode of 5120×2880 at 60 Hz (was 3840×2160); CTA VICs never widen the set.
+  A tiled monitor whose live mode equals one declared tile reads `fine`
+  ("Running one tile of the monitor's tiled picture"), since Linux may drive
+  it one tile per connector; the CLI JSON `display` object carries the
+  tile as `tileSize`. Real-hardware behavior (a Studio Display or LG 5K on
+  Linux: one 5K stream or two tiles) is not yet checked (F5, D-26).
 
 - **`transport.dp_altmode` and `transport.tb` mean "entered".** They now
   fire only when the kernel reports that altmode `active`; an offered but

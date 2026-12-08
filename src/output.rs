@@ -1329,6 +1329,12 @@ fn display_json(d: &DisplayInfo) -> Value {
             }),
         );
     }
+    if let Some((width_px, height_px)) = d.tile_size_px {
+        o.insert(
+            "tileSize".into(),
+            json!({ "widthPx": width_px, "heightPx": height_px }),
+        );
+    }
     if let Some(port) = &d.typec_port_id {
         o.insert("typecPort".into(), Value::String(port.clone()));
     }

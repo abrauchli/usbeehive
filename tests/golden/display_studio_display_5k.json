@@ -1,0 +1,66 @@
+[
+  {
+    "category": "display",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "display": {
+      "connector": "DP-1",
+      "connectorType": "displayport",
+      "edidVersion": "1.4",
+      "liveModeStatus": "not_live",
+      "monitorName": "StudioDisplay",
+      "pnpId": "APP",
+      "tileSize": {
+        "heightPx": 2880,
+        "widthPx": 2560
+      },
+      "topMode": {
+        "heightPx": 2880,
+        "refreshHz": 60.0,
+        "widthPx": 5120
+      },
+      "verdict": {
+        "code": "unknown_mode",
+        "culprit": "unknown",
+        "detail": "Read from a captured tree; the live mode was not read",
+        "severity": "info",
+        "summary": "The monitor reports up to 5120×2880 at 60 Hz; the live mode is unknown"
+      }
+    },
+    "headline": "StudioDisplay",
+    "icon": "video-display",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "StudioDisplay",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "display.connector",
+        "DP-1"
+      ],
+      [
+        "display.pnp_id",
+        "APP"
+      ],
+      [
+        "display.edid_version",
+        "1.4"
+      ],
+      [
+        "display.top_mode",
+        "5120x2880@60.00"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "DP-1",
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  }
+]

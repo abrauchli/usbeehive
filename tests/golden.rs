@@ -110,6 +110,7 @@ const SCENARIOS: &[&str] = &[
     "dp_altmode_pin_unconfigured",
     "display_hdmi_monitor",
     "display_dp_altmode_via_typec_link",
+    "display_studio_display_5k",
     "hostile_strings",
     "net_2g5_on_usb2_port",
     "net_1g_on_5g_link",
@@ -1869,6 +1870,21 @@ fn display_dp_altmode_via_typec_link() {
     write_drm_connector(r, "card0-DP-1", "connected", Some(&edid), Some(98));
     link_drm_typec(r, "card0-DP-1", "port0");
     render_scenario("display_dp_altmode_via_typec_link", r, false);
+}
+
+/// An Apple Studio Display on a DisplayPort connector (F5, D-26): its base
+/// block names 3840x2160, but DisplayID declares 5120x2880 (a Type I record
+/// flagged preferred and a 2x1 tiled topology), which the D-05a rule now
+/// counts as native, so the top mode is 5120x2880 at 60 Hz. The live mode is
+/// never read in a fixture.
+#[test]
+fn display_studio_display_5k() {
+    let root = TempRoot::new("golden-display_studio_display_5k");
+    let r = root.path();
+    fs::create_dir_all(r.join("class/drm/card1")).unwrap();
+    let edid = studio_display_edid();
+    write_drm_connector(r, "card1-DP-1", "connected", Some(&edid), Some(110));
+    render_scenario("display_studio_display_5k", r, false);
 }
 
 // --- Thunderbolt / USB4 scenarios ---------------------------------------

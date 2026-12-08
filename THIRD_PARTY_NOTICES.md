@@ -82,5 +82,7 @@ Morley. Their unit-test vectors are ported from WhatCable's
 `Tests/WhatCableCoreTests/` (MIT); the EDID hex vectors in
 `src/edid/test_vectors.rs` come from `EDIDInfoTests.swift` and
 `EDIDDisplayIDTimingDecoderTests.swift` there, several of them edid-decode's
-own MIT test data (serial bytes zeroed). usbeehive as a whole is a Linux port of
+own MIT test data (serial bytes zeroed); `tests/fixture_builder.rs`
+`studio_display_edid()` copies the Studio Display vector for the golden
+tests. usbeehive as a whole is a Linux port of
 WhatCable; see `README.md`.

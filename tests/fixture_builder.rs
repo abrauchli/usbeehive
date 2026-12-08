@@ -794,6 +794,33 @@ pub fn samsung_edid() -> Vec<u8> {
     .unwrap()
 }
 
+/// The Apple Studio Display EDID, 512 bytes: upstream WhatCable test vector
+/// `displayIDTiledTopologyStudioDisplay` (MIT, see `THIRD_PARTY_NOTICES.md`),
+/// a copy of `src/edid/test_vectors.rs` `STUDIO_DISPLAY`, which integration
+/// tests cannot reach. Base DTD 3840x2160, a CTA DTD of one 2560x2880 tile, a
+/// DisplayID 2x1 tiled topology and a DisplayID Type I 5120x2880 at 60 Hz
+/// record flagged preferred. Its base-block checksum is wrong upstream; the
+/// parser records that and decodes anyway.
+pub fn studio_display_edid() -> Vec<u8> {
+    let hex = concat!(
+        "00ffffffffffff0006103aae0000000007200104c53c2178000f91ae5243b0260f505400000001010101010101010101",
+        "010101010101b7ce0050f0705a800820c800534f2100001ad05c0050a0a03c500820e808534f2100001abc3480507038",
+        "2d400820f804534f2100001a000000fc0053747564696f446973706c617903be02030f80e3050000e606010173730070",
+        "bc0078a04078b00820a80800000000001a00000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000127012790000290010e9ba8e0815a9426481fad04a261bc2e201000c4017140d00",
+        "14400b10784ebb7f81070010fa0401000012001682100000ff093f0b00000000004150503bae4aacebeb7e00053a0292",
+        "81007e00100010fa0501010060c0d2ff5500100010000000000000000000000000000000000000000000000000002190",
+        "70127900000300149f6d0184ff134f0007801f003f0b7700690007000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000009590",
+    );
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
 /// Helper: the kernel's `typec_connector` link from a DRM connector to the
 /// Type-C port carrying it, `class/drm/<connector>/typec_connector ->
 /// ../../typec/<port>` (only the basename is read).
