@@ -70,7 +70,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - A USB Ethernet adapter's entry gains `network` data in SnapshotJson (both
   interfaces) and `--json`, and `net.*` CLI properties (NET-01).
 - Devices6 `DevicesChanged` `changed` now also fires when an adapter's
-  Ethernet carrier or speed changes; Devices5 is unchanged (NET-01).
+  Ethernet carrier or speed changes or its interface is renamed; Devices5
+  is unchanged (NET-01).
 
 ### Added
 

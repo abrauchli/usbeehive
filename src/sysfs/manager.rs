@@ -330,9 +330,12 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
 ];
 
 /// Ethernet keys only the Devices6 fingerprint reads (D-20): carrier and
-/// negotiated speed, the two link facts a consumer re-reads on. The kernel
-/// sends no uevent for either, so the daemon's timer refresh finds them.
-const DEVICES6_NET_PROPERTY_KEYS: [&str; 2] = ["net.carrier", "net.speed_mbps"];
+/// negotiated speed, the two link facts a consumer re-reads on, and the
+/// interface name, which a rename (`eth0` to `enx…`, a udev rename at
+/// plug-in) changes in the `network` section. The kernel sends no uevent
+/// for carrier or speed, so the daemon's timer refresh finds them; a
+/// rename comes as a `net` uevent. None of them ticks with traffic.
+const DEVICES6_NET_PROPERTY_KEYS: [&str; 3] = ["net.carrier", "net.ifname", "net.speed_mbps"];
 
 /// Which interface a state fingerprint is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1071,10 +1074,11 @@ mod tests {
     }
 
     #[test]
-    fn ethernet_carrier_or_speed_change_is_state_changed_only() {
+    fn ethernet_carrier_speed_or_name_change_is_state_changed_only() {
         for (key, before, after) in [
             ("net.carrier", "true", "false"),
             ("net.speed_mbps", "1000", "100"),
+            ("net.ifname", "eth0", "enx00e04c680001"),
         ] {
             let diff = net_only_diff(key, before, after);
             assert_eq!(diff.state_changed, vec!["usb:1-1"], "{key}");
