@@ -5,16 +5,16 @@ milestone_name: WhatCable sync
 current_phase: 09
 current_phase_name: Output polish and release
 status: executing
-stopped_at: Completed 09-05-PLAN.md
-last_updated: "2026-12-08T05:13:05.058Z"
+stopped_at: Completed 09-06-PLAN.md
+last_updated: "2026-12-08T05:21:17.999Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 09 execution started
-state_head: c2949efec7d371888a8e3f289061d4e51c24b6a3
+state_head: 5baab75652af5aee27157226a8b12a61ac4bd4e4
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 51
-  completed_plans: 49
+  completed_plans: 50
   percent: 33
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 09 (Output polish and release) — EXECUTING
-Plan: 6 of 7
+Plan: 7 of 7
 Status: Ready to execute
 Last activity: 2026-12-08 — Completed 09-01 (F6 no trailing blank line, 97 goldens; F3 shared HOTPLUG_SUBSYSTEMS; F4 spec reconnected notable false; F8 tb:/drm: pairing known limitation; plan suites, clippy, fmt, dbus-smoke green)
 
@@ -96,6 +96,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 09 P03 | 7min | 3 tasks | 14 files |
 | Phase 09 P04 | 7min | 3 tasks | 14 files |
 | Phase 09 P05 | 15min | 3 tasks | 175 files |
+| Phase 09 P06 | 7min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -182,6 +183,8 @@ Recent decisions affecting current work:
 - [Phase 09]: OUT-01: usbeehive::sources::sources_for is the single provenance decision; Devices6 sources, CLI JSON sources and CLI text tags all call it; labels are never stored on DeviceSummary
 - [Phase 09]: OUT-01: identity.vendor from vendor_db.source (Thunderbolt kernel name labeled kernel, inferred); no-vendor_db fallback is the built-in table (database)
 - [Phase 09]: OUT-01: text 'Charging in' uses power.requested_mw's source when published, else charger_claim
+- [Phase 09]: 09-06: report link truncation cuts only between lines outside a fenced block (never leaves a fence open)
+- [Phase 09]: 09-06: report facts table adds unlabeled Partner connected / Cable present rows (inferred)
 
 ### Pending Todos
 
@@ -207,6 +210,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T05:13:04.516Z
-Stopped at: Completed 09-05-PLAN.md
+Last session: 2026-12-08T05:21:17.438Z
+Stopped at: Completed 09-06-PLAN.md
 Resume file: None

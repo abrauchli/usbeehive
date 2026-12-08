@@ -85,7 +85,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 ### Output and release (OUT)
 
 - [x] **OUT-01**: Output tags each fact by source (e-marker claim, charger claim, measured, database)
-- [ ] **OUT-02**: `--report` prints a Markdown cable report and a pre-filled issue URL for usbeehive's own repo (code-fenced, percent-encoded, length-capped, serials stripped) plus an issue template
+- [x] **OUT-02**: `--report` prints a Markdown cable report and a pre-filled issue URL for usbeehive's own repo (code-fenced, percent-encoded, length-capped, serials stripped) plus an issue template
 - [ ] **OUT-03**: The release gate from `AGENTS.md` passes (fmt, clippy default and all-features, tests incl. `--features dbus`, rustdoc both ways), version 0.13.0, CHANGELOG moved from Unreleased
 
 ## v2 Requirements
@@ -163,7 +163,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | LIVE-01 | Phase 8 | Complete (hardware UAT pending) |
 | LIVE-02 | Phase 8 | Complete (hardware UAT pending) |
 | OUT-01 | Phase 9 | Complete |
-| OUT-02 | Phase 9 | Pending |
+| OUT-02 | Phase 9 | Complete |
 | OUT-03 | Phase 9 | Pending |
 
 ---
