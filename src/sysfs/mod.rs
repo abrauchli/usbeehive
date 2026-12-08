@@ -1,7 +1,7 @@
 //! Linux sysfs backend.
 //!
-//! Walks `/sys/bus/usb/devices`, `/sys/class/typec`, and
-//! `/sys/class/usb_power_delivery`, returning the structured types from
+//! Walks `/sys/bus/usb/devices`, `/sys/class/typec`,
+//! `/sys/class/usb_power_delivery` and `/sys/class/net`, returning the structured types from
 //! the rest of the crate. Construction goes through a [`reader::Sysfs`] handle
 //! that carries the root path, so tests and fixture-based tools can
 //! point enumeration at a captured tree on disk. [`capture`] produces such a
@@ -19,6 +19,7 @@
 pub mod capture;
 pub mod error;
 pub mod manager;
+pub mod net;
 pub mod power;
 pub mod reader;
 pub mod thunderbolt;

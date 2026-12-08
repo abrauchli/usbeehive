@@ -238,6 +238,11 @@ pub struct DeviceSummary {
     pub power_delivery: Option<PowerDeliveryPort>,
     /// Decoded cable info attached to `typec_port`.
     pub cable: Option<CableInfo>,
+    /// The USB Ethernet interface this USB device carries, if any (see
+    /// [`crate::net`]). When one USB device carries more than one, the pick
+    /// is [`crate::net::pick_for_usb`]'s. Absent from JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<crate::net::NetAdapter>,
 }
 
 impl DeviceSummary {

@@ -38,7 +38,8 @@ pub enum Family {
     DataLink,
     /// Graded cable trust. No producer yet: Phase 5 adds it.
     CableTrust,
-    /// USB network adapter throughput. No producer yet: Phase 6 adds it.
+    /// USB network adapter throughput against its USB link, and against
+    /// the adapter's own maximum when built with `ethtool`.
     Network,
     /// External monitor mode. No producer yet: Phase 7 adds it.
     Display,
@@ -387,7 +388,8 @@ impl Verdict for ChargingDiagnostic {
 /// Every verdict producer, one per produced family. Each feature phase
 /// appends one line here (and one arm to [`Family`] if the family is new);
 /// the snapshot diff needs no change.
-const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[charging, data_rate, hub_power];
+const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] =
+    &[charging, data_rate, hub_power, network];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
 /// verdict.
@@ -527,6 +529,44 @@ fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
             ("budget_ma".to_string(), FactValue::UInt(budget)),
             ("committed_ma".to_string(), FactValue::UInt(committed)),
         ],
+    })
+}
+
+/// `network` producer (spec 7.2): a USB Ethernet interface whose link is
+/// faster than the USB link carrying it (`usb_link_limits`, D-06).
+///
+/// Fires only with carrier up, both speeds known and the Ethernet speed
+/// strictly above the USB speed: the verdict comes from sysfs alone and
+/// must never blame USB on a guess.
+fn network(s: &DeviceSummary) -> Option<VerdictRef> {
+    let n = s.network.as_ref()?;
+    if n.carrier != Some(true) {
+        return None;
+    }
+    let net = n.speed_mbps?;
+    let usb = s.link_speed_mbps;
+    if usb == 0 || net <= usb {
+        return None;
+    }
+    let mut facts = vec![
+        ("net_speed_mbps".to_string(), FactValue::UInt(net)),
+        ("usb_speed_mbps".to_string(), FactValue::UInt(usb)),
+    ];
+    if let Some(max) = n.adapter_max_mbps {
+        facts.push(("adapter_max_mbps".to_string(), FactValue::UInt(max)));
+    }
+    Some(VerdictRef {
+        family: Family::Network,
+        code: "usb_link_limits",
+        severity: Severity::Notice,
+        culprit: Culprit::Unknown,
+        summary: format!(
+            "Ethernet linked at {} over a {} USB link",
+            rate_str(net),
+            rate_str(usb)
+        ),
+        detail: "The USB link carries less than the Ethernet link".to_string(),
+        facts,
     })
 }
 
@@ -1015,6 +1055,77 @@ mod tests {
         assert!(hub(0xa0, &[]).verdicts().is_empty());
         // bmAttributes unread: power source unknown.
         assert!(hub(0, &[100]).verdicts().is_empty());
+    }
+
+    // ---- network --------------------------------------------------------
+
+    use crate::net::NetAdapter;
+
+    /// A USB summary at `usb` Mbps carrying an Ethernet interface at `net`
+    /// Mbps with carrier up.
+    fn net_summary(usb: u32, net: Option<u32>) -> DeviceSummary {
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "2-1".into(),
+            speed: usb,
+            ..Default::default()
+        });
+        s.network = Some(NetAdapter {
+            ifname: "enp0s20f0u1".into(),
+            usb_bus_port: "2-1".into(),
+            speed_mbps: net,
+            carrier: Some(true),
+            ..Default::default()
+        });
+        s
+    }
+
+    fn network_verdict(s: &DeviceSummary) -> Option<VerdictRef> {
+        s.verdicts()
+            .into_iter()
+            .find(|v| v.family == Family::Network)
+    }
+
+    #[test]
+    fn network_usb_link_limits_2g5_on_480() {
+        let v = network_verdict(&net_summary(480, Some(2500))).expect("verdict");
+        assert_eq!(v.code, "usb_link_limits");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert_eq!(
+            v.facts,
+            [
+                ("net_speed_mbps".to_string(), FactValue::UInt(2500)),
+                ("usb_speed_mbps".to_string(), FactValue::UInt(480)),
+            ]
+        );
+        assert_eq!(
+            v.summary,
+            "Ethernet linked at 2.5 Gbps over a 480 Mbps USB link"
+        );
+        assert_remedy_free(&v.summary);
+        assert_remedy_free(&v.detail);
+    }
+
+    #[test]
+    fn network_usb_link_limits_1g_on_480() {
+        let v = network_verdict(&net_summary(480, Some(1000))).expect("verdict");
+        assert_eq!(v.code, "usb_link_limits");
+        assert_eq!(
+            v.summary,
+            "Ethernet linked at 1 Gbps over a 480 Mbps USB link"
+        );
+    }
+
+    #[test]
+    fn network_adapter_max_is_a_third_fact() {
+        let mut s = net_summary(480, Some(2500));
+        if let Some(n) = s.network.as_mut() {
+            n.adapter_max_mbps = Some(2500);
+        }
+        let v = network_verdict(&s).expect("verdict");
+        assert_eq!(v.facts.len(), 3);
+        assert_eq!(v.facts[2].0, "adapter_max_mbps");
+        assert_eq!(v.fact("adapter_max_mbps"), Some(&FactValue::UInt(2500)));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! [`DeviceSummary`] aggregates.
 
 use crate::cable::CableInfo;
+use crate::net::NetAdapter;
 use crate::power::PowerDeliveryPort;
 use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
@@ -26,6 +27,8 @@ pub struct Snapshot {
     pub thunderbolt_routers: Vec<ThunderboltRouter>,
     /// Plain-English summaries (one per non-root-hub device + one per Type-C port).
     pub summaries: Vec<DeviceSummary>,
+    /// USB Ethernet interfaces observed in `/sys/class/net/`.
+    pub net_adapters: Vec<NetAdapter>,
 }
 
 /// What changed between two [`Snapshot`]s.
@@ -412,14 +415,21 @@ impl DeviceManager {
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let summaries =
-            build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
+        let net_adapters = self.sysfs.usb_net_adapters();
+        let summaries = build_summaries_with_net(
+            &usb_devices,
+            &typec_ports,
+            &pd_ports,
+            &thunderbolt_routers,
+            &net_adapters,
+        );
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,
             pd_ports,
             thunderbolt_routers,
             summaries,
+            net_adapters,
         };
     }
 
@@ -471,10 +481,22 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
+    build_summaries_with_net(usb, ports, pd, tb, &[])
+}
+
+/// [`build_summaries`] plus the USB Ethernet interfaces `net`, which join
+/// their USB device's summary as [`DeviceSummary::network`].
+pub fn build_summaries_with_net(
+    usb: &[UsbDevice],
+    ports: &[TypeCPort],
+    pd: &[PowerDeliveryPort],
+    tb: &[ThunderboltRouter],
+    net: &[NetAdapter],
+) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo);
+    let ctx = BuildContext::with_topology(&topo).with_net_adapters(net);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 
