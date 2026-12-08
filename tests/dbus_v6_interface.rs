@@ -1339,7 +1339,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     let features = usbeehive::dbus::v6::FEATURES;
     let mut expected = vec![
         "identity", "link", "topology", "power", "typec", "cable", "trust", "network", "kernel",
-        "battery", "display", "verdicts",
+        "battery", "display", "verdicts", "sources",
     ];
     // The capability name exists only in builds with the feature.
     if cfg!(feature = "ethtool") {
@@ -1367,6 +1367,104 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     let names = usbeehive::dbus::v6::feature_names();
     assert_eq!(names.contains(&"drm"), cfg!(feature = "drm"), "{names:?}");
     assert_eq!(&names[..features.len()], features);
+}
+
+// --- sources (OUT-01) ------------------------------------------------------
+
+/// The two-way drift guard of OUT-01 (D-02): for every entry and every
+/// labeled key `sec.key`, the `sources` section names it exactly when
+/// section `sec` publishes key `key`, and every value is a table 4.21
+/// token.
+fn assert_sources_match_sections(iface: &Devices6Iface, fixture: &str) {
+    const TOKENS: [&str; 7] = [
+        "emarker_claim",
+        "charger_claim",
+        "measured",
+        "negotiated",
+        "database",
+        "kernel",
+        "descriptor",
+    ];
+    for e in iface.entries() {
+        let sources = e.sections.get("sources").map(dict).unwrap_or_default();
+        if e.sections.contains_key("sources") {
+            assert!(!sources.is_empty(), "{fixture} {}: empty sources", e.id);
+        }
+        for (key, v) in &sources {
+            let token = String::try_from(v.try_clone().unwrap()).unwrap();
+            assert!(
+                TOKENS.contains(&token.as_str()),
+                "{fixture} {}: {key} = {token}",
+                e.id
+            );
+            assert!(
+                usbeehive::sources::LABELED_KEYS.contains(&key.as_str()),
+                "{fixture} {}: {key} is not a labeled key",
+                e.id
+            );
+        }
+        for key in usbeehive::sources::LABELED_KEYS {
+            let (sec, k) = key.split_once('.').unwrap();
+            let published = e.sections.get(sec).is_some_and(|v| dict(v).contains_key(k));
+            assert_eq!(
+                sources.contains_key(*key),
+                published,
+                "{fixture} {}: {key} labeled={} published={published}",
+                e.id,
+                sources.contains_key(*key)
+            );
+        }
+    }
+}
+
+#[test]
+fn every_labeled_fact_is_labeled_exactly_when_published() {
+    let root = TempRoot::new("dbus6-sources-hub");
+    assert_sources_match_sections(&hub_fixture_iface(&root), "adapter_behind_usb2_hub");
+    type Fixture = (&'static str, fn(&Path));
+    let fixtures: [Fixture; 11] = [
+        ("cable_limit", write_cable_limit),
+        ("cable_port", write_cable_port),
+        ("dp_monitor_on_port0", write_dp_monitor_on_port0),
+        ("dp_partner_source", write_dp_partner_source),
+        ("dp_partner_usb", write_dp_partner_usb),
+        ("epr_charger_epr_cable", write_epr_charger_epr_cable),
+        ("hub_and_hdmi_monitor", write_hub_and_hdmi_monitor),
+        ("nic_behind_usb2_hub", write_nic_behind_usb2_hub),
+        ("phone_on_typec_port", write_phone_on_typec_port),
+        ("tb_chain", write_tb_chain),
+        ("tb_security", write_tb_security),
+    ];
+    let mut labeled = 0;
+    for (name, write) in fixtures {
+        let root = TempRoot::new(&format!("dbus6-sources-{name}"));
+        let iface = iface_over(&root, write);
+        assert_sources_match_sections(&iface, name);
+        labeled += iface
+            .entries()
+            .iter()
+            .filter(|e| e.sections.contains_key("sources"))
+            .count();
+    }
+    assert!(labeled > 0, "no fixture entry carries a sources section");
+    for usb_ids in [false, true] {
+        let root = TempRoot::new(&format!("dbus6-sources-names-{usb_ids}"));
+        write_xid_port(root.path(), 0x0BDA);
+        assert_sources_match_sections(&names_iface(root.path(), usb_ids), "xid_port");
+    }
+}
+
+/// The e-marked EPR cable's ratings are the e-marker's claim, the charger's
+/// maximum is the charger's claim.
+#[test]
+fn sources_name_the_cable_and_charger_claims() {
+    let root = TempRoot::new("dbus6-sources-epr");
+    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let port = entry_by_id(&iface, "typec:port0");
+    let sources = section(&port, "sources");
+    let token = |k: &str| String::try_from(sources[k].try_clone().unwrap()).unwrap();
+    assert_eq!(token("cable.max_power_mw"), "emarker_claim");
+    assert_eq!(token("power.charger_max_mw"), "charger_claim");
 }
 
 // --- DisplayPort lanes (LINK-09) -------------------------------------------

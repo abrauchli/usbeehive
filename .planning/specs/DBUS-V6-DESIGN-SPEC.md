@@ -592,6 +592,37 @@ Per OUT-01. Values of the `sources` section.
 | (new) | `descriptor` | The device's own USB descriptors or BOS |
 | (none) | `unknown` | Unmappable |
 
+**Labeled keys** (`usbeehive::sources::LABELED_KEYS`). A key is in
+`sources` exactly when its section publishes it for that entry (D-02: a fact
+is labeled only when present, and every present labeled fact is labeled);
+every other key is never labeled. Rows marked *inferred* are Phase 9's
+reading of D-02, not fixed by the requirement text.
+
+| Keys | Source |
+|---|---|
+| `identity.vendor` | From `vendor_source`: iManufacturer `descriptor`; `usb.ids` or built-in table `database`; Thunderbolt `vendor_name` `kernel` (*inferred*). With no `vendor_source`, the name is the built-in VID table's: `database` |
+| `identity.product_db` | `database` (udev hwdb) |
+| `identity.driver` | `kernel` (*inferred*) |
+| `link.speed_mbps` | `negotiated` |
+| `link.usb_version`, `link.capable_speed_mbps`, `link.capable_gen`, `link.functional_floor_mbps`, `link.capable_rx_lanes`, `link.capable_tx_lanes` | `descriptor` (device descriptor, BOS) |
+| `power.charger_max_mw`, `power.pdos` | `charger_claim` |
+| `power.requested_mw`, `power.contract_mv`, `power.requested_ma` | `negotiated`; absent with their keys when the UCSI reading is distrusted (`contract_trusted` false) |
+| `power.contract_mw`, `power.sourcing_mw` | `negotiated` (*inferred*) |
+| `power.declared_max_ma` | `descriptor` |
+| `cable.speed`, `cable.speed_mbps`, `cable.current`, `cable.max_current_ma`, `cable.max_power_mw`, `cable.max_vbus_mv`, `cable.epr_capable`, `cable.plug_type`, `cable.latency_max_ns`, `cable.vendor_id`, `cable.product_id` | `emarker_claim` |
+| `cable.type` | `emarker_claim` when the e-marker decided (including the PD 3.x bit-3 promotion); `kernel` when the kernel's `type` decided or no classification exists |
+| `cable.vendor`, `cable.fingerprint_name`, `cable.emarker_chip_vendor` | `database` |
+| `network.speed_mbps`, `network.duplex`, `network.carrier` | `negotiated` |
+| `network.rx_errors_count`, `network.tx_errors_count` | `measured` |
+| `network.adapter_max_mbps` | `kernel` (driver-declared link modes) |
+| `kernel.quirks`, `kernel.over_current_count`, `kernel.reenumeration_count` | `kernel` |
+| `battery.capacity_pct` | `measured` |
+| `battery.charge_end_threshold_pct`, `battery.charge_start_threshold_pct` | `kernel` (*inferred*: driver-published settings) |
+| `display.pnp_id`, `display.edid_version`, `display.max_width_px`, `display.max_height_px`, `display.max_refresh_hz` | `descriptor` (EDID) |
+| `display.live_width_px`, `display.live_height_px`, `display.live_refresh_hz` | `negotiated` |
+
+Not labeled: `typec.*`, `topology.*`, `trust.*`, `verdicts`, `thunderbolt` link keys, `power.role`, `power.source`, `power.contract_trusted`, `network.ifname`, `network.operstate`, `display.connector`, `display.connector_type`, `display.live_mode_status`, `cable.emarker_read`, `cable.vpd`, `cable.vendor_source`, `identity.vendor_source` and the other `identity` keys.
+
 ### 4.22 USB capability generation (`link.capable_gen`)
 
 From the SuperSpeedPlus sublink rollup (Devices5 `usb_capable_gen`).
@@ -1117,7 +1148,7 @@ section 3; enum columns point at the table in section 4.
 | `sources.power.charger_max_mw` | `s` | enum 4.21, `charger_claim` | 1 | Phase 9 (OUT-01) | source labels | new | `power.charger_max_mw` absent |
 | `sources.power.requested_mw` | `s` | enum 4.21, `negotiated` | 1 | Phase 9 (OUT-01) | source labels | new | `power.requested_mw` absent |
 | `sources.battery.capacity_pct` | `s` | enum 4.21, `measured` | 1 | Phase 9 (OUT-01) | source labels | new | `battery.capacity_pct` absent |
-| `sources.identity.vendor` | `s` | enum 4.21, `descriptor` or `database` | 1 | Phase 9 (OUT-01) | source labels | new | `identity.vendor` absent |
+| `sources.identity.vendor` | `s` | enum 4.21, `descriptor`, `database` or `kernel` (Thunderbolt `vendor_name`) | 1 | Phase 9 (OUT-01) | source labels | new | `identity.vendor` absent |
 
 Notes:
 

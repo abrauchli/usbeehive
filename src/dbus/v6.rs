@@ -36,6 +36,7 @@ mod kernel;
 mod link;
 mod network;
 mod power;
+mod sources;
 mod topology;
 mod trust;
 mod typec;
@@ -126,6 +127,7 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     kernel::kernel,
     battery::battery,
     display::display,
+    sources::sources,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
@@ -133,7 +135,9 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
 /// per verdict family with a producer (D-23), then the entry kinds beyond
 /// USB and Type-C (`thunderbolt`: `tb:` entries with Thunderbolt link and
 /// chain keys). Lists only what is populated; Phases 4, 5, 7 and 8 append
-/// their section (`battery`, `display`) and `verdict:<family>` names here.
+/// their section (`battery`, `display`) and `verdict:<family>` names here,
+/// and Phase 9 lists `sources` (each labeled fact's origin, spec 4.21)
+/// right after `verdicts`.
 ///
 /// Capability names sit between the sections and the verdict families.
 /// `ethtool` means the daemon was built with the `ethtool` feature, so
@@ -154,6 +158,7 @@ pub const FEATURES: &[&str] = &[
     "battery",
     "display",
     "verdicts",
+    "sources",
     #[cfg(feature = "ethtool")]
     "ethtool",
     "verdict:charging",
@@ -514,7 +519,7 @@ mod tests {
     fn features_list_the_populated_sections_and_families() {
         let mut expected = vec![
             "identity", "link", "topology", "power", "typec", "cable", "trust", "network",
-            "kernel", "battery", "display", "verdicts",
+            "kernel", "battery", "display", "verdicts", "sources",
         ];
         if cfg!(feature = "ethtool") {
             expected.push("ethtool");
@@ -533,7 +538,7 @@ mod tests {
         assert_eq!(FEATURES, expected.as_slice());
         assert_eq!(
             SECTION_BUILDERS.len(),
-            11,
+            12,
             "one builder per a{{sv}} section"
         );
     }

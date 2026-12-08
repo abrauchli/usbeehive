@@ -1666,6 +1666,68 @@ mod devices6 {
         assert_eq!(uint(&p["requested_ma"]), 3000);
     }
 
+    fn sources_section(e: &Entry) -> HashMap<String, String> {
+        let map: HashMap<String, OwnedValue> = e
+            .sections
+            .get("sources")
+            .map(|v| HashMap::try_from(v.try_clone().unwrap()).unwrap())
+            .unwrap_or_default();
+        map.iter().map(|(k, v)| (k.clone(), string(v))).collect()
+    }
+
+    /// The OUT-01 two-way rule on one entry: a labeled key is in
+    /// `sources` exactly when its section publishes it.
+    fn assert_two_way(e: &Entry) {
+        let src = sources_section(e);
+        for key in usbeehive::sources::LABELED_KEYS {
+            let (sec, k) = key.split_once('.').unwrap();
+            let published = e.sections.get(sec).is_some_and(|v| {
+                HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap())
+                    .unwrap()
+                    .contains_key(k)
+            });
+            assert_eq!(src.contains_key(*key), published, "{}: {key}", e.id);
+        }
+    }
+
+    #[test]
+    fn a_distrusted_contract_is_never_labeled_negotiated() {
+        // OUT-01 over F1: the charger's maximum stays the charger's claim,
+        // and the distrusted UCSI request carries no label at all.
+        let root = TempRoot::new("bat-dbus6-src-distrusted");
+        lenovo_ucsi_65w_pps(root.path());
+        let port = port_entry(root.path());
+        assert_two_way(&port);
+        let src = sources_section(&port);
+        assert_eq!(src["power.charger_max_mw"], "charger_claim");
+        for key in [
+            "power.requested_mw",
+            "power.contract_mv",
+            "power.requested_ma",
+        ] {
+            assert!(!src.contains_key(key), "{key} labeled: {src:?}");
+        }
+
+        let root = TempRoot::new("bat-dbus6-src-trusted");
+        lenovo_with_bat0(root.path(), "Charging", "9000000");
+        let port = port_entry(root.path());
+        assert_two_way(&port);
+        let src = sources_section(&port);
+        assert_eq!(src["power.requested_mw"], "negotiated");
+        assert_eq!(src["power.contract_mv"], "negotiated");
+    }
+
+    #[test]
+    fn battery_capacity_is_labeled_measured() {
+        let root = TempRoot::new("bat-dbus6-src-capacity");
+        write_laptop_at_limit(root.path());
+        let port = port_entry(root.path());
+        assert_two_way(&port);
+        let src = sources_section(&port);
+        assert_eq!(src["battery.capacity_pct"], "measured");
+        assert_eq!(src["battery.charge_end_threshold_pct"], "kernel");
+    }
+
     #[test]
     fn charge_limit_reached_is_the_devices6_charging_verdict() {
         let root = TempRoot::new("chg-dbus6");
