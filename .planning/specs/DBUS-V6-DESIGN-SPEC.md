@@ -420,6 +420,7 @@ defined in 7.2.
 | `Fine` | `fine` | Charging at the charger's maximum |
 | (new, CHG-02) | `battery_full` | Battery full; the charger holds it there |
 | (new, CHG-02) | `charge_limit_reached` | Capacity at or above the numeric end threshold and not charging |
+| (new, F2) | `charge_paused` | Capacity below the numeric end threshold and at or above the start threshold (or the end threshold minus 5 points when no usable start threshold is known, hedged), not charging on a charger port |
 | (new, CHG-02) | `firmware_charge_limit` | A vendor or firmware limit without a numeric threshold (hedged) |
 | (new, CHG-02) | `charging_on_hold` | `charge_behaviour` inhibits or reverses charging |
 | (new, CHG-02) | `not_charging` | On AC, not charging, no limit or hold explains it (hedged) |
@@ -1077,6 +1078,7 @@ section 3; enum columns point at the table in section 4.
 | `battery.status` | `s` | enum 4.26 | 1 | Phase 4 (CHG-01) | battery and charging | new | No system battery |
 | `battery.capacity_pct` | `u` | percent | 1 | Phase 4 (CHG-01) | battery and charging | new | No `capacity` |
 | `battery.charge_end_threshold_pct` | `u` | percent | 1 | Phase 4 (CHG-01) | battery and charging | new | No `charge_control_end_threshold` (vendor limits without a number stay hedged, CHG-02) |
+| `battery.charge_start_threshold_pct` | `u` | percent, the level below which charging begins (kernel `charge_control_start_threshold`) | 1 | Phase 9 (F2) | battery and charging | new | No `charge_control_start_threshold`, or out of 0..=100 (not published by the driver) |
 | `battery.charge_behaviour` | `s` | enum 4.27 | 1 | Phase 4 (CHG-01) | battery and charging | new | No `charge_behaviour` |
 | `battery.charge_type` | `s` | enum 4.28 | 1 | Phase 4 (CHG-01) | battery and charging | new | No `charge_types` or `charge_type`, or `N/A` |
 | `battery.ac_online` | `b` | any `type=Mains` supply (or USB-C supply) online | 1 | Phase 4 (CHG-01) | battery and charging | new | No AC supply published |
@@ -1333,6 +1335,7 @@ payload is self-contained. Defined facts keys:
 | `battery_status` | `s` | Token from table 4.26 | `charging` |
 | `capacity_pct` | `u` | Battery capacity, percent | `charging` |
 | `charge_end_threshold_pct` | `u` | Numeric charge end threshold, percent | `charging` |
+| `charge_start_threshold_pct` | `u` | Numeric charge start threshold, percent; only when it bounds the `charge_paused` band (above 0 and below the end threshold) | `charging` |
 | `charge_type` | `s` | Token from table 4.28 | `charging` |
 | `charge_behaviour` | `s` | Token from table 4.27 | `charging` |
 | `charger_rated_mw` | `u` | The charger's rating from the CHG-05 rating table, mW | `charging` |
@@ -1407,6 +1410,7 @@ Devices5 `charging_diag.present` was true, plus the battery codes from Phase 4.
 | `fine` | `info` | `none` | `contract_mw` | Phase 3 (MODEL-02) | `Fine`, `is_warning` false |
 | `battery_full` | `info` | `battery` | `battery_status`, `capacity_pct` | Phase 4 (CHG-02) | none (Devices5 said `Fine`, `DeviceLimit` or `SinkLimit`) |
 | `charge_limit_reached` | `info` | `battery` | `capacity_pct`, `charge_end_threshold_pct` | Phase 4 (CHG-02) | none (Devices5 said `DeviceLimit` or `SinkLimit` with the "often a battery charge limit" hedge) |
+| `charge_paused` | `info` | `battery` | `capacity_pct`, `charge_start_threshold_pct` (when known and below the end threshold), `charge_end_threshold_pct` | Phase 9 (F2; hedged "charging usually resumes a few points lower" without a start threshold) | none (Devices5 unchanged) |
 | `firmware_charge_limit` | `info` | `battery` | `charge_type`, `capacity_pct` | Phase 4 (CHG-02; hedged: "battery-saver limit set by firmware") | none |
 | `charging_on_hold` | `notice` | `battery` | `charge_behaviour` | Phase 4 (CHG-02) | none |
 | `not_charging` | `info` | `battery` | `battery_status`, `capacity_pct` | Phase 4 (CHG-02; hedged) | none |
@@ -2212,5 +2216,7 @@ change and goes back to this document first.
   4.21).
 - The CHANGELOG 0.13.0 section written from the CHANGELOG entry column of
   section 9, plus the Devices6 interface and both new signals (WIRE-05).
+- The battery start threshold `battery.charge_start_threshold_pct` and the
+  `charging` code `charge_paused` (F2, table 4.8 and 7.2).
 - `SchemaVersion` is `1` at release; any key that slips to a 0.13.x point
   release takes the next value (section 3 rule 9).

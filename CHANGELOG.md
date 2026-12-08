@@ -202,6 +202,18 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   operating point is trusted, `false` when the summary distrusts it (then
   `requested_mw`, `contract_mv` and `requested_ma` are omitted), absent
   without a UCSI reading.
+- New Devices6 key `battery.charge_start_threshold_pct` (`u`, the kernel's
+  `charge_control_start_threshold`: the level below which charging begins),
+  absent when the driver does not publish it; the CLI model's `battery`
+  gains the same field, omitted when unknown. A change to it fires the
+  Devices6 `changed` signal; Devices5 is unchanged.
+- New Devices6 `charging` code `charge_paused` (`info`, culprit `battery`,
+  facts `capacity_pct`, `charge_start_threshold_pct` when known,
+  `charge_end_threshold_pct`). `charge_limit_reached` now needs the
+  capacity at or above the end threshold: between the start and end
+  thresholds, or within 5 points below the end threshold when no start
+  threshold is known (hedged), the code is `charge_paused` and the CLI
+  reads "Charging paused".
 
 ### Added
 
@@ -485,7 +497,22 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `WatchConfig::fault_notes`; `dbus::State::note_faults` and `refresh_at`;
   `Family::is_raised_only`.
 
+- **Battery charge start threshold.** usbeehive reads
+  `charge_control_start_threshold` next to the end threshold
+  (`BatteryState::charge_start_threshold_pct`, several batteries give the
+  lowest) and publishes it as Devices6 `battery.charge_start_threshold_pct`.
+  The `charging` verdict gains `charge_paused` (`Bottleneck::ChargePaused`)
+  for a battery waiting for its start threshold (F2).
+
 ### Changed
+
+- **"Charge limit reached" needs the capacity at or above the end
+  threshold.** Between the start and end thresholds, or within 5 points
+  below the end threshold when the battery publishes no start threshold,
+  the charging verdict reads "Charging paused" (`charge_paused`): for
+  example "The battery is at 78%; charging resumes below 75% and stops at
+  80%". Inside that band a discharging battery on a charger is still not
+  reported as running on battery (F2).
 
 - **CLI text output no longer ends with an empty line.** `--list`,
   `--list --raw` and the default tree stop after their last line; scripts
