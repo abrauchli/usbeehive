@@ -203,6 +203,12 @@ Recent decisions affecting current work:
 - [Phase 4]: CHG-05 is pending user decision: no trustworthy VID/PID rating data exists (Apple chargers report VID 0 in PD identity; WhatCable rates by UVDM name). Phase 4 plans leave it out and keep the `charging` rule list open for a hold-back rule.
 - [All]: `yogi-charging*.json` captures stay untracked; never commit them.
 
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261208-0j6 | Distrust UCSI vSafe5V PD contract; no PD contract without PD; discharging-with-charger verdict | 2026-12-08 | b14b891 | [261208-0j6-distrust-ucsi-vsafe5v-pd-contract-when-b](./quick/261208-0j6-distrust-ucsi-vsafe5v-pd-contract-when-b/) |
+
 ## Deferred Items
 
 Items acknowledged and deferred at milestone close, most recent first:
