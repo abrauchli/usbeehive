@@ -18,7 +18,28 @@
 //! This module is the pure model. Every sysfs read lives in
 //! `sysfs/net.rs` (`Sysfs::usb_net_adapters`, `sysfs` feature).
 
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
+
+/// How often the daemon re-reads the snapshot while a USB network adapter
+/// is present (D-13): about 5 s, so a carrier or Ethernet speed change
+/// reaches Devices6 within that time.
+pub const NET_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The next timer refresh a watch loop should request, given the adapters
+/// of the latest snapshot: `now + NET_REFRESH_INTERVAL` when there is at
+/// least one, `None` otherwise.
+///
+/// The kernel sends no uevent when an Ethernet link's carrier or speed
+/// changes (only on add, remove and rename), so without this wake the
+/// `network` facts and the `usb_link_limits` verdict would stay stale until
+/// the next USB event. `adapters` is a snapshot's `net_adapters`, which
+/// holds only USB-qualified Ethernet interfaces: PCIe, wireless and virtual
+/// NICs never start the timer.
+pub fn next_refresh(adapters: &[NetAdapter], now: Instant) -> Option<Instant> {
+    (!adapters.is_empty()).then(|| now + NET_REFRESH_INTERVAL)
+}
 
 /// One USB-backed Ethernet interface, as read from `/sys/class/net`.
 ///
@@ -99,6 +120,17 @@ mod tests {
             carrier: Some(true),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn next_refresh_only_while_an_adapter_is_present() {
+        let now = Instant::now();
+        assert_eq!(NET_REFRESH_INTERVAL, Duration::from_secs(5));
+        assert_eq!(next_refresh(&[], now), None);
+        assert_eq!(
+            next_refresh(&[adapter("e", "2-1", None)], now),
+            Some(now + Duration::from_secs(5))
+        );
     }
 
     #[test]

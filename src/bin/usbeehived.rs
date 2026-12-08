@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use usbeehive::dbus::{emit, Devices6Iface, DevicesIface, State, BUS_NAME, OBJECT_PATH};
 use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
@@ -45,8 +45,10 @@ use zbus::blocking::connection;
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
 /// udev subsystems the daemon watches. Feature phases append here
-/// (Phase 6 `net`, Phase 7 `drm`).
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec"];
+/// (Phase 7 `drm`). `net` brings netdev add, remove and rename; carrier and
+/// speed changes send no uevent, so the timer of
+/// [`usbeehive::net::next_refresh`] covers those.
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -158,8 +160,10 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             debounce: DAEMON_DEBOUNCE,
             max_latency: DAEMON_MAX_LATENCY,
         };
-        // `Timer` refreshes like `Hotplug`; the daemon requests no timer
-        // wakes yet, so every call returns `Ok(None)`.
+        // `Timer` refreshes like `Hotplug`. Every refresh, the initial one
+        // included, returns the next wake: 5 s ahead while the snapshot
+        // holds a USB network adapter (its carrier and speed change without
+        // a uevent), none otherwise.
         let result = run_loop_with(config, |reason| {
             let origin = match reason {
                 RefreshReason::Timer => emit::Origin::Timer,
@@ -171,21 +175,25 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             // `refresh_and_send` keeps the sends in planning order across
             // this thread and both `Refresh` methods (WR-01). Devices5
             // signals first, then Devices6 (`plan_v6`).
-            block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
+            let wake = block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
                 let diff = state.refresh();
+                let wake = usbeehive::net::next_refresh(
+                    &state.manager.snapshot().net_adapters,
+                    Instant::now(),
+                );
                 if matches!(reason, RefreshReason::Initial) {
                     // Baseline-prime: don't fire signals for the devices
                     // that were already plugged in when we started (Devices6
                     // spec 8.2: the initial enumeration sets Generation to 1
                     // and emits nothing).
-                    return (Vec::new(), ());
+                    return (Vec::new(), wake);
                 }
                 let mut signals = emit::plan_v5(state.manager.devices(), &diff);
                 signals.extend(emit::plan_v6(state, &diff, origin));
-                (signals, ())
+                (signals, wake)
             }));
             let _ = io::stderr().flush();
-            Ok(None)
+            Ok(wake)
         });
         if let Err(e) = result {
             eprintln!("usbeehived: hot-plug loop exited: {e}");
@@ -317,6 +325,11 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::path::Path;
+
+    #[test]
+    fn daemon_watches_usb_typec_and_net() {
+        assert_eq!(DAEMON_SUBSYSTEMS, ["usb", "typec", "net"]);
+    }
 
     #[test]
     fn render_unit_substitutes_exec_start() {
