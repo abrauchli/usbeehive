@@ -142,6 +142,7 @@ pub const FEATURES: &[&str] = &[
     "verdict:charging",
     "verdict:data_rate",
     "verdict:data_link",
+    "verdict:cable_trust",
     "verdict:hub_power",
     "thunderbolt",
 ];
@@ -454,6 +455,7 @@ mod tests {
                 "verdict:charging",
                 "verdict:data_rate",
                 "verdict:data_link",
+                "verdict:cable_trust",
                 "verdict:hub_power",
                 "thunderbolt",
             ]

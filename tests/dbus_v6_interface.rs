@@ -1067,6 +1067,92 @@ fn vpd_identity_and_a_port_without_cable_vdos() {
     );
 }
 
+/// `(code, severity, culprit)` of the entry's `cable_trust` verdict and its
+/// facts as `(key, u32)` pairs.
+fn cable_trust_verdict(e: &Entry) -> ((String, String, String), Vec<(String, u32)>) {
+    let v = verdict_of(e, "cable_trust").expect("cable_trust verdict");
+    let mut facts: Vec<(String, u32)> = dict(&v["facts"])
+        .iter()
+        .map(|(k, x)| (k.clone(), uint(x)))
+        .collect();
+    facts.sort();
+    (
+        (
+            string(&v["code"]),
+            string(&v["severity"]),
+            string(&v["culprit"]),
+        ),
+        facts,
+    )
+}
+
+fn triple(a: &str, b: &str, c: &str) -> (String, String, String) {
+    (a.into(), b.into(), c.into())
+}
+
+#[test]
+fn cable_trust_states_and_flags() {
+    // Golden `cable_not_read`: a cable node without identity VDOs.
+    let root = TempRoot::new("dbus6-trust-not-read");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        let dir = r.join("class/typec/port0-cable");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_attr(&dir, "type", "passive");
+        write_attr(&dir, "plug_type", "type-c");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    let trust = section(&port, "trust");
+    assert_eq!(string(&trust["state"]), "not_read");
+    assert!(!trust.contains_key("flags"), "no flags are possible");
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (triple("not_read", "info", "unknown"), vec![])
+    );
+
+    // Zero VID with a clean Cable VDO: one note.
+    let root = TempRoot::new("dbus6-trust-noted");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE, 1 | (1 << 5), "3.0");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "noted");
+    assert_eq!(trust_flags(&port), [flag("zero_vid", "note", "trust")]);
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("noted", "info", "cable"),
+            vec![("notes_count".into(), 1)]
+        )
+    );
+
+    // A VID no vendor table knows: a trust warning.
+    let root = TempRoot::new("dbus6-trust-warned");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | 0x1234, 1 | (1 << 5), "3.0");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "warned");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("vid_unknown", "warning", "trust")]
+    );
+    let v = verdict_of(&port, "cable_trust").unwrap();
+    assert!(
+        string(&v["detail"]).contains("not a known vendor"),
+        "known-vendor wording"
+    );
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("warned", "notice", "cable"),
+            vec![("notes_count".into(), 0), ("warnings_count".into(), 1)]
+        )
+    );
+}
+
 #[test]
 fn kernel_quirks_are_tokens_and_every_usb_entry_carries_the_list() {
     let root = TempRoot::new("dbus6-quirks");
@@ -1104,6 +1190,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "verdict:charging",
             "verdict:data_rate",
             "verdict:data_link",
+            "verdict:cable_trust",
             "verdict:hub_power",
             "thunderbolt",
         ]

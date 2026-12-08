@@ -63,6 +63,22 @@
     ],
     "status": "Connected",
     "subtitle": "",
+    "trust": {
+      "code": "warned",
+      "flags": [
+        {
+          "code": "reserved_speed",
+          "kind": "decode",
+          "severity": "warning"
+        },
+        {
+          "code": "reserved_current",
+          "kind": "decode",
+          "severity": "warning"
+        }
+      ],
+      "state": "warned"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

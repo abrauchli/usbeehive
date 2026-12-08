@@ -99,7 +99,19 @@ impl DeviceSummary {
                 .topology
                 .and_then(|t| t.router_for_typec(port))
                 .map(|r| r.route.clone()),
+            trust: None,
         };
+        // Graded once, after the data link it may be proven by (D-15).
+        if port.cable.is_some() {
+            s.trust = s.cable.as_ref().map(|c| {
+                crate::trust::grade(
+                    port,
+                    c,
+                    s.data_link.as_ref(),
+                    crate::trust::builtin_vendor_name,
+                )
+            });
+        }
 
         if !port.is_connected() {
             s.subtitle = "Nothing connected".into();

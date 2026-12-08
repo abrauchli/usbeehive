@@ -37,7 +37,7 @@ pub enum Family {
     /// port, published on the entry attached to the port
     /// ([`crate::datalink`]).
     DataLink,
-    /// Graded cable trust. No producer yet: Phase 5 adds it.
+    /// Graded cable trust on a Type-C port ([`crate::trust`]).
     CableTrust,
     /// USB network adapter throughput. No producer yet: Phase 6 adds it.
     Network,
@@ -388,8 +388,13 @@ impl Verdict for ChargingDiagnostic {
 /// Every verdict producer, one per produced family. Each feature phase
 /// appends one line here (and one arm to [`Family`] if the family is new);
 /// the snapshot diff needs no change.
-const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] =
-    &[charging, data_rate, hub_power, crate::datalink::producer];
+const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[
+    charging,
+    data_rate,
+    hub_power,
+    crate::datalink::producer,
+    crate::trust::producer,
+];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
 /// verdict.

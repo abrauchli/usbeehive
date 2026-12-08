@@ -63,6 +63,17 @@
     ],
     "status": "Connected",
     "subtitle": "",
+    "trust": {
+      "code": "noted",
+      "flags": [
+        {
+          "code": "zero_vid",
+          "kind": "trust",
+          "severity": "note"
+        }
+      ],
+      "state": "noted"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

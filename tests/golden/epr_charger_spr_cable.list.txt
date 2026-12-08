@@ -11,6 +11,7 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Charger max: 140W
+  ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
   ⟨yellow⟩⚠ Cable is limiting charging speed⟨/⟩
     ⟨dim⟩Cable rated for 100W, but charger can deliver 140W⟨/⟩
   ⟨bold⟩Charger profiles:⟨/⟩

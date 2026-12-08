@@ -10,6 +10,7 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Data link: 480 Mbps — slower than the 10 Gbps every known part supports⟨/⟩
 
 ⟨bold⟩⟨green⟩Portable SSD⟨/⟩

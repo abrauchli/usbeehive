@@ -59,6 +59,7 @@ impl DeviceSummary {
                 .topology
                 .and_then(|t| crate::datalink::assess_router(r, t)),
             tb_route: None,
+            trust: None,
         }
     }
 }

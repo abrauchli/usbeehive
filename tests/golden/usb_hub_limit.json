@@ -77,6 +77,11 @@
     ],
     "status": "Connected",
     "subtitle": "Samsung Portable SSD",
+    "trust": {
+      "code": "clean",
+      "flags": [],
+      "state": "clean"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

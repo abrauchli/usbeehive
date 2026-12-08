@@ -621,6 +621,7 @@ impl DeviceSummary {
             tb_router: None,
             data_link,
             tb_route: None,
+            trust: None,
         }
     }
 }

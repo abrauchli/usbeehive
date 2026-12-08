@@ -70,6 +70,11 @@
     ],
     "status": "Connected",
     "subtitle": "Device connected",
+    "trust": {
+      "code": "clean",
+      "flags": [],
+      "state": "clean"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

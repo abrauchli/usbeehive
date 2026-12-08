@@ -1,0 +1,670 @@
+//! Graded cable trust (LINK-04, LINK-05): one grader for the CLI, the CLI
+//! JSON and Devices6 (D-15).
+//!
+//! [`grade`] turns a cable's e-marker facts into a [`TrustReport`]: a
+//! [`TrustState`] plus every [`TrustFlag`] with its severity (`note` or
+//! `warning`) and kind (`trust`: who made the cable; `decode`: the VDO
+//! contradicts the spec). Every flag states what the e-marker claims; none
+//! is a counterfeit verdict, and vendors are "known", never "registered".
+//! There is no red tier (LINK-05): flags never lift the state above
+//! [`TrustState::Warned`].
+//!
+//! The grading rules are ported from upstream WhatCable
+//! `Sources/WhatCableCore/Cable/CableTrustReport.swift` (Darryl Morley, MIT):
+//! no identity VDOs or a non-cable identity raise no flags; a zero vendor ID
+//! is a note when the Cable VDO decodes clean or a known, non-power-brick
+//! partner vouches for the cable, else a warning; `0xFFFF` (opted out of
+//! USB-IF registration) raises nothing; any other VID no vendor table knows
+//! is a warning.
+//!
+//! The `cable_trust` verdict (spec 7.2) is derived from the stored report by
+//! [`producer`]; it lives on the Type-C port entry.
+
+use crate::cable::CableInfo;
+use crate::datalink::DataLinkVerdict;
+use crate::pd::{cable_decode_warning_label, decode_id_header, CableDecodeWarning, ProductType};
+use crate::summary::{Category, DeviceSummary};
+use crate::typec::TypeCPort;
+use crate::vendor;
+use crate::verdict::{envelope, Culprit, FactValue, Family, Severity, Verdict, VerdictRef};
+
+/// Overall trust grade of one cable (spec table 4.29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustState {
+    /// The link or the PD contract showed the cable meeting its rating.
+    Proven,
+    /// Identity VDOs read, nothing flagged, not proven.
+    Clean,
+    /// Only note-severity flags.
+    Noted,
+    /// At least one warning-severity flag.
+    Warned,
+    /// A cable is present but no identity VDOs were read: no flag is
+    /// possible, so this is never shown as clean.
+    NotRead,
+}
+
+impl TrustState {
+    /// The spec table 4.29 token.
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            TrustState::Proven => "proven",
+            TrustState::Clean => "clean",
+            TrustState::Noted => "noted",
+            TrustState::Warned => "warned",
+            TrustState::NotRead => "not_read",
+        }
+    }
+}
+
+/// What a flag is about (spec table 4.30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FlagCode {
+    /// The e-marker's vendor ID is zero.
+    ZeroVid,
+    /// The vendor ID is in no vendor table.
+    VidUnknown,
+    /// Reserved Cable VDO bits are set for this cable type and revision.
+    ReservedBits,
+    /// The Cable VDO version field is invalid for the cable type.
+    InvalidVdoVersion,
+    /// The termination field is invalid for the cable type.
+    InvalidTermination,
+    /// EPR capable claimed with a 20 V maximum VBUS.
+    EprWith20vMax,
+    /// The latency field uses a reserved encoding.
+    ReservedLatency,
+    /// The speed field uses a reserved encoding.
+    ReservedSpeed,
+    /// The current field uses a reserved encoding.
+    ReservedCurrent,
+}
+
+impl FlagCode {
+    /// The spec table 4.30 token.
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            FlagCode::ZeroVid => "zero_vid",
+            FlagCode::VidUnknown => "vid_unknown",
+            FlagCode::ReservedBits => "reserved_bits",
+            FlagCode::InvalidVdoVersion => "invalid_vdo_version",
+            FlagCode::InvalidTermination => "invalid_termination",
+            FlagCode::EprWith20vMax => "epr_with_20v_max",
+            FlagCode::ReservedLatency => "reserved_latency",
+            FlagCode::ReservedSpeed => "reserved_speed",
+            FlagCode::ReservedCurrent => "reserved_current",
+        }
+    }
+}
+
+/// How strongly a flag reads (spec table 4.31).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlagSeverity {
+    /// Worth showing, not a problem on its own.
+    Note,
+    /// Worth a warning badge.
+    Warning,
+}
+
+impl FlagSeverity {
+    /// The spec table 4.31 token.
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            FlagSeverity::Note => "note",
+            FlagSeverity::Warning => "warning",
+        }
+    }
+}
+
+/// Whether a flag is about the maker or about the VDO (spec table 4.32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlagKind {
+    /// A signal about who made the cable.
+    Trust,
+    /// The VDO contradicts the spec.
+    Decode,
+}
+
+impl FlagKind {
+    /// The spec table 4.32 token.
+    pub fn wire_token(self) -> &'static str {
+        match self {
+            FlagKind::Trust => "trust",
+            FlagKind::Decode => "decode",
+        }
+    }
+}
+
+/// One graded flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrustFlag {
+    /// What the flag is about.
+    pub code: FlagCode,
+    /// Note or warning.
+    pub severity: FlagSeverity,
+    /// Trust or decode.
+    pub kind: FlagKind,
+    /// The decode warning behind a decode flag (its raw value), `None` for
+    /// a trust flag.
+    pub warning: Option<CableDecodeWarning>,
+}
+
+impl TrustFlag {
+    fn trust(code: FlagCode, severity: FlagSeverity) -> Self {
+        TrustFlag {
+            code,
+            severity,
+            kind: FlagKind::Trust,
+            warning: None,
+        }
+    }
+
+    fn decode(w: CableDecodeWarning) -> Self {
+        let code = match w {
+            CableDecodeWarning::ReservedSpeed(_) => FlagCode::ReservedSpeed,
+            CableDecodeWarning::ReservedCurrent(_) => FlagCode::ReservedCurrent,
+        };
+        TrustFlag {
+            code,
+            severity: FlagSeverity::Warning,
+            kind: FlagKind::Decode,
+            warning: Some(w),
+        }
+    }
+
+    /// One line of English stating what the e-marker claims. `vid` is the
+    /// cable's vendor ID (for [`FlagCode::VidUnknown`]).
+    pub fn sentence(&self, vid: u16) -> String {
+        if let Some(w) = self.warning {
+            return format!("the e-marker uses a {}", cable_decode_warning_label(w));
+        }
+        match self.code {
+            FlagCode::ZeroVid => "vendor ID is zero; the e-marker may be unprogrammed".into(),
+            FlagCode::VidUnknown => format!("vendor ID 0x{vid:04X} is not a known vendor"),
+            FlagCode::ReservedBits => "the e-marker sets reserved Cable VDO bits".into(),
+            other => format!("the e-marker field {} is out of spec", other.wire_token()),
+        }
+    }
+}
+
+/// The graded trust of one cable: the state, every flag, and the figures
+/// the state was decided on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustReport {
+    /// The overall grade.
+    pub state: TrustState,
+    /// Every flag, whatever the state (an empty list means "read, nothing
+    /// to flag").
+    pub flags: Vec<TrustFlag>,
+    /// The link rate that proved the cable, in Mbps.
+    pub proven_speed_mbps: Option<u32>,
+    /// The negotiated PD power that proved the cable, in mW.
+    pub proven_power_mw: Option<u32>,
+    /// The cable's data ceiling the proof was measured against, in Mbps.
+    pub cable_max_mbps: Option<u32>,
+    /// The cable's maximum VBUS, in mV.
+    pub cable_max_vbus_mv: Option<u32>,
+    /// The cable's e-marker vendor ID (`0` when not read).
+    pub vendor_id: u16,
+}
+
+impl TrustReport {
+    /// Number of note-severity flags.
+    pub fn notes(&self) -> usize {
+        self.flags
+            .iter()
+            .filter(|f| f.severity == FlagSeverity::Note)
+            .count()
+    }
+
+    /// Number of warning-severity flags.
+    pub fn warnings(&self) -> usize {
+        self.flags
+            .iter()
+            .filter(|f| f.severity == FlagSeverity::Warning)
+            .count()
+    }
+
+    /// `true` when the cable claims EPR with a 20 V maximum (flag
+    /// [`FlagCode::EprWith20vMax`]): the one warning-level `cable_trust`
+    /// code (D-02).
+    pub fn epr_contradiction(&self) -> bool {
+        self.flags.iter().any(|f| f.code == FlagCode::EprWith20vMax)
+    }
+
+    /// The `cable_trust` verdict code (spec 7.2): the state token, or
+    /// `epr_contradiction`, which takes precedence.
+    pub fn code(&self) -> &'static str {
+        if self.epr_contradiction() {
+            "epr_contradiction"
+        } else {
+            self.state.wire_token()
+        }
+    }
+
+    /// The state in a few words, for "Cable trust: …".
+    pub fn state_sentence(&self) -> String {
+        if self.epr_contradiction() {
+            return "the EPR claim contradicts the 20 V maximum".into();
+        }
+        match self.state {
+            TrustState::Proven => "proven".into(),
+            TrustState::Clean => "clean, no flags".into(),
+            TrustState::Noted => "noted".into(),
+            TrustState::Warned => "warned".into(),
+            TrustState::NotRead => "e-marker not read, no flags possible".into(),
+        }
+    }
+}
+
+/// The built-in vendor table as a name lookup: `None` for a VID the table
+/// does not know.
+pub fn builtin_vendor_name(vid: u16) -> Option<String> {
+    let name = vendor::lookup(vid);
+    (!vendor::is_hex_fallback(&name)).then_some(name)
+}
+
+/// Grade the cable on `port` (decoded as `cable`).
+///
+/// `data_link` is the port's data-link outcome and `vendor_name` the vendor
+/// lookup (`None` for an unknown VID). The cable's identity VDOs come from
+/// `port.cable`; none read gives [`TrustState::NotRead`] and no flags.
+pub fn grade(
+    port: &TypeCPort,
+    cable: &CableInfo,
+    data_link: Option<&DataLinkVerdict>,
+    vendor_name: impl Fn(u16) -> Option<String>,
+) -> TrustReport {
+    let _ = data_link;
+    let mut report = TrustReport {
+        state: TrustState::NotRead,
+        flags: Vec::new(),
+        proven_speed_mbps: None,
+        proven_power_mw: None,
+        cable_max_mbps: None,
+        cable_max_vbus_mv: cable.max_vbus_volts.map(|v| v.saturating_mul(1000)),
+        vendor_id: cable.vendor_id,
+    };
+    let Some((id, &id_header)) = port
+        .cable
+        .as_ref()
+        .and_then(|c| c.identity.as_ref())
+        .and_then(|id| id.vdos.first().map(|h| (id, h)))
+    else {
+        return report;
+    };
+    report.flags = flags(port, cable, id.vendor_id, id_header, &vendor_name);
+    report.state = if report.warnings() > 0 {
+        TrustState::Warned
+    } else if report.notes() > 0 {
+        TrustState::Noted
+    } else {
+        TrustState::Clean
+    };
+    report
+}
+
+/// Every flag of a cable whose identity was read: `vid` and `id_header`
+/// come from its SOP' identity.
+fn flags(
+    port: &TypeCPort,
+    cable: &CableInfo,
+    vid: u16,
+    id_header: u32,
+    vendor_name: &impl Fn(u16) -> Option<String>,
+) -> Vec<TrustFlag> {
+    // A VCONN-powered device or any other non-cable identity: its VDOs are
+    // not cable e-marker data, so there is nothing to judge.
+    let is_cable = matches!(
+        decode_id_header(id_header).ufp_product_type,
+        Some(ProductType::PassiveCable | ProductType::ActiveCable)
+    );
+    if !is_cable {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if vid == 0 {
+        // A blank VID next to a well-formed Cable VDO is overwhelmingly a
+        // genuine cable that never had a VID burned in; so is one whose
+        // partner (not a power brick, whose maker says nothing about the
+        // cable) is a known vendor.
+        let vdo_clean = cable.speed.is_some() && cable.decode_warnings.is_empty();
+        let severity = if vdo_clean || partner_vouches(port, vendor_name) {
+            FlagSeverity::Note
+        } else {
+            FlagSeverity::Warning
+        };
+        out.push(TrustFlag::trust(FlagCode::ZeroVid, severity));
+    } else if vid != 0xFFFF && vendor_name(vid).is_none() {
+        // 0xFFFF is the spec's "opted out of USB-IF registration": no flag.
+        out.push(TrustFlag::trust(
+            FlagCode::VidUnknown,
+            FlagSeverity::Warning,
+        ));
+    }
+    if cable.trust.reserved_bits_set {
+        out.push(TrustFlag::trust(
+            FlagCode::ReservedBits,
+            FlagSeverity::Warning,
+        ));
+    }
+    out.extend(cable.decode_warnings.iter().map(|&w| TrustFlag::decode(w)));
+    out
+}
+
+/// `true` when the port's partner identity is a known, non-zero vendor and
+/// its DFP product type is not a power brick.
+fn partner_vouches(port: &TypeCPort, vendor_name: &impl Fn(u16) -> Option<String>) -> bool {
+    let Some(&hdr) = port
+        .partner
+        .as_ref()
+        .and_then(|p| p.identity.as_ref())
+        .and_then(|id| id.vdos.first())
+    else {
+        return false;
+    };
+    let h = decode_id_header(hdr);
+    h.vendor_id != 0
+        && vendor_name(h.vendor_id).is_some()
+        && h.dfp_product_type != Some(ProductType::PowerBrick)
+}
+
+impl Verdict for TrustReport {
+    fn family(&self) -> Family {
+        Family::CableTrust
+    }
+
+    fn code(&self) -> Option<&'static str> {
+        Some(TrustReport::code(self))
+    }
+
+    /// Spec 7.2: only `epr_contradiction` reaches `warning` (D-02).
+    fn severity(&self) -> Severity {
+        if self.epr_contradiction() {
+            return Severity::Warning;
+        }
+        match self.state {
+            TrustState::Warned => Severity::Notice,
+            TrustState::Proven | TrustState::Clean | TrustState::Noted | TrustState::NotRead => {
+                Severity::Info
+            }
+        }
+    }
+
+    fn culprit(&self) -> Culprit {
+        if self.epr_contradiction() {
+            return Culprit::Cable;
+        }
+        match self.state {
+            TrustState::Proven | TrustState::Clean => Culprit::None,
+            TrustState::Noted | TrustState::Warned => Culprit::Cable,
+            TrustState::NotRead => Culprit::Unknown,
+        }
+    }
+}
+
+fn plural(n: usize, one: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {one}s")
+    }
+}
+
+/// `cable_trust` producer (spec 7.2): from [`DeviceSummary::trust`] on a
+/// Type-C port entry.
+pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
+    if s.category != Category::TypeCPort {
+        return None;
+    }
+    let r = s.trust.as_ref()?;
+    let count = |n: usize| FactValue::UInt(u32::try_from(n).unwrap_or(u32::MAX));
+    let mut facts: Vec<(String, FactValue)> = Vec::new();
+    let summary = if r.epr_contradiction() {
+        if let Some(mv) = r.cable_max_vbus_mv {
+            facts.push(("cable_max_vbus_mv".into(), FactValue::UInt(mv)));
+        }
+        "The cable's e-marker claims EPR but a 20 V maximum".to_string()
+    } else {
+        match r.state {
+            TrustState::Proven => "The cable met its rating".to_string(),
+            TrustState::Clean => {
+                facts.push(("notes_count".into(), FactValue::UInt(0)));
+                facts.push(("warnings_count".into(), FactValue::UInt(0)));
+                "The cable's e-marker was read and nothing is flagged".to_string()
+            }
+            TrustState::Noted => {
+                facts.push(("notes_count".into(), count(r.notes())));
+                format!("The cable's e-marker carries {}", plural(r.notes(), "note"))
+            }
+            TrustState::Warned => {
+                facts.push(("notes_count".into(), count(r.notes())));
+                facts.push(("warnings_count".into(), count(r.warnings())));
+                format!(
+                    "The cable's e-marker carries {}",
+                    plural(r.warnings(), "warning")
+                )
+            }
+            TrustState::NotRead => {
+                "The cable's e-marker was not read, so nothing can be flagged".to_string()
+            }
+        }
+    };
+    let detail = r
+        .flags
+        .iter()
+        .map(|f| format!("{}: {}", f.severity.wire_token(), f.sentence(r.vendor_id)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    envelope(r, summary, detail, facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::typec::{TypeCCable, TypeCIdentity, TypeCPartner};
+
+    const PASSIVE_HDR: u32 = 3 << 27;
+    const VPD_HDR: u32 = 6 << 27;
+    const DFP_POWER_BRICK: u32 = 3 << 23;
+    const APPLE: u32 = 0x05AC;
+    /// Passive Gen 2, 3 A: decodes clean.
+    const CLEAN_VDO: u32 = 2 | (1 << 5);
+    /// Reserved speed 5.
+    const RESERVED_SPEED_VDO: u32 = 5 | (1 << 5);
+
+    fn port(vdos: Option<Vec<u32>>, partner_hdr: Option<u32>) -> (TypeCPort, CableInfo) {
+        let cable = TypeCCable {
+            r#type: "passive".into(),
+            identity: vdos.map(|vdos| TypeCIdentity {
+                vendor_id: vdos.first().map(|h| (h & 0xFFFF) as u16).unwrap_or(0),
+                product_id: 0,
+                vdos,
+            }),
+            pd_revision: "3.0".into(),
+            ..Default::default()
+        };
+        let info = CableInfo::from_typec_cable(&cable);
+        let port = TypeCPort {
+            port_name: "port0".into(),
+            cable: Some(cable),
+            partner: partner_hdr.map(|h| TypeCPartner {
+                identity: Some(TypeCIdentity {
+                    vendor_id: (h & 0xFFFF) as u16,
+                    product_id: 0,
+                    vdos: vec![h, 0, 0, 0],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        (port, info)
+    }
+
+    fn graded(vdos: Option<Vec<u32>>, partner: Option<u32>) -> TrustReport {
+        let (p, c) = port(vdos, partner);
+        grade(&p, &c, None, builtin_vendor_name)
+    }
+
+    fn codes(r: &TrustReport) -> Vec<(&'static str, &'static str, &'static str)> {
+        r.flags
+            .iter()
+            .map(|f| {
+                (
+                    f.code.wire_token(),
+                    f.severity.wire_token(),
+                    f.kind.wire_token(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn no_vdos_is_not_read_without_flags() {
+        let r = graded(None, None);
+        assert_eq!(r.state, TrustState::NotRead);
+        assert!(r.flags.is_empty());
+        let r = graded(Some(vec![]), None);
+        assert_eq!(r.state, TrustState::NotRead);
+    }
+
+    #[test]
+    fn zero_vid_with_a_clean_vdo_is_a_note() {
+        let r = graded(Some(vec![PASSIVE_HDR, 0, 0, CLEAN_VDO]), None);
+        assert_eq!(codes(&r), [("zero_vid", "note", "trust")]);
+        assert_eq!(r.state, TrustState::Noted);
+    }
+
+    #[test]
+    fn zero_vid_with_a_decode_warning_is_a_warning() {
+        let r = graded(Some(vec![PASSIVE_HDR, 0, 0, RESERVED_SPEED_VDO]), None);
+        assert_eq!(
+            codes(&r),
+            [
+                ("zero_vid", "warning", "trust"),
+                ("reserved_speed", "warning", "decode"),
+            ]
+        );
+        assert_eq!(r.state, TrustState::Warned);
+    }
+
+    #[test]
+    fn known_partner_softens_a_zero_vid_unless_a_power_brick() {
+        let vdos = vec![PASSIVE_HDR, 0, 0, RESERVED_SPEED_VDO];
+        let r = graded(Some(vdos.clone()), Some(APPLE));
+        assert_eq!(r.flags[0].severity, FlagSeverity::Note);
+        let r = graded(Some(vdos.clone()), Some(APPLE | DFP_POWER_BRICK));
+        assert_eq!(r.flags[0].severity, FlagSeverity::Warning);
+        // An unknown partner vouches for nothing.
+        let r = graded(Some(vdos), Some(0xBEEF));
+        assert_eq!(r.flags[0].severity, FlagSeverity::Warning);
+    }
+
+    #[test]
+    fn vendor_id_rules() {
+        let r = graded(Some(vec![PASSIVE_HDR | 0xFFFF, 0, 0, CLEAN_VDO]), None);
+        assert!(r.flags.is_empty(), "0xFFFF opted out, no flag");
+        assert_eq!(r.state, TrustState::Clean);
+        let r = graded(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None);
+        assert_eq!(codes(&r), [("vid_unknown", "warning", "trust")]);
+        assert_eq!(r.state, TrustState::Warned);
+        let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO]), None);
+        assert!(r.flags.is_empty());
+    }
+
+    #[test]
+    fn a_non_cable_identity_raises_no_flags() {
+        let r = graded(Some(vec![VPD_HDR, 0, 0, 0x1200_451F]), None);
+        assert!(r.flags.is_empty());
+        assert_eq!(r.state, TrustState::Clean);
+    }
+
+    #[test]
+    fn reserved_bits_are_a_trust_warning() {
+        let vdo = CLEAN_VDO | (1 << 7) | (1 << 8);
+        let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
+        assert_eq!(codes(&r), [("reserved_bits", "warning", "trust")]);
+    }
+
+    fn summary_with(report: TrustReport) -> DeviceSummary {
+        let mut s = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
+        s.trust = Some(report);
+        s
+    }
+
+    #[test]
+    fn producer_follows_spec_7_2() {
+        let noted = graded(Some(vec![PASSIVE_HDR, 0, 0, CLEAN_VDO]), None);
+        let v = producer(&summary_with(noted)).unwrap();
+        assert_eq!(v.family, Family::CableTrust);
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("noted", Severity::Info, Culprit::Cable)
+        );
+        assert_eq!(v.facts, [("notes_count".into(), FactValue::UInt(1))]);
+
+        let clean = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO]), None);
+        let v = producer(&summary_with(clean)).unwrap();
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("clean", Severity::Info, Culprit::None)
+        );
+        assert_eq!(
+            v.facts,
+            [
+                ("notes_count".into(), FactValue::UInt(0)),
+                ("warnings_count".into(), FactValue::UInt(0)),
+            ]
+        );
+
+        let unread = graded(None, None);
+        let v = producer(&summary_with(unread)).unwrap();
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("not_read", Severity::Info, Culprit::Unknown)
+        );
+        assert!(v.facts.is_empty());
+
+        let warned = graded(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None);
+        let v = producer(&summary_with(warned)).unwrap();
+        assert_eq!(
+            (v.code, v.severity, v.culprit),
+            ("warned", Severity::Notice, Culprit::Cable)
+        );
+        assert_eq!(
+            v.facts,
+            [
+                ("notes_count".into(), FactValue::UInt(0)),
+                ("warnings_count".into(), FactValue::UInt(1)),
+            ]
+        );
+        assert!(v.detail.contains("not a known vendor"), "{}", v.detail);
+
+        // Only Type-C port entries carry the verdict.
+        let mut usb = summary_with(graded(None, None));
+        usb.category = Category::UsbDevice;
+        assert!(producer(&usb).is_none());
+    }
+
+    #[test]
+    fn wording_never_says_registered_or_delivered() {
+        let reports = [
+            graded(None, None),
+            graded(Some(vec![PASSIVE_HDR, 0, 0, CLEAN_VDO]), None),
+            graded(Some(vec![PASSIVE_HDR, 0, 0, RESERVED_SPEED_VDO]), None),
+            graded(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None),
+            graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO]), None),
+        ];
+        for r in reports {
+            let v = producer(&summary_with(r.clone())).unwrap();
+            let mut text = format!("{} {} {}", r.state_sentence(), v.summary, v.detail);
+            for f in &r.flags {
+                text.push_str(&f.sentence(r.vendor_id));
+            }
+            let lower = text.to_lowercase();
+            assert!(!lower.contains("registered"), "{text}");
+            assert!(!lower.contains("delivered"), "{text}");
+        }
+    }
+}

@@ -118,6 +118,7 @@ const SCENARIOS: &[&str] = &[
     "usb_degraded_link",
     "unknown_cable_no_emarker",
     "cable_contradicts_active",
+    "cable_not_read",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -554,6 +555,21 @@ fn zero_vid_cable() {
     cable_port(r);
     cable(r, "passive", PASSIVE_CABLE, 1 | (1 << 5), Some("3.0"));
     render_scenario("zero_vid_cable", r, false);
+}
+
+/// A passive cable whose e-marker was never read: the kernel shows the cable
+/// node, but no Discover Identity on SOP' ran (a 3 A connection without
+/// Thunderbolt never wakes the e-marker), so no trust flag is possible.
+#[test]
+fn cable_not_read() {
+    let root = TempRoot::new("golden-cable_not_read");
+    let r = root.path();
+    cable_port(r);
+    let dir = r.join("class/typec/port0-cable");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_attr(&dir, "type", "passive");
+    write_attr(&dir, "plug_type", "type-c");
+    render_scenario("cable_not_read", r, false);
 }
 
 /// A UCSI PPM reports the cable as active while its e-marker header says

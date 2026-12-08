@@ -262,6 +262,12 @@ pub struct DeviceSummary {
     /// serialized: Devices5 `SnapshotJson` stays byte-identical.
     #[serde(skip)]
     pub tb_route: Option<String>,
+    /// Graded trust of the cable on this Type-C port ([`crate::trust`]),
+    /// computed once from the cable facts and [`Self::data_link`]; read by
+    /// the CLI, the CLI JSON and Devices6. Not serialized: Devices5
+    /// `SnapshotJson` stays byte-identical.
+    #[serde(skip)]
+    pub trust: Option<crate::trust::TrustReport>,
 }
 
 impl DeviceSummary {

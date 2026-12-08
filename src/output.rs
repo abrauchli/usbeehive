@@ -9,6 +9,7 @@ use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::thunderbolt::ThunderboltRouter;
 use usbeehive::topology::Topology;
+use usbeehive::trust::{FlagSeverity, TrustReport};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
 use usbeehive::{DeviceManager, LinkSpeed};
@@ -258,7 +259,12 @@ fn print_text_iter<W: Write>(
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
-            write_property(w, key, value)?;
+            if !graded_elsewhere(dev, key) {
+                write_property(w, key, value)?;
+            }
+        }
+        if let Some(r) = &dev.trust {
+            write_trust(w, r)?;
         }
         write_tb_route(w, dev)?;
         if shows_data_link(dev, devices) {
@@ -372,13 +378,84 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     }
     write_power_lines(w, &dev.power)?;
     for (key, value) in &dev.properties {
-        write_property(w, key, value)?;
+        if !graded_elsewhere(dev, key) {
+            write_property(w, key, value)?;
+        }
+    }
+    if let Some(r) = &dev.trust {
+        write_trust(w, r)?;
     }
     write_tb_route(w, dev)?;
     if let Some(v) = &dev.data_link {
         write_data_link(w, v)?;
     }
     Ok(())
+}
+
+/// `true` when the Devices5 property `key` of `dev` is shown by the graded
+/// trust lines instead (the legacy `cable.trust.*` and `cable.decode_warning`
+/// keys stay in `properties` for Devices5).
+fn graded_elsewhere(dev: &DeviceSummary, key: &str) -> bool {
+    dev.trust.is_some() && (key.starts_with("cable.trust.") || key == "cable.decode_warning")
+}
+
+/// The graded cable trust under a Type-C port (D-15): "Cable trust: {state}"
+/// and one indented line per flag. Warnings, and a warned state, are yellow;
+/// notes use the normal style.
+fn write_trust<W: Write>(w: &mut W, r: &TrustReport) -> io::Result<()> {
+    let yellow = r.warnings() > 0;
+    let (color, reset) = if yellow { (YELLOW, RESET) } else { ("", "") };
+    writeln!(
+        w,
+        "  {DIM}• {RESET}{color}Cable trust: {}{reset}",
+        r.state_sentence()
+    )?;
+    for f in &r.flags {
+        let (color, reset) = match f.severity {
+            FlagSeverity::Warning => (YELLOW, RESET),
+            FlagSeverity::Note => ("", ""),
+        };
+        writeln!(
+            w,
+            "    {color}{}: {}{reset}",
+            f.severity.wire_token(),
+            f.sentence(r.vendor_id)
+        )?;
+    }
+    Ok(())
+}
+
+/// The CLI JSON `trust` object of a Type-C port with a cable: the state, the
+/// `cable_trust` code and every flag. Unknown figures are absent keys.
+fn trust_json(r: &TrustReport) -> Value {
+    let mut o = Map::new();
+    o.insert("state".into(), Value::String(r.state.wire_token().into()));
+    o.insert("code".into(), Value::String(r.code().into()));
+    let flags = r
+        .flags
+        .iter()
+        .map(|f| {
+            json!({
+                "code": f.code.wire_token(),
+                "severity": f.severity.wire_token(),
+                "kind": f.kind.wire_token(),
+            })
+        })
+        .collect();
+    // Not read: no flag is possible, so no list (like Devices6).
+    if r.state != usbeehive::trust::TrustState::NotRead {
+        o.insert("flags".into(), Value::Array(flags));
+    }
+    for (k, x) in [
+        ("provenSpeedMbps", r.proven_speed_mbps),
+        ("provenPowerMW", r.proven_power_mw),
+        ("cableMaxMbps", r.cable_max_mbps),
+    ] {
+        if let Some(x) = x {
+            o.insert(k.into(), Value::Number(x.into()));
+        }
+    }
+    Value::Object(o)
 }
 
 /// "Thunderbolt route 0-1" under a Type-C port joined to a router (D-07).
@@ -914,6 +991,10 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
             );
         }
         obj.insert("cable".into(), cab);
+    }
+
+    if let Some(r) = &dev.trust {
+        obj.insert("trust".into(), trust_json(r));
     }
 
     if let Some(pd) = &dev.power_delivery {

@@ -10,6 +10,7 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Data link: 480 Mbps — the USB 2.0 hub 1-1 caps it at 480 Mbps⟨/⟩
 
 ⟨green⟩● usb1⟨/⟩  ⟨dim⟩USB 2.0 root⟨/⟩

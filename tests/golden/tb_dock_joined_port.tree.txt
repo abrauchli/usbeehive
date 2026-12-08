@@ -9,6 +9,7 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 60W
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
   ⟨dim⟩• ⟨/⟩Thunderbolt route 0-1
   ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — at the full rate of the cable and device
 ⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩

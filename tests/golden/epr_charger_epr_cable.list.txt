@@ -11,6 +11,7 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Charger max: 140W
+  ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
   ⟨green⟩✓ Charging at up to 140W⟨/⟩
   ⟨bold⟩Charger profiles:⟨/⟩
     5.0V @ 3.00A — 15W
