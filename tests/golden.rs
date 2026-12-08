@@ -105,6 +105,7 @@ const SCENARIOS: &[&str] = &[
     "dp_altmode_pin_d_two_lanes",
     "dp_altmode_pin_unconfigured",
     "display_hdmi_monitor",
+    "display_dp_altmode_via_typec_link",
     "hostile_strings",
 ];
 
@@ -1140,4 +1141,31 @@ fn display_hdmi_monitor() {
     write_drm_connector(r, "card1-eDP-1", "connected", Some(&edid), Some(95));
     write_drm_connector(r, "card1-DP-1", "disconnected", None, Some(110));
     render_scenario("display_hdmi_monitor", r, false);
+}
+
+/// A USB-C monitor (or a USB-C to DisplayPort adapter) on a laptop whose
+/// firmware pairs the DRM connector with its Type-C port: the kernel's
+/// `typec_connector` link joins `card0-DP-1` to `port0`, whose DisplayPort
+/// altmode runs pin assignment C on all four lanes (DISP-02, D-10a).
+#[test]
+fn display_dp_altmode_via_typec_link() {
+    let root = TempRoot::new("golden-display_dp_altmode_via_typec_link");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(r, "port0", 0, "[C] D E", "USB [source] sink", Some("1"));
+    let edid = samsung_edid();
+    write_drm_connector(r, "card0-DP-1", "connected", Some(&edid), Some(98));
+    link_drm_typec(r, "card0-DP-1", "port0");
+    render_scenario("display_dp_altmode_via_typec_link", r, false);
 }

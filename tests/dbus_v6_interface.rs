@@ -1239,3 +1239,44 @@ fn devices5_ignores_displays() {
     let all = state.manager.devices().len();
     assert_eq!(entries.len(), all - 1);
 }
+
+/// `port0` with pin C entered and a Samsung monitor on `card0-DP-1`, which
+/// the kernel's `typec_connector` link pairs with `port0`.
+fn write_dp_monitor_on_port0(root: &Path) {
+    write_typec_port(
+        root,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+        ],
+    );
+    write_typec_partner(root, "port0", "device", &[]);
+    write_partner_altmode(root, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(root, "port0", 0, "[C] D E", "USB [source] sink", Some("1"));
+    write_drm_connector(
+        root,
+        "card0-DP-1",
+        "connected",
+        Some(&samsung_edid()),
+        Some(98),
+    );
+    link_drm_typec(root, "card0-DP-1", "port0");
+}
+
+#[test]
+fn display_on_typec_has_topology_via() {
+    let root = TempRoot::new("dbus6-display-via");
+    let iface = iface_over(&root, write_dp_monitor_on_port0);
+    let e = entry_by_id(&iface, "drm:card0-DP-1");
+    let topology = section(&e, "topology");
+    assert_eq!(string(&topology["via"]), "typec:port0");
+    assert_eq!(topology.len(), 1, "{topology:?}");
+    assert_eq!(
+        string(&section(&e, "display")["connector_type"]),
+        "displayport"
+    );
+    // The port itself reports the lanes the display runs on.
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert_eq!(uint(&typec["dp_lanes"]), 4);
+}

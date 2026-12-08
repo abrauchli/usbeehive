@@ -69,7 +69,7 @@ mod tests {
             typec_link: None,
             live,
         };
-        summaries(&[c]).remove(0)
+        summaries(&[c], &[]).remove(0)
     }
 
     fn section(s: &DeviceSummary) -> SectionMap {

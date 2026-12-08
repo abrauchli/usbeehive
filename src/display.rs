@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::edid::{EdidInfo, EdidMode};
 use crate::summary::{Category, DeviceClass, DeviceSummary, PowerSummary, Status};
+use crate::typec::TypeCPort;
 
 /// Whether the live (currently driven) mode of a display was read, and the
 /// mode when it was (spec table 4.35).
@@ -179,9 +180,11 @@ fn mode_property(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
     format!("{width_px}x{height_px}@{refresh_hz:.2}")
 }
 
-/// The typed facts of one connector.
-fn display_info(c: &DrmConnector) -> DisplayInfo {
+/// The typed facts of one connector, joined to its Type-C port when
+/// [`crate::topology::typec_port_for_display`] finds one.
+fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort]) -> DisplayInfo {
     let edid = c.edid.as_ref();
+    let port = crate::topology::typec_port_for_display(c, all, typec_ports);
     DisplayInfo {
         drm_name: c.name.clone(),
         connector: c.connector.clone(),
@@ -191,8 +194,10 @@ fn display_info(c: &DrmConnector) -> DisplayInfo {
         monitor_name: edid.and_then(|e| e.monitor_name.clone()),
         top_mode: edid.and_then(EdidInfo::top_mode).map(DisplayMode::from),
         live: c.live,
-        typec_port_id: None,
-        dp_lanes: None,
+        typec_port_id: port.map(|p| format!("typec:{}", p.port_name)),
+        dp_lanes: port
+            .and_then(|p| p.partner.as_ref())
+            .and_then(|partner| partner.altmodes.iter().find_map(|a| a.dp_lanes())),
     }
 }
 
@@ -201,13 +206,18 @@ fn display_info(c: &DrmConnector) -> DisplayInfo {
 /// Headline and product are the EDID monitor name (untrusted text; the CLI
 /// escapes it), else `Display on <connector>`. Properties: `display.connector`,
 /// `display.pnp_id`, `display.edid_version`, `display.top_mode`
-/// (`3440x1440@99.98`), and `display.live_mode` when the live mode was read.
-pub fn summaries(displays: &[DrmConnector]) -> Vec<DeviceSummary> {
-    displays.iter().map(summary).collect()
+/// (`3440x1440@99.98`), `display.live_mode` when the live mode was read, and
+/// `display.via` (`typec:port0`) when the monitor joins a Type-C port
+/// ([`crate::topology::typec_port_for_display`]), which also sets
+/// [`DisplayInfo::typec_port_id`] and that port's [`DisplayInfo::dp_lanes`].
+pub fn summaries(displays: &[DrmConnector], typec_ports: &[TypeCPort]) -> Vec<DeviceSummary> {
+    displays
+        .iter()
+        .map(|c| summary(display_info(c, displays, typec_ports)))
+        .collect()
 }
 
-fn summary(c: &DrmConnector) -> DeviceSummary {
-    let info = display_info(c);
+fn summary(info: DisplayInfo) -> DeviceSummary {
     let mut properties: Vec<(String, String)> =
         vec![("display.connector".into(), info.connector.clone())];
     if let Some(p) = &info.pnp_id {
@@ -232,6 +242,9 @@ fn summary(c: &DrmConnector) -> DeviceSummary {
             "display.live_mode".into(),
             mode_property(width_px, height_px, refresh_hz),
         ));
+    }
+    if let Some(via) = &info.typec_port_id {
+        properties.push(("display.via".into(), via.clone()));
     }
     let name = info.monitor_name.clone().unwrap_or_default();
     let headline = if name.is_empty() {
@@ -378,7 +391,7 @@ mod tests {
 
     #[test]
     fn samsung_summary_carries_name_pnp_version_and_top_mode() {
-        let s = &summaries(&[connector("card1-HDMI-A-1", Some(SAMSUNG))])[0];
+        let s = &summaries(&[connector("card1-HDMI-A-1", Some(SAMSUNG))], &[])[0];
         assert_eq!(s.category, Category::Display);
         assert_eq!(s.device_class, DeviceClass::Unknown);
         assert_eq!(s.status, Status::Connected);
@@ -407,7 +420,7 @@ mod tests {
 
     #[test]
     fn edid_less_connector_gets_a_generic_headline() {
-        let s = &summaries(&[connector("card0-DP-2", None)])[0];
+        let s = &summaries(&[connector("card0-DP-2", None)], &[])[0];
         assert_eq!(s.headline, "Display on DP-2");
         assert!(s.product.is_empty());
         assert_eq!(
@@ -426,7 +439,47 @@ mod tests {
             height_px: 1440,
             refresh_hz: 59.951,
         };
-        let s = &summaries(&[c])[0];
+        let s = &summaries(&[c], &[])[0];
         assert_eq!(prop(s, "display.live_mode"), Some("2560x1440@59.95"));
+    }
+
+    fn dp_port(pin: &str) -> TypeCPort {
+        TypeCPort {
+            port_name: "port0".into(),
+            partner: Some(crate::typec::TypeCPartner {
+                altmodes: vec![crate::typec::TypeCAltMode {
+                    svid: 0xFF01,
+                    mode: 1,
+                    active: true,
+                    dp_pin_assignment: Some(pin.into()),
+                    dp_configuration: Some("source".into()),
+                    dp_hpd: Some(true),
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn joined_display_carries_via_and_lanes() {
+        let mut c = connector("card0-DP-1", Some(SAMSUNG));
+        c.typec_link = Some("port0".into());
+        let s = &summaries(&[c], &[dp_port("C")])[0];
+        let d = s.display.as_ref().unwrap();
+        assert_eq!(d.typec_port_id.as_deref(), Some("typec:port0"));
+        assert_eq!(d.dp_lanes, Some(4));
+        assert_eq!(prop(s, "display.via"), Some("typec:port0"));
+    }
+
+    #[test]
+    fn unjoined_display_has_no_via() {
+        let s = &summaries(
+            &[connector("card1-HDMI-A-1", Some(SAMSUNG))],
+            &[dp_port("D")],
+        )[0];
+        let d = s.display.as_ref().unwrap();
+        assert_eq!((d.typec_port_id.as_deref(), d.dp_lanes), (None, None));
+        assert_eq!(prop(s, "display.via"), None);
     }
 }

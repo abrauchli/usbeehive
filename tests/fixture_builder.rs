@@ -492,3 +492,12 @@ pub fn samsung_edid() -> Vec<u8> {
     )
     .unwrap()
 }
+
+/// Helper: the kernel's `typec_connector` link from a DRM connector to the
+/// Type-C port carrying it, `class/drm/<connector>/typec_connector ->
+/// ../../typec/<port>` (only the basename is read).
+pub fn link_drm_typec(root: &Path, connector: &str, port: &str) {
+    let dir = root.join("class/drm").join(connector);
+    fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(format!("../../typec/{port}"), dir.join("typec_connector")).unwrap();
+}

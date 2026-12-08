@@ -113,6 +113,7 @@ fn property_label(key: &str) -> String {
         "display.edid_version" => "EDID version".into(),
         "display.top_mode" => "Top mode".into(),
         "display.live_mode" => "Live mode".into(),
+        "display.via" => "Connected through".into(),
         other => other.into(),
     }
 }
@@ -815,6 +816,12 @@ fn display_json(d: &DisplayInfo) -> Value {
                 "refreshHz": m.refresh_hz,
             }),
         );
+    }
+    if let Some(port) = &d.typec_port_id {
+        o.insert("typecPort".into(), Value::String(port.clone()));
+    }
+    if let Some(lanes) = d.dp_lanes {
+        o.insert("dpLanes".into(), Value::Number(lanes.into()));
     }
     o.insert(
         "liveModeStatus".into(),

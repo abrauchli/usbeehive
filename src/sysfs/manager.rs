@@ -422,7 +422,7 @@ impl DeviceManager {
         for c in &mut displays {
             c.live = live_mode_for_root(self.sysfs.root());
         }
-        summaries.extend(display::summaries(&displays));
+        summaries.extend(display::summaries(&displays, &typec_ports));
         self.snapshot = Snapshot {
             usb_devices,
             typec_ports,
