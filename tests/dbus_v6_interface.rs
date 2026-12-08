@@ -1114,6 +1114,10 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             assert!(features.contains(&name.as_str()), "{name} not in Features");
         }
     }
+    // The property adds the `drm` capability exactly when built with it.
+    let names = usbeehive::dbus::v6::feature_names();
+    assert_eq!(names.contains(&"drm"), cfg!(feature = "drm"), "{names:?}");
+    assert_eq!(&names[..features.len()], features);
 }
 
 // --- DisplayPort lanes (LINK-09) -------------------------------------------

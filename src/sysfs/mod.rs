@@ -19,6 +19,8 @@
 pub mod capture;
 pub mod drm;
 pub mod error;
+#[cfg(feature = "drm")]
+mod kms;
 pub mod manager;
 pub mod power;
 pub mod reader;

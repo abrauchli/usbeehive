@@ -146,6 +146,16 @@ pub const FEATURES: &[&str] = &[
     "verdict:display",
 ];
 
+/// The `Features` property: [`FEATURES`], plus the capability name `drm`
+/// when built with the `drm` feature (the live display mode is read).
+pub fn feature_names() -> Vec<&'static str> {
+    let mut names = FEATURES.to_vec();
+    if cfg!(feature = "drm") {
+        names.push("drm");
+    }
+    names
+}
+
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -350,7 +360,7 @@ impl Devices6Iface {
     /// Section and capability names this daemon populates.
     #[zbus(property(emits_changed_signal = "const"))]
     fn features(&self) -> Vec<String> {
-        FEATURES.iter().map(|f| f.to_string()).collect()
+        feature_names().into_iter().map(String::from).collect()
     }
 
     /// A verdict of one family was raised, updated or cleared on entry `id`.

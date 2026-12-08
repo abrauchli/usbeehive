@@ -420,7 +420,7 @@ impl DeviceManager {
             build_summaries(&usb_devices, &typec_ports, &pd_ports, &thunderbolt_routers);
         let mut displays = self.sysfs.drm_connectors();
         for c in &mut displays {
-            c.live = live_mode_for_root(self.sysfs.root());
+            c.live = live_mode_for(self.sysfs.root(), c);
         }
         summaries.extend(display::summaries(&displays, &typec_ports));
         self.snapshot = Snapshot {
@@ -469,15 +469,37 @@ impl DeviceManager {
     }
 }
 
-/// The live-mode outcome for displays read from `root`. A replayed tree
+/// The live-mode outcome for a display read from `root`. A replayed tree
 /// (any root but `/sys`) never reads the live mode, whatever the build
-/// (D-13a); the `/sys` root has no KMS read yet.
-fn live_mode_for_root(root: &std::path::Path) -> LiveMode {
-    if root == std::path::Path::new("/sys") {
-        LiveMode::FeatureDisabled
-    } else {
-        LiveMode::NotLive
+/// (D-13a): the root is checked before the `drm` feature, so replayed
+/// output is identical with and without it.
+fn live_mode_for(root: &std::path::Path, c: &DrmConnector) -> LiveMode {
+    if root != std::path::Path::new("/sys") {
+        return LiveMode::NotLive;
     }
+    live_mode_on_sys(c)
+}
+
+/// Built without the `drm` feature: the live mode is never read.
+#[cfg(not(feature = "drm"))]
+fn live_mode_on_sys(_c: &DrmConnector) -> LiveMode {
+    LiveMode::FeatureDisabled
+}
+
+/// Built with the `drm` feature: a connector without an encoder (`enabled`
+/// reads `disabled`) is not driven, one without the sysfs `connector_id`
+/// (kernels before about 6.5) is unknown; otherwise KMS reads it on the
+/// connector's `card<N>` node.
+#[cfg(feature = "drm")]
+fn live_mode_on_sys(c: &DrmConnector) -> LiveMode {
+    if c.enabled == Some(false) {
+        return LiveMode::NotDriven;
+    }
+    let Some(id) = c.connector_id else {
+        return LiveMode::Unknown;
+    };
+    let card = c.name.split_once('-').map_or("", |(card, _)| card);
+    super::kms::read_live(card, id)
 }
 
 /// Build per-device summaries from the structured snapshot inputs. Public so
@@ -1303,20 +1325,67 @@ mod tests {
         );
     }
 
+    /// A connector `live_mode_for` can decide without touching `/dev`.
+    fn drm_connector(enabled: Option<bool>, connector_id: Option<u32>) -> DrmConnector {
+        DrmConnector {
+            name: "card1-HDMI-A-1".into(),
+            connector_type: "HDMI-A".into(),
+            connector: "HDMI-A-1".into(),
+            connector_id,
+            enabled,
+            edid: None,
+            typec_link: None,
+            live: LiveMode::Unknown,
+        }
+    }
+
     #[test]
     fn live_mode_is_not_live_off_sys() {
         use std::path::Path;
+        // The root is checked first: a replay is not_live in every build,
+        // whatever the connector says.
+        for c in [
+            drm_connector(Some(true), Some(129)),
+            drm_connector(Some(false), None),
+        ] {
+            assert_eq!(
+                live_mode_for(Path::new("/tmp/capture"), &c),
+                LiveMode::NotLive
+            );
+        }
+    }
+
+    #[cfg(not(feature = "drm"))]
+    #[test]
+    fn live_mode_on_sys_is_feature_disabled_without_drm() {
+        use std::path::Path;
+        let c = drm_connector(Some(true), Some(129));
         assert_eq!(
-            live_mode_for_root(Path::new("/tmp/capture")),
-            LiveMode::NotLive
-        );
-        assert_eq!(
-            live_mode_for_root(Path::new("/sys/")),
+            live_mode_for(Path::new("/sys/"), &c),
             LiveMode::FeatureDisabled
         );
         assert_eq!(
-            live_mode_for_root(Path::new("/sys")),
+            live_mode_for(Path::new("/sys"), &c),
             LiveMode::FeatureDisabled
+        );
+    }
+
+    #[cfg(feature = "drm")]
+    #[test]
+    fn live_mode_on_sys_with_drm_decides_before_the_ioctl() {
+        use std::path::Path;
+        let sys = Path::new("/sys");
+        assert_eq!(
+            live_mode_for(sys, &drm_connector(Some(false), Some(129))),
+            LiveMode::NotDriven
+        );
+        assert_eq!(
+            live_mode_for(sys, &drm_connector(Some(true), None)),
+            LiveMode::Unknown
+        );
+        assert_eq!(
+            live_mode_for(sys, &drm_connector(None, None)),
+            LiveMode::Unknown
         );
     }
 }

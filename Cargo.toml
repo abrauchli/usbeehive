@@ -37,7 +37,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 udev = { version = "0.9", optional = true }
-libc = { version = "0.2", optional = true }
+libc = { version = "0.2.172", optional = true }
 zbus = { version = "5", optional = true }
 # Orders signal emission across refreshers (already in zbus's tree).
 async-lock = { version = "3", optional = true }
@@ -58,6 +58,9 @@ cli = ["dep:serde_json", "dep:clap", "sysfs"]
 # binary that exposes `org.usbeehive.Devices5` on the session bus. Implies
 # `watch` (and therefore `sysfs`) so the daemon has a live snapshot.
 dbus = ["dep:zbus", "dep:async-lock", "dep:serde_json", "watch"]
+# `drm` reads the live KMS mode for the display verdict (read-only ioctls on
+# /dev/dri/cardN, no root; drops DRM master at once). Off by default.
+drm = ["dep:libc", "sysfs"]
 
 [[example]]
 name = "list_devices"
