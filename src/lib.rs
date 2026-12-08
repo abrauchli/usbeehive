@@ -69,6 +69,8 @@ pub mod verdict;
 pub mod sysfs;
 
 #[cfg(feature = "watch")]
+pub mod resume;
+#[cfg(feature = "watch")]
 pub mod watch;
 
 pub use bos::{BosCapability, BosDescriptors, DataRateAssessment, DataRateVerdict};
