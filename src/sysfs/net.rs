@@ -13,6 +13,13 @@
 //! a USB interface directory marks a PCIe, platform or Thunderbolt NIC; no
 //! `device` link at all marks a virtual one (bridge, veth, docker).
 //!
+//! With the `ethtool` feature, and only on a live root
+//! ([`Sysfs::is_live`]), each qualifying adapter's `adapter_max_mbps` and
+//! `advertised_max_mbps` come from an unprivileged generic-netlink
+//! link-mode query (`sysfs/ethtool.rs`). Without the feature, on a
+//! `--sysfs-root`, a capture or a fixture, both stay `None`, so fixture
+//! output never depends on the host.
+//!
 //! Assumption (A4): every USB network driver binds its netdev to a USB
 //! **interface** (`2-1:1.0`). A driver that binds it to the USB device
 //! directory (`2-1`) instead gets no `network` section. Only human UAT on
@@ -32,13 +39,24 @@ impl Sysfs {
     /// `class/net`, sorted by interface name.
     ///
     /// Returns an empty `Vec` when the directory is missing. Never panics:
-    /// an unreadable value leaves its field `None`.
+    /// an unreadable value leaves its field `None`. With the `ethtool`
+    /// feature on a live root, each adapter's link-mode maxima are filled
+    /// too.
     pub fn usb_net_adapters(&self) -> Vec<NetAdapter> {
         let mut out: Vec<NetAdapter> = reader::subdirs(self.root().join("class/net"))
             .iter()
             .filter_map(|dir| read_adapter(dir))
             .collect();
         out.sort_by(|a, b| a.ifname.cmp(&b.ifname));
+        #[cfg(feature = "ethtool")]
+        if self.is_live() {
+            for a in &mut out {
+                if let Some(modes) = super::ethtool::link_modes(&a.ifname) {
+                    a.adapter_max_mbps = modes.supported_max_mbps;
+                    a.advertised_max_mbps = modes.advertised_max_mbps;
+                }
+            }
+        }
         out
     }
 }

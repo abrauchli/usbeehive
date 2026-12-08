@@ -16,7 +16,12 @@
 //! virtual (bridge, veth, docker) and non-Ethernet interfaces join nothing.
 //!
 //! This module is the pure model. Every sysfs read lives in
-//! `sysfs/net.rs` (`Sysfs::usb_net_adapters`, `sysfs` feature).
+//! `sysfs/net.rs` (`Sysfs::usb_net_adapters`, `sysfs` feature). The
+//! [`ethtool`] submodule encodes and decodes the generic-netlink link-mode
+//! query behind the `ethtool` feature; it is always built so its tests run
+//! on byte fixtures.
+
+pub mod ethtool;
 
 use std::time::{Duration, Instant};
 

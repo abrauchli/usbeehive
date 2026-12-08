@@ -362,3 +362,31 @@ fn two_netdevs_on_one_usb_device_pick_carrier_up() {
         Some("enp0s20f0u1i2")
     );
 }
+
+// ---- ethtool probe gate (NET-02) ----------------------------------------
+
+/// A fixture root never runs the host probe, even when its interface is
+/// named after a real host NIC: both maxima stay `None`, so fixture and
+/// golden output is identical with and without the `ethtool` feature.
+#[cfg(feature = "ethtool")]
+#[test]
+fn fixture_roots_never_probe_the_host() {
+    let host_if = std::fs::read_dir("/sys/class/net")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n != "lo")
+        .unwrap_or_else(|| "eth0".into());
+    let root = TempRoot::new("net-ethtool-gate");
+    let r = root.path();
+    rtl8156(r, "2-1", 5000);
+    fixture_builder::write_usb_netdev(r, &NetdevFixture::up(&host_if, "1000"), "2-1", "2-1:1.0");
+
+    let list = adapters(r);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].adapter_max_mbps, None);
+    assert_eq!(list[0].advertised_max_mbps, None);
+    let mgr = refreshed(r);
+    assert_eq!(summary(&mgr, "usb:2-1").network.as_ref(), Some(&list[0]));
+}
