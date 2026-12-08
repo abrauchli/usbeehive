@@ -40,6 +40,22 @@ The Rust rewrite is forked from
 - **Battery-aware charging**: reads the laptop battery, so a small draw is explained (charge limit reached, battery full, charging on hold, running on battery with a charger connected) instead of blamed on the charger
 - **Negotiated operating point** (UCSI): `voltage_now × current_now`, the sink's request rather than a metered flow, exposed as `negotiatedPowerMW` in JSON output and via `TypeCPowerSupply::negotiated_power_mw()` in the library.
 - **Partner identity**: decoded from PD Discover Identity VDOs
+- **DisplayPort lanes**: with DisplayPort alt mode entered, the pin
+  assignment and its lane count (4 for pin C/E, 2 for pin D, which keeps
+  USB 3 alongside)
+
+### Displays
+- **Monitor**: every connected external monitor (DP, HDMI, DVI, VGA) with
+  its EDID name, manufacturer code and EDID version, and the connector it
+  hangs off
+- **Top mode**: the monitor's best native mode, parsed from its EDID
+  (base block, CTA-861, DisplayID)
+- **Live mode**: the mode the graphics stack drives right now, read over KMS
+  when built with `--features drm` (no root needed)
+- **USB-C**: for a DisplayPort alt-mode monitor, the Type-C port it is
+  connected through and the DisplayPort lanes on that port
+- **Display verdict**: whether the monitor runs at its top mode; it never
+  blames the cable, since the link rate cannot be read without root
 
 ## Install
 
@@ -83,6 +99,7 @@ sudo pacman -S --needed systemd-libs pkgconf
 ```bash
 cargo build --release                                  # default (with --watch)
 cargo build --release --no-default-features --features cli,sysfs    # no libudev
+cargo build --release --features drm                   # also read monitors' live mode (KMS)
 sudo install -Dm755 target/release/usbeehive /usr/local/bin/usbeehive
 ```
 
@@ -92,6 +109,7 @@ sudo install -Dm755 target/release/usbeehive /usr/local/bin/usbeehive
 cargo test                                # full suite (requires libudev-dev)
 cargo test --no-default-features          # pure-decoder subset, no libudev
 cargo test --no-default-features --features dbus   # D-Bus daemon and interface
+cargo test --features drm                 # KMS live-mode read
 scripts/dbus-smoke.sh                     # live daemon on a private bus (needs dbus-run-session, gdbus)
 ```
 
@@ -233,6 +251,10 @@ envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
 daemon (like `usbeehive --watch`) reports `on_battery_with_charger` only
 after it has lasted 5 s. Clients ignore keys, sections and tokens they
 do not know.
+
+External monitors are `display` entries (`drm:card1-HDMI-A-1`) with a
+`display` section and a `display` verdict; Devices5 never shows them.
+`Features` lists `drm` when the daemon was built to read live modes.
 
 | Member | Kind | Notes |
 |---|---|---|
@@ -387,6 +409,11 @@ database, and plain-English summary approach are derived from the original
 macOS app.
 
 Upstream Linux/KDE C++ port: [Zetaphor/whatcable-linux](https://github.com/Zetaphor/whatcable-linux).
+
+The EDID parsers in `src/edid/` are ported from WhatCable's Swift port of
+[edid-decode](https://git.linuxtv.org/v4l-utils.git/) (v4l-utils, MIT). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the notices and the
+VESA DMT / CTA-861 timing tables.
 
 ## License
 

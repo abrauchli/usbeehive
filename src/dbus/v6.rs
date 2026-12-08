@@ -30,6 +30,7 @@ use crate::topology::Topology;
 
 mod battery;
 mod cable;
+mod display;
 mod identity;
 mod kernel;
 mod link;
@@ -124,6 +125,7 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     network::network,
     kernel::kernel,
     battery::battery,
+    display::display,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
@@ -149,6 +151,7 @@ pub const FEATURES: &[&str] = &[
     "network",
     "kernel",
     "battery",
+    "display",
     "verdicts",
     #[cfg(feature = "ethtool")]
     "ethtool",
@@ -156,7 +159,18 @@ pub const FEATURES: &[&str] = &[
     "verdict:data_rate",
     "verdict:network",
     "verdict:hub_power",
+    "verdict:display",
 ];
+
+/// The `Features` property: [`FEATURES`], plus the capability name `drm`
+/// when built with the `drm` feature (the live display mode is read).
+pub fn feature_names() -> Vec<&'static str> {
+    let mut names = FEATURES.to_vec();
+    if cfg!(feature = "drm") {
+        names.push("drm");
+    }
+    names
+}
 
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
 pub const SCHEMA_VERSION: u32 = 1;
@@ -167,6 +181,7 @@ fn category_token(c: Category) -> &'static str {
         Category::UsbDevice => "usb_device",
         Category::TypeCPort => "typec_port",
         Category::Hub => "hub",
+        Category::Display => "display",
     }
 }
 
@@ -361,7 +376,7 @@ impl Devices6Iface {
     /// Section and capability names this daemon populates.
     #[zbus(property(emits_changed_signal = "const"))]
     fn features(&self) -> Vec<String> {
-        FEATURES.iter().map(|f| f.to_string()).collect()
+        feature_names().into_iter().map(String::from).collect()
     }
 
     /// A verdict of one family was raised, updated or cleared on entry `id`.
@@ -451,7 +466,7 @@ mod tests {
     fn features_list_the_populated_sections_and_families() {
         let mut expected = vec![
             "identity", "link", "topology", "power", "typec", "cable", "trust", "network",
-            "kernel", "battery", "verdicts",
+            "kernel", "battery", "display", "verdicts",
         ];
         if cfg!(feature = "ethtool") {
             expected.push("ethtool");
@@ -461,11 +476,12 @@ mod tests {
             "verdict:data_rate",
             "verdict:network",
             "verdict:hub_power",
+            "verdict:display",
         ]);
         assert_eq!(FEATURES, expected.as_slice());
         assert_eq!(
             SECTION_BUILDERS.len(),
-            10,
+            11,
             "one builder per a{{sv}} section"
         );
     }
@@ -474,6 +490,7 @@ mod tests {
     fn category_and_status_tokens() {
         assert_eq!(category_token(Category::TypeCPort), "typec_port");
         assert_eq!(category_token(Category::Hub), "hub");
+        assert_eq!(category_token(Category::Display), "display");
         assert_eq!(status_token(Status::Empty), "empty");
         assert_eq!(status_token(Status::Sourcing), "sourcing");
     }

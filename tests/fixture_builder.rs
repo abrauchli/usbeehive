@@ -357,6 +357,33 @@ pub fn write_partner_altmode(
     write_attr(&dir, "active", if active { "yes" } else { "no" });
 }
 
+/// Helper: write the `displayport/` attribute group of a partner DisplayPort
+/// altmode the way the kernel lays it out:
+/// `<port>-partner/<port>-partner.<index>/displayport/` holding
+/// `pin_assignment` and `configuration` (the active choice bracketed, e.g.
+/// `C [D]`, `USB [source] sink`) and, when given, `hpd` (`1`/`0`). See the
+/// kernel's Documentation/ABI/testing/sysfs-driver-typec-displayport.
+/// Pair it with [`write_partner_altmode`] for SVID `0xFF01` at the same index.
+pub fn write_partner_dp(
+    root: &Path,
+    port_name: &str,
+    index: u32,
+    pin_assignment: &str,
+    configuration: &str,
+    hpd: Option<&str>,
+) {
+    let dir = root
+        .join("class/typec")
+        .join(format!("{port_name}-partner"))
+        .join(format!("{port_name}-partner.{index}"))
+        .join("displayport");
+    write_attr(&dir, "pin_assignment", pin_assignment);
+    write_attr(&dir, "configuration", configuration);
+    if let Some(hpd) = hpd {
+        write_attr(&dir, "hpd", hpd);
+    }
+}
+
 /// Helper: write a Type-C partner directory with optional VDOs.
 pub fn write_typec_partner(root: &Path, port_name: &str, partner_type: &str, vdos: &[(&str, u32)]) {
     let dir = root
@@ -678,4 +705,41 @@ pub fn lenovo_ucsi_65w_pps(root: &Path) {
             ("power_now", "29076000"),
         ],
     );
+}
+
+/// Helper: write a DRM connector `<root>/class/drm/<name>/` with `status`,
+/// `enabled` (`disabled`, as on a monitor no CRTC drives), an optional
+/// `connector_id` and the EDID bytes (an empty `edid` file when `None`, as
+/// the kernel exposes a connector without one).
+pub fn write_drm_connector(
+    root: &Path,
+    name: &str,
+    status: &str,
+    edid: Option<&[u8]>,
+    connector_id: Option<u32>,
+) {
+    let dir = root.join("class/drm").join(name);
+    write_attr(&dir, "status", &format!("{status}\n"));
+    write_attr(&dir, "enabled", "disabled\n");
+    if let Some(id) = connector_id {
+        write_attr(&dir, "connector_id", &format!("{id}\n"));
+    }
+    fs::write(dir.join("edid"), edid.unwrap_or_default()).unwrap();
+}
+
+/// The Samsung LS34A650U EDID fixture (serial bytes zeroed, D-06).
+pub fn samsung_edid() -> Vec<u8> {
+    fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/edid/samsung-ls34a650u.bin"),
+    )
+    .unwrap()
+}
+
+/// Helper: the kernel's `typec_connector` link from a DRM connector to the
+/// Type-C port carrying it, `class/drm/<connector>/typec_connector ->
+/// ../../typec/<port>` (only the basename is read).
+pub fn link_drm_typec(root: &Path, connector: &str, port: &str) {
+    let dir = root.join("class/drm").join(connector);
+    fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(format!("../../typec/{port}"), dir.join("typec_connector")).unwrap();
 }

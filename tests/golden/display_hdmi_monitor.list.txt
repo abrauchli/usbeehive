@@ -1,0 +1,21 @@
+⟨bold⟩⟨green⟩USB Keyboard⟨/⟩
+  Logitech · HID
+  ⟨dim⟩• ⟨/⟩Full Speed 12 Mbps
+  ⟨dim⟩• ⟨/⟩USB 1.1
+  ⟨dim⟩• ⟨/⟩VID:PID 046d:c31c
+  ⟨dim⟩• ⟨/⟩Driver: usbhid
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 90
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+
+⟨bold⟩⟨magenta⟩LS34A650U⟨/⟩
+  HDMI-A-1
+  ⟨dim⟩• ⟨/⟩Connector: HDMI-A-1
+  ⟨dim⟩• ⟨/⟩Manufacturer code: SAM
+  ⟨dim⟩• ⟨/⟩EDID version: 1.3
+  ⟨dim⟩• ⟨/⟩Top mode: 3440×1440 at 99.98 Hz
+  ⟨dim⟩• ⟨/⟩The monitor reports up to 3440×1440 at 100 Hz; the live mode is unknown
+    ⟨dim⟩Read from a captured tree; the live mode was not read⟨/⟩
+

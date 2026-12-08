@@ -29,7 +29,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 4: Battery-aware charging** - Charging verdicts that know battery state, charge limits and holds, plus the charger hold-back hint
 - [ ] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
-- [ ] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
+- [x] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
 - [ ] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
 - [ ] **Phase 9: Output polish and release** - Source labels, `--report`, the CHANGELOG wire ledger and the 0.13.0 release gate
 
@@ -157,7 +157,14 @@ Plans:
   2. Each connected external monitor appears with its EDID facts (name, top mode), parsed by pure `src/edid/` parsers that never panic on truncated, bad-checksum or over-long input. The ported files carry attribution headers, and `THIRD_PARTY_NOTICES` has the edid-decode entry.
   3. With the `drm` feature and seat access, the display verdict compares the live KMS mode with the EDID top mode and reads fine, below monitor maximum, or adapter limit. Without access, without the feature, or under `--sysfs-root`, it reads unknown mode.
   4. Link rate and DSC stay unknown, and no display verdict names the cable unless proven. Display verdicts appear in the CLI, JSON and Devices6.
-**Plans**: TBD
+**Plans**: 1/5 plans executed
+
+Plans:
+- [x] 07-01-PLAN.md — LINK-09: DP lane count from the entered altmode's pin assignment, CLI/Devices6/capture, two golden scenarios (wave 1)
+- [x] 07-02-PLAN.md — DISP-01: EDID base block, DMT/VIC tables, GTF/CVT port, zeroed-serial fixture, THIRD_PARTY_NOTICES (wave 1)
+- [x] 07-03-PLAN.md — DISP-01: CTA and DisplayID parsers, native-picture top mode (D-05a), no-panic suite (wave 2)
+- [x] 07-04-PLAN.md — DISP-02: `drm:` display entries in CLI and Devices6, Devices5 frozen, daemon watches drm, Type-C join (wave 3)
+- [x] 07-05-PLAN.md — DISP-03: display verdict, `drm` feature KMS live read, CI and docs, release gate (wave 4)
 
 ### Phase 8: Live events
 **Goal**: The daemon reports one grouped event per dock and pairs quick replugs as reconnections. It flags a connection that misbehaved mid-session without overstating the evidence.
@@ -227,6 +234,6 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 4. Battery-aware charging | 4/4 | In Progress | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
 | 6. Network adapters | 3/3 | In Progress | - |
-| 7. Display and DisplayPort lanes | 0/TBD | Not started | - |
+| 7. Display and DisplayPort lanes | 5/5 | In Progress | - |
 | 8. Live events | 0/TBD | Not started | - |
 | 9. Output polish and release | 0/TBD | Not started | - |

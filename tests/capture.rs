@@ -45,7 +45,8 @@ fn capture(src: &Path, dest: &Path) -> Output {
 /// One fixture exercising every whitelist kind: root hubs with port
 /// objects and `peer` links, a hub with a port object, a device with a
 /// serial and a driver-bound interface, a UCSI Type-C port with partner
-/// (identity, altmode, USB and PD links) and cable, a PD node, a UCSI
+/// (identity, altmode with its `displayport/` group, USB and PD links) and
+/// cable, a PD node, a UCSI
 /// power supply with a serial, and a Thunderbolt router with a unique_id.
 fn build_fixture(root: &Path, usb_serial: &str) {
     let hub_if = [InterfaceFixture {
@@ -179,6 +180,7 @@ fn build_fixture(root: &Path, usb_serial: &str) {
         "active",
         "yes",
     );
+    write_partner_dp(root, "port0", 0, "C [D]", "USB [source] sink", Some("1"));
     link_partner_usb(root, "port0", "2-2");
     link_partner_pd(root, "port0", "pd0");
     write_typec_cable(
@@ -344,6 +346,47 @@ fn round_trip_without_usb_serial_is_byte_identical() {
 
     // The stored reference is the replay's output, byte for byte.
     assert_eq!(fs::read(dest.join(REFERENCE)).unwrap(), replay);
+}
+
+/// The `transport.dp_lanes` values of every device in a `--json` output.
+fn dp_lanes_of(json: &[u8]) -> Vec<String> {
+    let parsed: Value = serde_json::from_slice(json).unwrap();
+    parsed
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|d| d["properties"].as_array().cloned().unwrap_or_default())
+        .filter(|kv| kv[0] == "transport.dp_lanes")
+        .map(|kv| kv[1].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn capture_copies_displayport_attributes() {
+    let src = TempRoot::new("capture-dp-src");
+    let out = TempRoot::new("capture-dp-out");
+    build_fixture(src.path(), "");
+    let dest = out.path().join("c");
+    let cap = capture(src.path(), &dest);
+    assert!(cap.status.success(), "{cap:?}");
+
+    let dp_files = |dir: &Path| -> Vec<(PathBuf, Vec<u8>)> {
+        snapshot(dir)
+            .into_iter()
+            .filter(|(p, _)| p.parent().is_some_and(|d| d.ends_with("displayport")))
+            .collect()
+    };
+    let source = dp_files(src.path());
+    let names: Vec<_> = source
+        .iter()
+        .filter_map(|(p, _)| p.file_name()?.to_str())
+        .collect();
+    assert_eq!(names, ["configuration", "hpd", "pin_assignment"]);
+    assert_eq!(dp_files(&dest), source);
+
+    let live = dp_lanes_of(&json_of(src.path()));
+    assert_eq!(live, ["2"]);
+    assert_eq!(dp_lanes_of(&json_of(&dest)), live);
 }
 
 #[test]

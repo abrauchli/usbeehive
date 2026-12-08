@@ -23,9 +23,12 @@
 
 pub mod battery;
 pub mod capture;
+pub mod drm;
 pub mod error;
 #[cfg(feature = "ethtool")]
 mod ethtool;
+#[cfg(feature = "drm")]
+mod kms;
 pub mod manager;
 pub mod net;
 pub mod power;

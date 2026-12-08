@@ -64,7 +64,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 - [ ] **LINK-06**: E-marker silicon: a VID belonging to a chip maker (CPS, VIA, Injoinic, Hynetek, Cypress...) is reported as "e-marker chip by X"
 - [ ] **LINK-07**: Vendor names come from the system `usb.ids` (`$USBEEHIVE_USB_IDS`, `XDG_DATA_DIRS`, `/usr/share/hwdata`, `/usr/share/misc`) with the static table as fallback; tests inject the path; `identity/cert_stat` XID is decoded and shown
 - [ ] **LINK-08**: Optional user-fetched curated cable fingerprints file; nothing from USB-IF is bundled
-- [ ] **LINK-09**: DisplayPort lane count from `displayport/{configuration,pin_assignment}` (bracketed pin is current: C/E = 4 lanes, D = 2)
+- [x] **LINK-09**: DisplayPort lane count from `displayport/{configuration,pin_assignment}` (bracketed pin is current: C/E = 4 lanes, D = 2)
 
 ### Network (NET)
 
@@ -73,9 +73,9 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Display (DISP)
 
-- [ ] **DISP-01**: Pure `src/edid/` parsers (base block, CTA, DisplayID, timing formulas, established timings) are ported with attribution headers, no-panic on malformed input, and a THIRD_PARTY_NOTICES entry
-- [ ] **DISP-02**: `sysfs/drm.rs` reads `/sys/class/drm/card*-*/edid` and connector facts
-- [ ] **DISP-03**: Display verdicts (fine, below monitor maximum, adapter limit, unknown mode) compare EDID top mode against the live mode from an optional `drm` feature (KMS `GETCRTC`, no root); otherwise `unknownMode`; never blame the cable unless proven; link rate and DSC stay unknown without root *(inferred: EDID facts plus B10 lanes are the floor; full verdict only if the KMS read is clean)*
+- [x] **DISP-01**: Pure `src/edid/` parsers (base block, CTA, DisplayID, timing formulas, established timings) are ported with attribution headers, no-panic on malformed input, and a THIRD_PARTY_NOTICES entry
+- [x] **DISP-02**: `sysfs/drm.rs` reads `/sys/class/drm/card*-*/edid` and connector facts
+- [x] **DISP-03**: Display verdicts (fine, below monitor maximum, adapter limit, unknown mode) compare EDID top mode against the live mode from an optional `drm` feature (KMS `GETCRTC`, no root); otherwise `unknownMode`; never blame the cable unless proven; link rate and DSC stay unknown without root *(inferred: EDID facts plus B10 lanes are the floor; full verdict only if the KMS read is clean)*
 
 ### Live events (LIVE)
 
@@ -154,12 +154,12 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | LINK-06 | Phase 5 | Pending |
 | LINK-07 | Phase 5 | Pending |
 | LINK-08 | Phase 5 | Pending |
-| LINK-09 | Phase 7 | Pending |
+| LINK-09 | Phase 7 | Complete |
 | NET-01 | Phase 6 | Complete |
 | NET-02 | Phase 6 | Complete |
-| DISP-01 | Phase 7 | Pending |
-| DISP-02 | Phase 7 | Pending |
-| DISP-03 | Phase 7 | Pending |
+| DISP-01 | Phase 7 | Complete |
+| DISP-02 | Phase 7 | Complete |
+| DISP-03 | Phase 7 | Complete |
 | LIVE-01 | Phase 8 | Pending |
 | LIVE-02 | Phase 8 | Pending |
 | OUT-01 | Phase 9 | Pending |

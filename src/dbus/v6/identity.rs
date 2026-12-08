@@ -27,9 +27,10 @@ pub(super) fn identity(
         }
     };
 
-    // Type-C ports carry no device class (spec 4.3: Devices5 sent
-    // `Unknown`, Devices6 omits the key).
-    if s.category != Category::TypeCPort {
+    // Type-C ports and displays carry no device class (spec 4.3: Devices5
+    // sent `Unknown` for ports, Devices6 omits the key; display entries are
+    // not classified).
+    if !matches!(s.category, Category::TypeCPort | Category::Display) {
         put("device_class", device_class_token(s.device_class).into());
     }
     if let Some(sub) = device_subclass_token(&s.device_subclass) {

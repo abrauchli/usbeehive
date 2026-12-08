@@ -46,6 +46,9 @@ pub enum Category {
     TypeCPort,
     /// USB hub (`device_class == 0x09`).
     Hub,
+    /// External monitor on a DRM connector (`drm:` ids, see
+    /// [`crate::display`]).
+    Display,
 }
 
 /// Connection / power flow status surfaced to the UI layer.
@@ -261,6 +264,10 @@ pub struct DeviceSummary {
     /// is [`crate::net::pick_for_usb`]'s. Absent from JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<crate::net::NetAdapter>,
+    /// Display facts, if this summary describes an external monitor
+    /// ([`Category::Display`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<crate::display::DisplayInfo>,
 }
 
 impl DeviceSummary {
@@ -270,6 +277,8 @@ impl DeviceSummary {
             format!("typec:{}", p.port_name)
         } else if let Some(d) = &self.usb_device {
             format!("usb:{}", d.bus_port)
+        } else if let Some(d) = &self.display {
+            format!("drm:{}", d.drm_name)
         } else {
             String::new()
         }

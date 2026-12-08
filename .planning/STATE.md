@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v0.13
 milestone_name: WhatCable sync
-current_phase: 6
-current_phase_name: Network adapters
+current_phase: 7
+current_phase_name: Display and DisplayPort lanes
 status: verifying
-stopped_at: Completed 06-03-PLAN.md
+stopped_at: Completed 07-05-PLAN.md
 last_updated: "2026-12-08T01:06:58.671Z"
 last_activity: 2026-12-08
-last_activity_desc: "Merged phase 4 (battery-aware charging, 4 plans executed) into master next to phase 6 (network adapters, 3 plans executed); both ready for verification"
+last_activity_desc: "Merged phase 7 (display and DisplayPort lanes, 5 plans executed) into master next to phases 4 and 6; all three ready for verification"
 state_head: 587500f6fb7573ca89e1f7f5622a977863911304
 progress:
   total_phases: 9
   completed_phases: 1
-  total_plans: 24
-  completed_plans: 24
+  total_plans: 29
+  completed_plans: 29
   percent: 11
 ---
 
@@ -25,7 +25,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-07)
 
 **Core value:** Tell the user, truthfully and in plain English, what is limiting a USB connection (cable, charger, host, device or hub) without ever blaming the wrong thing.
-**Current focus:** Phase 6 — Network adapters
+**Current focus:** Phases 4, 6 and 7 merged, awaiting verification (battery, network adapters, display)
 
 ## Current Position
 
@@ -34,6 +34,10 @@ Phase: 04 (Battery-aware charging) — merged from branch `phase-4`
 Plan: 6: 3 of 3; 04: 4 of 4
 Status: both phases ready for verification
 Last activity: 2026-12-08 — merged phase-4 into master (union of the net and power_supply subsystems, timer wake, BuildContext, Features, fingerprints)
+
+Phase: 07 (Display and DisplayPort lanes) — merged from branch `phase-7`; all 5 plans executed (07-01 LINK-09 DP lanes, 07-02/07-03 DISP-01 EDID parsers, 07-04 DISP-02 `drm:` entries, 07-05 DISP-03 display verdict and `drm` feature)
+Status: ready for verification; hardware UAT pending (a real USB-C or DP monitor: lane count, live mode via the `drm` feature, the D-05a top-mode rule on Samsung and Apple Studio Display EDIDs)
+Last activity: 2026-12-08 — merged phase-7 into master (union: `drm` next to `net` and `power_supply` in `DAEMON_SUBSYSTEMS`; one `Sysfs::is_live` check replaces phase 7's root-path check; `display` section after `battery` in Devices6; Devices5 clears `battery`/`charging` and drops display entries)
 
 Phase 04 detail:
 Plan: 4 of 4 (all executed: 04-01, 04-02, 04-04, 04-03)
@@ -87,6 +91,7 @@ Progress: [█░░░░░░░░░] 11%
 | Phase 04 P01 | 7min | 3 tasks | 16 files |
 | Phase 04 P02 | 9min | 3 tasks | 39 files |
 | Phase 04 P04 | 8min | 2 tasks | 14 files |
+| Phase 07 P01-P05 | see summaries | 5 plans | - |
 
 ## Accumulated Context
 
@@ -155,6 +160,13 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-03: pub net::ethtool::is_answer ends the receive loop on an error reply (inferred)
 - [Phase 04]: 04-04: PPS power fix and battery-aware UCSI distrust are bug fixes that change Devices5-visible values only on the affected hardware; a distrusted UCSI voltage also drops requested_mw and pd_contract (inferred)
 - [Phase 04]: 04-04: BatteryState.charge_power_mw from power_now (fallback current_now x voltage_now), Charging batteries only, summed; Devices6 power keeps raw UCSI readings (inferred)
+- [Phase 07]: 07-01: an unreadable displayport/configuration gives no lane count; transport.dp_pin_assignment is pushed for any entered, configured pin (inferred)
+- [Phase 07]: 07-03: D-05a top mode restricts to the preferred mode's width x height; an Apple Studio Display reports 3840x2160 not 5120x2880, the safe under-report (AWAITING USER review)
+- [Phase 07]: 07-04: eDP/LVDS/DSI panels never become display entries; the join to a Type-C port uses the kernel `typec_connector` link, else the unique-DP-port heuristic (inferred)
+- [Phase 07]: 07-05: `adapter_limit` needs the `typec_connector` link; culprit `adapter` only when the partner is an Alternate Mode Adapter; no display verdict names the cable
+- [Phase 07]: 07-05: the `drm` capability is appended by `dbus::v6::feature_names()`; `FEATURES` stays the static list
+- [Merge 7]: live-mode reads gate on `Sysfs::is_live()` (phase 6) instead of the root path being `/sys`; `Sysfs::with_root("/sys")` therefore reads `not_live` (D-13a), and `drm` joins the daemon's watched subsystems (usb, typec, net, power_supply, drm)
+- [Merge 7]: Devices6 section order ends `battery`, `display` (11 builders); `FEATURES` lists `display` after `battery` and `verdict:display` after `verdict:hub_power`
 
 ### Pending Todos
 

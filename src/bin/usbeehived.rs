@@ -45,11 +45,11 @@ use zbus::blocking::connection;
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
 /// udev subsystems the daemon watches. Feature phases append here
-/// (Phase 7 `drm`). `net` brings netdev add, remove and rename; carrier and
-/// speed changes send no uevent, so the timer of
+/// (Phase 7 `drm`: a display plug or unplug). `net` brings netdev add, remove
+/// and rename; carrier and speed changes send no uevent, so the timer of
 /// [`usbeehive::net::next_refresh`] covers those. `power_supply` follows the
 /// battery and the AC supplies (D-12); a capacity tick alone signals nothing.
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply"];
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply", "drm"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -333,8 +333,11 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn daemon_watches_usb_typec_net_and_power_supply() {
-        assert_eq!(DAEMON_SUBSYSTEMS, ["usb", "typec", "net", "power_supply"]);
+    fn daemon_watches_usb_typec_net_power_supply_and_drm() {
+        assert_eq!(
+            DAEMON_SUBSYSTEMS,
+            ["usb", "typec", "net", "power_supply", "drm"]
+        );
     }
 
     #[test]

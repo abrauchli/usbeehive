@@ -54,6 +54,8 @@ pub mod battery;
 pub mod bos;
 pub mod cable;
 pub mod diagnostic;
+pub mod display;
+pub mod edid;
 pub mod net;
 pub mod pd;
 pub mod power;

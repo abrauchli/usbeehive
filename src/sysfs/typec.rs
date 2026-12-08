@@ -245,18 +245,34 @@ fn read_altmodes(owner_dir: &Path) -> Vec<TypeCAltMode> {
         let active = reader::read_attr(sub.join("active"))
             .map(|s| matches!(s.as_str(), "yes" | "1"))
             .unwrap_or(false);
-        indexed.push((
-            tail.parse().unwrap_or(u64::MAX),
-            TypeCAltMode {
-                svid: (svid & 0xFFFF) as u16,
-                mode,
-                active,
-            },
-        ));
+        let svid = (svid & 0xFFFF) as u16;
+        let mut altmode = TypeCAltMode {
+            svid,
+            mode,
+            active,
+            ..Default::default()
+        };
+        if svid == 0xFF01 {
+            read_displayport_group(&sub.join("displayport"), &mut altmode);
+        }
+        indexed.push((tail.parse().unwrap_or(u64::MAX), altmode));
     }
     // `subdirs` sorts by name, which puts `.10` before `.2`.
     indexed.sort_by_key(|(i, _)| *i);
     indexed.into_iter().map(|(_, a)| a).collect()
+}
+
+/// Fill the DisplayPort facts of a `0xFF01` altmode from its `displayport/`
+/// attribute group (kernel
+/// `Documentation/ABI/testing/sysfs-driver-typec-displayport`):
+/// `pin_assignment` and `configuration` bracket the active choice
+/// (`C [D]`, `USB [source] sink`), `hpd` is `1` or `0`. A missing group or
+/// attribute leaves the field `None`.
+fn read_displayport_group(dp: &Path, altmode: &mut TypeCAltMode) {
+    altmode.dp_pin_assignment =
+        reader::read_bracketed(dp.join("pin_assignment")).map(|b| b.selected);
+    altmode.dp_configuration = reader::read_bracketed(dp.join("configuration")).map(|b| b.selected);
+    altmode.dp_hpd = reader::read_int(dp.join("hpd")).map(|v| v != 0);
 }
 
 fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
@@ -461,14 +477,64 @@ mod tests {
                     svid: 0xFF01,
                     mode: 1,
                     active: true,
+                    ..Default::default()
                 },
                 TypeCAltMode {
                     svid: 0x8087,
                     mode: 1,
                     active: false,
+                    ..Default::default()
                 },
             ]
         );
+    }
+
+    fn write_dp_group(altmode_dir: &Path, pin: &str, configuration: &str, hpd: &str) {
+        let dp = altmode_dir.join("displayport");
+        std::fs::create_dir_all(&dp).unwrap();
+        std::fs::write(dp.join("pin_assignment"), format!("{pin}\n")).unwrap();
+        std::fs::write(dp.join("configuration"), format!("{configuration}\n")).unwrap();
+        std::fs::write(dp.join("hpd"), format!("{hpd}\n")).unwrap();
+    }
+
+    #[test]
+    fn displayport_group_read_for_ff01() {
+        let d = reader::tempdir_lite::TmpDir::new("typec-dp-group");
+        let partner = d.path().join("port0-partner");
+        let dp = partner.join("port0-partner.0");
+        write_altmode(&dp, "ff01", "yes");
+        write_dp_group(&dp, "C [D]", "USB [source] sink", "1");
+        let modes = read_altmodes(&partner);
+        assert_eq!(modes[0].dp_pin_assignment.as_deref(), Some("D"));
+        assert_eq!(modes[0].dp_configuration.as_deref(), Some("source"));
+        assert_eq!(modes[0].dp_hpd, Some(true));
+    }
+
+    #[test]
+    fn displayport_hpd_zero_reads_false() {
+        let d = reader::tempdir_lite::TmpDir::new("typec-dp-hpd0");
+        let partner = d.path().join("port0-partner");
+        let dp = partner.join("port0-partner.0");
+        write_altmode(&dp, "ff01", "yes");
+        write_dp_group(&dp, "[C] D", "[USB] source sink", "0");
+        let modes = read_altmodes(&partner);
+        assert_eq!(modes[0].dp_hpd, Some(false));
+        assert_eq!(modes[0].dp_configuration.as_deref(), Some("USB"));
+    }
+
+    #[test]
+    fn displayport_group_absent_or_other_svid_reads_none() {
+        let d = reader::tempdir_lite::TmpDir::new("typec-dp-none");
+        let partner = d.path().join("port0-partner");
+        write_altmode(&partner.join("port0-partner.0"), "ff01", "yes");
+        let tb = partner.join("port0-partner.1");
+        write_altmode(&tb, "8087", "yes");
+        write_dp_group(&tb, "C [D]", "USB [source] sink", "1");
+        for m in read_altmodes(&partner) {
+            assert_eq!(m.dp_pin_assignment, None, "svid {:#x}", m.svid);
+            assert_eq!(m.dp_configuration, None, "svid {:#x}", m.svid);
+            assert_eq!(m.dp_hpd, None, "svid {:#x}", m.svid);
+        }
     }
 
     #[test]

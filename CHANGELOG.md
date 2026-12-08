@@ -116,6 +116,22 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   (for example "Contract limited to 15W" becomes "Charging at up to 65W")
   and `power_in_mw`, and a charge power crossing the inferred PDO's power
   sends a Devices5 `DeviceChanged`.
+- Connected external monitors are entries with `drm:` ids
+  (`drm:card1-HDMI-A-1`) and category `display` in `--list`, the tree (a
+  "Displays" block after the USB tree), `--json` (a `display` object with
+  connector, EDID facts, top mode, live mode status and a `verdict`) and
+  Devices6. Devices5 never lists, counts, serializes or signals them
+  (DISP-02).
+- Devices6 gains the `display` section, `topology.via` on a monitor joined
+  to its Type-C port, `typec.dp_lanes` / `typec.dp_pin_assignment`, the
+  `display` verdict family, the `not_live` live-mode status (table 4.35) and
+  the `Features` names `display`, `verdict:display` and, when built with
+  it, `drm` (DISP-01..03, LINK-09).
+- New CLI / JSON properties `transport.dp_lanes` and
+  `transport.dp_pin_assignment` on a Type-C port with an entered
+  DisplayPort altmode; Devices5's frozen key allowlist leaves them out.
+  Like every `transport.*` key they join the Devices5 change fingerprint,
+  so a pin change fires Devices5 `DeviceChanged` on the port (LINK-09).
 
 ### Added
 
@@ -257,7 +273,71 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `net` uevents and re-reads every 5 s while a USB network adapter is
   present, since the kernel sends no uevent on carrier or speed changes.
 
+- **External monitors (DISP-01, DISP-02).** Each connected external DRM
+  connector (DP, HDMI, DVI, VGA, USB; never eDP, LVDS or DSI panels) is a
+  `display` entry with the EDID monitor name, PnP id, EDID version and top
+  mode. A DisplayPort alt-mode monitor joins its Type-C port through the
+  kernel's `typec_connector` link, else when exactly one DP connector and
+  one entered DP port exist. Library: `display` (`DisplayInfo`,
+  `DrmConnector`, `LiveMode`, `summaries`), `Sysfs::drm_connectors`,
+  `Category::Display`, `DeviceSummary.display`, `Snapshot.displays`.
+
+- **EDID parsers (DISP-01).** `usbeehive::edid` parses the base block, CTA-861
+  and DisplayID 1.x/2.0 extensions, ported from WhatCable's Swift port of
+  edid-decode; `EdidInfo::top_mode` picks the monitor's best mode. The raw
+  bytes, and with them the serial number, never leave the reader. See
+  `THIRD_PARTY_NOTICES.md`.
+
+- **`display` verdict family (DISP-03).** `fine` when the live mode reaches
+  the top mode, `below_monitor_maximum` when it does not, `adapter_limit`
+  when the port runs DisplayPort on 2 lanes (pin D) and the top mode needs
+  more than 2 HBR3 lanes carry, `unknown_mode` when the live mode was not
+  read. `adapter_limit` needs the kernel's `typec_connector` link (a guessed
+  join gives `below_monitor_maximum`), and its culprit is `adapter` only
+  when the partner declares itself an Alternate Mode Adapter, else
+  `unknown` (a USB-C monitor may pick pin D itself). No display verdict
+  names the cable.
+
+- **`drm` feature (off by default).** Reads the live mode with read-only
+  KMS ioctls on `/dev/dri/cardN`: no root, DRM master dropped at once,
+  never a forced connector probe. Refusal reads `not_permitted`; a monitor
+  no pipe drives reads `not_driven`; replayed trees (`--sysfs-root`) read
+  `not_live` with or without the feature. When no display server holds the
+  card (a text console, a headless box) the read stays `unknown` and the
+  card is left alone for a minute: closing it there runs the kernel's
+  last-close console restore, so that happens at most once a minute per
+  card.
+
+- **DisplayPort lane count (LINK-09).** `TypeCAltMode::dp_lanes` reads 4
+  for pin C/E and 2 for pin D on an entered, configured DP altmode.
+
+- **`THIRD_PARTY_NOTICES.md`** with the edid-decode (MIT) and WhatCable
+  lineage of `src/edid/`.
+
 ### Changed
+
+- **`TypeCAltMode` gains public fields (breaking, for 0.13).**
+  `dp_pin_assignment`, `dp_configuration` and `dp_hpd`; a struct literal
+  outside the crate must add them (or use `..Default::default()`).
+
+- **Display entries change three public types (breaking, for 0.13).**
+  `Category` is an exhaustive enum and gains `Display`, so an exhaustive
+  `match` on it outside the crate needs a new arm. `DeviceSummary` gains the
+  public field `display` and `Snapshot` gains `displays`; a struct literal
+  of either outside the crate must add them (`Snapshot` also takes
+  `..Default::default()`).
+
+- **The daemon watches the `drm` subsystem**, so monitor hotplug refreshes
+  the snapshot. The live mode updates on hotplug and `Refresh` only: a
+  resolution change alone sends no uevent.
+
+- **`libc` floor is 0.2.172** (for `libc::_IOWR`, used by the `drm`
+  feature).
+
+- **The top mode is the native picture's best mode.** Among modes with the
+  preferred mode's width and height (when any exist), rather than the
+  largest scaler-accepted format, so an ultrawide does not report a 4K TV
+  mode (D-05a).
 
 - **`transport.dp_altmode` and `transport.tb` mean "entered".** They now
   fire only when the kernel reports that altmode `active`; an offered but

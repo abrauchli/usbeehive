@@ -1102,7 +1102,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     let features = usbeehive::dbus::v6::FEATURES;
     let mut expected = vec![
         "identity", "link", "topology", "power", "typec", "cable", "trust", "network", "kernel",
-        "battery", "verdicts",
+        "battery", "display", "verdicts",
     ];
     // The capability name exists only in builds with the feature.
     if cfg!(feature = "ethtool") {
@@ -1113,6 +1113,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
         "verdict:data_rate",
         "verdict:network",
         "verdict:hub_power",
+        "verdict:display",
     ]);
     assert_eq!(features, expected.as_slice());
     // Every section an entry carries is listed.
@@ -1121,6 +1122,196 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             assert!(features.contains(&name.as_str()), "{name} not in Features");
         }
     }
+    // The property adds the `drm` capability exactly when built with it.
+    let names = usbeehive::dbus::v6::feature_names();
+    assert_eq!(names.contains(&"drm"), cfg!(feature = "drm"), "{names:?}");
+    assert_eq!(&names[..features.len()], features);
+}
+
+// --- DisplayPort lanes (LINK-09) -------------------------------------------
+
+/// `port0` with a partner whose DisplayPort altmode is entered, pin D
+/// bracketed, and the given `displayport/configuration`.
+fn write_dp_partner(root: &Path, configuration: &str) {
+    write_typec_port(
+        root,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+        ],
+    );
+    write_typec_partner(root, "port0", "device", &[]);
+    write_partner_altmode(root, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(root, "port0", 0, "C [D]", configuration, Some("1"));
+}
+
+fn write_dp_partner_source(root: &Path) {
+    write_dp_partner(root, "USB [source] sink");
+}
+
+fn write_dp_partner_usb(root: &Path) {
+    write_dp_partner(root, "[USB] source sink");
+}
+
+#[test]
+fn dp_lanes_on_entered_pin_d() {
+    let root = TempRoot::new("dbus6-dp-lanes");
+    let iface = iface_over(&root, write_dp_partner_source);
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert_eq!(uint(&typec["dp_lanes"]), 2);
+    assert_eq!(string(&typec["dp_pin_assignment"]), "d");
+}
+
+#[test]
+fn dp_lanes_absent_when_configuration_is_usb() {
+    let root = TempRoot::new("dbus6-dp-usb");
+    let iface = iface_over(&root, write_dp_partner_usb);
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert!(!typec.contains_key("dp_lanes"), "{typec:?}");
+    assert!(!typec.contains_key("dp_pin_assignment"), "{typec:?}");
+}
+
+// --- External monitors (DISP-01, DISP-02) -----------------------------------
+
+/// The adapter-behind-hub tree plus a Samsung LS34A650U on `card1-HDMI-A-1`.
+fn write_hub_and_hdmi_monitor(root: &Path) {
+    write_adapter_behind_usb2_hub(root);
+    write_drm_connector(
+        root,
+        "card1-HDMI-A-1",
+        "connected",
+        Some(&samsung_edid()),
+        Some(129),
+    );
+}
+
+fn double(v: &OwnedValue) -> f64 {
+    f64::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+#[test]
+fn display_entry_has_identity_and_display_sections() {
+    let root = TempRoot::new("dbus6-display");
+    let iface = iface_over(&root, write_hub_and_hdmi_monitor);
+    let e = entry_by_id(&iface, "drm:card1-HDMI-A-1");
+    assert_eq!(e.category, "display");
+    assert_eq!(e.status, "connected");
+    assert_eq!(e.headline, "LS34A650U");
+    assert_eq!(e.icon, "video-display");
+
+    let identity = section(&e, "identity");
+    assert_eq!(string(&identity["product"]), "LS34A650U");
+    for key in ["device_class", "vendor_id", "product_id", "vendor"] {
+        assert!(!identity.contains_key(key), "{key}: {identity:?}");
+    }
+
+    let display = section(&e, "display");
+    assert_eq!(string(&display["connector"]), "HDMI-A-1");
+    assert_eq!(string(&display["connector_type"]), "hdmi_a");
+    assert_eq!(string(&display["pnp_id"]), "SAM");
+    assert_eq!(string(&display["edid_version"]), "1.3");
+    assert_eq!(uint(&display["max_width_px"]), 3440);
+    assert_eq!(uint(&display["max_height_px"]), 1440);
+    assert_eq!(display["max_refresh_hz"].value_signature().to_string(), "d");
+    assert!((double(&display["max_refresh_hz"]) - 99.98).abs() < 0.01);
+    assert_eq!(string(&display["live_mode_status"]), "not_live");
+    for key in ["live_width_px", "live_height_px", "live_refresh_hz"] {
+        assert!(!display.contains_key(key), "{key}: {display:?}");
+    }
+    // No Type-C join on HDMI: no topology section.
+    assert!(!e.sections.contains_key("topology"), "{:?}", e.sections);
+}
+
+/// D-13a: a replayed tree never reads the live mode, so the display
+/// verdict is `unknown_mode` with the top mode as facts.
+#[test]
+fn display_entry_carries_an_unknown_mode_verdict_when_replayed() {
+    let root = TempRoot::new("dbus6-display-verdict");
+    let iface = iface_over(&root, write_hub_and_hdmi_monitor);
+    let e = entry_by_id(&iface, "drm:card1-HDMI-A-1");
+    let v = verdict_of(&e, "display").expect("display verdict");
+    assert_eq!(string(&v["code"]), "unknown_mode");
+    assert_eq!(string(&v["severity"]), "info");
+    assert_eq!(string(&v["culprit"]), "unknown");
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["max_width_px"]), 3440);
+    assert_eq!(uint(&facts["max_height_px"]), 1440);
+    assert!((double(&facts["max_refresh_hz"]) - 99.98).abs() < 0.01);
+    assert!(!facts.contains_key("live_width_px"), "{facts:?}");
+    assert!(string(&v["detail"]).contains("captured tree"));
+    assert_eq!(uint(&v["since_generation"]), 1);
+}
+
+/// D-08: Devices5 lists, serializes and counts no display entry.
+#[test]
+fn devices5_ignores_displays() {
+    let root = TempRoot::new("dbus6-devices5-display");
+    let iface = iface_over(&root, write_hub_and_hdmi_monitor);
+    // The Devices6 view does carry it.
+    assert!(iface.entries().iter().any(|e| e.id.starts_with("drm:")));
+
+    let v5 = usbeehive::dbus::DevicesIface {
+        state: iface.state.clone(),
+    };
+    let entries = v5.snapshot_entries();
+    assert!(!entries.is_empty());
+    assert!(
+        entries.iter().all(|e| !e.id.starts_with("drm:")),
+        "{entries:?}"
+    );
+    let json = v5.snapshot_json_string().unwrap();
+    assert!(!json.contains("drm:"), "{json}");
+    assert!(!json.contains("\"display\""), "{json}");
+    assert!(!json.contains("LS34A650U"), "{json}");
+    assert!(!json.contains("\"Display\""), "{json}");
+
+    // Same count Devices5 had before Phase 7 (`DeviceCount` and `Refresh`
+    // count through the same filter, unit-tested in src/dbus/v5.rs).
+    let state = iface.state.lock().unwrap();
+    let all = state.manager.devices().len();
+    assert_eq!(entries.len(), all - 1);
+}
+
+/// `port0` with pin C entered and a Samsung monitor on `card0-DP-1`, which
+/// the kernel's `typec_connector` link pairs with `port0`.
+fn write_dp_monitor_on_port0(root: &Path) {
+    write_typec_port(
+        root,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+        ],
+    );
+    write_typec_partner(root, "port0", "device", &[]);
+    write_partner_altmode(root, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(root, "port0", 0, "[C] D E", "USB [source] sink", Some("1"));
+    write_drm_connector(
+        root,
+        "card0-DP-1",
+        "connected",
+        Some(&samsung_edid()),
+        Some(98),
+    );
+    link_drm_typec(root, "card0-DP-1", "port0");
+}
+
+#[test]
+fn display_on_typec_has_topology_via() {
+    let root = TempRoot::new("dbus6-display-via");
+    let iface = iface_over(&root, write_dp_monitor_on_port0);
+    let e = entry_by_id(&iface, "drm:card0-DP-1");
+    let topology = section(&e, "topology");
+    assert_eq!(string(&topology["via"]), "typec:port0");
+    assert_eq!(topology.len(), 1, "{topology:?}");
+    assert_eq!(
+        string(&section(&e, "display")["connector_type"]),
+        "displayport"
+    );
+    // The port itself reports the lanes the display runs on.
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert_eq!(uint(&typec["dp_lanes"]), 4);
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //! | `<scenario>.tree.txt` | `usbeehive --sysfs-root <root>` (default tree) |
 //! | `<scenario>.list.txt` | `usbeehive --list` |
 //! | `<scenario>.json` | `usbeehive --json` |
-//! | `<scenario>.model.json` | in-process `serde_json::to_string_pretty(mgr.devices())`, the D-Bus `SnapshotJson` payload |
+//! | `<scenario>.model.json` | in-process `mgr.devices()` without `display` entries, pretty-printed: the Devices5 `SnapshotJson` payload (a `dbus` build checks it against `DevicesIface::snapshot_json_string`) |
 //!
 //! Scenarios with hostile device strings also pin `<scenario>.list-raw.txt`
 //! (`--list --raw`) and `<scenario>.json-raw.json` (`--json --raw`). Each view
@@ -102,6 +102,10 @@ const SCENARIOS: &[&str] = &[
     "dfp_host_partner",
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
+    "dp_altmode_pin_d_two_lanes",
+    "dp_altmode_pin_unconfigured",
+    "display_hdmi_monitor",
+    "display_dp_altmode_via_typec_link",
     "hostile_strings",
     "net_2g5_on_usb2_port",
     "net_1g_on_5g_link",
@@ -159,13 +163,55 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
     out.stdout
 }
 
-/// The in-process model snapshot: exactly what D-Bus `SnapshotJson` returns.
+/// The in-process model snapshot: what D-Bus `SnapshotJson` returns,
+/// pretty-printed. Devices5 is frozen and never lists display entries
+/// (D-08), so neither does this view. With the `dbus` feature the filter
+/// here is checked against the real one, so a regression in Devices5's own
+/// filter cannot hide behind this copy.
 fn model_json(root: &Path) -> Vec<u8> {
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
     mgr.refresh();
-    let mut s = serde_json::to_string_pretty(mgr.devices()).expect("summaries serialize");
+    let devices: Vec<&usbeehive::DeviceSummary> = mgr
+        .devices()
+        .iter()
+        .filter(|s| s.category != usbeehive::Category::Display)
+        .collect();
+    // Devices5 additionally clears the later `battery` and `charging`
+    // fields (D-17), which the model view and `--json` keep.
+    #[cfg(feature = "dbus")]
+    {
+        let frozen: Vec<usbeehive::DeviceSummary> = devices
+            .iter()
+            .map(|s| {
+                let mut s = (*s).clone();
+                s.battery = None;
+                s.charging = None;
+                s
+            })
+            .collect();
+        assert_eq!(
+            serde_json::to_string(&frozen).expect("summaries serialize"),
+            devices5_snapshot_json(root),
+            "the model view must match Devices5 SnapshotJson"
+        );
+    }
+    let mut s = serde_json::to_string_pretty(&devices).expect("summaries serialize");
     s.push('\n');
     s.into_bytes()
+}
+
+/// The real Devices5 `SnapshotJson` payload over `root`.
+#[cfg(feature = "dbus")]
+fn devices5_snapshot_json(root: &Path) -> String {
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    mgr.refresh();
+    let state = usbeehive::dbus::State::new(mgr);
+    let iface = usbeehive::dbus::DevicesIface {
+        state: std::sync::Arc::new(std::sync::Mutex::new(state)),
+    };
+    iface
+        .snapshot_json_string()
+        .expect("SnapshotJson serializes")
 }
 
 /// True for a scalar that must never appear raw in a golden: C0 except LF,
@@ -1205,6 +1251,53 @@ fn altmode_dp_active_tb_advertised() {
     render_scenario("altmode_dp_active_tb_advertised", r, false);
 }
 
+/// A USB-C dock or adapter that keeps USB 3 data next to DisplayPort, so it
+/// picks pin assignment D: two DisplayPort lanes, the other two SuperSpeed
+/// pairs stay with USB (LINK-09).
+#[test]
+fn dp_altmode_pin_d_two_lanes() {
+    let root = TempRoot::new("golden-dp_altmode_pin_d_two_lanes");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(r, "port0", 0, "C [D]", "USB [source] sink", Some("1"));
+    render_scenario("dp_altmode_pin_d_two_lanes", r, false);
+}
+
+/// The kernel ABI lets a pin assignment be chosen before the connector is
+/// configured: the DisplayPort altmode is entered and pin C is bracketed,
+/// but `configuration` still reads `[USB]`, so no lane count shows (the
+/// bracketed pin alone is not enough).
+#[test]
+fn dp_altmode_pin_unconfigured() {
+    let root = TempRoot::new("golden-dp_altmode_pin_unconfigured");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(r, "port0", 0, "[C] D", "[USB] source sink", None);
+    render_scenario("dp_altmode_pin_unconfigured", r, false);
+}
+
 /// A malicious USB device whose descriptor strings carry an OSC title escape,
 /// a clear-screen plus forged row, a C1 CSI and bidi overrides. The Type-C
 /// partner has no identity, so the port subtitle comes from these strings.
@@ -1467,4 +1560,73 @@ fn net_behind_usb2_hub() {
         "2-1.1:1.0",
     );
     render_scenario("net_behind_usb2_hub", r, false);
+}
+
+/// A desktop with one USB keyboard and a Samsung LS34A650U ultrawide on
+/// HDMI (DISP-02): the monitor is its own display entry after the USB tree.
+/// The laptop's internal eDP panel and a disconnected DP connector are not
+/// listed, nor are the card node, the render node and the `version` file.
+#[test]
+fn display_hdmi_monitor() {
+    let root = TempRoot::new("golden-display_hdmi_monitor");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x046D,
+        product: 0xC31C,
+        product_name: "USB Keyboard",
+        manufacturer: "Logitech",
+        serial: "",
+        speed_mbps: 12,
+        max_power_ma: 90,
+        version: " 1.10",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x03,
+            sub_class: 1,
+            protocol: 1,
+            driver: "usbhid",
+        }],
+    }
+    .write(r);
+    fs::create_dir_all(r.join("class/drm/card1")).unwrap();
+    fs::create_dir_all(r.join("class/drm/renderD128")).unwrap();
+    fs::write(r.join("class/drm/version"), "drm 1.1.0 20060810\n").unwrap();
+    let edid = samsung_edid();
+    write_drm_connector(r, "card1-HDMI-A-1", "connected", Some(&edid), Some(129));
+    write_drm_connector(r, "card1-eDP-1", "connected", Some(&edid), Some(95));
+    write_drm_connector(r, "card1-DP-1", "disconnected", None, Some(110));
+    render_scenario("display_hdmi_monitor", r, false);
+}
+
+/// A USB-C monitor (or a USB-C to DisplayPort adapter) on a laptop whose
+/// firmware pairs the DRM connector with its Type-C port: the kernel's
+/// `typec_connector` link joins `card0-DP-1` to `port0`, whose DisplayPort
+/// altmode runs pin assignment C on all four lanes (DISP-02, D-10a).
+#[test]
+fn display_dp_altmode_via_typec_link() {
+    let root = TempRoot::new("golden-display_dp_altmode_via_typec_link");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(r, "port0", 0, "[C] D E", "USB [source] sink", Some("1"));
+    let edid = samsung_edid();
+    write_drm_connector(r, "card0-DP-1", "connected", Some(&edid), Some(98));
+    link_drm_typec(r, "card0-DP-1", "port0");
+    render_scenario("display_dp_altmode_via_typec_link", r, false);
 }

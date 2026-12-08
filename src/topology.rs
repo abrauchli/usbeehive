@@ -26,6 +26,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::display::DisplayJoin;
 use crate::power::PowerDeliveryPort;
 use crate::thunderbolt::ThunderboltRouter;
 use crate::typec::TypeCPort;
@@ -278,13 +279,10 @@ impl<'a> Topology<'a> {
 
     // DRM joins
     //
-    // The DRM connector join (a DisplayPort or HDMI connector to the Type-C
-    // port or dock carrying it) is owned by Phase 7 (DISP-01). Its input is
-    // the DRM connector reader, which is a Phase 7 deliverable: no DRM struct
-    // exists before it, so this section has no accessor yet. Phase 7 adds the
-    // connector slice to `build` and its accessors here. Connector locations
-    // from ACPI `_PLD` are firmware facts and follow the module rule: they
-    // attach facts and never name a culprit.
+    // The DRM connector join (a DisplayPort connector to the Type-C port
+    // carrying it) is the free function `typec_port_for_display` in the
+    // "Display joins" section below: display summaries are built outside
+    // `build_summaries` (D-09), so the join takes the connector list itself.
 }
 
 /// Split a Thunderbolt router name `<domain>-<hex route>` into its domain
@@ -305,6 +303,204 @@ fn parse_tb_route(name: &str) -> Option<(u32, u64)> {
 /// Number of hops in a route: bytes up to the highest non-zero one.
 fn route_depth(hops: u64) -> u32 {
     (64 - hops.leading_zeros()).div_ceil(8)
+}
+
+// ---------------------------------------------------------------------
+// Display joins (Phase 7, DISP-02)
+// ---------------------------------------------------------------------
+
+/// The Type-C port an external monitor hangs off, when that is known
+/// (D-10, D-10a).
+///
+/// 1. The kernel's `typec_connector` link in the connector directory
+///    ([`crate::display::DrmConnector::typec_link`]) names the port; `None` when no port of
+///    that name exists.
+/// 2. Without a link on `connector`, a link on any other connector in `all`
+///    means the firmware pairs connectors and this one is not paired:
+///    `None`.
+/// 3. Otherwise a heuristic joins only the unambiguous case: `connector` is
+///    the only `DP` connector in `all`, and exactly one port's partner has
+///    an entered DisplayPort altmode (SVID 0xFF01, active, configuration
+///    present and not `USB`, `hpd` not low when the kernel exposes it).
+///
+/// The heuristic can still mis-join a native DisplayPort monitor to a
+/// USB-C DisplayPort partner whose monitor is off when the kernel exposes
+/// no `hpd`. A heuristic join therefore only adds `topology.via` and the
+/// lane count to the display; the `display` verdict's `adapter_limit` needs
+/// a kernel link ([`typec_join_for_display`] says which join it was), and no
+/// verdict names the port as a culprit.
+pub fn typec_port_for_display<'a>(
+    connector: &crate::display::DrmConnector,
+    all: &[crate::display::DrmConnector],
+    ports: &'a [TypeCPort],
+) -> Option<&'a TypeCPort> {
+    typec_join_for_display(connector, all, ports).map(|(port, _)| port)
+}
+
+/// [`typec_port_for_display`] with how the join was made: step 1 is
+/// [`DisplayJoin::KernelLink`], step 3 [`DisplayJoin::Heuristic`].
+pub fn typec_join_for_display<'a>(
+    connector: &crate::display::DrmConnector,
+    all: &[crate::display::DrmConnector],
+    ports: &'a [TypeCPort],
+) -> Option<(&'a TypeCPort, DisplayJoin)> {
+    if let Some(link) = &connector.typec_link {
+        return ports
+            .iter()
+            .find(|p| &p.port_name == link)
+            .map(|p| (p, DisplayJoin::KernelLink));
+    }
+    if all.iter().any(|c| c.typec_link.is_some()) {
+        return None;
+    }
+    let is_dp = |c: &crate::display::DrmConnector| c.connector_type == "DP";
+    if !is_dp(connector) || all.iter().filter(|c| is_dp(c)).count() != 1 {
+        return None;
+    }
+    let mut entered = ports.iter().filter(|p| {
+        p.partner
+            .as_ref()
+            .is_some_and(|partner| partner.altmodes.iter().any(dp_entered_with_sink))
+    });
+    match (entered.next(), entered.next()) {
+        (Some(port), None) => Some((port, DisplayJoin::Heuristic)),
+        _ => None,
+    }
+}
+
+/// An entered, configured DisplayPort altmode whose hot-plug detect is not
+/// low (07-RESEARCH Pitfall 5).
+fn dp_entered_with_sink(a: &crate::typec::TypeCAltMode) -> bool {
+    a.svid == 0xFF01
+        && a.active
+        && a.dp_configuration
+            .as_deref()
+            .is_some_and(|c| !c.eq_ignore_ascii_case("usb"))
+        && a.dp_hpd != Some(false)
+}
+
+#[cfg(test)]
+mod display_join_tests {
+    use super::*;
+    use crate::display::{DrmConnector, LiveMode};
+    use crate::typec::{TypeCAltMode, TypeCPartner};
+
+    fn conn(name: &str, link: Option<&str>) -> DrmConnector {
+        let (kind, connector) = crate::display::split_connector_name(name).unwrap();
+        DrmConnector {
+            name: name.into(),
+            connector_type: kind.into(),
+            connector: connector.into(),
+            connector_id: None,
+            enabled: None,
+            edid: None,
+            typec_link: link.map(str::to_string),
+            live: LiveMode::NotLive,
+        }
+    }
+
+    fn dp_mode(configuration: &str, hpd: Option<bool>) -> TypeCAltMode {
+        TypeCAltMode {
+            svid: 0xFF01,
+            mode: 1,
+            active: true,
+            dp_pin_assignment: Some("C".into()),
+            dp_configuration: Some(configuration.into()),
+            dp_hpd: hpd,
+        }
+    }
+
+    fn port(name: &str, modes: Vec<TypeCAltMode>) -> TypeCPort {
+        TypeCPort {
+            port_name: name.into(),
+            partner: Some(TypeCPartner {
+                altmodes: modes,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn joined<'a>(
+        c: &DrmConnector,
+        all: &[DrmConnector],
+        ports: &'a [TypeCPort],
+    ) -> Option<&'a str> {
+        typec_port_for_display(c, all, ports).map(|p| p.port_name.as_str())
+    }
+
+    #[test]
+    fn link_wins_over_the_heuristic() {
+        let all = [
+            conn("card0-DP-1", Some("port0")),
+            conn("card0-DP-2", None),
+            conn("card0-HDMI-A-1", None),
+        ];
+        let ports = [
+            port("port0", vec![]),
+            port("port1", vec![dp_mode("source", Some(true))]),
+        ];
+        assert_eq!(joined(&all[0], &all, &ports), Some("port0"));
+        assert_eq!(
+            typec_join_for_display(&all[0], &all, &ports).map(|(_, j)| j),
+            Some(DisplayJoin::KernelLink)
+        );
+        // A link to a port that does not exist joins nothing.
+        let dangling = [conn("card0-DP-1", Some("port9"))];
+        assert_eq!(joined(&dangling[0], &dangling, &ports), None);
+    }
+
+    #[test]
+    fn another_connectors_link_disables_the_heuristic() {
+        let all = [
+            conn("card0-DP-1", None),
+            conn("card1-HDMI-A-1", Some("port1")),
+        ];
+        let ports = [port("port0", vec![dp_mode("source", Some(true))])];
+        assert_eq!(joined(&all[0], &all, &ports), None);
+    }
+
+    #[test]
+    fn one_dp_connector_and_one_entered_port_join() {
+        let all = [conn("card0-DP-1", None), conn("card0-HDMI-A-1", None)];
+        let ports = [
+            port("port0", vec![]),
+            port("port1", vec![dp_mode("source", Some(true))]),
+        ];
+        assert_eq!(joined(&all[0], &all, &ports), Some("port1"));
+        assert_eq!(
+            typec_join_for_display(&all[0], &all, &ports).map(|(_, j)| j),
+            Some(DisplayJoin::Heuristic)
+        );
+        // No hpd attribute is not "low".
+        let ports = [port("port0", vec![dp_mode("source", None)])];
+        assert_eq!(joined(&all[0], &all, &ports), Some("port0"));
+        // The HDMI connector never joins by heuristic.
+        assert_eq!(joined(&all[1], &all, &ports), None);
+    }
+
+    #[test]
+    fn ambiguity_or_a_low_hpd_joins_nothing() {
+        let one = [conn("card0-DP-1", None)];
+        let two_dp = [conn("card0-DP-1", None), conn("card0-DP-2", None)];
+        let entered = |n: &str| port(n, vec![dp_mode("source", Some(true))]);
+        assert_eq!(joined(&two_dp[0], &two_dp, &[entered("port0")]), None);
+        assert_eq!(
+            joined(&one[0], &one, &[entered("port0"), entered("port1")]),
+            None
+        );
+        let hpd_low = [port("port0", vec![dp_mode("source", Some(false))])];
+        assert_eq!(joined(&one[0], &one, &hpd_low), None);
+        let usb = [port("port0", vec![dp_mode("USB", Some(true))])];
+        assert_eq!(joined(&one[0], &one, &usb), None);
+        let mut inactive = dp_mode("source", Some(true));
+        inactive.active = false;
+        assert_eq!(
+            joined(&one[0], &one, &[port("port0", vec![inactive])]),
+            None
+        );
+        assert_eq!(joined(&one[0], &one, &[]), None);
+    }
 }
 
 #[cfg(test)]

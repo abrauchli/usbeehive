@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::battery::{BatteryHold, BatteryState};
 use crate::cable::CableInfo;
 use crate::diagnostic::Bottleneck;
+use crate::display::{self, DrmConnector, LiveMode};
 use crate::net::NetAdapter;
 use crate::power::PowerDeliveryPort;
 use crate::summary::distrusted_ucsi_reading;
@@ -30,10 +31,13 @@ pub struct Snapshot {
     pub pd_ports: Vec<PowerDeliveryPort>,
     /// Thunderbolt / USB4 routers observed in `/sys/bus/thunderbolt/devices/`.
     pub thunderbolt_routers: Vec<ThunderboltRouter>,
-    /// Plain-English summaries (one per non-root-hub device + one per Type-C port).
+    /// Plain-English summaries (one per non-root-hub device + one per Type-C
+    /// port + one per connected external monitor).
     pub summaries: Vec<DeviceSummary>,
     /// USB Ethernet interfaces observed in `/sys/class/net/`.
     pub net_adapters: Vec<NetAdapter>,
+    /// Connected external DRM connectors observed in `/sys/class/drm/`.
+    pub displays: Vec<DrmConnector>,
 }
 
 /// What changed between two [`Snapshot`]s.
@@ -413,7 +417,7 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
         .join(",");
 
     format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{}",
+        "{:?}|{:?}|{}|{}|{}|{}|{}{}",
         s.status,
         s.power.power_role,
         s.link_speed_mbps,
@@ -421,6 +425,46 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
         s.primary_driver,
         active_pdo,
         props_str,
+        s.display
+            .as_ref()
+            .map(display_fingerprint)
+            .unwrap_or_default(),
+    )
+}
+
+/// The display facts a Devices6 `changed` covers (WR-01): which monitor
+/// (EDID identity and top mode), the live mode and its status, and the
+/// Type-C join with its lanes. Every other field of a display entry is
+/// constant, so without these a display never changes. Modes go in as the
+/// `display.*_mode` property text (refresh to two decimals); the live
+/// refresh comes from integer KMS timings, so it does not jitter between
+/// reads.
+fn display_fingerprint(d: &crate::display::DisplayInfo) -> String {
+    let mode = |w: u32, h: u32, hz: f64| format!("{w}x{h}@{hz:.2}");
+    let live = match d.live {
+        LiveMode::Read {
+            width_px,
+            height_px,
+            refresh_hz,
+        } => mode(width_px, height_px, refresh_hz),
+        _ => String::new(),
+    };
+    let top = d
+        .top_mode
+        .map(|t| mode(t.width_px, t.height_px, t.refresh_hz))
+        .unwrap_or_default();
+    format!(
+        "|display={:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{}",
+        d.pnp_id,
+        d.monitor_name,
+        d.edid_version,
+        top,
+        d.live.status_token(),
+        live,
+        d.typec_port_id,
+        d.dp_lanes,
+        d.typec_join,
+        d.dp_partner_is_adapter,
     )
 }
 
@@ -544,6 +588,10 @@ impl DeviceManager {
         let supplies = self.sysfs.power_supplies();
         let mut net_adapters = self.sysfs.usb_net_adapters();
         carry_link_maxima(&mut net_adapters, &self.snapshot.net_adapters);
+        let mut displays = self.sysfs.drm_connectors();
+        for c in &mut displays {
+            c.live = live_mode_for(&self.sysfs, c);
+        }
         RawRead {
             usb_devices: self.sysfs.usb_devices(),
             typec_ports: self.sysfs.typec_ports(),
@@ -558,6 +606,7 @@ impl DeviceManager {
                 .filter_map(distrusted_ucsi_reading)
                 .collect(),
             net_adapters,
+            displays,
         }
     }
 
@@ -638,13 +687,15 @@ struct RawRead {
     ucsi_distrusted: Vec<(i32, u32)>,
     /// USB Ethernet interfaces, with the last known link maxima carried.
     net_adapters: Vec<NetAdapter>,
+    /// Connected external DRM connectors, each with its live mode resolved.
+    displays: Vec<DrmConnector>,
 }
 
 impl RawRead {
     /// The summaries of this read, with the on-battery verdict held back
     /// when `on_battery_pending`.
     fn build(&self, on_battery_pending: bool) -> Vec<DeviceSummary> {
-        build_summaries_with(
+        let mut summaries = build_summaries_with(
             &self.usb_devices,
             &self.typec_ports,
             &self.pd_ports,
@@ -656,7 +707,9 @@ impl RawRead {
                 ucsi_distrusted: &self.ucsi_distrusted,
                 net_adapters: &self.net_adapters,
             },
-        )
+        );
+        summaries.extend(display::summaries(&self.displays, &self.typec_ports));
+        summaries
     }
 
     /// The snapshot of this read with `summaries`.
@@ -668,8 +721,43 @@ impl RawRead {
             thunderbolt_routers: self.thunderbolt_routers,
             summaries,
             net_adapters: self.net_adapters,
+            displays: self.displays,
         }
     }
+}
+
+/// The live-mode outcome for a display read through `sysfs`. Only the live
+/// handle ([`Sysfs::is_live`]) ever reads the live mode, whatever the build
+/// (D-13a): the handle is checked before the `drm` feature, so replayed
+/// output (`--sysfs-root`, captures, fixtures) is identical with and
+/// without it.
+fn live_mode_for(sysfs: &Sysfs, c: &DrmConnector) -> LiveMode {
+    if !sysfs.is_live() {
+        return LiveMode::NotLive;
+    }
+    live_mode_on_sys(c)
+}
+
+/// Built without the `drm` feature: the live mode is never read.
+#[cfg(not(feature = "drm"))]
+fn live_mode_on_sys(_c: &DrmConnector) -> LiveMode {
+    LiveMode::FeatureDisabled
+}
+
+/// Built with the `drm` feature: a connector without an encoder (`enabled`
+/// reads `disabled`) is not driven, one without the sysfs `connector_id`
+/// (kernels before about 6.5) is unknown; otherwise KMS reads it on the
+/// connector's `card<N>` node.
+#[cfg(feature = "drm")]
+fn live_mode_on_sys(c: &DrmConnector) -> LiveMode {
+    if c.enabled == Some(false) {
+        return LiveMode::NotDriven;
+    }
+    let Some(id) = c.connector_id else {
+        return LiveMode::Unknown;
+    };
+    let card = c.name.split_once('-').map_or("", |(card, _)| card);
+    super::kms::read_live(card, id)
 }
 
 /// Build per-device summaries from the structured snapshot inputs. Public so
@@ -1688,6 +1776,113 @@ mod tests {
             diff.changed.contains(&expected_id),
             "link_speed change must be in changed; got {:?}",
             diff.changed
+        );
+    }
+
+    /// A one-display snapshot: the Samsung on `card0-DP-1` with `live`,
+    /// joined to `port0` with `lanes` DisplayPort lanes when given.
+    fn display_snapshot(live: LiveMode, lanes: Option<u32>) -> Snapshot {
+        let c = DrmConnector {
+            live,
+            ..drm_connector(Some(true), Some(129))
+        };
+        let mut summaries = display::summaries(&[c], &[]);
+        let d = summaries[0].display.as_mut().unwrap();
+        d.dp_lanes = lanes;
+        d.typec_port_id = lanes.map(|_| "typec:port0".to_string());
+        Snapshot {
+            summaries,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn display_changes_are_state_changed() {
+        let read = |w, h, hz| LiveMode::Read {
+            width_px: w,
+            height_px: h,
+            refresh_hz: hz,
+        };
+        let base = display_snapshot(read(2560, 1440, 59.95), Some(4));
+        let id = base.summaries[0].id();
+        assert!(base.diff(&base.clone()).is_empty());
+        // Each of these moves only display facts, so each must reach Devices6
+        // as a `changed` event.
+        let moved = [
+            display_snapshot(read(3440, 1440, 99.98), Some(4)),
+            display_snapshot(read(2560, 1440, 120.0), Some(4)),
+            display_snapshot(LiveMode::NotDriven, Some(4)),
+            display_snapshot(read(2560, 1440, 59.95), Some(2)),
+            display_snapshot(read(2560, 1440, 59.95), None),
+        ];
+        for cur in moved {
+            let diff = cur.diff(&base);
+            assert_eq!(diff.state_changed, vec![id.clone()], "{diff:?}");
+            assert!(diff.has_generation_events());
+        }
+        // A different monitor on the same connector.
+        let mut cur = base.clone();
+        cur.summaries[0].display.as_mut().unwrap().monitor_name = Some("Other".into());
+        assert_eq!(cur.diff(&base).state_changed, vec![id.clone()]);
+        // not_permitted -> not_driven: the status alone moves.
+        let a = display_snapshot(LiveMode::NotPermitted, None);
+        let b = display_snapshot(LiveMode::NotDriven, None);
+        assert_eq!(b.diff(&a).state_changed, vec![id]);
+    }
+
+    /// A connector `live_mode_for` can decide without touching `/dev`.
+    fn drm_connector(enabled: Option<bool>, connector_id: Option<u32>) -> DrmConnector {
+        DrmConnector {
+            name: "card1-HDMI-A-1".into(),
+            connector_type: "HDMI-A".into(),
+            connector: "HDMI-A-1".into(),
+            connector_id,
+            enabled,
+            edid: None,
+            typec_link: None,
+            live: LiveMode::Unknown,
+        }
+    }
+
+    #[test]
+    fn live_mode_is_not_live_on_a_replayed_handle() {
+        // The handle is checked first: a replay is not_live in every build,
+        // whatever the connector says, even when its path is `/sys`.
+        for sysfs in [Sysfs::with_root("/tmp/capture"), Sysfs::with_root("/sys")] {
+            for c in [
+                drm_connector(Some(true), Some(129)),
+                drm_connector(Some(false), None),
+            ] {
+                assert_eq!(live_mode_for(&sysfs, &c), LiveMode::NotLive);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "drm"))]
+    #[test]
+    fn live_mode_on_sys_is_feature_disabled_without_drm() {
+        let c = drm_connector(Some(true), Some(129));
+        assert_eq!(
+            live_mode_for(&Sysfs::linux(), &c),
+            LiveMode::FeatureDisabled
+        );
+    }
+
+    #[cfg(feature = "drm")]
+    #[test]
+    fn live_mode_on_sys_with_drm_decides_before_the_ioctl() {
+        let sys = Sysfs::linux();
+        assert_eq!(
+            live_mode_for(&sys, &drm_connector(Some(false), Some(129))),
+            LiveMode::NotDriven
+        );
+        assert_eq!(
+            live_mode_for(&sys, &drm_connector(Some(true), None)),
+            LiveMode::Unknown
+        );
+        assert_eq!(
+            live_mode_for(&sys, &drm_connector(None, None)),
+            LiveMode::Unknown
         );
     }
 }

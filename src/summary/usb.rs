@@ -618,6 +618,7 @@ impl DeviceSummary {
             power_delivery: None,
             cable: None,
             network,
+            display: None,
         }
     }
 }

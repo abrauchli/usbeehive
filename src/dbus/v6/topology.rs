@@ -10,6 +10,10 @@
 //! There is no `via` key: D-21 moves it to Phase 5, when `tb:` entries
 //! exist for it to point at. `tb_route` and `tb_depth` are Phase 5 too.
 //!
+//! Display entries (Phase 7) publish `via` only: the `typec:` id of the
+//! Type-C port a DisplayPort alt-mode monitor hangs off, when the join is
+//! known ([`crate::topology::typec_port_for_display`]).
+//!
 //! Every enum goes through an explicit `match` to its section 4 token
 //! (tables 4.12, 4.13). An empty string (the kernel's own `unknown`
 //! connect type included) publishes no key; any other unmapped kernel
@@ -24,7 +28,8 @@ use crate::summary::{BuildContext, DeviceSummary};
 /// `typec_port_id`, `port_id`, `peer_port_id`, `peer_port_state`,
 /// `connect_type`, and on hubs `hub_ports_total`, `hub_ports_used`,
 /// `hub_power_budget_ma`, `hub_power_committed_ma`. Type-C port entries:
-/// `usb_device_id`.
+/// `usb_device_id`. Display entries joined to a Type-C port: `via` (the
+/// port's id); an unjoined display has no section.
 pub(super) fn topology(
     s: &DeviceSummary,
     ctx: &BuildContext<'_>,
@@ -35,6 +40,12 @@ pub(super) fn topology(
         if let Some(dev) = ctx.topology.and_then(|t| t.usb_for_typec(port)) {
             put(&mut map, "usb_device_id", format!("usb:{}", dev.bus_port));
         }
+        return Some(("topology", map));
+    }
+
+    if let Some(display) = &s.display {
+        let via = display.typec_port_id.as_ref()?;
+        put(&mut map, "via", via.clone());
         return Some(("topology", map));
     }
 

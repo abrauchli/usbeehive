@@ -36,6 +36,9 @@ usbeehive/
 │   ├── verdict.rs                      # verdict envelope, Family, PRODUCERS ← always
 │   ├── net.rs                          # NetAdapter, pick_for_usb, refresh timer ← always
 │   ├── net/ethtool.rs                  # pure genetlink LINKMODES codec ← always
+│   ├── display.rs                      # DisplayInfo, DrmConnector, LiveMode ← always
+│   ├── edid/                           # pure EDID parsers ported from WhatCable ← always
+│   │                                   #   (edid-decode lineage, attribution headers)
 │   ├── summary/                        # DeviceSummary              ← always
 │   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
 │   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
@@ -47,6 +50,8 @@ usbeehive/
 │   │   ├── net.rs                      # Sysfs::usb_net_adapters (class/net)
 │   │   ├── ethtool.rs                  # rustix netlink probe ← #[cfg(feature = "ethtool")]
 │   │   ├── battery.rs                  # Sysfs::power_supplies (system battery, AC)
+│   │   ├── drm.rs                      # Sysfs::drm_connectors (class/drm)
+│   │   ├── kms.rs                      # live mode over KMS ioctls ← #[cfg(feature = "drm")]
 │   │   ├── manager.rs                  # DeviceManager + Snapshot + SnapshotDiff
 │   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
@@ -72,7 +77,7 @@ usbeehive/
 │   └── dbus_v6_interface.rs            # gated on `dbus` (Devices6)
 ├── scripts/dbus-smoke.sh               # live daemon on a private bus (dbus-run-session + gdbus)
 ├── examples/{decode_cable_vdo,cable_info,list_devices,snapshot_diff,print_changes,dbus_client}.rs
-├── CHANGELOG.md / README.md / AGENTS.md
+├── CHANGELOG.md / README.md / AGENTS.md / THIRD_PARTY_NOTICES.md
 └── .github/workflows/{ci,release}.yml
 ```
 
@@ -86,6 +91,7 @@ usbeehive/
 | `cli` | yes | `clap`, `serde_json` | `usbeehive` binary — implies `sysfs` |
 | `ethtool` | no | `rustix` (`net`) | Each USB Ethernet adapter's link modes over generic netlink, no root (`adapter_max_mbps`, `below_adapter_maximum`); live `/sys` only — implies `sysfs` |
 | `dbus` | no | `zbus`, `serde_json` | `usbeehive::dbus` module + `usbeehived` daemon publishing `org.usbeehive.Devices6` and the deprecated, frozen `org.usbeehive.Devices5` on one path — implies `watch` |
+| `drm` | no | `libc` | KMS live-mode read on `/dev/dri/cardN` for the display verdict (read-only ioctls, no root, drops DRM master at once; with no display server on the card it reads `unknown` and backs off a minute, since its close runs the kernel's last-close console restore) — implies `sysfs` |
 
 `watch` and `cli` both transitively enable `sysfs`; `dbus` enables `watch`
 (and therefore `sysfs`). Pure-decoder consumers go
@@ -95,8 +101,9 @@ usbeehive/
 
 - Rust 2021 edition, MSRV 1.85 (driven by transitive `clap_lex` requiring
   edition 2024). Crate-level `#![warn(missing_docs)]`,
-  `#![deny(unsafe_code)]` (the watch module re-allows unsafe locally to
-  call `libc::poll` / `libc::signal`).
+  `#![deny(unsafe_code)]` (re-allowed locally only in `watch`, for
+  `libc::poll` / `libc::signal`, and in `sysfs::kms`, for the DRM ioctls;
+  every `unsafe` block carries a SAFETY comment).
   `Cargo.toml` sets `resolver = "3"`, so lock updates prefer dependency
   versions whose `rust-version` fits 1.85. Check every `Cargo.lock` change
   with `cargo +1.85 build --locked --all-features`: the daemon's zbus /
@@ -113,6 +120,8 @@ usbeehive/
   `vdos[3]` is the Cable VDO.
 - Source files derived from the original Swift code keep the attribution
   header noting the WhatCable / Zetaphor port lineage where applicable.
+  Ported `src/edid/` files keep their WhatCable / edid-decode header; a new
+  ported file also gets a line in `THIRD_PARTY_NOTICES.md`.
 - Prefer `Option<T>` and `Result<T, E>` over sentinel values; prefer
   iterator chains over manual loops where the chain is clearer.
 - Use `serde` derive for any type that may end up in `--json` output.
@@ -131,13 +140,16 @@ cargo build --release --no-default-features                    # library, pure d
 cargo test                                         # full suite, requires libudev-dev
 cargo test --no-default-features                   # decoders only, no libudev
 cargo test --no-default-features --features dbus   # daemon + D-Bus interface paths
+cargo test --features drm                          # KMS live-mode code (layouts, refresh math)
 ```
 
 ### Golden output tests
 
 `tests/golden.rs` renders every fixture scenario through the real
 `usbeehive` binary (default tree, `--list`, `--json`) plus an in-process
-model snapshot (`mgr.devices()`, the D-Bus `SnapshotJson` payload), and
+model snapshot (`mgr.devices()` without display entries, the Devices5
+`SnapshotJson` payload; `cargo test --features dbus --test golden` checks
+it against the real Devices5 filter), and
 compares each byte for byte with `tests/golden/{scenario}.{view}`
 (`tree.txt`, `list.txt`, `json`, `model.json`; hostile-string scenarios also
 pin `list-raw.txt` and `json-raw.json`).
@@ -282,6 +294,8 @@ cargo test                                         # full suite (includes the go
 cargo test --no-default-features                   # pure-decoder build
 cargo test --no-default-features --features dbus   # daemon + DeviceChanged signal paths
 cargo test --features ethtool                      # link-mode probe + goldens unchanged with it
+cargo test --features drm                          # KMS live-mode code (CI: test matrix)
+cargo clippy --all-targets --features drm -- -D warnings  # lint the drm code with its tests (CI: lint)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus/ (CI: docs)
 cargo +1.85 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
