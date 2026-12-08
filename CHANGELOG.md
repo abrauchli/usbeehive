@@ -355,11 +355,11 @@ section 4 tables):
   `usbeehived` beside Devices5 on the same path. Entries are a typed core
   `(ssssssa{sv})` (id, category, status, headline, subtitle, icon) plus
   named sections: `identity`, `link`, `topology`, `power`, `typec`,
-  `cable`, `trust`, `network`, `kernel`, `battery`, `display`, `verdicts`,
-  `sources`, plus `ethtool` in builds with the `ethtool` feature (the
-  `Features` order). Every enum is a
-  lower_snake_case token from an explicit table (an unmapped value is
-  `unknown`), absent keys mean unknown, and flags known to be false are
+  `cable`, `trust`, `network`, `kernel`, `battery`, `display`, `verdicts`
+  and `sources` (the `Features` order; `Features` also names the
+  capability `ethtool` in builds with the `ethtool` feature).
+  Every enum is a lower_snake_case token from an explicit table (an
+  unmapped value is `unknown`), absent keys mean unknown, and flags known to be false are
   published as `false`. Methods `ListDevices`, `GetDevice` (error
   `org.usbeehive.Error.NoSuchDevice`), `Refresh` (returns the new
   `Generation`) and `SnapshotJson`; properties `Version`, `DeviceCount`,
