@@ -20,9 +20,8 @@ use std::fmt::Write as _;
 
 use crate::pd::{cable_current_label, cable_speed_label};
 use crate::sources::sources_for;
-use crate::summary::DeviceSummary;
+use crate::summary::{cable_identity, DeviceSummary};
 use crate::text::escape_controls;
-use crate::typec::TypeCIdentity;
 use crate::vendor;
 
 /// The longest issue link [`cable_report`] produces, in bytes.
@@ -100,7 +99,7 @@ fn title(ports: &[&DeviceSummary]) -> String {
     let Some((dev, c)) = ports.iter().find_map(|d| d.cable.as_ref().map(|c| (*d, c))) else {
         return "[Cable report] no USB-C cable found".into();
     };
-    if cable_id(dev).is_none() {
+    if cable_identity(dev).is_none() {
         return "[Cable report] cable without a readable e-marker".into();
     }
     let speed = c.speed.map(cable_speed_label).unwrap_or("speed unknown");
@@ -222,7 +221,7 @@ fn write_facts(md: &mut String, dev: &DeviceSummary) {
             );
         }
     }
-    if let Some(id) = cable_id(dev) {
+    if let Some(id) = cable_identity(dev) {
         row(
             "Cable VID",
             format!("0x{:04X}", id.vendor_id),
@@ -263,17 +262,6 @@ fn write_facts(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// The cable's SOP' identity, when it carries VDOs.
-fn cable_id(dev: &DeviceSummary) -> Option<&TypeCIdentity> {
-    dev.typec_port
-        .as_ref()?
-        .cable
-        .as_ref()?
-        .identity
-        .as_ref()
-        .filter(|id| !id.vdos.is_empty())
-}
-
 /// The raw identity VDOs of the cable and the partner, in USB-PD spec order.
 fn write_vdos(md: &mut String, dev: &DeviceSummary) {
     let partner = dev
@@ -282,7 +270,7 @@ fn write_vdos(md: &mut String, dev: &DeviceSummary) {
         .and_then(|p| p.partner.as_ref())
         .and_then(|p| p.identity.as_ref())
         .filter(|id| !id.vdos.is_empty());
-    let cable = cable_id(dev);
+    let cable = cable_identity(dev);
     if cable.is_none() && partner.is_none() {
         return;
     }
@@ -458,7 +446,7 @@ mod tests {
     use super::*;
     use crate::bos::{BosCapability, BosDescriptors};
     use crate::cable::CableInfo;
-    use crate::typec::{TypeCCable, TypeCPartner, TypeCPort};
+    use crate::typec::{TypeCCable, TypeCIdentity, TypeCPartner, TypeCPort};
     use crate::usb::UsbDevice;
 
     /// Decode a percent-encoded value (test helper).
