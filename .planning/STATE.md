@@ -5,10 +5,10 @@ milestone_name: WhatCable sync
 current_phase: 04
 current_phase_name: Battery-aware charging
 status: executing
-stopped_at: Completed 04-01-PLAN.md
+stopped_at: Completed 04-04-PLAN.md
 last_updated: "2026-12-07T23:36:55.533Z"
-last_activity: 2026-12-07
-last_activity_desc: "Completed 04-01 (power-supply reader by type/scope, BatteryState on Type-C summaries, Devices6 battery section, battery capture)"
+last_activity: 2026-12-08
+last_activity_desc: "Completed 04-04 (PPS power from the maximum voltage with the pps_power_limited cap; battery-aware distrust of the UCSI voltage for active-PDO inference)"
 state_head: db74e4f74231156869be984f788c5f7c9b1641d4
 progress:
   total_phases: 9
@@ -29,9 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 ## Current Position
 
 Phase: 04 (Battery-aware charging) — EXECUTING
-Plan: 3 of 4 (04-01, 04-02 complete; 04-04 next, then 04-03)
-Status: 04-02 executed; hardware UAT pending (user's UCSI laptop)
-Last activity: 2026-12-08 — Completed 04-02 (CHG-02 battery-aware `charging` verdict via ordered CHARGING_RULES, `DeviceSummary.charging`, CHG-04 "offers" wording and delivered/measured golden scan; Devices5 byte-identical; suites 508 / 291 / 569)
+Plan: 4 of 4 (04-01, 04-02, 04-04 complete; 04-03 next)
+Status: 04-04 executed; hardware UAT pending (user's Lenovo UCSI laptop with its 65 W charger)
+Last activity: 2026-12-08 — Completed 04-04 (CHG-02 real-hardware fixes: PPS APDO rated from its maximum voltage, capped by `pps_power_limited` (65W, not 11W); a charging battery above the UCSI-inferred PDO clears the bogus 15 W contract; Lenovo golden; suites 522 / 294 / 582)
+Earlier: 2026-12-08 — Completed 04-02 (CHG-02 battery-aware `charging` verdict via ordered CHARGING_RULES, `DeviceSummary.charging`, CHG-04 "offers" wording and delivered/measured golden scan; Devices5 byte-identical; suites 508 / 291 / 569)
 Earlier: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` section, `battery` in FEATURES, capture of batteries and AC supplies; suites 466 / 269 / 532; no golden change)
 
 Previous: Phase 03 (Model refactor and Devices6 skeleton) — all 10 plans executed
@@ -74,6 +75,7 @@ Progress: [██████████] 100%
 | Phase 03 P10 | 6min | 3 tasks | 10 files |
 | Phase 04 P01 | 7min | 3 tasks | 16 files |
 | Phase 04 P02 | 9min | 3 tasks | 39 files |
+| Phase 04 P04 | 8min | 2 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -130,6 +132,8 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-10: unmapped Devices6 enum values publish unknown in every section (spec section 4, orchestrator decision); empty kernel attributes, kernel unknown connect type and orientation, undefined product types and PowerRole::Unknown stay absent (inferred)
 - [Phase 03]: 03-10: kernel.quirks maps a name outside table 4.24 to unknown instead of dropping it (inferred)
 - [Phase 03]: 03-10: dbus-smoke.sh asserts shapes and error names only; Devices6 signal delivery over a live bus stays pending UAT (inferred)
+- [Phase 04]: 04-04: PPS power fix and battery-aware UCSI distrust are bug fixes that change Devices5-visible values only on the affected hardware; a distrusted UCSI voltage also drops requested_mw and pd_contract (inferred)
+- [Phase 04]: 04-04: BatteryState.charge_power_mw from power_now (fallback current_now x voltage_now), Charging batteries only, summed; Devices6 power keeps raw UCSI readings (inferred)
 
 ### Pending Todos
 

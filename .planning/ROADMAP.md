@@ -110,13 +110,13 @@ Plans:
   3. "Charger connected but running on battery" appears in `usbeehived` and `--watch` only after the condition has held for 5 s, while one-shot `usbeehive` answers at once. A battery capacity change alone emits no change signal. Battery state and the new verdicts appear on Devices6.
   4. No output says UCSI power figures are "delivered" or "measured".
   5. The hedged "cable may be limiting charging" hint appears for a charger whose offers are all 3 A or less, whose partner VID/PID is in the rating table, and whose cable had no e-marker read.
-**Plans**: 2/4 plans executed
+**Plans**: 3/4 plans executed
 
 Plans:
 - [x] 04-01-PLAN.md — CHG-01: power-supply reader by `type`/`scope`, `BatteryState` on Type-C summaries, Devices6 `battery` section and `FEATURES` entry, capture of batteries (wave 1)
 - [x] 04-02-PLAN.md — CHG-02, CHG-04: battery-aware `charging` rule list and codes, "offers" wording with Devices5 byte-identical, six battery goldens and the delivered/measured scan (wave 2)
 - [ ] 04-03-PLAN.md — CHG-03: 5 s on-battery hold in `usbeehived` and `--watch`, `power_supply` subscriptions, capacity-free fingerprint, docs and the release gate (wave 3)
-- [ ] 04-04-PLAN.md — CHG-02: real-hardware findings, no bogus active PDO from a UCSI voltage reading, PPS power from the maximum voltage (wave 3)
+- [x] 04-04-PLAN.md — CHG-02: real-hardware findings, no bogus active PDO from a UCSI voltage reading, PPS power from the maximum voltage (wave 3)
 
 CHG-05 (criterion 5) is not planned: pending user decision (D-16).
 
@@ -219,7 +219,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 1. Golden harness and decode fixes | 7/7 | In Progress | - |
 | 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
 | 3. Model refactor and Devices6 skeleton | 10/10 | In Progress | - |
-| 4. Battery-aware charging | 2/4 | In Progress | - |
+| 4. Battery-aware charging | 3/4 | In Progress | - |
 | 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
 | 6. Network adapters | 0/TBD | Not started | - |
 | 7. Display and DisplayPort lanes | 0/TBD | Not started | - |
