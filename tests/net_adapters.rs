@@ -155,3 +155,200 @@ fn missing_class_net_gives_no_adapters() {
         .usb_net_adapters()
         .is_empty());
 }
+
+// ---- qualification ------------------------------------------------------
+
+fn adapters(root: &Path) -> Vec<NetAdapter> {
+    Sysfs::with_root(root).usb_net_adapters()
+}
+
+#[test]
+fn usb_wifi_dongles_are_skipped() {
+    let root = TempRoot::new("net-wifi");
+    let r = root.path();
+    rtl8156(r, "2-1", 480);
+    rtl8156(r, "2-2", 480);
+    fixture_builder::write_wireless_usb_netdev(
+        r,
+        &NetdevFixture::up("wlx0", "1000"),
+        "2-1",
+        "2-1:1.0",
+    );
+    // A phy80211 link (dangling here) without a wireless/ dir.
+    let dir =
+        fixture_builder::write_usb_netdev(r, &NetdevFixture::up("wlx1", "1000"), "2-2", "2-2:1.0");
+    std::os::unix::fs::symlink(r.join("class/ieee80211/phy0"), dir.join("phy80211")).unwrap();
+    assert!(adapters(r).is_empty());
+    let mgr = refreshed(r);
+    assert!(mgr.devices().iter().all(|s| s.network.is_none()));
+}
+
+#[test]
+fn pcie_thunderbolt_and_virtual_netdevs_are_skipped() {
+    let root = TempRoot::new("net-other");
+    let r = root.path();
+    fixture_builder::write_pci_netdev(r, &NetdevFixture::up("enp38s0", "1000"), "0000:26:00.0");
+    fixture_builder::write_virtual_netdev(r, &NetdevFixture::up("docker0", "10000"));
+    fixture_builder::write_virtual_netdev(r, &NetdevFixture::up("veth1a2b3c", "10000"));
+
+    // An interface-shaped device name on the thunderbolt bus.
+    let tb = r.join("bus/thunderbolt/devices/2-3:1.0");
+    std::fs::create_dir_all(&tb).unwrap();
+    std::os::unix::fs::symlink(r.join("bus/thunderbolt"), tb.join("subsystem")).unwrap();
+    let dir = r.join("class/net/thunderbolt0");
+    fixture_builder::write_attr(&dir, "type", "1");
+    std::os::unix::fs::symlink(&tb, dir.join("device")).unwrap();
+
+    // A device link to a USB device directory, not an interface (A4).
+    let usb_dev = r.join("bus/usb/devices/2-1");
+    std::fs::create_dir_all(&usb_dev).unwrap();
+    std::os::unix::fs::symlink(r.join("bus/usb"), usb_dev.join("subsystem")).unwrap();
+    let dir = r.join("class/net/usb0");
+    fixture_builder::write_attr(&dir, "type", "1");
+    std::os::unix::fs::symlink(&usb_dev, dir.join("device")).unwrap();
+
+    assert!(adapters(r).is_empty());
+}
+
+#[test]
+fn non_ethernet_types_are_skipped() {
+    let root = TempRoot::new("net-type");
+    let r = root.path();
+    rtl8156(r, "2-1", 480);
+    for (ifname, ty) in [("lo0", 772), ("wwan0", 65534)] {
+        let mut f = NetdevFixture::up(ifname, "1000");
+        f.net_type = ty;
+        fixture_builder::write_usb_netdev(r, &f, "2-1", "2-1:1.0");
+    }
+    let mut f = NetdevFixture::up("garbage0", "1000");
+    f.net_type = 1;
+    let dir = fixture_builder::write_usb_netdev(r, &f, "2-1", "2-1:1.0");
+    fixture_builder::write_attr(&dir, "type", "ether");
+    assert!(adapters(r).is_empty());
+}
+
+#[test]
+fn empty_class_net_gives_no_adapters() {
+    let root = TempRoot::new("net-empty");
+    std::fs::create_dir_all(root.path().join("class/net")).unwrap();
+    assert!(adapters(root.path()).is_empty());
+}
+
+// ---- kernel values -------------------------------------------------------
+
+/// One USB adapter `enp0s20f0u1` on `2-1` written from `f`, read back.
+fn read_one(f: NetdevFixture<'_>) -> NetAdapter {
+    let root = TempRoot::new("net-val");
+    let r = root.path();
+    rtl8156(r, "2-1", 5000);
+    fixture_builder::write_usb_netdev(r, &f, "2-1", "2-1:1.0");
+    let mut list = adapters(r);
+    assert_eq!(list.len(), 1);
+    list.remove(0)
+}
+
+#[test]
+fn speed_minus_one_zero_garbage_or_missing_is_none() {
+    for speed in [Some("-1"), Some("0"), Some("garbage"), None] {
+        let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+        f.speed = speed;
+        assert_eq!(read_one(f).speed_mbps, None, "{speed:?}");
+    }
+}
+
+#[test]
+fn duplex_unknown_or_missing_is_none() {
+    for (raw, want) in [
+        (Some("unknown"), None),
+        (None, None),
+        (Some("half"), Some("half")),
+    ] {
+        let mut f = NetdevFixture::up("enp0s20f0u1", "100");
+        f.duplex = raw;
+        assert_eq!(read_one(f).duplex.as_deref(), want, "{raw:?}");
+    }
+}
+
+#[test]
+fn carrier_missing_is_none_and_zero_is_false() {
+    let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+    f.carrier = None;
+    assert_eq!(read_one(f).carrier, None);
+    let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+    f.carrier = Some("0");
+    assert_eq!(read_one(f).carrier, Some(false));
+}
+
+#[test]
+fn operstate_unknown_is_none() {
+    for (raw, want) in [
+        (Some("unknown"), None),
+        (Some("lowerlayerdown"), Some("lowerlayerdown")),
+        (Some("down"), Some("down")),
+    ] {
+        let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+        f.operstate = raw;
+        assert_eq!(read_one(f).operstate.as_deref(), want, "{raw:?}");
+    }
+}
+
+#[test]
+fn counters_saturate_and_a_missing_statistics_dir_gives_none() {
+    let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+    f.rx_errors = Some("4294967296");
+    f.tx_errors = Some("12");
+    let a = read_one(f);
+    assert_eq!(a.rx_errors, Some(u32::MAX));
+    assert_eq!(a.tx_errors, Some(12));
+
+    let mut f = NetdevFixture::up("enp0s20f0u1", "1000");
+    f.rx_errors = None;
+    f.tx_errors = None;
+    let a = read_one(f);
+    assert_eq!((a.rx_errors, a.tx_errors), (None, None));
+}
+
+#[test]
+fn link_down_publishes_no_verdict() {
+    let root = TempRoot::new("net-down");
+    let r = root.path();
+    rtl8156(r, "2-1", 480);
+    let f = NetdevFixture {
+        ifname: "enp0s20f0u1",
+        net_type: 1,
+        speed: Some("-1"),
+        duplex: Some("unknown"),
+        carrier: Some("0"),
+        operstate: Some("down"),
+        rx_errors: Some("0"),
+        tx_errors: Some("0"),
+    };
+    fixture_builder::write_usb_netdev(r, &f, "2-1", "2-1:1.0");
+    let mgr = refreshed(r);
+    let s = summary(&mgr, "usb:2-1");
+    assert!(s.network.is_some());
+    assert!(s.verdicts().iter().all(|v| v.family != Family::Network));
+}
+
+#[test]
+fn two_netdevs_on_one_usb_device_pick_carrier_up() {
+    let root = TempRoot::new("net-two");
+    let r = root.path();
+    rtl8156(r, "2-1", 480);
+    let mut down = NetdevFixture::up("enp0s20f0u1i1", "2500");
+    down.carrier = Some("0");
+    fixture_builder::write_usb_netdev(r, &down, "2-1", "2-1:1.0");
+    fixture_builder::write_usb_netdev(
+        r,
+        &NetdevFixture::up("enp0s20f0u1i2", "1000"),
+        "2-1",
+        "2-1:1.0",
+    );
+    let mgr = refreshed(r);
+    assert_eq!(mgr.snapshot().net_adapters.len(), 2);
+    let s = summary(&mgr, "usb:2-1");
+    assert_eq!(
+        s.network.as_ref().map(|n| n.ifname.as_str()),
+        Some("enp0s20f0u1i2")
+    );
+}

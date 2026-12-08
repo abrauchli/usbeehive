@@ -7,6 +7,16 @@
 //! so `<if>/device/subsystem` names the bus of the device the interface
 //! hangs off. That works the same on `/sys`, on a capture and on a fixture
 //! with dangling links.
+//!
+//! Exclusions: a `wireless/` directory or a `phy80211` link marks a Wi-Fi
+//! interface (a USB Wi-Fi dongle included); a `device` link to anything but
+//! a USB interface directory marks a PCIe, platform or Thunderbolt NIC; no
+//! `device` link at all marks a virtual one (bridge, veth, docker).
+//!
+//! Assumption (A4): every USB network driver binds its netdev to a USB
+//! **interface** (`2-1:1.0`). A driver that binds it to the USB device
+//! directory (`2-1`) instead gets no `network` section. Only human UAT on
+//! real adapters confirms the assumption.
 
 use std::path::Path;
 
@@ -38,6 +48,13 @@ impl Sysfs {
 fn read_adapter(dir: &Path) -> Option<NetAdapter> {
     let ifname = dir.file_name()?.to_string_lossy().into_owned();
     if reader::read_int(dir.join("type")) != Some(ARPHRD_ETHER) {
+        return None;
+    }
+    // `read_link` rather than `path_exists` for `phy80211`: a dangling
+    // link still marks a Wi-Fi interface.
+    if reader::path_exists(dir.join("wireless"))
+        || reader::read_link(dir.join("phy80211")).is_some()
+    {
         return None;
     }
     let device = reader::link_target_name(&reader::read_link(dir.join("device"))?)?;
@@ -95,4 +112,74 @@ fn fold_carrier(raw: Option<i64>) -> Option<bool> {
 fn fold_counter(raw: Option<String>) -> Option<u32> {
     let v: u64 = raw?.parse().ok()?;
     Some(u32::try_from(v).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interface_names_give_their_usb_device() {
+        assert_eq!(usb_interface_parent("2-1:1.0"), Some("2-1"));
+        assert_eq!(usb_interface_parent("3-2.4.1:2.13"), Some("3-2.4.1"));
+        for name in [
+            "2-1",          // a USB device directory (A4)
+            "0000:26:00.0", // PCIe
+            "usb2",         // a root hub
+            "2-1:1",        // no interface number
+            "2-1:a.0",
+            "2-1:1.",
+            ":1.0",
+            "x-1:1.0",
+            "",
+        ] {
+            assert_eq!(usb_interface_parent(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn speed_folds_no_link_and_garbage_to_none() {
+        assert_eq!(fold_speed(Some(2500)), Some(2500));
+        assert_eq!(fold_speed(Some(10)), Some(10));
+        assert_eq!(fold_speed(Some(-1)), None);
+        assert_eq!(fold_speed(Some(0)), None);
+        assert_eq!(fold_speed(None), None);
+        assert_eq!(fold_speed(Some(i64::MAX)), Some(u32::MAX));
+    }
+
+    #[test]
+    fn tokens_fold_unknown_to_none() {
+        assert_eq!(fold_token(Some("full".into())).as_deref(), Some("full"));
+        assert_eq!(fold_token(Some("half".into())).as_deref(), Some("half"));
+        assert_eq!(
+            fold_token(Some("lowerlayerdown".into())).as_deref(),
+            Some("lowerlayerdown")
+        );
+        assert_eq!(fold_token(Some("unknown".into())), None);
+        assert_eq!(fold_token(None), None);
+    }
+
+    #[test]
+    fn carrier_is_one_or_zero() {
+        assert_eq!(fold_carrier(Some(1)), Some(true));
+        assert_eq!(fold_carrier(Some(0)), Some(false));
+        assert_eq!(fold_carrier(Some(2)), None);
+        assert_eq!(fold_carrier(Some(-1)), None);
+        assert_eq!(fold_carrier(None), None);
+    }
+
+    #[test]
+    fn counters_saturate() {
+        assert_eq!(fold_counter(Some("0".into())), Some(0));
+        assert_eq!(fold_counter(Some("17".into())), Some(17));
+        assert_eq!(fold_counter(Some("4294967295".into())), Some(u32::MAX));
+        assert_eq!(fold_counter(Some("4294967296".into())), Some(u32::MAX));
+        assert_eq!(
+            fold_counter(Some("18446744073709551615".into())),
+            Some(u32::MAX)
+        );
+        assert_eq!(fold_counter(Some("-1".into())), None);
+        assert_eq!(fold_counter(Some("garbage".into())), None);
+        assert_eq!(fold_counter(None), None);
+    }
 }

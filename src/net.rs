@@ -68,8 +68,22 @@ impl NetAdapter {
 }
 
 /// The adapter that belongs to the USB device `bus_port`, if any.
+///
+/// A dual-port adapter, or a phone exposing two network functions, carries
+/// more than one interface on one USB device, but a summary holds one. The
+/// pick is deterministic so a refresh never flips between them: carrier up
+/// first, then the higher speed, then the lexically smaller ifname.
 pub fn pick_for_usb<'a>(adapters: &'a [NetAdapter], bus_port: &str) -> Option<&'a NetAdapter> {
-    adapters.iter().find(|a| a.usb_bus_port == bus_port)
+    adapters
+        .iter()
+        .filter(|a| a.usb_bus_port == bus_port)
+        .min_by(|a, b| {
+            let up = |n: &NetAdapter| n.carrier == Some(true);
+            up(b)
+                .cmp(&up(a))
+                .then_with(|| b.speed_mbps.cmp(&a.speed_mbps))
+                .then_with(|| a.ifname.cmp(&b.ifname))
+        })
 }
 
 #[cfg(test)]
@@ -119,5 +133,41 @@ mod tests {
         );
         assert!(pick_for_usb(&list, "2-2").is_none());
         assert!(pick_for_usb(&[], "2-1").is_none());
+    }
+
+    /// Picks `bus_port`'s adapter from `list` in both input orders and
+    /// checks they agree.
+    fn pick_both_orders(list: &[NetAdapter]) -> String {
+        let mut rev = list.to_vec();
+        rev.reverse();
+        let a = pick_for_usb(list, "2-1").map(|a| a.ifname.clone());
+        let b = pick_for_usb(&rev, "2-1").map(|a| a.ifname.clone());
+        assert_eq!(a, b, "pick depends on input order");
+        a.unwrap_or_default()
+    }
+
+    #[test]
+    fn pick_for_usb_is_deterministic() {
+        // Carrier up beats a faster link that is down.
+        let mut down = adapter("a", "2-1", Some(2500));
+        down.carrier = Some(false);
+        let up = adapter("b", "2-1", Some(100));
+        assert_eq!(pick_both_orders(&[down.clone(), up.clone()]), "b");
+
+        // Unknown carrier counts as not up.
+        let mut unknown = adapter("a", "2-1", Some(2500));
+        unknown.carrier = None;
+        assert_eq!(pick_both_orders(&[unknown, up.clone()]), "b");
+
+        // Both up: the higher speed; a known speed beats an unknown one.
+        let fast = adapter("z", "2-1", Some(1000));
+        assert_eq!(pick_both_orders(&[up.clone(), fast.clone()]), "z");
+        let none = adapter("a", "2-1", None);
+        assert_eq!(pick_both_orders(&[none, up]), "b");
+
+        // Same carrier and speed: the smaller ifname.
+        let x = adapter("enp0s20f0u1i2", "2-1", Some(1000));
+        let y = adapter("enp0s20f0u1i1", "2-1", Some(1000));
+        assert_eq!(pick_both_orders(&[x, y, fast]), "enp0s20f0u1i1");
     }
 }

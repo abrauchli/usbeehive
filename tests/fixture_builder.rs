@@ -519,3 +519,37 @@ pub fn write_usb_netdev(
     std::os::unix::fs::symlink(&if_dir, dir.join("device")).unwrap();
     dir
 }
+
+/// Write a USB Wi-Fi dongle's netdev (a `wlx…` rtw88 or mt76 dongle): the
+/// USB variant plus the `wireless/` directory every cfg80211 netdev has.
+pub fn write_wireless_usb_netdev(
+    root: &Path,
+    f: &NetdevFixture<'_>,
+    bus_port: &str,
+    iface: &str,
+) -> PathBuf {
+    let dir = write_usb_netdev(root, f, bus_port, iface);
+    fs::create_dir_all(dir.join("wireless")).unwrap();
+    dir
+}
+
+/// Write a PCIe NIC's netdev (`enp38s0` on igb): the `device` link points
+/// at `devices/pci0000:00/<pci_addr>`, whose `subsystem` links to
+/// `bus/pci`.
+pub fn write_pci_netdev(root: &Path, f: &NetdevFixture<'_>, pci_addr: &str) -> PathBuf {
+    let dir = write_netdev_dir(root, f);
+    let pci_dir = root.join("devices/pci0000:00").join(pci_addr);
+    fs::create_dir_all(&pci_dir).unwrap();
+    let subsystem = pci_dir.join("subsystem");
+    if subsystem.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(root.join("bus/pci"), subsystem).unwrap();
+    }
+    std::os::unix::fs::symlink(&pci_dir, dir.join("device")).unwrap();
+    dir
+}
+
+/// Write a virtual netdev (`docker0`, a bridge or a `veth` pair end): the
+/// attributes only, no `device` link.
+pub fn write_virtual_netdev(root: &Path, f: &NetdevFixture<'_>) -> PathBuf {
+    write_netdev_dir(root, f)
+}
