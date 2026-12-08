@@ -721,8 +721,10 @@ section 4 tables):
   mode of 5120×2880 at 60 Hz (was 3840×2160); CTA VICs never widen the set.
   A tiled monitor whose live mode equals one declared tile reads `fine`
   ("Running one tile of the monitor's tiled picture"), since Linux may drive
-  it one tile per connector; the CLI JSON `display` object carries the
-  tile as `tileSize`. Real-hardware behavior (a Studio Display or LG 5K on
+  it one tile per connector, but only while as many connectors run a tile
+  of the same monitor model as the top mode spans tiles; one tile with the
+  other dark reads `below_monitor_maximum`. The CLI JSON `display` object
+  carries the tile as `tileSize`. Real-hardware behavior (a Studio Display or LG 5K on
   Linux: one 5K stream or two tiles) is not yet checked (F5, D-26).
 
 - **`transport.dp_altmode` and `transport.tb` mean "entered".** They now

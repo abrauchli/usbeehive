@@ -847,7 +847,10 @@ fn mode_words(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
 ///   mode's pixels and its refresh within 1 Hz; or, on a tiled display
 ///   ([`crate::display::DisplayInfo::tile_size_px`]), exactly one declared
 ///   tile at that refresh, since such a monitor may be driven one tile per
-///   connector (D-26).
+///   connector (D-26), but only while as many connectors run a tile of the
+///   same monitor model as the top mode spans tiles
+///   ([`crate::display::DisplayInfo::tiles_live`]). One tile with the
+///   others dark is half the picture: `below_monitor_maximum`.
 /// - `adapter_limit` (`notice`): below the top mode on a Type-C port the
 ///   kernel's `typec_connector` link joins ([`crate::display::DisplayJoin`];
 ///   a heuristic join never raises it), whose DisplayPort runs on 2 lanes,
@@ -896,8 +899,14 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
             let top_refresh = refresh_hz >= t.refresh_hz - 1.0;
             let at_top = top_pixels && top_refresh;
             // D-26 tile guard: a tiled monitor driven one tile per connector
-            // runs exactly the declared tile on each.
-            let one_tile = !at_top && top_refresh && d.tile_size_px == Some((width_px, height_px));
+            // runs exactly the declared tile on each. One tile alone is half
+            // the picture, so every tile the top mode spans must be live on
+            // some connector (WR-02).
+            let one_tile = !at_top
+                && d.tile_size_px.is_some_and(|tile| {
+                    crate::display::runs_one_tile(d.live, t, tile)
+                        && crate::display::tile_count(t, tile).is_some_and(|n| d.tiles_live >= n)
+                });
             if !at_top && !one_tile {
                 push_top(&mut facts);
             }
@@ -2052,10 +2061,41 @@ mod tests {
         pixel_clock_hz: 964_800_000,
     };
 
-    fn studio_summary(live: LiveMode, tile: Option<(u32, u32)>) -> DeviceSummary {
+    /// A Studio Display entry; `tiles_live` is what `display::summaries`
+    /// counts across the connectors.
+    fn studio_tiles(live: LiveMode, tile: Option<(u32, u32)>, tiles_live: u32) -> DeviceSummary {
         let mut s = display_summary(Some(STUDIO_TOP), live, None);
-        s.display.as_mut().unwrap().tile_size_px = tile;
+        let d = s.display.as_mut().unwrap();
+        d.tile_size_px = tile;
+        d.tiles_live = tiles_live;
         s
+    }
+
+    /// A Studio Display entry with both tiles live.
+    fn studio_summary(live: LiveMode, tile: Option<(u32, u32)>) -> DeviceSummary {
+        studio_tiles(live, tile, 2)
+    }
+
+    #[test]
+    fn display_one_tile_with_the_other_dark_is_below_the_maximum() {
+        // WR-02: a 2x1 tiled monitor driven over one stream at the tile mode
+        // shows half its picture.
+        let s = studio_tiles(read(2560, 2880, 60.0), Some((2560, 2880)), 1);
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "below_monitor_maximum");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(
+            v.summary,
+            "Running 2560×2880 at 60 Hz; the monitor reports up to 5120×2880 at 60 Hz"
+        );
+        // A 2x2 split needs all four tiles live.
+        let s = studio_tiles(read(2560, 1440, 60.0), Some((2560, 1440)), 2);
+        assert_eq!(display_verdict(&s).code, "below_monitor_maximum");
+        let s = studio_tiles(read(2560, 1440, 60.0), Some((2560, 1440)), 4);
+        assert_eq!(display_verdict(&s).code, "fine");
+        // A tile that does not divide the top mode proves nothing.
+        let s = studio_tiles(read(1700, 2880, 60.0), Some((1700, 2880)), 3);
+        assert_eq!(display_verdict(&s).code, "below_monitor_maximum");
     }
 
     #[test]

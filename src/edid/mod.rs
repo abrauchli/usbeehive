@@ -266,8 +266,8 @@ impl EdidInfo {
     /// DisplayID. The Apple Studio Display's base DTD is 3840x2160, its
     /// DisplayID Type I record 5120x2880 flagged preferred; its top is
     /// 5120x2880. A tiled display whose live mode is one tile
-    /// ([`Self::tile_size`]) is at its top all the same: the display verdict
-    /// checks that case.
+    /// ([`Self::tile_size`]) is at its top only while its other tiles are
+    /// live on other connectors: the display verdict checks that case.
     pub fn top_mode(&self) -> Option<&EdidMode> {
         let candidates = || {
             self.modes.iter().filter(|m| {

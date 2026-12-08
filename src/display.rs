@@ -143,11 +143,21 @@ pub struct DisplayInfo {
     /// The monitor's top mode ([`EdidInfo::top_mode`]).
     pub top_mode: Option<DisplayMode>,
     /// One tile's picture, `(width, height)`, when the EDID declares a tiled
-    /// display of more than one tile ([`EdidInfo::tile_size`]). A live mode
-    /// of this size counts as the top mode: a tiled monitor may be driven one
-    /// tile per connector. Serialized only when known.
+    /// display of more than one tile ([`EdidInfo::tile_size`]). A tiled
+    /// monitor may be driven one tile per connector; a live mode of this size
+    /// counts as the top mode only when every tile is live
+    /// ([`Self::tiles_live`]). Serialized only when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tile_size_px: Option<(u32, u32)>,
+    /// Connectors, this one included, that run exactly one declared tile at
+    /// the top refresh (within 1 Hz) of a monitor with this EDID's maker,
+    /// name, tile and top mode; 0 without a declared tile. The display
+    /// verdict reads one tile as `fine` only when this reaches the number of
+    /// tiles the top mode spans (the top mode divided exactly by the tile).
+    /// The serial is never read (D-06),
+    /// so two identical tiled monitors count together. Never serialized.
+    #[serde(skip)]
+    pub tiles_live: u32,
     /// Live mode outcome.
     pub live: LiveMode,
     /// Id of the Type-C port the monitor hangs off (`typec:port0`), when
@@ -209,6 +219,52 @@ fn mode_property(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
     format!("{width_px}x{height_px}@{refresh_hz:.2}")
 }
 
+/// How many tiles a tiled monitor's top mode spans: the top mode divided
+/// exactly by the declared tile, more than one. `None` when the tile does not
+/// divide the top mode, which then is not the tiled composite and proves
+/// nothing about the tiles (D-26, WR-02).
+pub(crate) fn tile_count(top: &DisplayMode, tile: (u32, u32)) -> Option<u32> {
+    let (w, h) = tile;
+    if w == 0 || h == 0 || top.width_px % w != 0 || top.height_px % h != 0 {
+        return None;
+    }
+    (top.width_px / w)
+        .checked_mul(top.height_px / h)
+        .filter(|n| *n > 1)
+}
+
+/// `true` when the live mode is exactly `tile` at the top refresh, within
+/// 1 Hz.
+pub(crate) fn runs_one_tile(live: LiveMode, top: &DisplayMode, tile: (u32, u32)) -> bool {
+    matches!(live, LiveMode::Read { width_px, height_px, refresh_hz }
+        if (width_px, height_px) == tile && refresh_hz >= top.refresh_hz - 1.0)
+}
+
+/// [`DisplayInfo::tiles_live`]: the connectors in `all` (`c` included) whose
+/// EDID names the same maker, monitor name, tile and top mode as `c`'s and
+/// that run one tile. 0 when `c` declares no tile or no top mode.
+fn tiles_live(c: &DrmConnector, all: &[DrmConnector]) -> u32 {
+    let Some(edid) = c.edid.as_ref() else {
+        return 0;
+    };
+    let (Some(tile), Some(top)) = (edid.tile_size, edid.top_mode().map(DisplayMode::from)) else {
+        return 0;
+    };
+    let same_model = |other: &EdidInfo| {
+        other.tile_size == Some(tile)
+            && other.pnp_id == edid.pnp_id
+            && other.monitor_name == edid.monitor_name
+            && other
+                .top_mode()
+                .is_some_and(|m| (m.width, m.height) == (top.width_px, top.height_px))
+    };
+    let live = all
+        .iter()
+        .filter(|o| o.edid.as_ref().is_some_and(same_model) && runs_one_tile(o.live, &top, tile))
+        .count();
+    u32::try_from(live).unwrap_or(u32::MAX)
+}
+
 /// The typed facts of one connector, joined to its Type-C port when
 /// [`crate::topology::typec_port_for_display`] finds one.
 fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort]) -> DisplayInfo {
@@ -226,6 +282,7 @@ fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort
         monitor_name: edid.and_then(|e| e.monitor_name.clone()),
         top_mode: edid.and_then(EdidInfo::top_mode).map(DisplayMode::from),
         tile_size_px: edid.and_then(|e| e.tile_size),
+        tiles_live: tiles_live(c, all),
         live: c.live,
         typec_port_id: port.map(|p| format!("typec:{}", p.port_name)),
         dp_lanes: partner.and_then(|partner| partner.altmodes.iter().find_map(|a| a.dp_lanes())),
@@ -481,6 +538,51 @@ mod tests {
         assert_eq!(d.tile_size_px, None);
         let json = serde_json::to_string(d).unwrap();
         assert!(!json.contains("tile_size_px"), "{json}");
+    }
+
+    #[test]
+    fn tiles_live_counts_the_connectors_running_a_tile_of_the_same_monitor() {
+        let bytes = crate::edid::test_vectors::hex(crate::edid::test_vectors::STUDIO_DISPLAY);
+        let tile = LiveMode::Read {
+            width_px: 2560,
+            height_px: 2880,
+            refresh_hz: 60.0,
+        };
+        let mut a = connector("card1-DP-1", Some(&bytes));
+        a.live = tile;
+        let mut b = connector("card1-DP-2", Some(&bytes));
+        // One tile driven, the other connector dark: 1 of 2.
+        let live = |cs: &[DrmConnector]| -> Vec<u32> {
+            summaries(cs, &[])
+                .iter()
+                .map(|s| s.display.as_ref().unwrap().tiles_live)
+                .collect()
+        };
+        assert_eq!(live(&[a.clone(), b.clone()]), [1, 1]);
+        // Both tiles driven: 2 on each entry.
+        b.live = tile;
+        assert_eq!(live(&[a.clone(), b.clone()]), [2, 2]);
+        // Another monitor model never counts, and an untiled one reads 0.
+        let mut c = connector("card1-HDMI-A-1", Some(SAMSUNG));
+        c.live = tile;
+        assert_eq!(live(&[a.clone(), c]), [1, 0]);
+        // A tile mode far below the top refresh is not a live tile.
+        a.live = LiveMode::Read {
+            width_px: 2560,
+            height_px: 2880,
+            refresh_hz: 30.0,
+        };
+        assert_eq!(live(&[a, b]), [1, 1]);
+        let top = DisplayMode {
+            width_px: 5120,
+            height_px: 2880,
+            refresh_hz: 60.0,
+            pixel_clock_hz: 0,
+        };
+        assert_eq!(tile_count(&top, (2560, 2880)), Some(2));
+        assert_eq!(tile_count(&top, (5120, 2880)), None);
+        assert_eq!(tile_count(&top, (1700, 2880)), None);
+        assert_eq!(tile_count(&top, (0, 2880)), None);
     }
 
     #[test]
