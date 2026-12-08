@@ -47,6 +47,13 @@ Each USB-C and Thunderbolt port says which party limits its data link (host, cab
 - **D-20:** Shared-file edits stay one-liners: `PRODUCERS` (+2), `SECTION_BUILDERS`/`FEATURES` (+`thunderbolt` section if needed, `verdict:data_link`, `verdict:cable_trust`), one `BuildContext` field (usb.ids/fingerprints handle, TB index), `DAEMON_SUBSYSTEMS` (+`thunderbolt`), `output.rs` labels, `CHANGELOG.md` Unreleased. Logic in new modules. `tests/dbus_interface.rs` and Devices5 stay untouched.
 - **D-21:** Goldens: new fixtures for each verdict code and for TB chain/XDomain/TB3-cable cases land as reviewed golden diffs in the same commit as the code.
 
+### Research resolutions (inferred, added after 05-RESEARCH.md)
+- **D-22:** XID: publish the partner XID as `identity.xid`; the cable's `cert_stat` XID is shown in CLI text only ("claimed XID") with no new wire key. (inferred; RESEARCH open question 1)
+- **D-23:** Fingerprint matches publish only `cable.fingerprint_name`; `cable.vendor_source` keeps the spec 4.38 tokens (`usb_ids`, `builtin_table`, ...); no new `database` token. Overrides D-19's "vendor_source = database". (inferred)
+- **D-24:** `usb.ids` names reach the CLI and Devices6 only. Devices5 vendor strings stay byte-identical (frozen; `tests/dbus_interface.rs` unedited). The usb.ids path is injected through an explicit `DeviceManager` API so `model.json` goldens never read the host. (inferred; RESEARCH open question 3)
+- **D-25:** `FEATURES` gets `thunderbolt`, `verdict:data_link`, `verdict:cable_trust` statically; `usb_ids` and `cable_fingerprints` are advertised only if cheaply computable at runtime, else deferred and noted. The spec 4.47 omission of `epr_contradiction` is fixed additively (7.2 wins). (inferred)
+- **D-26:** `tb:` entries need new `Category` variants and must be filtered out of Devices5 (`ListDevices`, `DeviceCount`, `SnapshotJson`, `plan_v5`) so Devices5 output is unchanged; the planner must budget the exhaustive-match fallout.
+
 ### Claude's Discretion
 Module layout inside the new files, test fixture naming, exact CLI wording beyond the quoted phrases, and constants' names.
 
