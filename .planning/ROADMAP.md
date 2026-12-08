@@ -15,7 +15,7 @@ feature phases (charging, data link and trust, network, display) and a live-even
 family to the CLI, JSON and Devices6, and can run in parallel. The last phase adds source labels and
 `--report`, documents every wire change and cuts the release.
 
-## Phases
+## v0.13 WhatCable sync (Phases 1-9)
 
 **Phase Numbering:**
 - Integer phases (1, 2, 3): Planned milestone work
