@@ -1,0 +1,35 @@
+[
+  {
+    "category": "thunderbolt",
+    "dataLink": {
+      "code": "blocked_by_security",
+      "culprit": "host"
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "TB3 Dock",
+    "icon": "thunderbolt",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "TB3 Dock",
+    "productId": "0x0000",
+    "properties": [],
+    "status": "Connected",
+    "subtitle": "Example Docks",
+    "thunderbolt": {
+      "depth": 1,
+      "generation": 3,
+      "route": "0-1",
+      "xdomain": false
+    },
+    "usbVersion": "",
+    "vendor": "Example Docks",
+    "vendorId": "0x0000"
+  }
+]

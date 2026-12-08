@@ -1,6 +1,12 @@
 [
   {
     "category": "thunderbolt_peer",
+    "dataLink": {
+      "activeMbps": 40000,
+      "code": "host_to_host",
+      "culprit": "none",
+      "lanes": 2
+    },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
     "headline": "Other Laptop",

@@ -109,6 +109,7 @@ const SCENARIOS: &[&str] = &[
     "tb_chain_two_routers",
     "tb_dock_joined_port",
     "tb3_cable_20g_link",
+    "tb_unauthorized",
     "usb_cable_limit_gen1_cable",
     "usb_host_limit_usb2_capability",
     "gen2x2_over_gen2_cable",
@@ -1222,6 +1223,27 @@ fn tb3_cable_20g_link() {
         ],
     );
     render_scenario("tb3_cable_20g_link", r, false);
+}
+
+/// A TB3 dock plugged into a USB4 host at the `user` security level and not
+/// approved yet: the kernel shows `authorized` 0 and no link speed. The
+/// dock's data link is `blocked_by_security` (culprit host, no facts).
+#[test]
+fn tb_unauthorized() {
+    let root = TempRoot::new("golden-tb_unauthorized");
+    let r = root.path();
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("authorized", "0"),
+        ],
+    );
+    render_scenario("tb_unauthorized", r, false);
 }
 
 // --- Data-link scenarios (LINK-02, LINK-03) -----------------------------

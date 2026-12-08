@@ -457,6 +457,12 @@ fn data_link_json(v: &DataLinkVerdict) -> Value {
     if let Some(id) = &v.path.limiting_hub_id {
         o.insert("limitingHubId".into(), Value::String(id.clone()));
     }
+    // The host-to-host fact (spec 7.2): the lanes the peer link uses.
+    if v.code == DataLinkCode::HostToHost {
+        if let Some(lanes) = v.path.lanes {
+            o.insert("lanes".into(), Value::Number(lanes.into()));
+        }
+    }
     if v.path.companion_missing {
         o.insert("companionMissing".into(), Value::Bool(true));
     }

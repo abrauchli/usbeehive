@@ -1304,3 +1304,90 @@ fn data_link_absent_without_a_type_c_join() {
         }
     }
 }
+
+// --- Thunderbolt data link (05-03) -----------------------------------------
+
+/// Host `0-0` (generation 4), an unauthorized dock `0-1` (kernel
+/// `authorized` 0, no link up yet), an authorized dock `0-5`, a router
+/// `0-7` whose kernel hides `authorized` (`nopcie`/`dponly`), and an
+/// XDomain peer `0-3` at two lanes of 20 Gb/s.
+fn write_tb_security(r: &Path) {
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(r, "0-1", 3, &[("authorized", "0")]);
+    write_thunderbolt_router(
+        r,
+        "0-5",
+        3,
+        &[
+            ("authorized", "1"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+        ],
+    );
+    write_thunderbolt_router(r, "0-7", 3, &[]);
+    write_xdomain_peer(
+        r,
+        "0-3",
+        &[
+            ("device_name", "Other Laptop"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+        ],
+    );
+}
+
+#[test]
+fn thunderbolt_security_and_host_to_host_verdicts() {
+    let root = TempRoot::new("dbus6-tb-security");
+    let iface = iface_over(&root, write_tb_security);
+
+    let blocked = entry_by_id(&iface, "tb:0-1");
+    let v = verdict_of(&blocked, "data_link").expect("blocked_by_security");
+    assert_eq!(string(&v["code"]), "blocked_by_security");
+    assert_eq!(string(&v["severity"]), "notice");
+    assert_eq!(string(&v["culprit"]), "host");
+    assert!(dict(&v["facts"]).is_empty());
+    assert!(!boolean(&section(&blocked, "link")["authorized"]));
+
+    let open = entry_by_id(&iface, "tb:0-5");
+    assert!(boolean(&section(&open, "link")["authorized"]));
+    if let Some(v) = verdict_of_opt(&open, "data_link") {
+        assert_ne!(string(&v["code"]), "blocked_by_security");
+    }
+
+    // The kernel publishes no `authorized`: no key, and never blocked.
+    let hidden = entry_by_id(&iface, "tb:0-7");
+    assert!(!section(&hidden, "link").contains_key("authorized"));
+    assert!(verdict_of_opt(&hidden, "data_link").is_none());
+
+    let peer = entry_by_id(&iface, "tb:0-3");
+    let v = verdict_of(&peer, "data_link").expect("host_to_host");
+    assert_eq!(string(&v["code"]), "host_to_host");
+    assert_eq!(string(&v["severity"]), "info");
+    assert_eq!(string(&v["culprit"]), "none");
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["active_mbps"]), 40_000);
+    assert_eq!(uint(&facts["lanes"]), 2);
+    assert_eq!(facts.len(), 2, "{facts:?}");
+    assert!(!section(&peer, "link").contains_key("authorized"));
+}
+
+/// A Type-C port joined to the dock behind it: `typec:port0` carries
+/// `topology.via`, the dock carries the verdict, and no USB entry does.
+#[test]
+fn typec_port_joined_to_a_router_publishes_via() {
+    let root = TempRoot::new("dbus6-tb-via");
+    let iface = iface_over(&root, |r| {
+        write_typec_port(r, "port0", &[("data_role", "[host] device")]);
+        write_typec_partner(r, "port0", "device", &[]);
+        write_thunderbolt_router(r, "0-0", 3, &[]);
+        write_usb4_port(r, "0-0", 1, Some("port0"));
+        write_thunderbolt_router(r, "0-1", 3, &[("rx_speed", "20.0 Gb/s"), ("rx_lanes", "2")]);
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "topology")["via"]), "tb:0-1");
+    assert!(verdict_of_opt(&port, "data_link").is_none());
+    let dock = entry_by_id(&iface, "tb:0-1");
+    // At the full rate of host and dock: Fine, nothing published.
+    assert!(verdict_of_opt(&dock, "data_link").is_none());
+}

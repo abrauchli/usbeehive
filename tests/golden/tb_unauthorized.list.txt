@@ -1,0 +1,5 @@
+⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩
+  Example Docks
+  ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Data link: blocked — the host has not authorized this device, so no data flows⟨/⟩
+

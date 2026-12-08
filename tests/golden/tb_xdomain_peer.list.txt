@@ -3,4 +3,5 @@
   ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (USB4 40 Gbps (Thunderbolt 4 class))
   ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
   ⟨dim⟩• ⟨/⟩Host-to-host (XDomain) link
+  ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — a host-to-host link; the peer's ceiling is not known
 

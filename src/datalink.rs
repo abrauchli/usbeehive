@@ -422,25 +422,60 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
 }
 
 /// Gather the ceilings of the Thunderbolt link of router `r` and classify
-/// them. Only the router on a host port (depth 1) carries the link verdict;
-/// deeper routers, host routers and XDomain peers give `None`.
+/// them (D-09, D-11).
 ///
-/// - active: per-lane rx speed times rx lanes ([`ThunderboltRouter::link_mbps`]);
-/// - host: [`tb_generation_ceiling_mbps`] of the domain's host router;
-/// - device: the same mapping on the end of the chain below `r` (the
-///   deepest router whose route descends from it), `multi_hop` when that is
-///   not `r` itself (D-09);
-/// - cable: the e-marker figure of the Type-C port the router is joined to
-///   ([`Topology::typec_port_for_router`]), `None` without a join;
-/// - a known active rate makes the link live, which floors the cable figure.
+/// - A router whose kernel `authorized` is `0`, at any depth, gives
+///   `blocked_by_security`; an absent `authorized` never does.
+/// - An XDomain peer gives `host_to_host` with its active rate and lanes.
+/// - Otherwise only the router on a host port (depth 1) carries the link
+///   verdict; deeper routers and host routers give `None`. Its ceilings:
+///   - active: per-lane rx speed times rx lanes
+///     ([`ThunderboltRouter::link_mbps`]);
+///   - host: [`tb_generation_ceiling_mbps`] of the domain's host router;
+///   - device: the same mapping on the end of the chain below `r` (the
+///     deepest router whose route descends from it), `multi_hop` when that
+///     is not `r` itself;
+///   - cable: the larger of the e-marker figure and the TBT3 cable-mode
+///     figure of the Type-C port the router is joined to
+///     ([`Topology::typec_port_for_router`]), `None` without a join;
+///   - a known active rate makes the link live, which floors the cable
+///     figure.
 ///
 /// A generation 4 ceiling is known only when some router in the domain
 /// reports 40 Gb/s per lane (Pitfall 7).
 pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
-    if r.is_host || r.xdomain || Topology::tb_depth(&r.route) != Some(1) {
+    if r.is_host {
         return None;
     }
     let active = r.link_mbps().unwrap_or(0);
+    // Rule 1 at any depth: the unauthorized router is the one the user has
+    // to approve (inferred). Only the kernel's own `0` counts (Pitfall 3).
+    if r.authorized == Some(false) {
+        let path = LinkPath {
+            authorized: Some(false),
+            ..Default::default()
+        };
+        return classify(&Ceilings::default(), &path);
+    }
+    // Rule 2: a host-to-host link names no party; the lanes are its fact.
+    if r.xdomain {
+        let path = LinkPath {
+            live_tb: active > 0,
+            xdomain: true,
+            lanes: r.rx_lanes,
+            ..Default::default()
+        };
+        return classify(
+            &Ceilings {
+                active,
+                ..Default::default()
+            },
+            &path,
+        );
+    }
+    if Topology::tb_depth(&r.route) != Some(1) {
+        return None;
+    }
     let lane_40g_seen = topo
         .tb_routers_in(r.domain)
         .any(|x| x.rx_lane_speed_mbps == Some(40_000));
@@ -1364,6 +1399,49 @@ mod tests {
         let v = assess_port(&ports[0], &topo).unwrap();
         assert_eq!(v.ceilings.active, 40_000);
         assert!(v.path.live_tb);
+    }
+
+    #[test]
+    fn unauthorized_routers_are_blocked_at_any_depth() {
+        let mut dock = tb_router("0-1", 3, Some(20_000), Some(2));
+        dock.authorized = Some(false);
+        let mut ssd = tb_router("0-301", 3, None, None);
+        ssd.authorized = Some(false);
+        let mut open = tb_router("0-3", 3, Some(20_000), Some(2));
+        open.authorized = None;
+        let tb = [tb_router("0-0", 3, None, None), dock, ssd, open];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        for r in &tb[1..3] {
+            let v = assess_router(r, &topo).unwrap();
+            assert_eq!(v.code, DataLinkCode::BlockedBySecurity, "{}", r.route);
+            assert_eq!(v.code.culprit(), Culprit::Host);
+            let mut s = summary_with(Category::ThunderboltDevice, Some(v));
+            s.usb_device = None;
+            let p = producer(&s).unwrap();
+            assert_eq!(p.code, "blocked_by_security");
+            assert!(p.facts.is_empty(), "{:?}", p.facts);
+        }
+        // Absent `authorized` is not `false`.
+        assert_eq!(
+            assess_router(&tb[3], &topo).map(|v| v.code),
+            Some(DataLinkCode::Fine)
+        );
+    }
+
+    #[test]
+    fn xdomain_peer_is_host_to_host_with_lanes() {
+        let mut peer = tb_router("0-1", 0, Some(20_000), Some(2));
+        peer.xdomain = true;
+        let tb = [tb_router("0-0", 4, None, None), peer];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!(v.code, DataLinkCode::HostToHost);
+        assert_eq!(v.code.culprit(), Culprit::None);
+        let p = producer(&summary_with(Category::ThunderboltPeer, Some(v))).unwrap();
+        assert_eq!(p.code, "host_to_host");
+        assert_eq!(p.fact("active_mbps"), Some(&FactValue::UInt(40_000)));
+        assert_eq!(p.fact("lanes"), Some(&FactValue::UInt(2)));
+        assert_eq!(p.facts.len(), 2);
     }
 
     /// A cable of kernel `kind` with ID header product type `ptype`, Cable

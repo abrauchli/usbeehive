@@ -6,10 +6,10 @@
 //! `""`, `0` or a sentinel (spec section 3, rule 4). Thunderbolt entries
 //! carry the Thunderbolt link keys (`rx_lanes`, `tx_lanes`,
 //! `rx_lane_speed_mbps`, `tx_lane_speed_mbps`, `tb_generation`, `tb_class`,
-//! `xdomain`, table 4.37). The path ceilings `host_max_mbps` and
-//! `cable_max_mbps` come from the data link ([`crate::datalink`]) on the
-//! entry attached to a Type-C port; `authorized` comes with the
-//! Thunderbolt data link.
+//! `xdomain`, table 4.37, and `authorized` when the kernel publishes it,
+//! spec row 1000). The path ceilings `host_max_mbps` and `cable_max_mbps`
+//! come from the data link ([`crate::datalink`]) on the entry attached to a
+//! Type-C port.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, Category, DeviceSummary};
@@ -23,8 +23,9 @@ use crate::thunderbolt::{TbClass, ThunderboltRouter};
 /// entry, `false` when the kernel reads the BOS). Thunderbolt entries add
 /// `rx_lanes`, `tx_lanes`, `rx_lane_speed_mbps`, `tx_lane_speed_mbps` (each
 /// when the kernel publishes it), `tb_generation` (not on an XDomain peer),
-/// `tb_class` (when a lane speed or a legacy generation classes it) and
-/// `xdomain` (always). The entry attached to a Type-C port adds
+/// `tb_class` (when a lane speed or a legacy generation classes it),
+/// `xdomain` (always) and `authorized` (only when the kernel publishes the
+/// attribute). The entry attached to a Type-C port adds
 /// `host_max_mbps` and `cable_max_mbps` from its data link, each when
 /// known. Type-C port entries carry no link facts, so their section is
 /// empty (D-04: the data link lives on the attached entry).
@@ -111,6 +112,10 @@ fn put_tb_link(map: &mut SectionMap, r: &ThunderboltRouter) {
         put(map, "tb_class", tb_class_token(c));
     }
     put(map, "xdomain", r.xdomain);
+    // Only when the kernel publishes it: absent is not `false` (Pitfall 3).
+    if let Some(a) = r.authorized {
+        put(map, "authorized", a);
+    }
 }
 
 /// Spec table 4.37.
