@@ -162,8 +162,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `ChargingDiagnostic::evaluate_with_battery` run an ordered rule list
   (`CHARGING_RULES`) over the base classification, so a laptop at its
   charge limit, full, held by `charge_behaviour` or discharging on a
-  charger says so. `DeviceSummary::charging` carries the result for the CLI
-  and Devices6; `charging_diag` stays the Devices5 value.
+  charger says so. A charge end threshold of 100 % is no limit (many
+  drivers publish 100 when none is set). `DeviceSummary::charging` carries
+  the result for the CLI and Devices6; `charging_diag` stays the Devices5
+  value.
 
 - **The 5 s on-battery hold (CHG-03).** `battery::BatteryHold` and
   `ON_BATTERY_HOLD`, and `DeviceManager::refresh_with_hold`, which holds

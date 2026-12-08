@@ -594,6 +594,34 @@ fn discharging_at_the_threshold_is_charge_limit_reached() {
     assert_eq!(charging_of(r).0, Bottleneck::ChargeLimitReached);
 }
 
+/// WR-03: thinkpad_acpi publishes `charge_control_end_threshold` 100 when no
+/// limit is set. A laptop at 97 % discharging on a charger that cannot keep
+/// up is on battery, not at a charge limit.
+#[test]
+fn a_100_percent_end_threshold_is_no_charge_limit() {
+    let root = TempRoot::new("chg-end-100");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Discharging"),
+            ("capacity", "97"),
+            ("charge_control_end_threshold", "100"),
+        ],
+    );
+    write_ac(r);
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::OnBatteryWithCharger,
+            "on_battery_with_charger".into()
+        )
+    );
+    let texts = charging_texts(&port_summary(r));
+    assert!(!texts.contains("charge limit of 100%"), "{texts}");
+}
+
 #[test]
 fn ideapad_conservation_mode_is_firmware_charge_limit() {
     let root = TempRoot::new("chg-longlife");

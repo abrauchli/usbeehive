@@ -45,7 +45,8 @@ pub enum Bottleneck {
     /// from [`ChargingDiagnostic::evaluate_with_battery`].
     BatteryFull,
     /// The battery is at (or within [`AT_LIMIT_TOLERANCE_PCT`] points
-    /// below) its numeric charge end threshold and not charging. Only from
+    /// below) its numeric charge end threshold, which is below 100 %, and
+    /// not charging. Only from
     /// [`ChargingDiagnostic::evaluate_with_battery`].
     ChargeLimitReached,
     /// The battery is not charging, reports the Long Life charge type and
@@ -132,11 +133,18 @@ const CHARGING_RULES: &[ChargingRule] = &[
     not_charging,
 ];
 
-/// `true` when capacity and end threshold are both known and the capacity
-/// is at least the threshold minus [`AT_LIMIT_TOLERANCE_PCT`] (D-19).
+/// `true` when capacity and end threshold are both known, the threshold is
+/// a limit, and the capacity is at least the threshold minus
+/// [`AT_LIMIT_TOLERANCE_PCT`] (D-19).
+///
+/// An end threshold of 100 % is no limit: many drivers (thinkpad_acpi,
+/// asus-wmi, huawei-wmi) publish 100 when none is set, and a battery at
+/// 97 % discharging on a charger is then on battery, not at its limit.
 fn at_limit(battery: &BatteryState) -> bool {
     match (battery.capacity_pct, battery.charge_end_threshold_pct) {
-        (Some(capacity), Some(end)) => capacity >= end.saturating_sub(AT_LIMIT_TOLERANCE_PCT),
+        (Some(capacity), Some(end)) if end < 100 => {
+            capacity >= end.saturating_sub(AT_LIMIT_TOLERANCE_PCT)
+        }
         _ => false,
     }
 }
@@ -867,6 +875,21 @@ mod tests {
         let d = with_battery(&bat(BatteryStatus::NotCharging, 74, Some(80)));
         assert_eq!(d.bottleneck, Bottleneck::NotCharging);
         assert!(!d.is_warning);
+    }
+
+    #[test]
+    fn a_100_percent_end_threshold_is_no_limit() {
+        // WR-03: 100 is what many drivers publish when no limit is set. A
+        // battery at 97 % discharging on a charger is on battery.
+        let d = with_battery(&bat(BatteryStatus::Discharging, 97, Some(100)));
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+        assert!(d.is_warning);
+        // Not charging there is unexplained, not "at the limit".
+        let d = with_battery(&bat(BatteryStatus::NotCharging, 97, Some(100)));
+        assert_eq!(d.bottleneck, Bottleneck::NotCharging);
+        // A real limit just below 100 still counts.
+        let d = with_battery(&bat(BatteryStatus::NotCharging, 95, Some(99)));
+        assert_eq!(d.bottleneck, Bottleneck::ChargeLimitReached);
     }
 
     #[test]
