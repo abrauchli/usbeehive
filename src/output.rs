@@ -1,6 +1,5 @@
 //! Text and JSON rendering for [`DeviceManager`].
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
@@ -10,6 +9,7 @@ use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::sources::{sources_for, Source};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
+use usbeehive::text::escape_controls as term;
 use usbeehive::thunderbolt::ThunderboltRouter;
 use usbeehive::topology::Topology;
 use usbeehive::trust::{FlagSeverity, TrustReport, TrustState};
@@ -17,46 +17,6 @@ use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
 use usbeehive::usbids::VendorSource;
 use usbeehive::{DeviceManager, Family, LinkSpeed, NetAdapter, Severity, VerdictRef};
-
-/// Escape a device-supplied string for the terminal.
-///
-/// Ranges ported from upstream WhatCable `Output/TerminalFieldEncoder.swift`.
-/// C0 and C1 controls (`U+0000..=U+001F`, `U+007F..=U+009F`, which cover ESC,
-/// CR, LF and the 8-bit CSI `U+009B`) and the bidi marks and overrides
-/// (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`) become
-/// `\u{HEX}` text (uppercase, unpadded), so a USB descriptor can neither
-/// change terminal state, forge an output row nor reverse the text around
-/// it. Zero-width joiners stay raw on purpose: emoji sequences need them and
-/// they cannot reorder or hide text.
-///
-/// Apply it to the model string only; the formatter's ANSI constants and
-/// line ends stay outside. JSON output is not escaped (serde already escapes
-/// C0, and JSON consumers render the strings themselves).
-fn term(s: &str) -> Cow<'_, str> {
-    fn needs_escape(c: char) -> bool {
-        matches!(
-            c as u32,
-            0x00..=0x1F
-                | 0x7F..=0x9F
-                | 0x061C
-                | 0x200E..=0x200F
-                | 0x202A..=0x202E
-                | 0x2066..=0x2069
-        )
-    }
-    if !s.chars().any(needs_escape) {
-        return Cow::Borrowed(s);
-    }
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        if needs_escape(c) {
-            out.push_str(&format!("\\u{{{:X}}}", c as u32));
-        } else {
-            out.push(c);
-        }
-    }
-    Cow::Owned(out)
-}
 
 /// Machine property keys → English display labels. The daemon emits
 /// machine keys only; the CLI text renderer owns the display vocabulary.
@@ -1804,44 +1764,6 @@ mod tests {
             out = out.replace(sgr, "");
         }
         out
-    }
-
-    #[test]
-    fn term_escapes_upstream_ranges() {
-        assert_eq!(term("\u{1b}"), "\\u{1B}");
-        assert_eq!(term("\r\n"), "\\u{D}\\u{A}");
-        assert_eq!(term("\u{0}"), "\\u{0}");
-        assert_eq!(term("\u{7f}"), "\\u{7F}");
-        assert_eq!(term("\u{9b}"), "\\u{9B}");
-        assert_eq!(term("\u{9f}"), "\\u{9F}");
-        assert_eq!(term("\u{61c}"), "\\u{61C}");
-        assert_eq!(term("\u{200e}"), "\\u{200E}");
-        assert_eq!(term("\u{200f}"), "\\u{200F}");
-        assert_eq!(term("\u{202a}"), "\\u{202A}");
-        assert_eq!(term("\u{202e}"), "\\u{202E}");
-        assert_eq!(term("\u{2066}"), "\\u{2066}");
-        assert_eq!(term("\u{2069}"), "\\u{2069}");
-        assert_eq!(
-            term("Evil\u{1b}]0;x\u{7}Cable"),
-            "Evil\\u{1B}]0;x\\u{7}Cable"
-        );
-    }
-
-    #[test]
-    fn term_leaves_clean_and_emoji_strings() {
-        assert!(matches!(term("Cable"), Cow::Borrowed("Cable")));
-        assert!(matches!(term(""), Cow::Borrowed("")));
-        for s in [
-            "\u{200d}", // ZWJ, needed by emoji sequences
-            "\u{1f468}\u{200d}\u{1f4bb}",
-            "\u{2014}", // em dash
-            "é",
-            "\u{a0}",   // NBSP, just above the C1 range
-            "\u{200c}", // ZWNJ, just below U+200E
-            "\u{2070}", // just above U+2069
-        ] {
-            assert!(matches!(term(s), Cow::Borrowed(_)), "{s:?}");
-        }
     }
 
     fn summary_with(text: &str) -> DeviceSummary {
