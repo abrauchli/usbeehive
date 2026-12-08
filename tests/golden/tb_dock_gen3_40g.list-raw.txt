@@ -15,4 +15,3 @@
     tx_speed = 20.0 Gb/s
     vendor = 0x8086
     vendor_name = Example Docks
-

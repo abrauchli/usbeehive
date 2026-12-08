@@ -17,4 +17,3 @@
   Example Docks
   ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (Thunderbolt 3 (40 Gbps) class)
   ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
-

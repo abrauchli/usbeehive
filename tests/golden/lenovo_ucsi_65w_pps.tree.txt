@@ -5,4 +5,3 @@
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 2.0
   ⟨dim⟩• ⟨/⟩Charger max: 65W
-

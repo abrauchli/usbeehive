@@ -4,4 +4,3 @@
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-

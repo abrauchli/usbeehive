@@ -36,4 +36,3 @@
   ⟨dim⟩• ⟨/⟩Connector: hotplug
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0
-

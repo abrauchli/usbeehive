@@ -6,4 +6,3 @@
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩DisplayPort altmode⟨/⟩
   ⟨dim⟩• ⟨/⟩Thunderbolt 3 altmode advertised (not entered)⟨/⟩
-

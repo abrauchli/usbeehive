@@ -10,4 +10,3 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: the EPR claim contradicts the 20 V maximum⟨/⟩
     ⟨yellow⟩warning: the e-marker claims EPR but a 20 V maximum VBUS⟨/⟩
-

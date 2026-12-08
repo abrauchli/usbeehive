@@ -5,4 +5,3 @@
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable trust: e-marker not read, no flags possible
-

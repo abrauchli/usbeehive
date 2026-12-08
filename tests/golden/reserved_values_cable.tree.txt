@@ -11,4 +11,3 @@
     ⟨yellow⟩warning: the e-marker uses a reserved speed value 5⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved current value 3⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
-

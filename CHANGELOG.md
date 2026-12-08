@@ -480,6 +480,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 
 ### Changed
 
+- **CLI text output no longer ends with an empty line.** `--list`,
+  `--list --raw` and the default tree stop after their last line; scripts
+  that counted lines see one fewer. Blank lines between entries and blocks
+  are unchanged.
+
 - **`TypeCAltMode` gains public fields (breaking, for 0.13).**
   `dp_pin_assignment`, `dp_configuration` and `dp_hpd`; a struct literal
   outside the crate must add them (or use `..Default::default()`).

@@ -42,4 +42,3 @@
   ⟨dim⟩• ⟨/⟩TX errors: 0
   ⟨dim⟩• ⟨/⟩Network: Ethernet linked at 1 Gbps over a 480 Mbps USB link
     ⟨dim⟩The hub usb:2-1 on the USB path holds the link at 480 Mbps, less than the Ethernet link⟨/⟩
-

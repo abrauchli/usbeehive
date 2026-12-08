@@ -29,4 +29,3 @@
   ⟨dim⟩• ⟨/⟩Link vs capability: AtCapability
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0
-

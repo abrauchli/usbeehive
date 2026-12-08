@@ -10,4 +10,3 @@
   ⟨dim⟩• ⟨/⟩Cable matches fingerprint: Example Fingerprinted Cable (by the e-marker's own claims)
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
     ⟨yellow⟩warning: vendor ID 0x1234 is not a known vendor⟨/⟩
-

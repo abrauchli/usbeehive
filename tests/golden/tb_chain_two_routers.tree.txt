@@ -5,4 +5,3 @@
 ⟨bold⟩⟨magenta⟩TB2 SSD⟨/⟩
   ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (Thunderbolt 1/2 class)
   ⟨dim⟩• ⟨/⟩Route 0-301, depth 2
-

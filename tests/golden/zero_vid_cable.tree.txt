@@ -10,4 +10,3 @@
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
     ⟨yellow⟩warning: vendor ID is zero; the e-marker may be unprogrammed⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
-

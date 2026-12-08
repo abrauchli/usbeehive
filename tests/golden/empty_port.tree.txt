@@ -1,3 +1,2 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
   Nothing connected
-

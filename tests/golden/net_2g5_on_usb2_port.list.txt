@@ -22,4 +22,3 @@
   ⟨dim⟩• ⟨/⟩TX errors: 0
   ⟨dim⟩• ⟨/⟩Network: Ethernet linked at 2.5 Gbps over a 480 Mbps USB link
     ⟨dim⟩The USB link carries less than the Ethernet link⟨/⟩
-

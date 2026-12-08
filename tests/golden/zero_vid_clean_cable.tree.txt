@@ -9,4 +9,3 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable trust: noted
     note: vendor ID is zero; the e-marker may be unprogrammed
-

@@ -16,4 +16,3 @@
   ⟨dim⟩• ⟨/⟩Interface state: up
   ⟨dim⟩• ⟨/⟩RX errors: 0
   ⟨dim⟩• ⟨/⟩TX errors: 0
-

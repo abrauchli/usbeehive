@@ -259,7 +259,10 @@ fn print_text_iter<W: Write>(
     if devices.is_empty() {
         return writeln!(w, "No USB devices found.");
     }
-    for dev in devices {
+    for (i, dev) in devices.iter().enumerate() {
+        if i > 0 {
+            writeln!(w)?;
+        }
         let color = match dev.category {
             Category::TypeCPort => CYAN,
             Category::Hub => BLUE,
@@ -375,7 +378,6 @@ fn print_text_iter<W: Write>(
                 }
             }
         }
-        writeln!(w)?;
     }
     Ok(())
 }
@@ -405,18 +407,20 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
             printed_anything = true;
         }
     }
-    if printed_anything {
-        writeln!(w)?;
-    }
 
     let usb = mgr.usb_devices();
     let net = &mgr.snapshot().net_adapters;
     let roots = tree_roots(usb);
+    // The gap after the Type-C/Thunderbolt block only when something follows
+    // it: a root block or the legend, or the Displays block.
+    if printed_anything && (!roots.is_empty() || !displays.is_empty()) {
+        writeln!(w)?;
+    }
     if roots.is_empty() {
         if !printed_anything && displays.is_empty() {
             return writeln!(w, "No USB devices found.");
         }
-        // The Type-C block already ends in a blank line.
+        // The gap above was written because the Displays block follows.
         return print_displays(w, &displays, false);
     }
 

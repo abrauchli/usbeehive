@@ -9,4 +9,3 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩e-marker chip by CPS
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
-

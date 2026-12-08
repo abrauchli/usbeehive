@@ -10,4 +10,3 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
-

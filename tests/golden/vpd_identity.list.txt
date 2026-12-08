@@ -7,4 +7,3 @@
   ⟨dim⟩• ⟨/⟩VCONN-powered device on the cable path (not a cable)⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
-

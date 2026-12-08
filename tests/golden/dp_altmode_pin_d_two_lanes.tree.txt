@@ -7,4 +7,3 @@
   ⟨dim⟩• ⟨/⟩DisplayPort altmode⟨/⟩
   ⟨dim⟩• ⟨/⟩DisplayPort lanes: 2
   ⟨dim⟩• ⟨/⟩DisplayPort pin assignment: d
-

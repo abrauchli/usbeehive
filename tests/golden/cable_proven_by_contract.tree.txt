@@ -13,4 +13,3 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Charger max: 100W
   ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, the negotiated 100 W PD contract meets this cable's rating (a contract, not a test)⟨/⟩
-

@@ -40,4 +40,3 @@
     serial = SN\u{2066}123
     speed = 480
     version = 2.00
-

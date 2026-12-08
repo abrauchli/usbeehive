@@ -4,4 +4,3 @@
   ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
   ⟨dim⟩• ⟨/⟩VID:PID 8086:1234
   ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — at the full rate of the device
-

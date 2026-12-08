@@ -52,4 +52,3 @@
   ⟨dim⟩• ⟨/⟩Port: 1-1-port1
   ⟨dim⟩• ⟨/⟩Hubs above: 1
   ⟨dim⟩• ⟨/⟩External hubs above: 0
-

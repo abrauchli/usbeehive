@@ -11,4 +11,3 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Realtek
   ⟨dim⟩• ⟨/⟩Cable claimed XID 0x5678
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
-
