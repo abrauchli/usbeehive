@@ -126,6 +126,7 @@ const SCENARIOS: &[&str] = &[
     "on_battery_with_charger",
     "hid_battery_only",
     "lenovo_ucsi_65w_pps",
+    "lenovo_ucsi_65w_pps_not_charging",
     "tb_dock_gen3_40g",
     "tb_xdomain_peer",
     "tb_chain_two_routers",
@@ -819,6 +820,19 @@ fn lenovo_ucsi_65w_pps() {
     let r = root.path();
     fixture_builder::lenovo_ucsi_65w_pps(r);
     render_scenario("lenovo_ucsi_65w_pps", r, false);
+}
+
+/// The user's Lenovo held at its 80 % charge limit (`BAT0` Not charging at
+/// 81 %, `power_now` 0) on the same 65 W PPS charger, while UCSI still reads
+/// the stale vSafe5V contract, 5 V × 3 A. Pins that this reading is not
+/// shown as a negotiated 15 W contract and that the verdict stays "Charge
+/// limit reached".
+#[test]
+fn lenovo_ucsi_65w_pps_not_charging() {
+    let root = TempRoot::new("golden-lenovo_ucsi_65w_pps_not_charging");
+    let r = root.path();
+    fixture_builder::lenovo_ucsi_65w_pps_not_charging(r);
+    render_scenario("lenovo_ucsi_65w_pps_not_charging", r, false);
 }
 
 /// The same 140 W charger with a 50 V 5 A cable that lacks the EPR bit, so it

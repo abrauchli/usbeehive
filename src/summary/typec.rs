@@ -5,10 +5,28 @@ use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerRole, Power
 use crate::cable::CableInfo;
 use crate::diagnostic::{ChargingDiagnostic, ChargingInputs};
 use crate::pd::{decode_id_header, decode_ufp_vdo_highest_speed, product_type_label, ProductType};
-use crate::power::PowerDeliveryPort;
+use crate::power::{PdoType, PowerDataObject, PowerDeliveryPort, PDO_MATCH_TOLERANCE_MV};
 use crate::typec::{TypeCPort, TypeCPowerSupply};
 use crate::usb::UsbDevice;
 use crate::vendor;
+
+/// The vSafe5V voltage in mV: the 5 V fixed PDO every PD source puts at
+/// object position 1, and the contract a sink starts on.
+const VSAFE5V_MV: u32 = 5_000;
+
+/// The lowest top voltage (mV) of a source PDO that counts as offering more
+/// than vSafe5V: 9 V, the next standard fixed PD voltage. A PPS APDO that
+/// tops out below it (3.3-5.9 V) does not count (inferred).
+const VSAFE5V_HIGHER_PDO_MIN_MV: u32 = 9_000;
+
+/// A source PDO's top voltage in mV: a fixed or battery PDO's voltage, the
+/// larger of the two bounds of a PPS or variable PDO.
+fn pdo_top_voltage_mv(p: &PowerDataObject) -> u32 {
+    match p.r#type {
+        PdoType::Pps | PdoType::VariableSupply => p.voltage_mv.max(p.max_voltage_mv),
+        _ => p.voltage_mv,
+    }
+}
 
 fn power_contract_string(psy: &TypeCPowerSupply) -> Option<String> {
     let _mw = psy.negotiated_power_mw()?;
@@ -408,7 +426,8 @@ impl DeviceSummary {
         // against real hardware and `active_pdo_index` resolves to `-1`.
         //
         // `ucsi_reading_distrusted` is set when the battery proves that
-        // reading wrong (below).
+        // reading wrong, or when it is an unconfirmed vSafe5V reading
+        // (below).
         let mut ucsi_reading_distrusted = false;
         if let (Some(pd_port), Some(psy)) = (s.power_delivery.as_mut(), port.power_supply.as_ref())
         {
@@ -417,30 +436,59 @@ impl DeviceSummary {
                     if uv > 0 {
                         let live_mv = (uv / 1000) as u32;
                         if let Some(i) = pd_port.infer_active_source_pdo(live_mv) {
+                            // The reading is distrusted, and the active PDO
+                            // unknown, for one of two reasons.
+                            //
                             // Physical-impossibility check, not a measurement
                             // of the contract: a battery charging faster than
                             // the inferred PDO can supply means the UCSI
                             // voltage is wrong (seen on a Lenovo reading 5 V
                             // while its battery took 29 W from a 65 W
-                            // charger). The active PDO is then unknown.
+                            // charger).
                             //
-                            // A reading proven wrong stays wrong while it
+                            // Unconfirmed vSafe5V: UCSI firmware can keep
+                            // reporting the initial vSafe5V contract (5 V,
+                            // object position 1) after the sink moved to a
+                            // higher PDO (the same Lenovo reads 5 V x 3 A at
+                            // its 80 % charge limit on a 65 W PPS charger,
+                            // when no charging battery contradicts it). A
+                            // battery-powered sink offered 9 V or more does
+                            // not settle on 5 V, so that reading is not
+                            // taken as the contract. A 5 V-only charger, a
+                            // PPS APDO topping out below 9 V, a sink without
+                            // a battery, or a port sourcing power keeps it.
+                            //
+                            // A reading distrusted for either reason stays
+                            // wrong while it
                             // reads the same (`ctx.ucsi_distrusted`, filled
                             // from the previous refresh): otherwise a battery
                             // tapering through the PDO's power near full
                             // would flip the contract, and every change
                             // signal with it, on each refresh.
                             //
-                            // The battery is proof only while this port can
-                            // be its only feed: no other online supply
+                            // Both reasons hold only while this port can
+                            // be the battery's only feed: no other online supply
                             // besides `Mains` (`ctx.online_feeds`; an ACPI AC
                             // adapter reads online for a USB-C charger too),
                             // and no more charge power than this charger
                             // offers at all, which only another feed (a
-                            // barrel adapter) explains. Once that fails, a
-                            // latched reading is judged on its own again, so
-                            // the latch drops.
-                            let inferred_mw = pd_port.source_capabilities[i].power_mw;
+                            // barrel adapter) explains. With a second feed a
+                            // deliberate 5 V contract is plausible too. Once
+                            // that fails, a latched reading is judged on its
+                            // own again, so the latch drops.
+                            let matched = &pd_port.source_capabilities[i];
+                            let on_vsafe5v = i == 0
+                                && matches!(matched.r#type, PdoType::FixedSupply)
+                                && matched.voltage_mv.abs_diff(VSAFE5V_MV)
+                                    <= PDO_MATCH_TOLERANCE_MV;
+                            let offers_more = pd_port
+                                .source_capabilities
+                                .iter()
+                                .any(|p| pdo_top_voltage_mv(p) >= VSAFE5V_HIGHER_PDO_MIN_MV);
+                            let battery_sink = ctx.battery.is_some()
+                                && !power_role_str.eq_ignore_ascii_case("source");
+                            let vsafe5v_unconfirmed = on_vsafe5v && offers_more && battery_sink;
+                            let inferred_mw = matched.power_mw;
                             let charge_mw = ctx.battery.and_then(|b| b.charge_power_mw);
                             let other_feed = ctx.online_feeds.iter().any(|n| *n != psy.name);
                             let beyond_charger =
@@ -449,7 +497,7 @@ impl DeviceSummary {
                             let proven_wrong = charge_mw.is_some_and(|mw| mw > inferred_mw);
                             let latched =
                                 ctx.ucsi_distrusted.contains(&(port.port_number, live_mv));
-                            if sole_feed && (proven_wrong || latched) {
+                            if sole_feed && (proven_wrong || latched || vsafe5v_unconfirmed) {
                                 for p in pd_port.source_capabilities.iter_mut() {
                                     p.is_active = false;
                                 }
@@ -644,7 +692,9 @@ pub(crate) fn cable_identity(s: &DeviceSummary) -> Option<&crate::typec::TypeCId
 /// The (port number, UCSI voltage in mV) of a Type-C summary whose UCSI
 /// voltage reading was distrusted: the reading points at a source PDO, yet
 /// the summary carries no active PDO, because the battery charged faster
-/// than that PDO can supply. `None` for any other summary.
+/// than that PDO can supply, or because it is an unconfirmed vSafe5V
+/// reading (5 V while the charger offers 9 V or more to a battery-powered
+/// sink). `None` for any other summary.
 ///
 /// The manager feeds these back through
 /// [`BuildContext::ucsi_distrusted`] on its next refresh, and the

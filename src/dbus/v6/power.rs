@@ -21,8 +21,10 @@ use crate::summary::{BuildContext, DeviceSummary, PowerRole};
 /// `requested_mw`, `contract_mv` and `requested_ma` come from the UCSI
 /// reading, and `contract_trusted` is published whenever that reading would
 /// give one of them. A reading the summary distrusts (a charging battery
-/// draws more than it allows) publishes `contract_trusted` false and leaves
-/// the three keys out, so "omitted as untrusted" differs from "not known".
+/// draws more than it allows, or an unconfirmed vSafe5V reading: 5 V while
+/// the charger offers 9 V or more to a battery-powered sink) publishes
+/// `contract_trusted` false and leaves the three keys out, so "omitted as
+/// untrusted" differs from "not known".
 pub(super) fn power(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,

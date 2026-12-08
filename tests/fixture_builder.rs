@@ -766,6 +766,29 @@ pub fn lenovo_ucsi_65w_pps(root: &Path) {
     );
 }
 
+/// [`lenovo_ucsi_65w_pps_charger`] plus `BAT0` held at its charge limit:
+/// `Not charging` at 81 % with thresholds 75-80 %, `power_now` 0, charge
+/// behaviour `auto` (no user hold). Nothing contradicts the UCSI 5 V × 3 A
+/// reading, which is still the stale vSafe5V contract.
+///
+/// Values reproduced from a real capture, not copied from it.
+pub fn lenovo_ucsi_65w_pps_not_charging(root: &Path) {
+    lenovo_ucsi_65w_pps_charger(root);
+    write_power_supply(
+        root,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Not charging"),
+            ("capacity", "81"),
+            ("power_now", "0"),
+            ("charge_control_start_threshold", "75"),
+            ("charge_control_end_threshold", "80"),
+            ("charge_behaviour", "[auto] inhibit-charge force-discharge"),
+        ],
+    );
+}
+
 /// Helper: write a DRM connector `<root>/class/drm/<name>/` with `status`,
 /// `enabled` (`disabled`, as on a monitor no CRTC drives), an optional
 /// `connector_id` and the EDID bytes (an empty `edid` file when `None`, as

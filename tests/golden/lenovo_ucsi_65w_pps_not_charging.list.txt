@@ -1,0 +1,16 @@
+⟨bold⟩⟨cyan⟩USB-C Port 1⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Charging in: up to 65W ⟨dim⟩[charger claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD revision: 2.0
+  ⟨dim⟩• ⟨/⟩Charger max: 65W ⟨dim⟩[charger claim]⟨/⟩
+  ⟨green⟩✓ Charge limit reached⟨/⟩
+    ⟨dim⟩The battery is at 81% with a charge limit of 80%; charging pauses at the limit⟨/⟩
+  ⟨bold⟩Charger profiles:⟨/⟩ ⟨dim⟩[charger claim]⟨/⟩
+    5.0V @ 3.00A — 15W
+    9.0V @ 3.00A — 27W
+    12.0V @ 3.00A — 36W
+    15.0V @ 3.00A — 45W
+    20.0V @ 3.25A — 65W
+    3.3-21.0V @ 3.25A — 65W

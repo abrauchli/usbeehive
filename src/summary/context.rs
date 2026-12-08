@@ -38,8 +38,10 @@ pub struct BuildContext<'a> {
     /// back. `false`, the default, answers at once, as one-shot `usbeehive`
     /// does (D-11).
     pub on_battery_pending: bool,
-    /// (Type-C port number, UCSI voltage in mV) pairs whose UCSI voltage a
-    /// charging battery proved wrong on the previous refresh. While the
+    /// (Type-C port number, UCSI voltage in mV) pairs whose UCSI voltage was
+    /// distrusted on the previous refresh: a charging battery proved it
+    /// wrong, or it was an unconfirmed vSafe5V reading (5 V while the
+    /// charger offers 9 V or more to a battery-powered sink). While the
     /// port reads the same voltage, it stays distrusted for active-PDO
     /// inference even after the battery's charge power drops below that
     /// PDO's power, so the contract does not flip back and forth. Empty,

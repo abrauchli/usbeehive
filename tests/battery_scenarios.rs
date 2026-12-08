@@ -961,9 +961,18 @@ fn charging_texts(s: &usbeehive::summary::DeviceSummary) -> String {
         .join("\n")
 }
 
-/// The Lenovo charger with `BAT0` in `status`, charging at `power_now` µW.
+/// The Lenovo UCSI supply reading 9 V instead of 5 V: the 9 V × 3 A = 27 W
+/// PDO. The vSafe5V rule leaves a 9 V reading alone, so only the battery
+/// judges it; tests of the battery proof and its latch start from here.
+fn ucsi_reads_9v(root: &Path) {
+    write_ucsi_source_psy(root, "USBC000:00", 2, &[("voltage_now", "9000000")]);
+}
+
+/// The Lenovo charger with its UCSI supply at 9 V × 3 A (the 27 W PDO,
+/// [`ucsi_reads_9v`]) and `BAT0` in `status`, charging at `power_now` µW.
 fn lenovo_with_bat0(root: &Path, status: &str, power_now: &str) {
     lenovo_ucsi_65w_pps_charger(root);
+    ucsi_reads_9v(root);
     write_bat0(root, &[("status", status), ("power_now", power_now)]);
 }
 
@@ -996,17 +1005,126 @@ fn lenovo_battery_charging_at_29w_distrusts_the_5v_ucsi_reading() {
     );
 }
 
+/// The user's Lenovo at its 80 % limit: UCSI still reads the stale
+/// vSafe5V 5 V × 3 A contract while the charger offers up to 20 V. Nothing
+/// contradicts it, yet it is not taken as the contract.
 #[test]
-fn lenovo_battery_charging_below_the_contract_keeps_the_15w_inference() {
-    // 9 W into the battery fits a 15 W contract: nothing is impossible.
+fn lenovo_not_charging_distrusts_the_vsafe5v_ucsi_reading() {
+    let root = TempRoot::new("lenovo-vsafe5v");
+    let r = root.path();
+    lenovo_ucsi_65w_pps_not_charging(r);
+    let s = port_summary(r);
+
+    assert_eq!(active_pdo(&s), None, "no 15 W contract inferred");
+    assert_eq!(s.power.contract_mw, 0);
+    assert!(!s.properties.iter().any(|(k, _)| k == "pd_contract"));
+    assert_eq!(s.power.power_in_mw, 65_000);
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::ChargeLimitReached,
+            "charge_limit_reached".into()
+        )
+    );
+    assert!(!s.charging.as_ref().unwrap().is_warning);
+}
+
+/// 9 W into the battery fits a 15 W contract, so the battery proves
+/// nothing, but the 5 V reading is still the unconfirmed vSafe5V contract.
+/// Before the vSafe5V rule this case kept the 15 W inference.
+#[test]
+fn a_battery_charging_below_15w_still_distrusts_the_vsafe5v_reading() {
+    let root = TempRoot::new("lenovo-vsafe5v-9w");
+    let r = root.path();
+    lenovo_ucsi_65w_pps_charger(r);
+    write_bat0(r, &[("status", "Charging"), ("power_now", "9000000")]);
+    let s = port_summary(r);
+    assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(9_000));
+    assert_eq!(active_pdo(&s), None);
+    assert_eq!(s.power.contract_mw, 0);
+}
+
+/// A UCSI port sinking from a partner whose source PDOs are `pdos`, the UCSI
+/// supply at 5 V × 3 A, `BAT0` not charging and `AC` online.
+fn write_ucsi_5v_with_battery(root: &Path, pdos: &[PdoFixture]) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        root,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_attr(
+        &root.join("class/typec/port0-partner"),
+        "supports_usb_power_delivery",
+        "yes",
+    );
+    link_partner_pd(root, "port0", "pd0");
+    write_pd_port(root, "pd0", -1, pdos);
+    write_ucsi_source_psy(
+        root,
+        controller,
+        1,
+        &[
+            ("type", "USB"),
+            ("online", "1"),
+            ("voltage_now", "5000000"),
+            ("current_now", "3000000"),
+        ],
+    );
+    write_ac(root);
+    write_bat0(root, &[("status", "Not charging"), ("capacity", "60")]);
+}
+
+#[test]
+fn a_5v_only_charger_keeps_the_vsafe5v_reading() {
+    let root = TempRoot::new("ucsi-5v-only");
+    let r = root.path();
+    write_ucsi_5v_with_battery(r, &[fixed_pdo(5000, 3000)]);
+    let s = port_summary(r);
+    assert_eq!(active_pdo(&s), Some(0), "nothing higher is offered");
+    assert_eq!(s.power.contract_mw, 15_000);
+    assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
+}
+
+#[test]
+fn a_pps_charger_topping_out_below_9v_keeps_the_vsafe5v_reading() {
+    let root = TempRoot::new("ucsi-5v-pps-low");
+    let r = root.path();
+    write_ucsi_5v_with_battery(
+        r,
+        &[
+            fixed_pdo(5000, 3000),
+            PdoFixture {
+                voltage_mv: 0,
+                current_ma: 3000,
+                power_mw: 0,
+                kind: "programmable_supply",
+                min_voltage_mv: 3300,
+                max_voltage_mv: 5900,
+            },
+        ],
+    );
+    let s = port_summary(r);
+    assert!(s.battery.is_some());
+    assert_eq!(active_pdo(&s), Some(0), "a 5.9 V APDO is not a higher PDO");
+}
+
+#[test]
+fn lenovo_battery_charging_below_the_contract_keeps_the_27w_inference() {
+    // 9 W into the battery fits a 27 W contract: nothing is impossible.
     let root = TempRoot::new("lenovo-9w");
     let r = root.path();
     lenovo_with_bat0(r, "Charging", "9000000");
     let s = port_summary(r);
 
     assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(9_000));
-    assert_eq!(active_pdo(&s), Some(0), "5 V PDO inferred as before");
-    assert_eq!(s.power.contract_mw, 15_000);
+    assert_eq!(active_pdo(&s), Some(1), "9 V PDO inferred as before");
+    assert_eq!(s.power.contract_mw, 27_000);
     assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
     assert_eq!(
         charging_of(r),
@@ -1016,11 +1134,12 @@ fn lenovo_battery_charging_below_the_contract_keeps_the_15w_inference() {
 
 #[test]
 fn a_distrusted_ucsi_reading_stays_distrusted_while_it_reads_the_same() {
-    // The battery tapers through the 15 W the 5 V reading implies: the
-    // contract must not flip back to 15 W, and no change is reported.
+    // The battery tapers through the 27 W the 9 V reading implies: the
+    // contract must not flip back to 27 W, and no change is reported.
     let root = TempRoot::new("lenovo-latch");
     let r = root.path();
     lenovo_ucsi_65w_pps(r);
+    ucsi_reads_9v(r);
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
     let port = |mgr: &DeviceManager| {
         mgr.devices()
@@ -1030,7 +1149,7 @@ fn a_distrusted_ucsi_reading_stays_distrusted_while_it_reads_the_same() {
             .clone()
     };
     mgr.refresh();
-    assert_eq!(active_pdo(&port(&mgr)), None, "29 W proves 5 V wrong");
+    assert_eq!(active_pdo(&port(&mgr)), None, "29 W proves 9 V wrong");
     let before = mgr.snapshot().clone();
 
     for power_now in ["16000000", "14000000", "9000000"] {
@@ -1056,18 +1175,19 @@ fn a_distrusted_ucsi_reading_stays_distrusted_while_it_reads_the_same() {
     write_bat0(r, &[("status", "Charging")]);
     write_ucsi_source_psy(r, "USBC000:00", 2, &[("online", "1")]);
     mgr.refresh();
-    assert_eq!(active_pdo(&port(&mgr)), Some(0), "fresh 9 W reading");
+    assert_eq!(active_pdo(&port(&mgr)), Some(1), "fresh 9 W reading");
 }
 
 /// WR-02: the latched distrust must reach the Devices6 `charging` facts.
-/// The battery charges at 29 W (latching the distrust of the 5 V reading),
-/// then discharges at 50 %: the summary still rejects the 5 V × 3 A
+/// The battery charges at 29 W (latching the distrust of the 9 V reading),
+/// then discharges at 50 %: the summary still rejects the 9 V × 3 A
 /// reading, so the verdict must not publish it as `requested_mw`.
 #[test]
 fn a_distrusted_ucsi_reading_never_reaches_the_verdict_facts() {
     let root = TempRoot::new("lenovo-facts");
     let r = root.path();
     lenovo_ucsi_65w_pps(r);
+    ucsi_reads_9v(r);
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
     mgr.refresh();
     write_bat0(r, &[("status", "Discharging"), ("capacity", "50")]);
@@ -1091,19 +1211,19 @@ fn a_distrusted_ucsi_reading_never_reaches_the_verdict_facts() {
     let r = root.path();
     lenovo_with_bat0(r, "Discharging", "0");
     let s = port_summary(r);
-    assert_eq!(active_pdo(&s), Some(0));
+    assert_eq!(active_pdo(&s), Some(1));
     let v = s
         .verdicts()
         .into_iter()
         .find(|v| v.family == Family::Charging)
         .unwrap();
     assert_eq!(v.code, "on_battery_with_charger");
-    assert_eq!(v.fact("requested_mw"), Some(&FactValue::UInt(15_000)));
+    assert_eq!(v.fact("requested_mw"), Some(&FactValue::UInt(27_000)));
 }
 
 /// WR-04: on the Lenovo, the battery's charge power decides the Devices5
-/// contract values, as the docs now say. A charge power crossing the 5 V
-/// PDO's 15 W changes `charging_diag`, `pd_contract` and the active PDO,
+/// contract values, as the docs now say. A charge power crossing the 9 V
+/// PDO's 27 W changes `charging_diag`, `pd_contract` and the active PDO,
 /// and lists the port in the Devices5 `changed`.
 #[test]
 fn charge_power_crossing_the_inferred_pdo_changes_devices5_values() {
@@ -1156,8 +1276,8 @@ fn lenovo_discharging_or_full_battery_never_distrusts() {
             None,
             "{status}"
         );
-        assert_eq!(active_pdo(&s), Some(0), "{status}");
-        assert_eq!(s.power.contract_mw, 15_000, "{status}");
+        assert_eq!(active_pdo(&s), Some(1), "{status}");
+        assert_eq!(s.power.contract_mw, 27_000, "{status}");
     }
 }
 
@@ -1255,6 +1375,7 @@ fn a_second_feed_drops_the_latch() {
     let root = TempRoot::new("ucsi-latch-drop");
     let r = root.path();
     lenovo_ucsi_65w_pps(r);
+    ucsi_reads_9v(r);
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
     mgr.refresh();
     assert_eq!(active_pdo(port_of(&mgr)), None, "29 W latches the distrust");
@@ -1262,14 +1383,14 @@ fn a_second_feed_drops_the_latch() {
     // A second USB-C charger comes online: the battery is no proof now.
     write_second_usb_c_supply(r, "1");
     mgr.refresh();
-    assert_eq!(active_pdo(port_of(&mgr)), Some(0), "latch dropped");
+    assert_eq!(active_pdo(port_of(&mgr)), Some(1), "latch dropped");
 
-    // It goes away again at 9 W, which fits the 15 W contract: the
+    // It goes away again at 9 W, which fits the 27 W contract: the
     // reading is judged on its own, and the dropped latch stays dropped.
     write_second_usb_c_supply(r, "0");
     write_bat0(r, &[("power_now", "9000000")]);
     mgr.refresh();
-    assert_eq!(active_pdo(port_of(&mgr)), Some(0));
+    assert_eq!(active_pdo(port_of(&mgr)), Some(1));
 }
 
 #[test]
@@ -1322,6 +1443,7 @@ fn a_huge_negative_current_times_voltage_is_no_charge_power() {
     let root = TempRoot::new("lenovo-neg");
     let r = root.path();
     lenovo_ucsi_65w_pps_charger(r);
+    ucsi_reads_9v(r);
     write_bat0(
         r,
         &[
@@ -1332,7 +1454,7 @@ fn a_huge_negative_current_times_voltage_is_no_charge_power() {
     );
     let s = port_summary(r);
     assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, None);
-    assert_eq!(active_pdo(&s), Some(0), "the 5 V reading is not disproved");
+    assert_eq!(active_pdo(&s), Some(1), "the 9 V reading is not disproved");
 }
 
 // --- the 5 s on-battery hold (CHG-03, D-11) -------------------------------
@@ -1655,14 +1777,37 @@ mod devices6 {
     }
 
     #[test]
+    fn vsafe5v_unconfirmed_contract_is_not_published() {
+        // The Lenovo at its charge limit: the 5 V × 3 A vSafe5V reading
+        // is not confirmed, so Devices6 publishes it as untrusted.
+        let root = TempRoot::new("bat-dbus6-vsafe5v");
+        lenovo_ucsi_65w_pps_not_charging(root.path());
+        let port = port_entry(root.path());
+        let p = power_section(&port);
+        for key in ["requested_mw", "contract_mv", "requested_ma"] {
+            assert!(!p.contains_key(key), "{key} published: {p:?}");
+        }
+        assert!(!boolean(&p["contract_trusted"]));
+        assert_eq!(uint(&p["charger_max_mw"]), 65_000);
+        let src = sources_section(&port);
+        for key in [
+            "power.requested_mw",
+            "power.contract_mv",
+            "power.requested_ma",
+        ] {
+            assert!(!src.contains_key(key), "{key} labeled: {src:?}");
+        }
+    }
+
+    #[test]
     fn trusted_ucsi_contract_is_published_and_marked_trusted() {
-        // 9 W into the battery fits the 15 W the 5 V reading implies.
+        // 9 W into the battery fits the 27 W the 9 V reading implies.
         let root = TempRoot::new("bat-dbus6-trusted");
         lenovo_with_bat0(root.path(), "Charging", "9000000");
         let p = power_section(&port_entry(root.path()));
         assert!(boolean(&p["contract_trusted"]));
-        assert_eq!(uint(&p["requested_mw"]), 15_000);
-        assert_eq!(uint(&p["contract_mv"]), 5000);
+        assert_eq!(uint(&p["requested_mw"]), 27_000);
+        assert_eq!(uint(&p["contract_mv"]), 9000);
         assert_eq!(uint(&p["requested_ma"]), 3000);
     }
 
