@@ -208,7 +208,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   one line per note or warning: blank or unknown VID, reserved bits, PD 3.x
   conformance (invalid VDO version or termination, reserved latency, EPR
   with a 20 V maximum). "Proven" needs a link at the cable's rated speed or
-  a negotiated contract at its rated power. An e-marker chip maker's
+  a PD contract (the selected source PDO, not the sink's requested current,
+  so it does not follow the load) at its rated power. An e-marker chip maker's
   factory VID (CPS, VIA, Injoinic, Hynetek, Cypress) reads "e-marker chip by
   X" and is no unknown-vendor warning. Library: `trust` (`grade`,
   `TrustReport`, `TrustState`, `TrustFlag`, `FlagCode`), `emarker_silicon`,

@@ -19,11 +19,14 @@
 //!
 //! [`TrustState::Proven`] needs evidence (LINK-05, D-15): the port's data
 //! link ran at the cable's rated speed with nothing else holding it back,
-//! or the negotiated PD contract reached the cable's rated power. It is the
-//! controller's negotiated figure, never a measurement, so the text says
-//! "negotiated". A link that contradicts the e-marker, or an EPR claim with
-//! a 20 V maximum, never proves a cable. Precedence (inferred, research A5):
-//! EPR contradiction, then proven, warned, noted, clean.
+//! or the PD contract reached the cable's rated power. Both are the
+//! controller's negotiated figures, never a measurement, so the text says
+//! "negotiated" or "contract". The power proof reads the selected source
+//! PDO (what the source agreed to offer), not the sink's requested current,
+//! so it does not follow the load. A link that contradicts the e-marker, or
+//! an EPR claim with a 20 V maximum, never proves a cable. Precedence
+//! (inferred, research A5): EPR contradiction, then proven, warned, noted,
+//! clean. The weaker contract proof never lifts a warned cable.
 //!
 //! The `cable_trust` verdict (spec 7.2) is derived from the stored report by
 //! this module's producer in the verdict `PRODUCERS` table; it lives on the
@@ -32,6 +35,7 @@
 use crate::cable::CableInfo;
 use crate::datalink::{rate_label, same_tier, DataLinkCode, DataLinkVerdict};
 use crate::pd::{decode_id_header, CableDecodeWarning, ProductType};
+use crate::power::PowerDeliveryPort;
 use crate::summary::{Category, DeviceSummary};
 use crate::typec::TypeCPort;
 use crate::vendor;
@@ -287,7 +291,7 @@ impl TrustReport {
                     rate_label(mbps)
                 ),
                 (None, Some(mw)) => format!(
-                    "proven, negotiated {} W over this cable meets its rating",
+                    "proven, the {} W PD contract meets this cable's rating (a contract, not a test)",
                     mw / 1000
                 ),
                 (None, None) => "proven".into(),
@@ -309,13 +313,16 @@ pub fn builtin_vendor_name(vid: u16) -> Option<String> {
 
 /// Grade the cable on `port` (decoded as `cable`).
 ///
-/// `data_link` is the port's data-link outcome and `vendor_name` the vendor
-/// lookup (`None` for an unknown VID). The cable's identity VDOs come from
-/// `port.cable`; none read gives [`TrustState::NotRead`] and no flags.
+/// `data_link` is the port's data-link outcome, `pd` the port's PD
+/// capabilities (the contract proof reads the selected source PDO from it)
+/// and `vendor_name` the vendor lookup (`None` for an unknown VID). The
+/// cable's identity VDOs come from `port.cable`; none read gives
+/// [`TrustState::NotRead`] and no flags.
 pub fn grade(
     port: &TypeCPort,
     cable: &CableInfo,
     data_link: Option<&DataLinkVerdict>,
+    pd: Option<&PowerDeliveryPort>,
     vendor_name: impl Fn(u16) -> Option<String>,
 ) -> TrustReport {
     let mut report = TrustReport {
@@ -351,8 +358,10 @@ pub fn grade(
         report.proven_speed_mbps = Some(active);
         report.cable_max_mbps = Some(rated);
     }
-    if let Some(mw) = proven_power_mw(port, cable) {
-        report.proven_power_mw = Some(mw);
+    // The contract is weaker evidence than a link that carried the rate: it
+    // never lifts a warned cable, and only proves one the link did not.
+    if report.proven_speed_mbps.is_none() && report.warnings() == 0 {
+        report.proven_power_mw = proven_power_mw(port, pd, cable);
     }
     if report.proven_speed_mbps.is_some() || report.proven_power_mw.is_some() {
         // A power proof still names the cable's data ceiling when known.
@@ -384,14 +393,26 @@ fn proven_speed(v: &DataLinkVerdict) -> Option<(u32, u32)> {
     (active > 0 && (same_tier(active, rated) || active >= rated)).then_some((active, rated))
 }
 
-/// The negotiated PD power in mW when it meets the cable's rated power
-/// (`max_watts`, which must be known): from the port's online UCSI power
-/// supply, the controller's request, not a measurement.
-fn proven_power_mw(port: &TypeCPort, cable: &CableInfo) -> Option<u32> {
+/// The PD contract's power in mW when it meets the cable's rated power
+/// (`max_watts`, which must be known): the maximum power of the source PDO
+/// the port's online UCSI supply sits on (`voltage_now` picks the PDO,
+/// [`PowerDeliveryPort::contract_power_mw`]). It is what the source agreed
+/// to offer, not the sink's requested current (`current_now`), so the grade
+/// does not follow the load or the battery state. A contract is no test of
+/// the cable: the source caps it to the cable's own e-marker. `None`
+/// without a PD port whose PDOs match the live voltage.
+fn proven_power_mw(
+    port: &TypeCPort,
+    pd: Option<&PowerDeliveryPort>,
+    cable: &CableInfo,
+) -> Option<u32> {
     let psy = port.power_supply.as_ref().filter(|p| p.online)?;
-    let rated_mw = i64::from(cable.max_watts) * 1000;
-    let negotiated = psy.negotiated_power_mw()?;
-    (rated_mw > 0 && negotiated >= rated_mw).then(|| u32::try_from(negotiated).unwrap_or(u32::MAX))
+    let live_mv = u32::try_from(psy.voltage_now_uv? / 1000)
+        .ok()
+        .filter(|&v| v > 0)?;
+    let contract = pd?.contract_power_mw(live_mv)?;
+    let rated_mw = u64::from(cable.max_watts) * 1000;
+    (rated_mw > 0 && u64::from(contract) >= rated_mw).then_some(contract)
 }
 
 /// Every flag of a cable whose identity was read: `vid` and `id_header`
@@ -547,7 +568,7 @@ pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
                         rate_label(mbps)
                     ),
                     (None, Some(mw)) => format!(
-                        "The PD contract negotiated {} W over the cable, meeting its rating",
+                        "The {} W PD contract meets the cable's rating (a contract, not a test of the cable)",
                         mw / 1000
                     ),
                     (None, None) => "The cable met its rating".to_string(),
@@ -630,7 +651,7 @@ mod tests {
 
     fn graded(vdos: Option<Vec<u32>>, partner: Option<u32>) -> TrustReport {
         let (p, c) = port(vdos, partner);
-        grade(&p, &c, None, builtin_vendor_name)
+        grade(&p, &c, None, None, builtin_vendor_name)
     }
 
     fn codes(r: &TrustReport) -> Vec<(&'static str, &'static str, &'static str)> {
@@ -704,11 +725,13 @@ mod tests {
         // D-14 with LINK-07: the system usb.ids makes a VID known.
         let names = crate::usbids::NameDb::with_usb_ids(crate::usbids::parse("1234  Example\n"));
         let (p, c) = port(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None);
-        let r = grade(&p, &c, None, |vid| names.vendor_name(vid).map(|v| v.name));
+        let r = grade(&p, &c, None, None, |vid| {
+            names.vendor_name(vid).map(|v| v.name)
+        });
         assert!(r.flags.is_empty(), "{:?}", r.flags);
         assert_eq!(r.state, TrustState::Clean);
         // Without it, the same VID is unknown.
-        let r = grade(&p, &c, None, |vid| {
+        let r = grade(&p, &c, None, None, |vid| {
             crate::usbids::NameDb::default()
                 .vendor_name(vid)
                 .map(|v| v.name)
@@ -725,7 +748,7 @@ mod tests {
         assert_eq!(r.state, TrustState::Clean);
         // Even with a lookup that knows nothing.
         let (p, c) = port(Some(vec![PASSIVE_HDR | 0x2E99, 0, 0, CLEAN_VDO]), None);
-        let r = grade(&p, &c, None, |_| None);
+        let r = grade(&p, &c, None, None, |_| None);
         assert!(r.flags.is_empty());
     }
 
@@ -790,20 +813,39 @@ mod tests {
 
     fn graded_with_link(vdos: Vec<u32>, v: &DataLinkVerdict) -> TrustReport {
         let (p, c) = port(Some(vdos), None);
-        grade(&p, &c, Some(v), builtin_vendor_name)
+        grade(&p, &c, Some(v), None, builtin_vendor_name)
     }
 
-    /// Port 0 with an online UCSI supply negotiating `mw` and a passive
-    /// 20 V cable rated by `vdo`.
-    fn graded_with_power(vdo: u32, volts: i64, amps: i64) -> TrustReport {
+    /// A source PDO of `volts` V and `amps` A as a PD port's capability.
+    fn pd_with(volts: u32, amps: u32) -> PowerDeliveryPort {
+        PowerDeliveryPort {
+            source_capabilities: vec![crate::power::PowerDataObject {
+                voltage_mv: volts * 1000,
+                current_ma: amps * 1000,
+                power_mw: volts * amps * 1000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Port 0 whose online UCSI supply sits at `volts` V and requests
+    /// `requested_amps` A, behind a passive cable rated by `vdo`, graded
+    /// against `pd`.
+    fn graded_with_power(
+        vdo: u32,
+        volts: i64,
+        requested_amps: i64,
+        pd: Option<&PowerDeliveryPort>,
+    ) -> TrustReport {
         let (mut p, c) = port(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
         p.power_supply = Some(crate::typec::TypeCPowerSupply {
             online: true,
             voltage_now_uv: Some(volts * 1_000_000),
-            current_now_ua: Some(amps * 1_000_000),
+            current_now_ua: Some(requested_amps * 1_000_000),
             ..Default::default()
         });
-        grade(&p, &c, None, builtin_vendor_name)
+        grade(&p, &c, None, pd, builtin_vendor_name)
     }
 
     #[test]
@@ -849,17 +891,32 @@ mod tests {
     }
 
     #[test]
-    fn proven_by_the_negotiated_contract_at_the_rated_power() {
+    fn proven_by_the_pd_contract_at_the_rated_power() {
         // 5 A, 20 V cable: 100 W.
         let vdo = 2 | (2 << 5) | (1 << 13);
-        let r = graded_with_power(vdo, 20, 5);
+        let pd = pd_with(20, 5);
+        let r = graded_with_power(vdo, 20, 5, Some(&pd));
         assert_eq!(r.state, TrustState::Proven);
         assert_eq!(r.proven_power_mw, Some(100_000));
-        // 60 W of a 100 W cable proves nothing.
-        let r = graded_with_power(vdo, 20, 3);
+        // WR-02: the grade follows the contract, not the load. A sink that
+        // asks for 1 A (battery topped off) holds the same 100 W contract.
+        for requested in [1, 3, 5] {
+            let r = graded_with_power(vdo, 20, requested, Some(&pd));
+            assert_eq!(r.state, TrustState::Proven, "requested {requested} A");
+            assert_eq!(r.proven_power_mw, Some(100_000));
+        }
+        // A 60 W contract (20 V, 3 A) of a 100 W cable proves nothing, even
+        // when the sink requests 5 A.
+        let r = graded_with_power(vdo, 20, 5, Some(&pd_with(20, 3)));
+        assert_eq!(r.state, TrustState::Clean);
+        // Without a PD port the contract is unknown: nothing to prove.
+        let r = graded_with_power(vdo, 20, 5, None);
+        assert_eq!(r.state, TrustState::Clean);
+        // A PDO the live voltage does not select proves nothing.
+        let r = graded_with_power(vdo, 9, 5, Some(&pd));
         assert_eq!(r.state, TrustState::Clean);
         // Reserved current: max_watts unknown, nothing to meet.
-        let r = graded_with_power(2 | (3 << 5) | (1 << 13), 20, 5);
+        let r = graded_with_power(2 | (3 << 5) | (1 << 13), 20, 5, Some(&pd));
         assert_ne!(r.state, TrustState::Proven);
         // An offline supply proves nothing.
         let (mut p, c) = port(Some(vec![PASSIVE_HDR | APPLE, 0, 0, vdo]), None);
@@ -870,9 +927,27 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(
-            grade(&p, &c, None, builtin_vendor_name).state,
+            grade(&p, &c, None, Some(&pd), builtin_vendor_name).state,
             TrustState::Clean
         );
+    }
+
+    #[test]
+    fn a_contract_never_lifts_a_warned_cable() {
+        // Zero VID with no vouching partner and a reserved-speed VDO: a
+        // warning; the 100 W contract must leave it warned.
+        let vdo = 5 | (2 << 5) | (1 << 13);
+        let (mut p, c) = port(Some(vec![PASSIVE_HDR, 0, 0, vdo]), None);
+        p.power_supply = Some(crate::typec::TypeCPowerSupply {
+            online: true,
+            voltage_now_uv: Some(20_000_000),
+            current_now_ua: Some(5_000_000),
+            ..Default::default()
+        });
+        let r = grade(&p, &c, None, Some(&pd_with(20, 5)), builtin_vendor_name);
+        assert!(r.warnings() > 0, "{:?}", r.flags);
+        assert_eq!(r.state, TrustState::Warned);
+        assert_eq!(r.proven_power_mw, None);
     }
 
     #[test]
@@ -922,9 +997,9 @@ mod tests {
         );
         assert!(v.summary.contains("negotiated"), "{}", v.summary);
 
-        let r = graded_with_power(2 | (2 << 5) | (1 << 13), 20, 5);
+        let r = graded_with_power(2 | (2 << 5) | (1 << 13), 20, 5, Some(&pd_with(20, 5)));
         let text = r.state_sentence();
-        assert!(text.contains("negotiated 100 W"), "{text}");
+        assert!(text.contains("100 W PD contract"), "{text}");
         let v = producer(&summary_with(r)).unwrap();
         assert_eq!(
             v.facts,

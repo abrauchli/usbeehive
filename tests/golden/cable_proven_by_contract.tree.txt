@@ -12,5 +12,5 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Charger max: 100W
-  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, negotiated 100 W over this cable meets its rating⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, the 100 W PD contract meets this cable's rating (a contract, not a test)⟨/⟩
 

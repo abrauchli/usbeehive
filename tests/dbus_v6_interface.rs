@@ -1224,7 +1224,7 @@ fn cable_trust_states_and_flags() {
     assert_eq!(string(&section(&port, "trust")["state"]), "clean");
     assert!(trust_flags(&port).is_empty());
 
-    // Golden `cable_proven_by_contract`: 20 V at 5 A negotiated through a
+    // Golden `cable_proven_by_contract`: a 20 V, 5 A PD contract through a
     // 100 W cable proves it.
     let root = TempRoot::new("dbus6-trust-proven");
     let iface = iface_over(&root, |r| {
@@ -1253,6 +1253,7 @@ fn cable_trust_states_and_flags() {
                 ("current_now", "5000000"),
             ],
         );
+        write_pd_port(r, "pd0", 0, &[fixed_pdo(20_000, 5000)]);
         let vdo = 2 | (2 << 5) | (1 << 13) | (2 << 18);
         write_cable(r, PASSIVE_CABLE | APPLE_VID, vdo, "3.1");
     });
@@ -1268,7 +1269,7 @@ fn cable_trust_states_and_flags() {
     );
     let v = verdict_of(&port, "cable_trust").unwrap();
     let summary = string(&v["summary"]);
-    assert!(summary.contains("negotiated"), "{summary}");
+    assert!(summary.contains("PD contract"), "{summary}");
     assert!(!summary.contains("delivered"), "{summary}");
 
     // Golden `usb_cable_limit_gen1_cable`: the link runs at the cable's

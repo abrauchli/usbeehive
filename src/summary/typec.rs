@@ -119,9 +119,13 @@ impl DeviceSummary {
         // VID known to the system usb.ids counts as a known vendor (D-14).
         if port.cable.is_some() {
             s.trust = s.cable.as_ref().map(|c| {
-                crate::trust::grade(port, c, s.data_link.as_ref(), |vid| {
-                    ctx.vendor_name(vid).map(|v| v.name)
-                })
+                crate::trust::grade(
+                    port,
+                    c,
+                    s.data_link.as_ref(),
+                    s.power_delivery.as_ref(),
+                    |vid| ctx.vendor_name(vid).map(|v| v.name),
+                )
             });
         }
 
