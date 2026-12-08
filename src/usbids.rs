@@ -151,33 +151,47 @@ pub(crate) fn read_capped(path: &Path, cap: u64) -> Option<String> {
 ///
 /// 1. `$USBEEHIVE_USB_IDS` when set and non-empty. It is then the only
 ///    candidate: a missing file gives `None`, not a host fallback.
-/// 2. Each `$XDG_DATA_DIRS` entry joined with `usb/usb.ids` (default
-///    `/usr/local/share/:/usr/share/` when unset or empty).
+/// 2. Each absolute `$XDG_DATA_DIRS` entry joined with `usb/usb.ids`
+///    (default `/usr/local/share/:/usr/share/` when unset or empty). A
+///    relative entry is ignored: it would resolve against the current
+///    directory.
 /// 3. `/usr/share/hwdata/usb.ids`.
 /// 4. `/usr/share/misc/usb.ids`.
 ///
 /// `env` and `exists` are injected so the order is testable without
 /// touching the process environment; [`crate::DeviceManager`] passes
-/// `std::env::var` and `Path::is_file`.
+/// `std::env::var` and `Path::is_file`. See [`usb_ids_candidates`] for every
+/// existing file in that order.
 pub fn usb_ids_path(
     env: impl Fn(&str) -> Option<String>,
     exists: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
+    usb_ids_candidates(env, exists).into_iter().next()
+}
+
+/// Every existing `usb.ids` in the order of [`usb_ids_path`], so a loader
+/// can fall through to the next one when the first is oversized or
+/// unreadable. An explicit `$USBEEHIVE_USB_IDS` is the only candidate.
+pub fn usb_ids_candidates(
+    env: impl Fn(&str) -> Option<String>,
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
     if let Some(p) = env(USB_IDS_ENV).filter(|p| !p.is_empty()) {
         let p = PathBuf::from(p);
-        return exists(&p).then_some(p);
+        return if exists(&p) { vec![p] } else { Vec::new() };
     }
     let dirs = env("XDG_DATA_DIRS")
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| "/usr/local/share/:/usr/share/".to_string());
     dirs.split(':')
-        .filter(|d| !d.is_empty())
+        .filter(|d| d.starts_with('/'))
         .map(|d| Path::new(d).join("usb/usb.ids"))
         .chain([
             PathBuf::from("/usr/share/hwdata/usb.ids"),
             PathBuf::from("/usr/share/misc/usb.ids"),
         ])
-        .find(|p| exists(p))
+        .filter(|p| exists(p))
+        .collect()
 }
 
 /// Where a vendor name came from (Devices6 `identity.vendor_source` /
@@ -437,6 +451,42 @@ mod tests {
             Some(PathBuf::from("/usr/share/usb/usb.ids"))
         );
         assert_eq!(usb_ids_path(env_of(&[]), exists_of(&[])), None);
+    }
+
+    #[test]
+    fn relative_xdg_entries_are_ignored_and_every_candidate_is_listed() {
+        // A relative entry would resolve against the current directory.
+        assert_eq!(
+            usb_ids_path(
+                env_of(&[("XDG_DATA_DIRS", "rel:./x:/b")]),
+                exists_of(&["rel/usb/usb.ids", "./x/usb/usb.ids", "/b/usb/usb.ids"])
+            ),
+            Some(PathBuf::from("/b/usb/usb.ids"))
+        );
+        // Every existing file, in order: the loader can fall through.
+        assert_eq!(
+            usb_ids_candidates(
+                env_of(&[("XDG_DATA_DIRS", "/a:/b")]),
+                exists_of(&[
+                    "/b/usb/usb.ids",
+                    "/usr/share/misc/usb.ids",
+                    "/a/usb/usb.ids"
+                ])
+            ),
+            [
+                PathBuf::from("/a/usb/usb.ids"),
+                PathBuf::from("/b/usb/usb.ids"),
+                PathBuf::from("/usr/share/misc/usb.ids"),
+            ]
+        );
+        // An explicit path stays the only candidate.
+        assert_eq!(
+            usb_ids_candidates(
+                env_of(&[(USB_IDS_ENV, "/x")]),
+                exists_of(&["/x", "/usr/share/misc/usb.ids"])
+            ),
+            [PathBuf::from("/x")]
+        );
     }
 
     #[test]

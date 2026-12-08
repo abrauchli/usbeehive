@@ -220,7 +220,7 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `EprWith20vMax`, `ReservedLatency`.
 
 - **Vendor names from the system `usb.ids` (LINK-07).** Searched at
-  `$USBEEHIVE_USB_IDS`, each `$XDG_DATA_DIRS` entry plus `usb/usb.ids`,
+  `$USBEEHIVE_USB_IDS`, each absolute `$XDG_DATA_DIRS` entry plus `usb/usb.ids`,
   `/usr/share/hwdata/usb.ids`, then `/usr/share/misc/usb.ids`, with the
   built-in table as fallback; a usb.ids-known VID counts as a known cable
   vendor. The list view shows the name after the VID:PID ("VID:PID

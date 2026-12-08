@@ -67,7 +67,7 @@ system `usb.ids`, then a small built-in table. usbeehive looks for
 `usb.ids` in this order and uses the first file that exists:
 
 1. `$USBEEHIVE_USB_IDS` (when set, the only path tried)
-2. each `$XDG_DATA_DIRS` entry plus `usb/usb.ids` (default
+2. each absolute `$XDG_DATA_DIRS` entry plus `usb/usb.ids` (default
    `/usr/local/share/:/usr/share/`)
 3. `/usr/share/hwdata/usb.ids`
 4. `/usr/share/misc/usb.ids`

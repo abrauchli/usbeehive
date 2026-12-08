@@ -428,18 +428,23 @@ impl DeviceManager {
         self
     }
 
-    /// Load the system name databases the environment points at: the
-    /// `usb.ids` found by [`usbids::usb_ids_path`] and (with the `cli` or
+    /// Load the system name databases the environment points at: the first
+    /// of the `usb.ids` files [`usbids::usb_ids_candidates`] lists that
+    /// loads (an oversized or unreadable one is skipped, an explicit
+    /// `$USBEEHIVE_USB_IDS` is the only candidate) and (with the `cli` or
     /// `dbus` feature) the cable fingerprints file at
     /// [`crate::fingerprints::fingerprints_path`] when it exists.
     /// [`Self::new`] and [`Self::with_sysfs`] read no name file; the CLI
     /// and the daemon call this.
     pub fn with_system_names(self) -> Self {
         let env = |k: &str| std::env::var(k).ok();
-        let mgr = match usbids::usb_ids_path(env, Path::is_file) {
-            Some(p) => self.with_usb_ids(&p),
-            None => self,
-        };
+        let mut mgr = self;
+        if let Some(ids) = usbids::usb_ids_candidates(env, Path::is_file)
+            .iter()
+            .find_map(|p| usbids::load(p))
+        {
+            mgr.names.set_usb_ids(Some(ids));
+        }
         #[cfg(any(feature = "cli", feature = "dbus"))]
         let mgr = match crate::fingerprints::fingerprints_path(env).filter(|p| p.is_file()) {
             Some(p) => mgr.with_fingerprints(&p),
