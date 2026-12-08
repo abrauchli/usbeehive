@@ -52,6 +52,7 @@
 
 pub mod bos;
 pub mod cable;
+pub mod datalink;
 pub mod diagnostic;
 pub mod pd;
 pub mod power;

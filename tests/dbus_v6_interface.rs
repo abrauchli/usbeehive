@@ -1103,6 +1103,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "verdicts",
             "verdict:charging",
             "verdict:data_rate",
+            "verdict:data_link",
             "verdict:hub_power",
             "thunderbolt",
         ]

@@ -53,6 +53,7 @@ impl DeviceSummary {
             power_delivery: None,
             cable: None,
             tb_router: Some(r.clone()),
+            data_link: None,
         }
     }
 }

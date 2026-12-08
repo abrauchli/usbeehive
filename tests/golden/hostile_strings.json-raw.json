@@ -1,6 +1,12 @@
 [
   {
     "category": "typec",
+    "dataLink": {
+      "activeMbps": 480,
+      "code": "fine",
+      "culprit": "none",
+      "hostMaxMbps": 480
+    },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
     "headline": "USB-C Port 0",
@@ -61,6 +67,12 @@
   },
   {
     "category": "usb",
+    "dataLink": {
+      "activeMbps": 480,
+      "code": "fine",
+      "culprit": "none",
+      "hostMaxMbps": 480
+    },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
     "headline": "Evil\u001b]0;pwned\u0007Cable⟦U+202E⟧gpj.exe",

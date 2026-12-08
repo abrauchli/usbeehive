@@ -432,6 +432,13 @@ impl DeviceSummary {
         // `evaluate` compares the device against its own BOS only; the hub
         // chain above it, when the context has a topology, then says who
         // the shortfall points at (FIX-11).
+        // The data link of the Type-C port this device's partner enumerated
+        // as: computed from raw data through the topology, so it does not
+        // depend on the order summaries are built in (D-04).
+        let data_link = ctx.topology.and_then(|topo| {
+            topo.typec_port_for_usb(&dev.bus_port)
+                .and_then(|port| crate::datalink::assess_port(port, topo))
+        });
         let mut data_rate = dev.data_rate();
         if let (Some(a), Some(topo)) = (data_rate.as_mut(), ctx.topology) {
             crate::bos::attribute(a, dev, topo);
@@ -609,6 +616,7 @@ impl DeviceSummary {
             power_delivery: None,
             cable: None,
             tb_router: None,
+            data_link,
         }
     }
 }

@@ -250,6 +250,12 @@ pub struct DeviceSummary {
     /// byte-identical (TB entries are not on Devices5 at all).
     #[serde(skip)]
     pub tb_router: Option<crate::thunderbolt::ThunderboltRouter>,
+    /// Per-port data-link outcome ([`crate::datalink`]): set on a Type-C
+    /// port entry and on the USB device its partner enumerated as. Only the
+    /// attached entry publishes it as a `data_link` verdict (D-04). Not
+    /// serialized: Devices5 `SnapshotJson` stays byte-identical.
+    #[serde(skip)]
+    pub data_link: Option<crate::datalink::DataLinkVerdict>,
 }
 
 impl DeviceSummary {

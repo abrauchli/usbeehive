@@ -1,0 +1,758 @@
+//! Per-port data-link verdict (LINK-02, LINK-03): which party limits the
+//! link between this computer and the device on one Type-C port.
+//!
+//! Pure: [`classify`] compares the host, cable, hub and device ceilings with
+//! the active rate and returns a [`DataLinkVerdict`]; [`assess_port`]
+//! gathers those ceilings from the raw model through [`Topology`]. Nothing
+//! here reads sysfs.
+//!
+//! The rule order is ported from upstream WhatCable
+//! `Sources/WhatCableCore/USB/DataLinkDiagnostic.swift` (Darryl Morley,
+//! MIT): speeds come in well separated tiers, so a ratio inside
+//! [`SAME_TIER_LOW`]..=[`SAME_TIER_HIGH`] counts as the same tier, a ceiling
+//! meaningfully below the rate the link demonstrably carried is dropped as
+//! self-refuting, and when several parties tie at the floor the device is
+//! named before the hub, the host and the cable (the cable is named only as
+//! the unique floor).
+//!
+//! The verdict lives on the entry attached to the port (D-04); the
+//! `typec_port` entry keeps the same outcome for its "Data link" CLI line and
+//! the cable's trust grade, but publishes no verdict.
+
+use crate::bos::rate_str;
+use crate::cable::CableInfo;
+use crate::pd::CableSpeed;
+use crate::summary::{Category, DeviceSummary};
+use crate::topology::Topology;
+use crate::typec::TypeCPort;
+use crate::usb::UsbDevice;
+use crate::verdict::{
+    envelope, known_uint, Culprit, FactValue, Family, Severity, Verdict, VerdictRef,
+};
+
+/// Lower bound of the same-tier ratio band (upstream `sameTier`).
+pub const SAME_TIER_LOW: f64 = 0.9;
+/// Upper bound of the same-tier ratio band (upstream `sameTier`).
+pub const SAME_TIER_HIGH: f64 = 1.111;
+/// `a` is meaningfully slower than `b` below `b * MEANINGFUL_RATIO`
+/// (upstream `meaningfullySlower`).
+pub const MEANINGFUL_RATIO: f64 = 0.9;
+
+/// The USB 2.0 data rate in Mbps: the host ceiling of a port whose
+/// `usb_capability` lists neither `usb3` nor `usb4`, and a USB 2.0 cable's.
+const USB2_MBPS: u32 = 480;
+
+/// The ceilings of one link, in Mbps (D-09). `None` is an unknown ceiling,
+/// never a zero one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ceilings {
+    /// The rate the link runs at now (USB `speed`, already aggregate).
+    pub active: u32,
+    /// This computer's port: the faster root hub of the controller, capped
+    /// by the port's `usb_capability`.
+    pub host: Option<u32>,
+    /// The cable's e-marker figure for the lanes in use.
+    pub cable: Option<u32>,
+    /// The attached device's own maximum (BOS).
+    pub device: Option<u32>,
+    /// The USB 2.0 or 1.1 hub `bos::attribute` named on the path.
+    pub hub: Option<u32>,
+}
+
+/// Facts about the path that change which rules apply.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkPath {
+    /// A Thunderbolt / USB4 link is up and carried `active`.
+    pub live_tb: bool,
+    /// The device ceiling describes the end of a multi-hop chain, not the
+    /// direct partner, so it may legitimately sit below `active`.
+    pub multi_hop: bool,
+    /// Host-to-host (XDomain) link: no party can be named.
+    pub xdomain: bool,
+    /// Thunderbolt `authorized`; only `Some(false)` blocks the link.
+    pub authorized: Option<bool>,
+    /// Lanes in use, when known.
+    pub lanes: Option<u32>,
+    /// Summary id of the hub `bos::attribute` named (`usb:<bus_port>`).
+    pub limiting_hub_id: Option<String>,
+    /// Only the USB 2 half of a SuperSpeed hub on the path enumerated.
+    pub companion_missing: bool,
+}
+
+/// Data-link outcome (spec 7.2 `data_link` codes, plus [`Self::Fine`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataLinkCode {
+    /// Every known part is in the active rate's tier: nothing is held back.
+    /// Never published.
+    Fine,
+    /// The cable is the unique floor.
+    CableLimit,
+    /// This computer's port is the floor.
+    HostLimit,
+    /// The device's own maximum is the floor.
+    DeviceLimit,
+    /// A USB 2.0 or 1.1 hub on the path is the floor.
+    HubLimit,
+    /// Slower than every known part supports, cause unidentified.
+    Degraded,
+    /// No cable figure (or no device figure) to tell whether the cable
+    /// limits the link.
+    UnknownCable,
+    /// The link runs faster than the cable's e-marker claims.
+    CableContradictsActive,
+    /// The host keeps the link unauthorized.
+    BlockedBySecurity,
+    /// A host-to-host (XDomain) link.
+    HostToHost,
+}
+
+impl DataLinkCode {
+    /// The spec 7.2 code token; `None` for [`Self::Fine`].
+    pub fn wire_token(self) -> Option<&'static str> {
+        match self {
+            DataLinkCode::Fine => None,
+            DataLinkCode::CableLimit => Some("cable_limit"),
+            DataLinkCode::HostLimit => Some("host_limit"),
+            DataLinkCode::DeviceLimit => Some("device_limit"),
+            DataLinkCode::HubLimit => Some("hub_limit"),
+            DataLinkCode::Degraded => Some("degraded"),
+            DataLinkCode::UnknownCable => Some("unknown_cable"),
+            DataLinkCode::CableContradictsActive => Some("cable_contradicts_active"),
+            DataLinkCode::BlockedBySecurity => Some("blocked_by_security"),
+            DataLinkCode::HostToHost => Some("host_to_host"),
+        }
+    }
+
+    /// Severity per spec 7.2.
+    pub fn severity(self) -> Severity {
+        match self {
+            DataLinkCode::Fine => Severity::Fine,
+            DataLinkCode::CableLimit
+            | DataLinkCode::HubLimit
+            | DataLinkCode::Degraded
+            | DataLinkCode::CableContradictsActive
+            | DataLinkCode::BlockedBySecurity => Severity::Notice,
+            DataLinkCode::HostLimit
+            | DataLinkCode::DeviceLimit
+            | DataLinkCode::UnknownCable
+            | DataLinkCode::HostToHost => Severity::Info,
+        }
+    }
+
+    /// Culprit per spec 7.2.
+    pub fn culprit(self) -> Culprit {
+        match self {
+            DataLinkCode::Fine | DataLinkCode::HostToHost => Culprit::None,
+            DataLinkCode::CableLimit | DataLinkCode::CableContradictsActive => Culprit::Cable,
+            DataLinkCode::HostLimit | DataLinkCode::BlockedBySecurity => Culprit::Host,
+            DataLinkCode::DeviceLimit => Culprit::Device,
+            DataLinkCode::HubLimit => Culprit::Hub,
+            DataLinkCode::Degraded | DataLinkCode::UnknownCable => Culprit::Unknown,
+        }
+    }
+}
+
+/// The outcome of [`classify`]: the code plus the ceilings it was decided
+/// on (after dropping self-refuting ones) and the path facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataLinkVerdict {
+    /// The outcome.
+    pub code: DataLinkCode,
+    /// The ceilings the code was decided on: a host or direct-device ceiling
+    /// meaningfully below the active rate is dropped (`None`), and on a live
+    /// Thunderbolt link a cable figure below it is floored to it.
+    pub ceilings: Ceilings,
+    /// The path facts the code was decided on.
+    pub path: LinkPath,
+}
+
+/// `true` when `a` and `b` are in the same speed tier: both zero, or the
+/// ratio `a / b` within [`SAME_TIER_LOW`]..=[`SAME_TIER_HIGH`].
+pub fn same_tier(a: u32, b: u32) -> bool {
+    if a == 0 || b == 0 {
+        return a == b;
+    }
+    let r = f64::from(a) / f64::from(b);
+    (SAME_TIER_LOW..=SAME_TIER_HIGH).contains(&r)
+}
+
+/// `true` when `a` is more than about 10% below `b`.
+pub fn meaningfully_slower(a: u32, b: u32) -> bool {
+    f64::from(a) < f64::from(b) * MEANINGFUL_RATIO
+}
+
+/// The parties a ceiling can belong to, in culprit priority order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Party {
+    Device,
+    Hub,
+    Host,
+    Cable,
+}
+
+/// Classify one link (rule order of upstream `DataLinkDiagnostic`).
+///
+/// `None` when the active rate is unknown (0) and the link is not blocked.
+pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
+    let done = |code, ceilings| {
+        Some(DataLinkVerdict {
+            code,
+            ceilings,
+            path: p.clone(),
+        })
+    };
+    // 1. The host blocks the link: nothing else is meaningful.
+    if p.authorized == Some(false) {
+        return done(DataLinkCode::BlockedBySecurity, *c);
+    }
+    let active = c.active;
+    if active == 0 {
+        return None;
+    }
+    // 2. Host to host: the peer's ceiling is unknowable, no culprit.
+    if p.xdomain {
+        return done(DataLinkCode::HostToHost, *c);
+    }
+
+    // 3. Drop ceilings the active rate refutes. A zero ceiling is unknown.
+    let host = c.host.filter(|&h| h > 0 && !meaningfully_slower(h, active));
+    let device = c
+        .device
+        .filter(|&d| d > 0 && (p.multi_hop || !meaningfully_slower(d, active)));
+    let cable = c.cable.filter(|&v| v > 0).map(|v| {
+        if p.live_tb && meaningfully_slower(v, active) {
+            active
+        } else {
+            v
+        }
+    });
+    let hub = c.hub.filter(|&h| h > 0);
+    let seen = Ceilings {
+        active,
+        host,
+        cable,
+        device,
+        hub,
+    };
+
+    // 4. The link runs faster than the e-marker claims: one of the two
+    //    readings is wrong.
+    if let Some(v) = cable {
+        if v < active && !same_tier(v, active) && !p.live_tb {
+            return done(DataLinkCode::CableContradictsActive, seen);
+        }
+    }
+
+    // 5. Every known ceiling, in culprit priority order. A hub counts only
+    //    when `bos::attribute` named it.
+    let caps: Vec<(Party, u32)> = [
+        (Party::Device, device),
+        (Party::Hub, hub.filter(|_| p.limiting_hub_id.is_some())),
+        (Party::Host, host),
+        (Party::Cable, cable),
+    ]
+    .into_iter()
+    .filter_map(|(party, v)| v.map(|v| (party, v)))
+    .collect();
+    let Some(expected) = caps.iter().map(|&(_, v)| v).min() else {
+        return done(DataLinkCode::UnknownCable, seen);
+    };
+
+    // 6. Slower than every known ceiling. Only a device seen to do more,
+    //    with a cable figure in hand, earns `degraded`.
+    if meaningfully_slower(active, expected) {
+        let device_exceeds = device.is_some_and(|d| meaningfully_slower(active, d));
+        let code = if !device_exceeds || cable.is_none() {
+            DataLinkCode::UnknownCable
+        } else {
+            DataLinkCode::Degraded
+        };
+        return done(code, seen);
+    }
+
+    // 7. At the floor: the floor holds the link back only when another known
+    //    part is faster.
+    let faster = caps.iter().any(|&(_, v)| meaningfully_slower(expected, v));
+    if !faster {
+        return done(DataLinkCode::Fine, seen);
+    }
+    let culprit = caps
+        .iter()
+        .find(|&&(_, v)| same_tier(v, expected))
+        .map_or(Party::Device, |&(party, _)| party);
+    let code = match culprit {
+        Party::Device => DataLinkCode::DeviceLimit,
+        Party::Hub => DataLinkCode::HubLimit,
+        Party::Host => DataLinkCode::HostLimit,
+        Party::Cable => DataLinkCode::CableLimit,
+    };
+    done(code, seen)
+}
+
+/// The cable's ceiling for this link in Mbps: the e-marker's per-lane USB
+/// rate times the lanes in use (two when the device trained two receive
+/// lanes or the link runs above one lane's rate, Pitfall 6), so a Gen 2x2
+/// device over a Gen 2 cable is at the cable's rate. `None` for a reserved
+/// speed encoding.
+pub fn cable_ceiling_mbps(speed: CableSpeed, active: u32, rx_lanes: u32) -> Option<u32> {
+    let per_lane = |rate: u32| {
+        let lanes = if rx_lanes >= 2 || active > rate { 2 } else { 1 };
+        rate.checked_mul(lanes)
+    };
+    match speed {
+        CableSpeed::Usb20 => Some(USB2_MBPS),
+        CableSpeed::Usb32Gen1 => per_lane(5_000),
+        CableSpeed::Usb32Gen2 => per_lane(10_000),
+        CableSpeed::Usb4Gen3 => Some(40_000),
+        CableSpeed::Usb4Gen4 => Some(80_000),
+        CableSpeed::Reserved(_) => None,
+    }
+}
+
+/// The host ceiling of `dev`'s port: the speed of its root hub (`0` is
+/// unknown).
+fn host_ceiling_mbps(dev: &UsbDevice, topo: &Topology<'_>) -> Option<u32> {
+    topo.root_hub(&dev.bus_port)
+        .map(|r| r.speed)
+        .filter(|&s| s > 0)
+}
+
+/// Gather the ceilings of the USB link on `port` and classify them. `None`
+/// when the partner enumerated no USB device or its rate is unknown.
+pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
+    let dev = topo.usb_for_typec(port)?;
+    let active = dev.speed;
+    if active == 0 {
+        return None;
+    }
+    let device = dev
+        .bos
+        .as_ref()
+        .map(|b| b.max_capable_mbps())
+        .filter(|&m| m > 0);
+    let cable = port
+        .cable
+        .as_ref()
+        .and_then(|c| CableInfo::from_typec_cable(c).speed)
+        .and_then(|s| cable_ceiling_mbps(s, active, dev.rx_lanes));
+    let ceilings = Ceilings {
+        active,
+        host: host_ceiling_mbps(dev, topo),
+        cable,
+        device,
+        hub: None,
+    };
+    classify(&ceilings, &LinkPath::default())
+}
+
+/// A rate as the CLI and verdict prose write it ("5 Gbps", "480 Mbps").
+pub fn rate_label(mbps: u32) -> String {
+    rate_str(mbps)
+}
+
+/// The known parties among `names`, joined as English ("host and device").
+fn join_parties(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+impl DataLinkVerdict {
+    /// The smallest ceiling meaningfully above the floor, and the parties
+    /// at it or above, for "X can do Y" prose.
+    fn faster_than(&self, floor: u32) -> (Vec<&'static str>, Option<u32>) {
+        let c = &self.ceilings;
+        let mut names = Vec::new();
+        let mut capable: Option<u32> = None;
+        for (name, v) in [("host", c.host), ("cable", c.cable), ("device", c.device)] {
+            if let Some(v) = v.filter(|&v| meaningfully_slower(floor, v)) {
+                names.push(name);
+                capable = Some(capable.map_or(v, |m| m.min(v)));
+            }
+        }
+        (names, capable)
+    }
+
+    /// The finding in one clause, without the active rate and without a
+    /// remedy: "the cable's e-marker caps it at 5 Gbps; the host and device
+    /// can do 10 Gbps".
+    pub fn finding(&self) -> String {
+        let c = &self.ceilings;
+        let others = |floor: u32| {
+            let (names, capable) = self.faster_than(floor);
+            match capable {
+                Some(v) if !names.is_empty() => {
+                    format!("; the {} can do {}", join_parties(&names), rate_str(v))
+                }
+                _ => String::new(),
+            }
+        };
+        match self.code {
+            DataLinkCode::Fine => {
+                let known: Vec<&str> = [("host", c.host), ("cable", c.cable), ("device", c.device)]
+                    .into_iter()
+                    .filter(|(_, v)| v.is_some())
+                    .map(|(n, _)| n)
+                    .collect();
+                if known.is_empty() {
+                    "at the full rate of every known part".to_string()
+                } else {
+                    format!("at the full rate of the {}", join_parties(&known))
+                }
+            }
+            DataLinkCode::CableLimit => {
+                let v = c.cable.unwrap_or(c.active);
+                format!(
+                    "the cable's e-marker caps it at {}{}",
+                    rate_str(v),
+                    others(v)
+                )
+            }
+            DataLinkCode::HostLimit => {
+                let v = c.host.unwrap_or(c.active);
+                format!(
+                    "this computer's port caps it at {}{}",
+                    rate_str(v),
+                    others(v)
+                )
+            }
+            DataLinkCode::DeviceLimit => {
+                let v = c.device.unwrap_or(c.active);
+                format!("the device's own maximum is {}{}", rate_str(v), others(v))
+            }
+            DataLinkCode::HubLimit => {
+                let v = c.hub.unwrap_or(c.active);
+                match &self.path.limiting_hub_id {
+                    Some(id) => format!("the hub {id} caps it at {}", rate_str(v)),
+                    None => format!("a hub on the path caps it at {}", rate_str(v)),
+                }
+            }
+            DataLinkCode::Degraded => {
+                let floor = [c.host, c.cable, c.device].into_iter().flatten().min();
+                let base = match floor {
+                    Some(v) => format!("slower than the {} every known part supports", rate_str(v)),
+                    None => "slower than every known part supports".to_string(),
+                };
+                if self.path.companion_missing {
+                    format!("{base}; only the USB 2 half of a hub on the path came up")
+                } else {
+                    base
+                }
+            }
+            DataLinkCode::UnknownCable => match c.cable {
+                None => "no cable e-marker was read, so the cable may be the limit".to_string(),
+                Some(v) => format!(
+                    "the cable claims {}; there is no device figure to compare against",
+                    rate_str(v)
+                ),
+            },
+            DataLinkCode::CableContradictsActive => format!(
+                "the cable's e-marker claims only {}, below the rate the link runs at",
+                rate_str(c.cable.unwrap_or(0))
+            ),
+            DataLinkCode::BlockedBySecurity => {
+                "the host has not authorized this device, so no data flows".to_string()
+            }
+            DataLinkCode::HostToHost => {
+                "a host-to-host link; the peer's ceiling is not known".to_string()
+            }
+        }
+    }
+
+    /// One line of verdict prose: "Data link 5 Gbps: <finding>".
+    pub fn summary(&self) -> String {
+        if self.code == DataLinkCode::BlockedBySecurity && self.ceilings.active == 0 {
+            return format!("Data link blocked: {}", self.finding());
+        }
+        format!(
+            "Data link {}: {}",
+            rate_str(self.ceilings.active),
+            self.finding()
+        )
+    }
+
+    /// The known ceilings as one line ("Host 10 Gbps, cable 5 Gbps, device
+    /// 10 Gbps"), `""` when none is known.
+    pub fn ceilings_line(&self) -> String {
+        let c = &self.ceilings;
+        let mut parts = Vec::new();
+        for (name, v) in [
+            ("Host", c.host),
+            ("cable", c.cable),
+            ("hub", c.hub.filter(|_| self.path.limiting_hub_id.is_some())),
+            ("device", c.device),
+        ] {
+            if let Some(v) = v {
+                parts.push(format!("{name} {}", rate_str(v)));
+            }
+        }
+        let mut line = parts.join(", ");
+        if let Some(first) = line.get(..1) {
+            line = first.to_uppercase() + &line[1..];
+        }
+        line
+    }
+}
+
+impl Verdict for DataLinkVerdict {
+    fn family(&self) -> Family {
+        Family::DataLink
+    }
+
+    fn code(&self) -> Option<&'static str> {
+        self.code.wire_token()
+    }
+
+    fn severity(&self) -> Severity {
+        self.code.severity()
+    }
+
+    fn culprit(&self) -> Culprit {
+        self.code.culprit()
+    }
+}
+
+/// `data_link` producer (spec 7.2): from [`DeviceSummary::data_link`] on the
+/// entry attached to the port. A `typec_port` entry publishes none (D-04);
+/// [`DataLinkCode::Fine`] publishes none.
+pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
+    if s.category == Category::TypeCPort {
+        return None;
+    }
+    let v = s.data_link.as_ref()?;
+    let c = &v.ceilings;
+    let u = |x: Option<u32>| x.unwrap_or(0);
+    let mut facts: Vec<(String, FactValue)> = Vec::new();
+    let wanted: &[(&str, u32)] = match v.code {
+        DataLinkCode::Fine | DataLinkCode::BlockedBySecurity => &[],
+        DataLinkCode::CableLimit => &[
+            ("active_mbps", c.active),
+            ("cable_max_mbps", u(c.cable)),
+            ("host_max_mbps", u(c.host)),
+            ("device_max_mbps", u(c.device)),
+        ],
+        DataLinkCode::HostLimit => &[
+            ("active_mbps", c.active),
+            ("host_max_mbps", u(c.host)),
+            ("device_max_mbps", u(c.device)),
+        ],
+        DataLinkCode::DeviceLimit => &[
+            ("active_mbps", c.active),
+            ("device_max_mbps", u(c.device)),
+            ("host_max_mbps", u(c.host)),
+        ],
+        DataLinkCode::HubLimit => &[("active_mbps", c.active), ("hub_max_mbps", u(c.hub))],
+        DataLinkCode::Degraded => &[
+            ("active_mbps", c.active),
+            ("host_max_mbps", u(c.host)),
+            ("cable_max_mbps", u(c.cable)),
+            ("device_max_mbps", u(c.device)),
+        ],
+        DataLinkCode::UnknownCable => &[
+            ("active_mbps", c.active),
+            ("host_max_mbps", u(c.host)),
+            ("device_max_mbps", u(c.device)),
+        ],
+        DataLinkCode::CableContradictsActive => {
+            &[("active_mbps", c.active), ("cable_max_mbps", u(c.cable))]
+        }
+        DataLinkCode::HostToHost => &[("active_mbps", c.active), ("lanes", u(v.path.lanes))],
+    };
+    for (key, value) in wanted {
+        known_uint(&mut facts, key, *value);
+    }
+    match v.code {
+        DataLinkCode::HubLimit => {
+            if let Some(id) = &v.path.limiting_hub_id {
+                facts.push(("limiting_hub_id".to_string(), FactValue::Str(id.clone())));
+            }
+        }
+        DataLinkCode::Degraded => facts.push((
+            "companion_missing".to_string(),
+            FactValue::Bool(v.path.companion_missing),
+        )),
+        _ => {}
+    }
+    envelope(v, v.summary(), v.ceilings_line(), facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::typec::{TypeCPartner, TypeCPort};
+
+    fn ceil(active: u32, host: Option<u32>, cable: Option<u32>, device: Option<u32>) -> Ceilings {
+        Ceilings {
+            active,
+            host,
+            cable,
+            device,
+            hub: None,
+        }
+    }
+
+    fn code(c: Ceilings) -> Option<DataLinkCode> {
+        classify(&c, &LinkPath::default()).map(|v| v.code)
+    }
+
+    #[test]
+    fn cable_is_the_unique_floor() {
+        let v = classify(
+            &ceil(5000, Some(10_000), Some(5000), Some(10_000)),
+            &LinkPath::default(),
+        )
+        .unwrap();
+        assert_eq!(v.code, DataLinkCode::CableLimit);
+        assert_eq!(v.code.culprit(), Culprit::Cable);
+        assert_eq!(v.code.severity(), Severity::Notice);
+        assert_eq!(v.code.wire_token(), Some("cable_limit"));
+    }
+
+    #[test]
+    fn everything_in_tier_is_fine() {
+        assert_eq!(
+            code(ceil(10_000, Some(10_000), Some(10_000), Some(10_000))),
+            Some(DataLinkCode::Fine)
+        );
+        assert_eq!(DataLinkCode::Fine.wire_token(), None);
+    }
+
+    #[test]
+    fn missing_figures_give_unknown_cable_or_fine() {
+        assert_eq!(
+            code(ceil(5000, None, None, None)),
+            Some(DataLinkCode::UnknownCable)
+        );
+        assert_eq!(
+            code(ceil(10_000, None, Some(10_000), None)),
+            Some(DataLinkCode::Fine)
+        );
+        // No device figure exceeds the active rate (upstream
+        // `deviceExceedsActive`), so the cable claim is unverified.
+        assert_eq!(
+            code(ceil(5000, None, Some(10_000), None)),
+            Some(DataLinkCode::UnknownCable)
+        );
+        assert_eq!(code(ceil(0, None, None, None)), None);
+    }
+
+    fn summary_with(cat: Category, v: Option<DataLinkVerdict>) -> DeviceSummary {
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            speed: 5000,
+            ..Default::default()
+        });
+        s.category = cat;
+        s.data_link = v;
+        s
+    }
+
+    #[test]
+    fn producer_publishes_on_the_attached_entry_only() {
+        let v = classify(
+            &ceil(5000, Some(10_000), Some(5000), None),
+            &LinkPath::default(),
+        );
+        assert!(producer(&summary_with(Category::TypeCPort, v.clone())).is_none());
+        let r = producer(&summary_with(Category::UsbDevice, v)).unwrap();
+        assert_eq!(r.family, Family::DataLink);
+        assert_eq!(r.code, "cable_limit");
+        assert_eq!(r.severity, Severity::Notice);
+        assert_eq!(r.culprit, Culprit::Cable);
+        let keys: Vec<&str> = r.facts.iter().map(|(k, _)| k.as_str()).collect();
+        // The unknown device ceiling is left out, never sent as 0.
+        assert_eq!(keys, ["active_mbps", "cable_max_mbps", "host_max_mbps"]);
+        assert_eq!(r.fact("cable_max_mbps"), Some(&FactValue::UInt(5000)));
+        assert!(r.summary.contains("5 Gbps"), "{}", r.summary);
+    }
+
+    #[test]
+    fn fine_publishes_nothing() {
+        let v = classify(
+            &ceil(10_000, Some(10_000), None, None),
+            &LinkPath::default(),
+        );
+        assert_eq!(v.as_ref().map(|v| v.code), Some(DataLinkCode::Fine));
+        assert!(producer(&summary_with(Category::UsbDevice, v)).is_none());
+    }
+
+    #[test]
+    fn prose_names_no_remedy() {
+        const REMEDY_WORDS: [&str; 5] = ["move ", "try ", "use a", "replace", "plug "];
+        let paths = [
+            LinkPath::default(),
+            LinkPath {
+                limiting_hub_id: Some("usb:1-1".into()),
+                companion_missing: true,
+                ..Default::default()
+            },
+        ];
+        for code in [
+            DataLinkCode::Fine,
+            DataLinkCode::CableLimit,
+            DataLinkCode::HostLimit,
+            DataLinkCode::DeviceLimit,
+            DataLinkCode::HubLimit,
+            DataLinkCode::Degraded,
+            DataLinkCode::UnknownCable,
+            DataLinkCode::CableContradictsActive,
+            DataLinkCode::BlockedBySecurity,
+            DataLinkCode::HostToHost,
+        ] {
+            for path in &paths {
+                for cable in [None, Some(480)] {
+                    let v = DataLinkVerdict {
+                        code,
+                        ceilings: Ceilings {
+                            active: 5000,
+                            host: Some(10_000),
+                            cable,
+                            device: Some(10_000),
+                            hub: Some(480),
+                        },
+                        path: path.clone(),
+                    };
+                    for text in [v.summary(), v.ceilings_line()] {
+                        let lower = text.to_lowercase();
+                        for w in REMEDY_WORDS {
+                            assert!(!lower.contains(w), "remedy '{w}' in: {text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn assess_port_reads_the_joined_usb_device() {
+        let usb = [
+            UsbDevice {
+                bus_port: "usb1".into(),
+                is_root_hub: true,
+                speed: 10_000,
+                ..Default::default()
+            },
+            UsbDevice {
+                bus_port: "1-1".into(),
+                speed: 5000,
+                ..Default::default()
+            },
+        ];
+        let ports = [TypeCPort {
+            partner: Some(TypeCPartner {
+                usb_name: "1-1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let topo = Topology::build(&usb, &ports, &[], &[]);
+        let v = assess_port(&ports[0], &topo).unwrap();
+        assert_eq!(v.ceilings.host, Some(10_000));
+        // Host only, faster than the link: nothing to compare the cable to.
+        assert_eq!(v.code, DataLinkCode::UnknownCable);
+        let empty = TypeCPort::default();
+        assert!(assess_port(&empty, &topo).is_none());
+    }
+}

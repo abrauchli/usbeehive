@@ -107,6 +107,7 @@ const SCENARIOS: &[&str] = &[
     "tb_dock_gen3_40g",
     "tb_xdomain_peer",
     "tb_chain_two_routers",
+    "usb_cable_limit_gen1_cable",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1135,4 +1136,75 @@ fn tb_chain_two_routers() {
     let ssd = write_thunderbolt_router(r, "0-301", 3, &link);
     write_attr(&ssd, "device_name", "TB3 SSD");
     render_scenario("tb_chain_two_routers", r, false);
+}
+
+// --- Data-link scenarios (LINK-02, LINK-03) -----------------------------
+//
+// Each is a Type-C port whose partner enumerated as a USB device, so the
+// port shows a "Data link" line and the device carries the `data_link`
+// verdict (D-04, D-13).
+
+/// BOS of a USB 3.2 Gen 2x1 device (10 Gbps): a USB 2.0 Extension, a
+/// SuperSpeed capability (5 Gbps, full function from High Speed) and a
+/// SuperSpeedPlus capability with one Rx and one Tx sublink at 10 Gbps per
+/// lane, one lane each way (USB 3.2 spec, table 9-19).
+const BOS_GEN2X1: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, //
+    0x14, 0x10, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, //
+    0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
+];
+
+/// The Type-C port of `cable_port` with a partner that enumerated as the
+/// USB 3 SSD `bus_port` at `speed_mbps`, carrying `bos` when given.
+fn usb_link_partner(r: &Path, bus_port: &str, bus_num: u32, speed_mbps: u32, bos: Option<&[u8]>) {
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", bus_port);
+    UsbDeviceFixture {
+        bus_port,
+        vendor: 0x04E8,
+        product: 0x4001,
+        product_name: "Portable SSD",
+        manufacturer: "Samsung",
+        serial: "",
+        speed_mbps,
+        max_power_ma: 896,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x62,
+            driver: "uas",
+        }],
+    }
+    .write(r);
+    if let Some(bos) = bos {
+        write_bos(r, bus_port, bos);
+    }
+}
+
+/// A 10 Gbps SSD on a 10 Gbps port through a passive cable whose e-marker
+/// says USB 3.2 Gen 1: the link trains at 5 Gbps and the cable is the
+/// unique floor (`cable_limit`).
+#[test]
+fn usb_cable_limit_gen1_cable() {
+    let root = TempRoot::new("golden-usb_cable_limit_gen1_cable");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_GEN2X1));
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        1 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_cable_limit_gen1_cable", r, false);
 }

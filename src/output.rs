@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 
 use serde_json::{json, Map, Value};
+use usbeehive::datalink::{DataLinkCode, DataLinkVerdict};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::thunderbolt::ThunderboltRouter;
@@ -259,6 +260,11 @@ fn print_text_iter<W: Write>(
             // descriptor value (bMaxPower), so don't multiply.
             write_property(w, key, value)?;
         }
+        if dev.category == Category::TypeCPort {
+            if let Some(v) = &dev.data_link {
+                write_data_link(w, v)?;
+            }
+        }
         if let Some(diag) = &dev.charging_diag {
             if diag.is_warning {
                 writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&diag.summary))?;
@@ -367,7 +373,66 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     for (key, value) in &dev.properties {
         write_property(w, key, value)?;
     }
+    if let Some(v) = &dev.data_link {
+        write_data_link(w, v)?;
+    }
     Ok(())
+}
+
+/// The "Data link" bullet under a Type-C port (D-13): the active rate and
+/// the party that limits it, with the figures behind it. A finding that
+/// holds the link back (`notice`) is yellow.
+fn write_data_link<W: Write>(w: &mut W, v: &DataLinkVerdict) -> io::Result<()> {
+    let (color, reset) = match v.code.severity() {
+        usbeehive::Severity::Notice | usbeehive::Severity::Warning => (YELLOW, RESET),
+        usbeehive::Severity::Info | usbeehive::Severity::Fine => ("", ""),
+    };
+    let active = if v.code == DataLinkCode::BlockedBySecurity && v.ceilings.active == 0 {
+        "blocked".to_string()
+    } else {
+        usbeehive::datalink::rate_label(v.ceilings.active)
+    };
+    writeln!(
+        w,
+        "  {DIM}• {RESET}{color}Data link: {active} — {}{reset}",
+        v.finding()
+    )
+}
+
+/// The CLI JSON `dataLink` object: the code (`fine` when nothing limits the
+/// link), the culprit and the known figures. An unknown figure is an absent
+/// key.
+fn data_link_json(v: &DataLinkVerdict) -> Value {
+    let mut o = Map::new();
+    o.insert(
+        "code".into(),
+        Value::String(v.code.wire_token().unwrap_or("fine").into()),
+    );
+    o.insert(
+        "culprit".into(),
+        Value::String(v.code.culprit().wire_token().into()),
+    );
+    let c = &v.ceilings;
+    if c.active > 0 {
+        o.insert("activeMbps".into(), Value::Number(c.active.into()));
+    }
+    for (k, x) in [
+        ("hostMaxMbps", c.host),
+        ("cableMaxMbps", c.cable),
+        ("deviceMaxMbps", c.device),
+        ("hubMaxMbps", c.hub),
+    ] {
+        if let Some(x) = x {
+            o.insert(k.into(), Value::Number(x.into()));
+        }
+    }
+    if let Some(id) = &v.path.limiting_hub_id {
+        o.insert("limitingHubId".into(), Value::String(id.clone()));
+    }
+    if v.path.companion_missing {
+        o.insert("companionMissing".into(), Value::Bool(true));
+    }
+    Value::Object(o)
 }
 
 /// A Thunderbolt router or XDomain peer entry in the tree view.
@@ -725,6 +790,10 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
 
     if let Some(r) = &dev.tb_router {
         obj.insert("thunderbolt".into(), tb_json(r, show_raw));
+    }
+
+    if let Some(v) = &dev.data_link {
+        obj.insert("dataLink".into(), data_link_json(v));
     }
 
     if let Some(tc) = &dev.typec_port {

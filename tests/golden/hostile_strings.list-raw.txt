@@ -5,6 +5,7 @@
   ⟨dim⟩• ⟨/⟩USB device: usb:1-1
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Data link: 480 Mbps — at the full rate of the host
   ⟨dim⟩Raw sysfs attributes:⟨/⟩
     data_role = host [device]
     orientation = normal

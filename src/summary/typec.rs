@@ -63,7 +63,7 @@ impl DeviceSummary {
         pd: Option<PowerDeliveryPort>,
         cable_info: Option<CableInfo>,
         usb: Option<&UsbDevice>,
-        _ctx: &BuildContext<'_>,
+        ctx: &BuildContext<'_>,
     ) -> DeviceSummary {
         let mut s = DeviceSummary {
             category: Category::TypeCPort,
@@ -92,6 +92,9 @@ impl DeviceSummary {
             power_delivery: pd,
             cable: cable_info,
             tb_router: None,
+            data_link: ctx
+                .topology
+                .and_then(|t| crate::datalink::assess_port(port, t)),
         };
 
         if !port.is_connected() {

@@ -5,6 +5,7 @@
   ⟨dim⟩• ⟨/⟩USB device: usb:1-1
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Data link: 480 Mbps — at the full rate of the host
 
 ⟨green⟩● usb1⟨/⟩  ⟨dim⟩USB 2.0 root⟨/⟩
 ⟨green⟩└─ Evil\u{1B}]0;pwned\u{7}Cable\u{202E}gpj.exe⟨/⟩
