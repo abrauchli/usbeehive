@@ -106,6 +106,7 @@ const SCENARIOS: &[&str] = &[
     "hostile_strings",
     "tb_dock_gen3_40g",
     "tb_xdomain_peer",
+    "tb_chain_two_routers",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1113,4 +1114,25 @@ fn tb_xdomain_peer() {
     fs::create_dir_all(&retimer).unwrap();
     write_attr(&retimer, "vendor", "0x8087");
     render_scenario("tb_xdomain_peer", r, false);
+}
+
+/// A daisy chain: a TB3 dock `0-1` on the USB4 host `0-0`, and a TB3 SSD
+/// `0-301` plugged into the dock's downstream port, both at two lanes of
+/// 20 Gb/s. The route string gives the SSD depth 2.
+#[test]
+fn tb_chain_two_routers() {
+    let root = TempRoot::new("golden-tb_chain_two_routers");
+    let r = root.path();
+    let link = [
+        ("rx_speed", "20.0 Gb/s"),
+        ("tx_speed", "20.0 Gb/s"),
+        ("rx_lanes", "2"),
+        ("tx_lanes", "2"),
+    ];
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    let dock = write_thunderbolt_router(r, "0-1", 3, &link);
+    write_attr(&dock, "device_name", "TB3 Dock");
+    let ssd = write_thunderbolt_router(r, "0-301", 3, &link);
+    write_attr(&ssd, "device_name", "TB3 SSD");
+    render_scenario("tb_chain_two_routers", r, false);
 }

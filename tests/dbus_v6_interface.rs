@@ -1104,6 +1104,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "verdict:charging",
             "verdict:data_rate",
             "verdict:hub_power",
+            "thunderbolt",
         ]
     );
     // Every section an entry carries is listed.
@@ -1112,4 +1113,98 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             assert!(features.contains(&name.as_str()), "{name} not in Features");
         }
     }
+}
+
+// --- Thunderbolt entries (05-01) ------------------------------------------
+
+/// Host router 0-0 (USB4), a TB3 dock 0-1 at two lanes of 20 Gb/s, a TB3
+/// device 0-301 behind it with an unreadable speed, and an XDomain peer 0-3.
+fn write_tb_chain(r: &Path) {
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor", "0x8086"),
+            ("device", "0x1234"),
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+        ],
+    );
+    write_thunderbolt_router(r, "0-301", 3, &[("rx_speed", "garbled")]);
+    write_xdomain_peer(
+        r,
+        "0-3",
+        &[
+            ("device_name", "Other Laptop"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+        ],
+    );
+}
+
+#[test]
+fn thunderbolt_entries_carry_link_and_chain_keys() {
+    let root = TempRoot::new("dbus6-tb");
+    let iface = iface_over(&root, write_tb_chain);
+
+    let dock = entry_by_id(&iface, "tb:0-1");
+    assert_eq!(dock.category, "thunderbolt_device");
+    let link = section(&dock, "link");
+    assert_eq!(uint(&link["rx_lanes"]), 2);
+    assert_eq!(uint(&link["tx_lanes"]), 2);
+    assert_eq!(uint(&link["rx_lane_speed_mbps"]), 20_000);
+    assert_eq!(uint(&link["tx_lane_speed_mbps"]), 20_000);
+    assert_eq!(uint(&link["tb_generation"]), 3);
+    assert_eq!(string(&link["tb_class"]), "gen3_class");
+    assert!(!boolean(&link["xdomain"]));
+    assert_eq!(uint(&link["speed_mbps"]), 40_000);
+    let topo = section(&dock, "topology");
+    assert_eq!(string(&topo["tb_route"]), "0-1");
+    assert_eq!(uint(&topo["tb_depth"]), 1);
+    assert!(
+        !topo.contains_key("parent_id"),
+        "host routers are not entries"
+    );
+    let identity = section(&dock, "identity");
+    assert_eq!(string(&identity["vendor"]), "Example Docks");
+    assert_eq!(string(&identity["product"]), "TB3 Dock");
+    assert_eq!(uint(&identity["vendor_id"]), 0x8086);
+    assert_eq!(uint(&identity["product_id"]), 0x1234);
+    assert!(!identity.contains_key("device_class"));
+
+    let ssd = entry_by_id(&iface, "tb:0-301");
+    let topo = section(&ssd, "topology");
+    assert_eq!(uint(&topo["tb_depth"]), 2);
+    assert_eq!(string(&topo["parent_id"]), "tb:0-1");
+    let link = section(&ssd, "link");
+    assert!(!link.contains_key("rx_lane_speed_mbps"));
+    assert!(
+        !link.contains_key("tb_class"),
+        "generation 3 without a speed"
+    );
+    assert_eq!(uint(&link["tb_generation"]), 3);
+
+    let peer = entry_by_id(&iface, "tb:0-3");
+    assert_eq!(peer.category, "thunderbolt_peer");
+    let link = section(&peer, "link");
+    assert!(boolean(&link["xdomain"]));
+    assert!(!link.contains_key("tb_generation"));
+    assert_eq!(string(&link["tb_class"]), "gen3_class");
+
+    // No entry for the host router, and Devices5 sees no tb: entry at all.
+    assert!(iface.entries().iter().all(|e| e.id != "tb:0-0"));
+    let v5 = usbeehive::dbus::DevicesIface {
+        state: iface.state.clone(),
+    };
+    assert!(v5
+        .snapshot_entries()
+        .iter()
+        .all(|e| !e.id.starts_with("tb:")));
+    assert_eq!(v5.snapshot_json_string().unwrap(), "[]");
 }

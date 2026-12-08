@@ -124,9 +124,11 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
 
 /// Section and capability names this daemon populates (spec 2.3
 /// `Features`): the populated sections, then one `verdict:<family>` name
-/// per verdict family with a producer (D-23). Lists only what is populated;
-/// Phases 4-8 append their section (`battery`, `network`, `display`) and
-/// `verdict:<family>` names here.
+/// per verdict family with a producer (D-23), then the entry kinds beyond
+/// USB and Type-C (`thunderbolt`: `tb:` entries with Thunderbolt link and
+/// chain keys). Lists only what is populated; Phases 4-8 append their
+/// section (`battery`, `network`, `display`) and `verdict:<family>` names
+/// here.
 pub const FEATURES: &[&str] = &[
     "identity",
     "link",
@@ -140,6 +142,7 @@ pub const FEATURES: &[&str] = &[
     "verdict:charging",
     "verdict:data_rate",
     "verdict:hub_power",
+    "thunderbolt",
 ];
 
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
@@ -434,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn features_list_the_phase_3_sections_and_families() {
+    fn features_list_the_populated_sections_and_families() {
         assert_eq!(
             FEATURES,
             [
@@ -450,6 +453,7 @@ mod tests {
                 "verdict:charging",
                 "verdict:data_rate",
                 "verdict:hub_power",
+                "thunderbolt",
             ]
         );
         assert_eq!(SECTION_BUILDERS.len(), 8, "one builder per a{{sv}} section");

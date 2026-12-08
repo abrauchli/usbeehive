@@ -27,9 +27,10 @@ pub(super) fn identity(
         }
     };
 
-    // Type-C ports carry no device class (spec 4.3: Devices5 sent
-    // `Unknown`, Devices6 omits the key).
-    if s.category != Category::TypeCPort {
+    // Only USB entries have a USB device class: Type-C ports (spec 4.3:
+    // Devices5 sent `Unknown`, Devices6 omits the key) and Thunderbolt
+    // entries carry none.
+    if matches!(s.category, Category::UsbDevice | Category::Hub) {
         put("device_class", device_class_token(s.device_class).into());
     }
     if let Some(sub) = device_subclass_token(&s.device_subclass) {

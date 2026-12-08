@@ -7,8 +7,10 @@
 //! properties use, so the CLI and the wire share one derivation. Without a
 //! topology in the context those keys are absent.
 //!
-//! There is no `via` key: D-21 moves it to Phase 5, when `tb:` entries
-//! exist for it to point at. `tb_route` and `tb_depth` are Phase 5 too.
+//! Thunderbolt entries carry `tb_route`, `tb_depth` and a `tb:` `parent_id`,
+//! all derived from the route string ([`crate::topology::Topology::tb_depth`],
+//! [`crate::topology::Topology::tb_parent_route`]). There is no `via` key
+//! yet: it comes with the Type-C to router join.
 //!
 //! Every enum goes through an explicit `match` to its section 4 token
 //! (tables 4.12, 4.13). An empty string (the kernel's own `unknown`
@@ -17,6 +19,7 @@
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
+use crate::topology::Topology;
 
 /// Build the `topology` section of `s`.
 ///
@@ -24,7 +27,8 @@ use crate::summary::{BuildContext, DeviceSummary};
 /// `typec_port_id`, `port_id`, `peer_port_id`, `peer_port_state`,
 /// `connect_type`, and on hubs `hub_ports_total`, `hub_ports_used`,
 /// `hub_power_budget_ma`, `hub_power_committed_ma`. Type-C port entries:
-/// `usb_device_id`.
+/// `usb_device_id`. Thunderbolt entries: `tb_route`, `tb_depth`, and
+/// `parent_id` when the parent router is itself an entry (not a host).
 pub(super) fn topology(
     s: &DeviceSummary,
     ctx: &BuildContext<'_>,
@@ -35,6 +39,11 @@ pub(super) fn topology(
         if let Some(dev) = ctx.topology.and_then(|t| t.usb_for_typec(port)) {
             put(&mut map, "usb_device_id", format!("usb:{}", dev.bus_port));
         }
+        return Some(("topology", map));
+    }
+
+    if let Some(r) = &s.tb_router {
+        put_tb_topology(&mut map, &r.route);
         return Some(("topology", map));
     }
 
@@ -87,6 +96,20 @@ pub(super) fn topology(
     }
 
     Some(("topology", map))
+}
+
+/// The Thunderbolt chain keys from a route string. Host routers are not
+/// entries, so a router on a host port (depth 1) has no `parent_id`.
+fn put_tb_topology(map: &mut SectionMap, route: &str) {
+    put(map, "tb_route", route.to_string());
+    if let Some(depth) = Topology::tb_depth(route) {
+        put(map, "tb_depth", depth);
+    }
+    if let Some(parent) = Topology::tb_parent_route(route) {
+        if Topology::tb_depth(&parent).is_some_and(|d| d >= 1) {
+            put(map, "parent_id", format!("tb:{parent}"));
+        }
+    }
 }
 
 /// Spec table 4.12, from the kernel port `connect_type`. `None` for the

@@ -45,8 +45,9 @@ use zbus::blocking::connection;
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
 /// udev subsystems the daemon watches. Feature phases append here
-/// (Phase 6 `net`, Phase 7 `drm`).
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec"];
+/// (Phase 6 `net`, Phase 7 `drm`); `thunderbolt` refreshes the `tb:`
+/// entries on router and XDomain hot-plug.
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "thunderbolt"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
