@@ -472,8 +472,9 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
 ///     a live link contradicts it. The published cable figure is the
 ///     e-marker's, never floored.
 ///
-/// A generation 4 ceiling is known only when some router in the domain
-/// reports 40 Gb/s per lane (Pitfall 7).
+/// A generation 4 ceiling is known only with a 40 Gb/s lane to show for it
+/// (Pitfall 7): for the host router, any router in the domain reporting
+/// one; for a device, its own link (IN-05).
 pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
     if r.is_host {
         return None;
@@ -510,7 +511,19 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
     let lane_40g_seen = topo
         .tb_routers_in(r.domain)
         .any(|x| x.rx_lane_speed_mbps == Some(40_000));
-    let ceiling = |x: &ThunderboltRouter| tb_generation_ceiling_mbps(x.generation, lane_40g_seen);
+    // A generation 4 router covers USB4 v1 (40 Gbps) and v2 (80 Gbps), so
+    // its ceiling needs evidence of a 40 Gb/s lane. The host router has no
+    // speed attribute, so any 40 Gb/s lane in the domain stands for it; a
+    // device must show one on its own link, or a USB4 v1 device behind a
+    // Thunderbolt 5 hop would read 80 Gbps (IN-05).
+    let ceiling = |x: &ThunderboltRouter| {
+        let seen = if x.is_host {
+            lane_40g_seen
+        } else {
+            x.rx_lane_speed_mbps == Some(40_000)
+        };
+        tb_generation_ceiling_mbps(x.generation, seen)
+    };
     let host = topo
         .tb_routers_in(r.domain)
         .find(|h| h.is_host)
@@ -1471,6 +1484,32 @@ mod tests {
         let v = assess_router(&tb[1], &topo).unwrap();
         assert_eq!(v.ceilings.host, Some(80_000));
         assert_eq!(v.code, DataLinkCode::Fine);
+    }
+
+    #[test]
+    fn a_usb4_v1_device_behind_a_tb5_hop_is_not_given_80_gbps() {
+        // Host and dock show a 40 Gb/s lane (Thunderbolt 5); the SSD behind
+        // the dock links at 2 x 20 Gb/s. The domain-wide 40 Gb/s lane proves
+        // the host, not the device: its ceiling stays unknown (IN-05).
+        let tb = [
+            tb_router("0-0", 4, None, None),
+            tb_router("0-1", 4, Some(40_000), Some(2)),
+            tb_router("0-301", 4, Some(20_000), Some(2)),
+        ];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!(v.ceilings.host, Some(80_000));
+        assert_eq!(v.ceilings.device, None);
+        assert!(v.path.multi_hop);
+        // A device that shows its own 40 Gb/s lane keeps the 80 Gbps one.
+        let tb = [
+            tb_router("0-0", 4, None, None),
+            tb_router("0-1", 4, Some(40_000), Some(2)),
+            tb_router("0-301", 4, Some(40_000), Some(2)),
+        ];
+        let topo = Topology::build(&[], &[], &[], &tb);
+        let v = assess_router(&tb[1], &topo).unwrap();
+        assert_eq!(v.ceilings.device, Some(80_000));
     }
 
     #[test]
