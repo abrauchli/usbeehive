@@ -222,9 +222,10 @@ pub struct DeviceSummary {
     pub charging_diag: Option<ChargingDiagnostic>,
     /// The battery-aware charging verdict
     /// ([`ChargingDiagnostic::evaluate_with_battery`]) that the CLI and
-    /// Devices6 show. [`Self::charging_diag`] stays the frozen Devices5
-    /// value. `None` when no charging verdict applies; left out of the JSON
-    /// then.
+    /// Devices6 show. [`Self::charging_diag`] keeps the frozen Devices5
+    /// classifier and wording, but is computed after the UCSI distrust, so
+    /// on affected hardware the battery's charge power can change it too.
+    /// `None` when no charging verdict applies; left out of the JSON then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charging: Option<ChargingDiagnostic>,
     /// Computed **data-rate** assessment — negotiated link speed versus what
@@ -241,8 +242,9 @@ pub struct DeviceSummary {
     /// summary while a system battery exists and `None` otherwise (and
     /// always `None` on USB device summaries). Feeds Devices6 (the
     /// `battery` section), the CLI model dump and the Devices6 change
-    /// fingerprint; Devices5 never publishes it. Left out of the JSON when
-    /// `None`. See [`crate::battery`].
+    /// fingerprint; Devices5 never publishes it (its charge power can still
+    /// change Devices5 contract values on a UCSI port, see
+    /// [`crate::battery`]). Left out of the JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<crate::battery::BatteryState>,
 

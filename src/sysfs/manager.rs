@@ -102,9 +102,18 @@ pub struct SnapshotDiff {
     /// Its fingerprint also covers the system battery a Type-C entry
     /// carries (status, end threshold, charge behaviour, charge type, AC
     /// online), never the capacity or the charge power, so a 1 % tick or a
-    /// power reading alone changes nothing. A battery-only change is listed
-    /// here but not in [`Self::changed`], whose Devices5 fingerprint has no
-    /// battery and keeps `usb_link_verdict`: Devices5 sees nothing (D-17).
+    /// power reading alone changes nothing. A change of those battery facts
+    /// alone is listed here but not in [`Self::changed`], whose Devices5
+    /// fingerprint has no battery and keeps `usb_link_verdict` (D-17).
+    ///
+    /// The battery's charge power can still reach Devices5 on a UCSI port:
+    /// a charging battery that proves the port's UCSI voltage reading wrong
+    /// clears the active PDO (see
+    /// [`DeviceSummary::from_typec_port_in`]), which also changes the
+    /// Devices5 `active_pdo_index`, `pd_contract`, `charging_diag` and
+    /// `power_in_mw`. The active PDO is in both fingerprints, so a charge
+    /// power crossing that PDO's power lists the port in [`Self::changed`]
+    /// as well and sends a Devices5 `DeviceChanged`.
     pub state_changed: Vec<String>,
 }
 

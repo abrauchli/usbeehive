@@ -1025,6 +1025,30 @@ fn a_distrusted_ucsi_reading_never_reaches_the_verdict_facts() {
     assert_eq!(v.fact("requested_mw"), Some(&FactValue::UInt(15_000)));
 }
 
+/// WR-04: on the Lenovo, the battery's charge power decides the Devices5
+/// contract values, as the docs now say. A charge power crossing the 5 V
+/// PDO's 15 W changes `charging_diag`, `pd_contract` and the active PDO,
+/// and lists the port in the Devices5 `changed`.
+#[test]
+fn charge_power_crossing_the_inferred_pdo_changes_devices5_values() {
+    let root = TempRoot::new("lenovo-d5");
+    let r = root.path();
+    lenovo_with_bat0(r, "Charging", "9000000");
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || write_bat0(r, &[("power_now", "29076000")]));
+    let port = "typec:port1".to_string();
+    assert_eq!(diff.changed, vec![port.clone()], "{diff:?}");
+    assert_eq!(diff.state_changed, vec![port]);
+
+    let s = port_of(&mgr);
+    assert_eq!(active_pdo(s), None);
+    assert!(!s.properties.iter().any(|(k, _)| k == "pd_contract"));
+    assert_eq!(
+        s.charging_diag.as_ref().unwrap().summary,
+        "Charging at up to 65W"
+    );
+}
+
 #[test]
 fn lenovo_without_a_battery_is_unchanged() {
     let root = TempRoot::new("lenovo-nobat");
@@ -1551,6 +1575,19 @@ mod devices6 {
         assert!(usbeehive::dbus::emit::plan_v5(mgr.devices(), &diff).is_empty());
     }
 
+    /// WR-04: the documented exception to D-17. On the Lenovo, a battery
+    /// charge power crossing the inferred PDO's power plans a Devices5
+    /// signal.
+    #[test]
+    fn a_charge_power_crossing_the_inferred_pdo_plans_a_devices5_signal() {
+        let root = TempRoot::new("lenovo-d5-plan");
+        let r = root.path();
+        lenovo_with_bat0(r, "Charging", "9000000");
+        let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+        let diff = diff_after(&mut mgr, || write_bat0(r, &[("power_now", "29076000")]));
+        assert!(!usbeehive::dbus::emit::plan_v5(mgr.devices(), &diff).is_empty());
+    }
+
     #[test]
     fn features_list_battery_after_kernel() {
         let f = usbeehive::dbus::v6::FEATURES;
@@ -1559,7 +1596,9 @@ mod devices6 {
     }
 }
 
-/// Devices5 is frozen (D-17): a system battery changes nothing it publishes.
+/// Devices5 is frozen (D-17): a system battery changes nothing it publishes,
+/// except, on a UCSI port, a charge power that proves the UCSI voltage
+/// wrong (see `charge_power_crossing_the_inferred_pdo_changes_devices5_values`).
 #[cfg(feature = "dbus")]
 mod devices5_isolation {
     use super::*;

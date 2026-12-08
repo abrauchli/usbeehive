@@ -16,7 +16,12 @@
 //! the known set is the `Unknown` variant, never the raw string. The
 //! `wire_token` functions return the Devices6 tokens of
 //! DBUS-V6-DESIGN-SPEC tables 4.26 (status), 4.27 (charge behaviour) and
-//! 4.28 (charge type). Devices5 never publishes this state.
+//! 4.28 (charge type). Devices5 never publishes this state, but on a UCSI
+//! port the battery's charge power can change Devices5 contract values: a
+//! charging battery that proves the port's UCSI voltage reading wrong
+//! clears the active PDO, `pd_contract` and the request figures, and with
+//! them `charging_diag` (see
+//! [`crate::summary::DeviceSummary::from_typec_port_in`]).
 //!
 //! [`BatteryHold`] is the 5 s hold ([`ON_BATTERY_HOLD`]) the daemon and
 //! `usbeehive --watch` put in front of the "Charger connected but running

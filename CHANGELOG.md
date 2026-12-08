@@ -96,8 +96,14 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - A Devices6 `DevicesChanged` kind `changed` fires for a battery status,
   end threshold, charge behaviour, charge type or AC online change on a
   Type-C entry; a capacity tick or a charge-power reading alone fires
-  nothing. Devices5 strings, keys, values, `charging_diag` and signals are
-  unchanged by the battery (CHG-03).
+  nothing. Devices5 strings, keys, battery-free values and signals are
+  unchanged by the battery's status, capacity, limits and settings
+  (CHG-03). Its charge power is the exception, on affected UCSI hardware
+  only: a charging battery that proves the port's UCSI voltage wrong
+  changes the Devices5 `active_pdo_index`, `pd_contract`, `charging_diag`
+  (for example "Contract limited to 15W" becomes "Charging at up to 65W")
+  and `power_in_mw`, and a charge power crossing the inferred PDO's power
+  sends a Devices5 `DeviceChanged`.
 
 ### Added
 
