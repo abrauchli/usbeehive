@@ -29,6 +29,7 @@ use crate::summary::{BuildContext, Category, DeviceSummary, Status};
 use crate::topology::Topology;
 
 mod cable;
+mod display;
 mod identity;
 mod kernel;
 mod link;
@@ -120,6 +121,7 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     cable::cable,
     trust::trust,
     kernel::kernel,
+    display::display,
 ];
 
 /// Section and capability names this daemon populates (spec 2.3
@@ -140,6 +142,7 @@ pub const FEATURES: &[&str] = &[
     "verdict:charging",
     "verdict:data_rate",
     "verdict:hub_power",
+    "display",
 ];
 
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
@@ -449,15 +452,17 @@ mod tests {
                 "verdict:charging",
                 "verdict:data_rate",
                 "verdict:hub_power",
+                "display",
             ]
         );
-        assert_eq!(SECTION_BUILDERS.len(), 8, "one builder per a{{sv}} section");
+        assert_eq!(SECTION_BUILDERS.len(), 9, "one builder per a{{sv}} section");
     }
 
     #[test]
     fn category_and_status_tokens() {
         assert_eq!(category_token(Category::TypeCPort), "typec_port");
         assert_eq!(category_token(Category::Hub), "hub");
+        assert_eq!(category_token(Category::Display), "display");
         assert_eq!(status_token(Status::Empty), "empty");
         assert_eq!(status_token(Status::Sourcing), "sourcing");
     }

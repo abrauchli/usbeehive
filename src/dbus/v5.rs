@@ -13,7 +13,7 @@ use zbus::zvariant::Type;
 
 use super::{emit, State};
 use crate::diagnostic::ChargingDiagnostic;
-use crate::summary::{DeviceSummary, PowerSummary};
+use crate::summary::{Category, DeviceSummary, PowerSummary};
 #[cfg(test)]
 use crate::sysfs::manager::DeviceManager;
 
@@ -288,6 +288,12 @@ impl From<&DeviceSummary> for DeviceEntry {
     }
 }
 
+/// The summaries Devices5 publishes: every one except display entries,
+/// which postdate the frozen interface (D-08).
+fn devices5(devices: &[DeviceSummary]) -> impl Iterator<Item = &DeviceSummary> {
+    devices.iter().filter(|s| s.category != Category::Display)
+}
+
 /// `org.usbeehive.Devices5` interface implementation.
 pub struct DevicesIface {
     /// Shared state backing every method call.
@@ -299,10 +305,7 @@ impl DevicesIface {
     /// `ListDevices` returns over the wire.
     pub fn snapshot_entries(&self) -> Vec<DeviceEntry> {
         let state = self.state.lock().expect("state mutex poisoned");
-        state
-            .manager
-            .devices()
-            .iter()
+        devices5(state.manager.devices())
             .map(DeviceEntry::from)
             .collect()
     }
@@ -311,7 +314,8 @@ impl DevicesIface {
     /// `SnapshotJson` returns over the wire.
     pub fn snapshot_json_string(&self) -> Result<String, serde_json::Error> {
         let state = self.state.lock().expect("state mutex poisoned");
-        serde_json::to_string(state.manager.devices())
+        let devices: Vec<&DeviceSummary> = devices5(state.manager.devices()).collect();
+        serde_json::to_string(&devices)
     }
 
     /// Helper for tests / in-process clients. Returns the same payload as
@@ -376,7 +380,7 @@ impl DevicesIface {
             } else {
                 emit::plan_v6(state, &diff, emit::Origin::Method)
             };
-            (signals, state.manager.devices().len() as u32)
+            (signals, devices5(state.manager.devices()).count() as u32)
         })
         .await
     }
@@ -390,12 +394,14 @@ impl DevicesIface {
     /// Number of summaries in the latest snapshot.
     #[zbus(property)]
     fn device_count(&self) -> u32 {
-        self.state
-            .lock()
-            .expect("state mutex poisoned")
-            .manager
-            .devices()
-            .len() as u32
+        devices5(
+            self.state
+                .lock()
+                .expect("state mutex poisoned")
+                .manager
+                .devices(),
+        )
+        .count() as u32
     }
 
     /// Emitted when a new device or port becomes visible.
@@ -761,5 +767,24 @@ mod allowlist_tests {
             .collect();
         let e = DeviceEntry::from(&summary_with(props));
         assert!(e.properties.is_empty());
+    }
+
+    /// D-08: `DeviceCount` (and `Refresh`'s count, same filter) leaves
+    /// display entries out.
+    #[test]
+    fn device_count_leaves_displays_out() {
+        use crate::sysfs::reader::tempdir_lite::TmpDir;
+        let tmp = TmpDir::new("v5-display-count");
+        let dir = tmp.path().join("class/drm/card1-HDMI-A-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("status"), "connected\n").unwrap();
+        let mgr = DeviceManager::with_sysfs(crate::Sysfs::with_root(tmp.path()));
+        let state = Arc::new(Mutex::new(State::new(mgr)));
+        state.lock().unwrap().refresh();
+        assert_eq!(state.lock().unwrap().manager.devices().len(), 1);
+        let iface = DevicesIface { state };
+        assert_eq!(iface.device_count(), 0);
+        assert!(iface.snapshot_entries().is_empty());
+        assert_eq!(iface.snapshot_json_string().unwrap(), "[]");
     }
 }

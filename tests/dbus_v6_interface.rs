@@ -1104,6 +1104,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "verdict:charging",
             "verdict:data_rate",
             "verdict:hub_power",
+            "display",
         ]
     );
     // Every section an entry carries is listed.
@@ -1156,4 +1157,85 @@ fn dp_lanes_absent_when_configuration_is_usb() {
     let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
     assert!(!typec.contains_key("dp_lanes"), "{typec:?}");
     assert!(!typec.contains_key("dp_pin_assignment"), "{typec:?}");
+}
+
+// --- External monitors (DISP-01, DISP-02) -----------------------------------
+
+/// The adapter-behind-hub tree plus a Samsung LS34A650U on `card1-HDMI-A-1`.
+fn write_hub_and_hdmi_monitor(root: &Path) {
+    write_adapter_behind_usb2_hub(root);
+    write_drm_connector(
+        root,
+        "card1-HDMI-A-1",
+        "connected",
+        Some(&samsung_edid()),
+        Some(129),
+    );
+}
+
+fn double(v: &OwnedValue) -> f64 {
+    f64::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+#[test]
+fn display_entry_has_identity_and_display_sections() {
+    let root = TempRoot::new("dbus6-display");
+    let iface = iface_over(&root, write_hub_and_hdmi_monitor);
+    let e = entry_by_id(&iface, "drm:card1-HDMI-A-1");
+    assert_eq!(e.category, "display");
+    assert_eq!(e.status, "connected");
+    assert_eq!(e.headline, "LS34A650U");
+    assert_eq!(e.icon, "video-display");
+
+    let identity = section(&e, "identity");
+    assert_eq!(string(&identity["product"]), "LS34A650U");
+    for key in ["device_class", "vendor_id", "product_id", "vendor"] {
+        assert!(!identity.contains_key(key), "{key}: {identity:?}");
+    }
+
+    let display = section(&e, "display");
+    assert_eq!(string(&display["connector"]), "HDMI-A-1");
+    assert_eq!(string(&display["connector_type"]), "hdmi_a");
+    assert_eq!(string(&display["pnp_id"]), "SAM");
+    assert_eq!(string(&display["edid_version"]), "1.3");
+    assert_eq!(uint(&display["max_width_px"]), 3440);
+    assert_eq!(uint(&display["max_height_px"]), 1440);
+    assert_eq!(display["max_refresh_hz"].value_signature().to_string(), "d");
+    assert!((double(&display["max_refresh_hz"]) - 99.98).abs() < 0.01);
+    assert_eq!(string(&display["live_mode_status"]), "not_live");
+    for key in ["live_width_px", "live_height_px", "live_refresh_hz"] {
+        assert!(!display.contains_key(key), "{key}: {display:?}");
+    }
+    // No Type-C join on HDMI: no topology section.
+    assert!(!e.sections.contains_key("topology"), "{:?}", e.sections);
+}
+
+/// D-08: Devices5 lists, serializes and counts no display entry.
+#[test]
+fn devices5_ignores_displays() {
+    let root = TempRoot::new("dbus6-devices5-display");
+    let iface = iface_over(&root, write_hub_and_hdmi_monitor);
+    // The Devices6 view does carry it.
+    assert!(iface.entries().iter().any(|e| e.id.starts_with("drm:")));
+
+    let v5 = usbeehive::dbus::DevicesIface {
+        state: iface.state.clone(),
+    };
+    let entries = v5.snapshot_entries();
+    assert!(!entries.is_empty());
+    assert!(
+        entries.iter().all(|e| !e.id.starts_with("drm:")),
+        "{entries:?}"
+    );
+    let json = v5.snapshot_json_string().unwrap();
+    assert!(!json.contains("drm:"), "{json}");
+    assert!(!json.contains("\"display\""), "{json}");
+    assert!(!json.contains("LS34A650U"), "{json}");
+    assert!(!json.contains("\"Display\""), "{json}");
+
+    // Same count Devices5 had before Phase 7 (`DeviceCount` and `Refresh`
+    // count through the same filter, unit-tested in src/dbus/v5.rs).
+    let state = iface.state.lock().unwrap();
+    let all = state.manager.devices().len();
+    assert_eq!(entries.len(), all - 1);
 }

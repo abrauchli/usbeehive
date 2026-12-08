@@ -787,6 +787,7 @@ Whether the daemon could read the live mode (DISP-03). Token names inferred.
 | (new) | `feature_disabled` | Built without the `drm` feature |
 | (new) | `not_permitted` | KMS read refused (no access to the card node) |
 | (new) | `not_driven` | Connector connected but no CRTC drives it |
+| (new) | `not_live` | Read from a replayed sysfs tree (`--sysfs-root`); the live mode is never read there, with or without the `drm` feature |
 | (none) | `unknown` | Unmappable |
 
 ### 4.36 Display connector type (`display.connector_type`)

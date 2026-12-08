@@ -46,7 +46,7 @@ const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
 /// udev subsystems the daemon watches. Feature phases append here
 /// (Phase 6 `net`, Phase 7 `drm`).
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec"];
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "drm"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -317,6 +317,11 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::path::Path;
+
+    #[test]
+    fn daemon_watches_usb_typec_and_drm() {
+        assert_eq!(DAEMON_SUBSYSTEMS, ["usb", "typec", "drm"]);
+    }
 
     #[test]
     fn render_unit_substitutes_exec_start() {

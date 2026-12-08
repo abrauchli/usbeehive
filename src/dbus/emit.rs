@@ -279,8 +279,11 @@ fn is_notable(s: Option<&DeviceSummary>) -> bool {
 pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
     let by_id = |id: &str| current.iter().find(|s| s.id() == id);
     let mut signals = Vec::new();
+    // Devices5 is frozen and never lists display entries (D-08). A removed
+    // id has no summary left to ask, so the filter goes by the id prefix.
+    let devices5 = |id: &&String| !id.starts_with("drm:");
 
-    for id in &diff.added {
+    for id in diff.added.iter().filter(devices5) {
         let headline = by_id(id)
             .map(|s| s.headline.clone())
             .unwrap_or_else(|| id.clone());
@@ -289,10 +292,10 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
             headline,
         });
     }
-    for id in &diff.removed {
+    for id in diff.removed.iter().filter(devices5) {
         signals.push(Signal::DeviceRemoved { id: id.clone() });
     }
-    for id in &diff.changed {
+    for id in diff.changed.iter().filter(devices5) {
         signals.push(Signal::DeviceChanged { id: id.clone() });
     }
     for &port in &diff.newly_degraded {
@@ -629,6 +632,25 @@ mod tests {
             rate_restored: vec!["usb:3-3".into()],
             ..Default::default()
         }
+    }
+
+    /// D-08: Devices5 never hears of a display entry, added, removed or
+    /// changed.
+    #[test]
+    fn plan_v5_skips_display_ids() {
+        let diff = SnapshotDiff {
+            added: vec!["drm:card1-HDMI-A-1".into(), "usb:1-1".into()],
+            removed: vec!["drm:card0-DP-1".into()],
+            changed: vec!["drm:card1-HDMI-A-1".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            plan_v5(&[usb("1-1", "Webcam")], &diff),
+            vec![Signal::DeviceAdded {
+                id: "usb:1-1".into(),
+                headline: "Webcam".into(),
+            }]
+        );
     }
 
     #[test]
