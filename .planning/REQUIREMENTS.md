@@ -73,7 +73,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Display (DISP)
 
-- [ ] **DISP-01**: Pure `src/edid/` parsers (base block, CTA, DisplayID, timing formulas, established timings) are ported with attribution headers, no-panic on malformed input, and a THIRD_PARTY_NOTICES entry
+- [x] **DISP-01**: Pure `src/edid/` parsers (base block, CTA, DisplayID, timing formulas, established timings) are ported with attribution headers, no-panic on malformed input, and a THIRD_PARTY_NOTICES entry
 - [ ] **DISP-02**: `sysfs/drm.rs` reads `/sys/class/drm/card*-*/edid` and connector facts
 - [ ] **DISP-03**: Display verdicts (fine, below monitor maximum, adapter limit, unknown mode) compare EDID top mode against the live mode from an optional `drm` feature (KMS `GETCRTC`, no root); otherwise `unknownMode`; never blame the cable unless proven; link rate and DSC stay unknown without root *(inferred: EDID facts plus B10 lanes are the floor; full verdict only if the KMS read is clean)*
 
@@ -157,7 +157,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | LINK-09 | Phase 7 | Complete |
 | NET-01 | Phase 6 | Pending |
 | NET-02 | Phase 6 | Pending |
-| DISP-01 | Phase 7 | Pending |
+| DISP-01 | Phase 7 | Complete |
 | DISP-02 | Phase 7 | Pending |
 | DISP-03 | Phase 7 | Pending |
 | LIVE-01 | Phase 8 | Pending |
