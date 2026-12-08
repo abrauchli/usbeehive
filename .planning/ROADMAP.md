@@ -201,7 +201,16 @@ Plans:
   2. `usbeehive --report` prints a Markdown cable report and a pre-filled issue URL for usbeehive's repository, and posts nothing. Device strings are code-fenced, the URL is percent-encoded and length-capped, and serials are stripped. `.github/ISSUE_TEMPLATE/cable-report.yml` exists.
   3. The CHANGELOG lists every semantic-ledger entry (PID, 240 W, DFP Host, active-only transport flags and the rest), the Devices6 interface and every new signal.
   4. The `AGENTS.md` pre-release gate passes: fmt, clippy with default and all features, tests including `--features dbus`, and rustdoc both ways. `Cargo.toml` reads 0.13.0, and the Unreleased CHANGELOG section has moved to 0.13.0.
-**Plans**: TBD
+**Plans**: 7 plans
+
+Plans:
+- [ ] 09-01-PLAN.md — F6 no trailing blank line, F3 shared hot-plug subsystem list, F4 spec 12(c) fix, F8 TB/DRM pairing limitation (wave 1)
+- [ ] 09-02-PLAN.md — F7 realistic cable latency in goldens, F1 distrusted UCSI contract withheld plus `power.contract_trusted` (wave 2)
+- [ ] 09-03-PLAN.md — F2 charge start threshold, `charge_paused` code, new battery golden (wave 3)
+- [ ] 09-04-PLAN.md — F5 DisplayID-preferred top mode (Studio Display 5K), tile guard, new display golden (wave 4)
+- [ ] 09-05-PLAN.md — OUT-01 fact sources: `sources.rs`, Devices6 `sources` section, CLI tags and JSON `sources` (wave 5)
+- [ ] 09-06-PLAN.md — OUT-02 `usbeehive --report`, report goldens, `cable-report.yml` issue form (wave 6)
+- [ ] 09-07-PLAN.md — WIRE-05 CHANGELOG ledger audit, README/AGENTS refresh, 0.13.0 bump, full gate, release commit (wave 7)
 **UI hint**: no
 
 ## Parallelism
