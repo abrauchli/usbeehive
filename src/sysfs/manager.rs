@@ -418,15 +418,34 @@ impl DeviceManager {
         self
     }
 
+    /// Name matching cables from the fingerprints file at `path` (LINK-08,
+    /// [`crate::fingerprints`]). A missing, non-regular or oversized file
+    /// loads nothing. Takes effect at the next [`Self::refresh`]. Needs the
+    /// `cli` or `dbus` feature (the JSON parser).
+    #[cfg(any(feature = "cli", feature = "dbus"))]
+    pub fn with_fingerprints(mut self, path: &Path) -> Self {
+        self.names.set_fingerprints(crate::fingerprints::load(path));
+        self
+    }
+
     /// Load the system name databases the environment points at: the
-    /// `usb.ids` found by [`usbids::usb_ids_path`]. [`Self::new`] and
-    /// [`Self::with_sysfs`] read no name file; the CLI and the daemon call
-    /// this.
+    /// `usb.ids` found by [`usbids::usb_ids_path`] and (with the `cli` or
+    /// `dbus` feature) the cable fingerprints file at
+    /// [`crate::fingerprints::fingerprints_path`] when it exists.
+    /// [`Self::new`] and [`Self::with_sysfs`] read no name file; the CLI
+    /// and the daemon call this.
     pub fn with_system_names(self) -> Self {
-        match usbids::usb_ids_path(|k| std::env::var(k).ok(), Path::is_file) {
+        let env = |k: &str| std::env::var(k).ok();
+        let mgr = match usbids::usb_ids_path(env, Path::is_file) {
             Some(p) => self.with_usb_ids(&p),
             None => self,
-        }
+        };
+        #[cfg(any(feature = "cli", feature = "dbus"))]
+        let mgr = match crate::fingerprints::fingerprints_path(env).filter(|p| p.is_file()) {
+            Some(p) => mgr.with_fingerprints(&p),
+            None => mgr,
+        };
+        mgr
     }
 
     /// The name databases this manager builds summaries with.

@@ -17,6 +17,7 @@ use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::fingerprints::Fingerprints;
 use crate::vendor;
 
 /// The largest `usb.ids` file [`load`] reads (8 MiB; the real database is
@@ -189,12 +190,13 @@ pub struct VendorName {
     pub source: VendorSource,
 }
 
-/// The name databases a snapshot is built with: the system `usb.ids` (and,
-/// with the fingerprints reader, a user's cable fingerprints file). Empty by
+/// The name databases a snapshot is built with: the system `usb.ids` and a
+/// user's cable fingerprints file ([`crate::fingerprints`]). Empty by
 /// default; the built-in vendor table is always available.
 #[derive(Debug, Clone, Default)]
 pub struct NameDb {
     usb_ids: Option<UsbIds>,
+    fingerprints: Option<Fingerprints>,
 }
 
 impl NameDb {
@@ -202,7 +204,35 @@ impl NameDb {
     pub fn with_usb_ids(usb_ids: UsbIds) -> Self {
         NameDb {
             usb_ids: Some(usb_ids),
+            fingerprints: None,
         }
+    }
+
+    /// This database with a cable fingerprints table.
+    pub fn and_fingerprints(mut self, fingerprints: Fingerprints) -> Self {
+        self.fingerprints = Some(fingerprints);
+        self
+    }
+
+    /// `true` when a cable fingerprints file was loaded.
+    pub fn has_fingerprints(&self) -> bool {
+        self.fingerprints.is_some()
+    }
+
+    /// The loaded cable fingerprints, if any.
+    pub fn fingerprints(&self) -> Option<&Fingerprints> {
+        self.fingerprints.as_ref()
+    }
+
+    /// Replace (or with `None` drop) the cable fingerprints table.
+    pub fn set_fingerprints(&mut self, fingerprints: Option<Fingerprints>) {
+        self.fingerprints = fingerprints;
+    }
+
+    /// The fingerprints name of a cable claiming `vid`, `pid` and `xid`
+    /// ([`Fingerprints::lookup`]); `None` without a fingerprints file.
+    pub fn cable_fingerprint(&self, vid: u16, pid: u16, xid: Option<u32>) -> Option<&str> {
+        self.fingerprints.as_ref()?.lookup(vid, pid, xid)
     }
 
     /// `true` when a `usb.ids` file was loaded.
@@ -215,7 +245,8 @@ impl NameDb {
         self.usb_ids.as_ref()
     }
 
-    pub(crate) fn set_usb_ids(&mut self, usb_ids: Option<UsbIds>) {
+    /// Replace (or with `None` drop) the `usb.ids` table.
+    pub fn set_usb_ids(&mut self, usb_ids: Option<UsbIds>) {
         self.usb_ids = usb_ids;
     }
 

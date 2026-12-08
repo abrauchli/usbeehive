@@ -137,6 +137,12 @@ pub struct CableInfo {
     /// Devices5 string. Not serialized.
     #[serde(skip)]
     pub vendor_db: Option<crate::usbids::VendorName>,
+    /// The cable's name from the user's fingerprints file
+    /// ([`crate::fingerprints`]), matched on the e-marker's VID, PID and
+    /// XID claims. A name only, never a trust signal. Set by
+    /// [`crate::DeviceSummary::from_typec_port_in`]. Not serialized.
+    #[serde(skip)]
+    pub fingerprint_name: Option<String>,
 
     /// Trust signals derived from the cable's e-marker. See [`CableTrust`].
     pub trust: CableTrust,

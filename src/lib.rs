@@ -55,6 +55,7 @@ pub mod cable;
 pub mod datalink;
 pub mod diagnostic;
 pub mod emarker_silicon;
+pub mod fingerprints;
 pub mod pd;
 pub mod power;
 pub mod summary;

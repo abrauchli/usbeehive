@@ -9,7 +9,8 @@
 //! `epr_capable`, `plug_type` and `latency_max_ns` (LINK-04) come from the
 //! Cable VDO; `emarker_chip_vendor` (LINK-06) replaces `vendor` when the VID
 //! is an e-marker chip maker's. `vendor_source` (spec 4.38) says whether
-//! `vendor` came from the system `usb.ids` or the built-in table.
+//! `vendor` came from the system `usb.ids` or the built-in table;
+//! `fingerprint_name` (LINK-08) is a name from the user's fingerprints file.
 
 use super::identity::vendor_source_token;
 use super::{put, SectionMap};
@@ -37,7 +38,8 @@ pub(super) fn cable_identity(s: &DeviceSummary) -> Option<&TypeCIdentity> {
 /// Keys: `speed`, `speed_mbps`, `current`, `max_current_ma`,
 /// `max_power_mw`, `max_vbus_mv`, `epr_capable`, `plug_type`,
 /// `latency_max_ns`, `type`, `vendor` and `vendor_source` or
-/// `emarker_chip_vendor`, `vendor_id`, `product_id`, `emarker_read`, `vpd`.
+/// `emarker_chip_vendor`, `fingerprint_name`, `vendor_id`, `product_id`,
+/// `emarker_read`, `vpd`.
 pub(super) fn cable(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -94,6 +96,11 @@ pub(super) fn cable(
             put(&mut map, "vendor", name);
             put(&mut map, "vendor_source", vendor_source_token(source));
         }
+    }
+    // A name from the user's fingerprints file: never a trust signal and
+    // no vendor source of its own (D-23).
+    if let Some(name) = c.fingerprint_name.as_deref().filter(|n| !n.is_empty()) {
+        put(&mut map, "fingerprint_name", name.to_string());
     }
 
     if let Some(id) = cable_identity(s) {

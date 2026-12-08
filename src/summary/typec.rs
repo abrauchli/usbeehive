@@ -102,11 +102,18 @@ impl DeviceSummary {
             trust: None,
             vendor_db: None,
         };
-        // The cable vendor through the name databases (LINK-07).
-        if let Some(c) = s.cable.as_mut() {
-            if c.vendor_id != 0 && port.cable.as_ref().is_some_and(|k| k.identity.is_some()) {
+        // The cable vendor through the name databases (LINK-07) and its
+        // name from the user's fingerprints file (LINK-08).
+        let cable_id = port.cable.as_ref().and_then(|k| k.identity.as_ref());
+        if let (Some(c), Some(id)) = (s.cable.as_mut(), cable_id) {
+            if c.vendor_id != 0 {
                 c.vendor_db = ctx.vendor_name(c.vendor_id);
             }
+            let xid = id.vdos.get(1).copied().filter(|&x| x != 0);
+            c.fingerprint_name = ctx
+                .names
+                .and_then(|n| n.cable_fingerprint(id.vendor_id, id.product_id, xid))
+                .map(str::to_string);
         }
         // Graded once, after the data link it may be proven by (D-15). A
         // VID known to the system usb.ids counts as a known vendor (D-14).

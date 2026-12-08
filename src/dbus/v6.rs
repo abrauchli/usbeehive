@@ -149,11 +149,15 @@ pub const FEATURES: &[&str] = &[
 
 /// The `Features` this daemon reports: [`FEATURES`], then the name
 /// databases its manager loaded at start (D-25): `usb_ids` for a system
-/// `usb.ids` file. Constant for the daemon's lifetime.
+/// `usb.ids` file, `cable_fingerprints` for a user's cable fingerprints
+/// file. Constant for the daemon's lifetime.
 pub fn runtime_features(names: &crate::usbids::NameDb) -> Vec<String> {
     let mut out: Vec<String> = FEATURES.iter().map(|f| f.to_string()).collect();
     if names.has_usb_ids() {
         out.push("usb_ids".into());
+    }
+    if names.has_fingerprints() {
+        out.push("cable_fingerprints".into());
     }
     out
 }
@@ -468,6 +472,12 @@ mod tests {
         let f = runtime_features(with.names());
         assert_eq!(f.last().map(String::as_str), Some("usb_ids"));
         assert_eq!(&f[..FEATURES.len()], FEATURES);
+        let both = crate::usbids::NameDb::default()
+            .and_fingerprints(crate::fingerprints::Fingerprints::default());
+        assert_eq!(
+            runtime_features(&both).last().map(String::as_str),
+            Some("cable_fingerprints")
+        );
     }
 
     #[test]

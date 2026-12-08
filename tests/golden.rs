@@ -124,6 +124,7 @@ const SCENARIOS: &[&str] = &[
     "emarker_silicon_cps",
     "cable_proven_by_contract",
     "xid_claims",
+    "cable_fingerprint_match",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -137,7 +138,9 @@ const VIEWS: &[&str] = &[
 ];
 
 /// Files in `tests/golden/` that are harness inputs, not rendered views.
-const INPUT_FILES: &[&str] = &["usb.ids"];
+/// `cable-fingerprints.json` is synthetic (invented VID 0x1234, PID 0x5678):
+/// usbeehive bundles no USB-IF data.
+const INPUT_FILES: &[&str] = &["usb.ids", "cable-fingerprints.json"];
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -153,6 +156,11 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
         .env_clear()
         // Pins the usb.ids reader to the fixture file (LINK-07).
         .env("USBEEHIVE_USB_IDS", golden_dir().join("usb.ids"))
+        // Pins the cable fingerprints reader to the synthetic file (LINK-08).
+        .env(
+            "USBEEHIVE_CABLE_FINGERPRINTS",
+            golden_dir().join("cable-fingerprints.json"),
+        )
         .args(args)
         .arg("--sysfs-root")
         .arg(root)
@@ -171,7 +179,8 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
 /// returns (the summaries on Devices5, so no `tb:` entry).
 fn model_json(root: &Path) -> Vec<u8> {
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root))
-        .with_usb_ids(&golden_dir().join("usb.ids"));
+        .with_usb_ids(&golden_dir().join("usb.ids"))
+        .with_fingerprints(&golden_dir().join("cable-fingerprints.json"));
     mgr.refresh();
     let devices5: Vec<_> = mgr
         .devices()
@@ -1108,6 +1117,31 @@ fn xid_claims() {
     );
     write_cable_pd_revision(r, "port0", "3.1");
     render_scenario("xid_claims", r, false);
+}
+
+/// A passive PD 3.x cable from an unknown vendor (VID 0x1234, PID 0x5678)
+/// that a row of the user's fingerprints file names (LINK-08): the CLI shows
+/// "Cable fingerprint: Example Fingerprinted Cable" and the trust grade is
+/// untouched (still `vid_unknown`, D-23).
+#[test]
+fn cable_fingerprint_match() {
+    let root = TempRoot::new("golden-cable_fingerprint_match");
+    let r = root.path();
+    cable_port(r);
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", PASSIVE_CABLE | 0x1234),
+            ("cert_stat", 0),
+            ("product", 0x5678_0000),
+            ("product_type_vdo1", 2 | (2 << 5) | (3 << 9) | LATENCY_1M),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+    render_scenario("cable_fingerprint_match", r, false);
 }
 
 /// An Apple USB-C power adapter: DFP product type Power Brick, UFP undefined,

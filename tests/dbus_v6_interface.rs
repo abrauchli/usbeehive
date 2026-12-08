@@ -1732,3 +1732,54 @@ fn xid_zero_publishes_no_key_and_an_unknown_cable_vid_warns() {
     assert!(!cable.contains_key("vendor"));
     assert!(!cable.contains_key("vendor_source"));
 }
+
+#[test]
+fn fingerprint_match_names_the_cable_and_changes_no_trust() {
+    let root = TempRoot::new("dbus6-fingerprint");
+    let r = root.path();
+    write_cable_port(r);
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", (3 << 27) | 0x1234),
+            ("cert_stat", 0),
+            ("product", 0x5678_0000),
+            ("product_type_vdo1", 2 | (2 << 5) | (3 << 9) | (1 << 13)),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+    let fp = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/cable-fingerprints.json");
+    let entry = |with: bool| {
+        let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+        if with {
+            mgr = mgr.with_fingerprints(&fp);
+        }
+        let state = Arc::new(Mutex::new(State::new(mgr)));
+        state.lock().unwrap().refresh();
+        let iface = Devices6Iface { state };
+        let features =
+            usbeehive::dbus::v6::runtime_features(iface.state.lock().unwrap().manager.names());
+        (entry_by_id(&iface, "typec:port0"), features)
+    };
+    let (matched, features) = entry(true);
+    let cable = section(&matched, "cable");
+    assert_eq!(
+        string(&cable["fingerprint_name"]),
+        "Example Fingerprinted Cable"
+    );
+    assert!(!cable.contains_key("vendor_source"), "no `database` token");
+    assert!(features.iter().any(|f| f == "cable_fingerprints"));
+
+    let (plain, features) = entry(false);
+    assert!(!section(&plain, "cable").contains_key("fingerprint_name"));
+    assert!(!features.iter().any(|f| f == "cable_fingerprints"));
+    // Trust state and flags are the same with and without the match.
+    assert_eq!(trust_flags(&matched), trust_flags(&plain));
+    assert_eq!(
+        string(&section(&matched, "trust")["state"]),
+        string(&section(&plain, "trust")["state"])
+    );
+}
