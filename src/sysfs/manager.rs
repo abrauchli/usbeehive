@@ -92,12 +92,13 @@ pub struct SnapshotDiff {
     /// verdicts with it and is never listed here. `key` is the last
     /// fingerprint before the verdict cleared.
     pub verdict_cleared: Vec<VerdictChange>,
-    /// Summary ids present in both snapshots whose curated state changed,
-    /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
-    /// `changed`, spec 8.2). A verdict-only change reaches Devices6 as a
-    /// verdict transition, not also as a `changed`. Always a subset of
-    /// [`Self::changed`], whose Devices5 fingerprint keeps
-    /// `usb_link_verdict`.
+    /// Summary ids present in both snapshots whose curated state changed
+    /// by the Devices6 fingerprint (`DevicesChanged` kind `changed`, spec
+    /// 8.2). It drops the data-rate verdict, so a verdict-only change
+    /// reaches Devices6 as a verdict transition, not also as a `changed`,
+    /// and it adds the Ethernet `net.carrier` and `net.speed_mbps` (D-20),
+    /// which the Devices5 fingerprint of [`Self::changed`] never reads.
+    /// Computed independently of `changed`: neither is a subset of the other.
     pub state_changed: Vec<String>,
 }
 
@@ -115,6 +116,7 @@ impl SnapshotDiff {
             && self.verdict_raised.is_empty()
             && self.verdict_updated.is_empty()
             && self.verdict_cleared.is_empty()
+            && self.state_changed.is_empty()
     }
 
     /// `true` exactly for the refreshes that advance the Devices6
@@ -190,13 +192,17 @@ impl Snapshot {
             .map(|s| {
                 (
                     s.id(),
-                    (state_fingerprint(s), state_fingerprint_with(s, false)),
+                    (
+                        state_fingerprint(s),
+                        state_fingerprint_with(s, Fingerprint::Devices6),
+                    ),
                 )
             })
             .collect();
 
         // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`);
-        // `state_changed` drops the verdict for Devices6 (spec 8.2).
+        // `state_changed` uses the Devices6 one (no verdict, plus the
+        // Ethernet carrier and speed; spec 8.2, D-20). Each is judged alone.
         let mut changed = Vec::new();
         let mut state_changed = Vec::new();
         for s in &self.summaries {
@@ -208,10 +214,10 @@ impl Snapshot {
             let Some((prev_fp, prev_state_fp)) = prev_fingerprints.get(&id) else {
                 continue;
             };
+            if state_fingerprint_with(s, Fingerprint::Devices6) != *prev_state_fp {
+                state_changed.push(id.clone());
+            }
             if state_fingerprint(s) != *prev_fp {
-                if state_fingerprint_with(s, false) != *prev_state_fp {
-                    state_changed.push(id.clone());
-                }
                 changed.push(id);
             }
         }
@@ -311,6 +317,10 @@ const VERDICT_PROPERTY_KEY: &str = "usb_link_verdict";
 /// - Also excluded: `port.id`, `port.peer_id`, `port.connect_type`,
 ///   `hub.ports_total`, `hub.power_budget_ma`, `product_db` — static, and a
 ///   change to any of them implies a re-enumeration under a new id anyway.
+/// - No `net.*` key is here: Devices5 is frozen. Devices6 adds
+///   [`DEVICES6_NET_PROPERTY_KEYS`]; `net.operstate` and the error counters
+///   stay out of both, since a counter ticks with traffic and operstate
+///   moves with carrier anyway, so either would make `changed` a heartbeat.
 const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
     "data_role",
     "usb_link_verdict",
@@ -319,20 +329,36 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
     "kernel.quirks",
 ];
 
+/// Ethernet keys only the Devices6 fingerprint reads (D-20): carrier and
+/// negotiated speed, the two link facts a consumer re-reads on. The kernel
+/// sends no uevent for either, so the daemon's timer refresh finds them.
+const DEVICES6_NET_PROPERTY_KEYS: [&str; 2] = ["net.carrier", "net.speed_mbps"];
+
+/// Which interface a state fingerprint is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fingerprint {
+    /// Devices5 `DeviceChanged`: keeps `usb_link_verdict`, reads no `net.*`
+    /// key (frozen).
+    Devices5,
+    /// Devices6 `DevicesChanged` `changed`: drops `usb_link_verdict`, adds
+    /// [`DEVICES6_NET_PROPERTY_KEYS`].
+    Devices6,
+}
+
 /// Build a deterministic state fingerprint for [`DeviceSummary`] that covers
 /// only the curated user-visible fields. Raw power magnitudes (`power_in_mw`,
 /// `power_out_mw`, `contract_mw`) and raw-magnitude properties (`pd_contract`,
 /// `charger_max`, `usb_max_power_ma`, …) are deliberately excluded so that
 /// the daemon's ~500ms poll jitter does not wake consumers.
 fn state_fingerprint(s: &crate::summary::DeviceSummary) -> String {
-    state_fingerprint_with(s, true)
+    state_fingerprint_with(s, Fingerprint::Devices5)
 }
 
-/// [`state_fingerprint`] with the data-rate verdict key
-/// (`usb_link_verdict`) included or left out. Devices5 `changed` includes
-/// it; Devices6 `changed` leaves it out, since a verdict-only change reaches
-/// Devices6 as a verdict transition (spec 8.2).
-fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bool) -> String {
+/// [`state_fingerprint`] for one interface. Devices5 `changed` includes the
+/// data-rate verdict key (`usb_link_verdict`); Devices6 `changed` leaves it
+/// out, since a verdict-only change reaches Devices6 as a verdict
+/// transition (spec 8.2), and adds [`DEVICES6_NET_PROPERTY_KEYS`] (D-20).
+fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint) -> String {
     // Active PDO index: position of the active entry in source_capabilities.
     let active_pdo: i32 = s
         .power_delivery
@@ -346,10 +372,16 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
     let mut curated_props: Vec<(&str, &str)> = s
         .properties
         .iter()
-        .filter(|(k, _)| {
-            FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) || k.starts_with("transport.")
+        .filter(|(k, _)| match which {
+            Fingerprint::Devices5 => {
+                FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) || k.starts_with("transport.")
+            }
+            Fingerprint::Devices6 => {
+                (FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) && k != VERDICT_PROPERTY_KEY)
+                    || DEVICES6_NET_PROPERTY_KEYS.contains(&k.as_str())
+                    || k.starts_with("transport.")
+            }
         })
-        .filter(|(k, _)| include_verdict || k != VERDICT_PROPERTY_KEY)
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     curated_props.sort_by_key(|(k, _)| *k);
@@ -996,6 +1028,45 @@ mod tests {
         assert_eq!(diff.changed, vec!["usb:1-1"]);
         assert_eq!(diff.state_changed, vec!["usb:1-1"]);
         assert!(diff.has_generation_events());
+    }
+
+    /// `usb:1-1` before and after, differing only in the `net.*` property
+    /// `key` (`before` to `after`).
+    fn net_only_diff(key: &str, before: &str, after: &str) -> SnapshotDiff {
+        let mut prev = usb_snapshot(&["1-1"]);
+        let mut cur = usb_snapshot(&["1-1"]);
+        prev.summaries[0]
+            .properties
+            .push((key.into(), before.into()));
+        cur.summaries[0].properties.push((key.into(), after.into()));
+        cur.diff(&prev)
+    }
+
+    #[test]
+    fn ethernet_carrier_or_speed_change_is_state_changed_only() {
+        for (key, before, after) in [
+            ("net.carrier", "true", "false"),
+            ("net.speed_mbps", "1000", "100"),
+        ] {
+            let diff = net_only_diff(key, before, after);
+            assert_eq!(diff.state_changed, vec!["usb:1-1"], "{key}");
+            // Devices5 is frozen: no `DeviceChanged` for a net fact.
+            assert!(diff.changed.is_empty(), "{key}");
+            assert!(!diff.is_empty(), "{key}");
+            assert!(diff.has_generation_events(), "{key}");
+        }
+    }
+
+    #[test]
+    fn ethernet_counters_and_operstate_change_nothing() {
+        for (key, before, after) in [
+            ("net.rx_errors", "0", "7"),
+            ("net.tx_errors", "0", "7"),
+            ("net.operstate", "up", "down"),
+        ] {
+            let diff = net_only_diff(key, before, after);
+            assert!(diff.is_empty(), "{key}: {diff:?}");
+        }
     }
 
     #[test]
