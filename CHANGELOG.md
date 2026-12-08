@@ -523,6 +523,22 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   object and the CLI text as a dim trailing tag, so a cable's or charger's
   claim reads apart from a negotiated or measured figure.
 
+- **Cable reports (OUT-02).** `usbeehive --report` prints a Markdown report
+  of every USB-C port with a partner or cable (the e-marker facts with
+  their sources, the raw identity VDOs in hex, cable trust, charger
+  profiles, verdicts) and a link that opens a pre-filled GitHub issue for
+  it. It sends nothing and opens no browser; serial numbers, Container IDs
+  and Thunderbolt ids are never included, and device strings are escaped
+  inside code fences. The link carries the report in the form field
+  `report=` (not `body=`), percent-encoded and capped at 7500 bytes (a
+  longer report is cut at a line boundary and says so). Library:
+  `usbeehive::report` (`cable_report`, `Report`, `MAX_URL_LEN`) and
+  `usbeehive::text::escape_controls`, the CLI's FIX-09 escaper.
+- **Cable report issue form.** `.github/ISSUE_TEMPLATE/cable-report.yml`:
+  a required `report` textarea (no `render:`, which would wrap the report
+  in a code block and break its own fences), the cable make and model
+  (required) and optional host, charger, device and notes fields.
+
 ### Changed
 
 - **"Charge limit reached" needs the capacity at or above the end

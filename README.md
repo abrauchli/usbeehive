@@ -187,6 +187,7 @@ usbeehive --watch                          # stream updates as devices come and 
 usbeehive --raw                            # include raw sysfs attributes
 usbeehive --capture-sysfs ~/usbeehive-capture  # replayable sysfs tree + reference JSON, serials stripped
 usbeehive --sysfs-root ~/usbeehive-capture # replay a capture (or any fixture tree)
+usbeehive --report                         # Markdown cable report plus a pre-filled GitHub issue link; sends nothing
 usbeehive --version
 usbeehive --help
 ```
@@ -196,6 +197,14 @@ usbeehive --help
 Serial numbers and Thunderbolt identifiers are left out and USB BOS
 Container IDs (a UUID unique to each device) are zeroed, so the replay
 shows no serial and no Container ID. Review a capture before sharing it.
+
+`--report` prints a Markdown report for each USB-C port with a partner or
+cable: the cable's e-marker facts with their sources, the raw identity
+VDOs in hex, the cable trust result, the charger profiles and the
+verdicts. Serial numbers, Container IDs and Thunderbolt ids are never
+included, and device strings are escaped and placed in code fences. The
+last line is a link that only opens a pre-filled GitHub issue form; review
+and edit it, then submit it yourself.
 
 ## Library usage
 

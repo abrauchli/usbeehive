@@ -1,0 +1,57 @@
+name: Cable report
+description: Share a USB-C cable report produced by `usbeehive --report`.
+title: "[Cable report] "
+labels: ["cable-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a cable. `usbeehive --report` printed the report
+        below and the link that opened this form.
+
+        usbeehive sends nothing on its own. You are submitting this
+        voluntarily, and you can edit or remove anything below (including
+        device names) before submitting.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Pre-filled by `usbeehive --report`; keep the tables intact.
+    validations:
+      required: true
+  - type: input
+    id: cable
+    attributes:
+      label: Cable make and model
+      description: As printed on the cable or its packaging.
+      placeholder: e.g. Brand X 240W USB-C cable, 2 m
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Computer and USB-C port
+      description: The machine and the port the cable was plugged into.
+    validations:
+      required: false
+  - type: input
+    id: charger
+    attributes:
+      label: Charger
+      description: Make and model of the charger, if one was connected.
+    validations:
+      required: false
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: The device on the other end, if any (dock, drive, monitor).
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: How the cable behaves, where you got it, anything else.
+    validations:
+      required: false
