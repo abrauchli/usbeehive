@@ -25,7 +25,9 @@
 //! - An `OVER_CURRENT_*` uevent ([`OverCurrentNote`]) moves through the same
 //!   baseline as the sysfs counter, so the two together count each event
 //!   once (the effective count is the max of both, never the sum). A note
-//!   for a location with no baseline counts one event.
+//!   for a location with no baseline counts one event. A note at or below
+//!   the baseline is stale and changes nothing: only a sysfs reading can
+//!   rebase a baseline down.
 //! - A different `vid:pid` at a location starts a new connection there.
 //! - A location is forgotten once its parent hub entry leaves the snapshot;
 //!   root-port locations (parent `usbN`, which has no entry) keep their state.
@@ -241,15 +243,23 @@ impl FaultTracker {
 
         // Uevent notes move through the same baseline as the counter, so a
         // note and the sysfs reading of the same event count it once. With
-        // no baseline, a note counts one event.
+        // no baseline, a note counts one event. A note only ever raises the
+        // baseline: one at or below it is stale (udev delivered it late, or
+        // a newer note was dropped at a full channel) and was already
+        // counted, while lowering the baseline would count it again at the
+        // next sysfs reading. Only a sysfs reading rebases down.
         let notes = std::mem::take(&mut self.notes);
         if !rebase_only {
             for (loc, count) in notes {
                 let st = self.over_current.entry(loc).or_default();
-                if st.baseline.is_none() {
-                    st.baseline = Some(count.saturating_sub(1));
+                match st.baseline {
+                    None => {
+                        st.baseline = Some(count.saturating_sub(1));
+                        st.reading(count);
+                    }
+                    Some(b) if count > b => st.reading(count),
+                    Some(_) => {}
                 }
-                st.reading(count);
             }
         }
 
@@ -693,6 +703,37 @@ mod tests {
         assert_eq!(
             step(&mut t, &[dev("1-1", 1, 1, Some(5))], false, "1-1"),
             Some(3)
+        );
+    }
+
+    /// WR-01: a note older than the sysfs reading (late udev delivery, or a
+    /// newer note dropped at a full channel) must not rebase the baseline
+    /// down, or the next sysfs reading counts the same event again.
+    #[test]
+    fn a_stale_note_below_the_baseline_counts_nothing() {
+        let mut t = FaultTracker::default();
+        step(&mut t, &[dev("1-1", 1, 1, Some(2))], false, "1-1");
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(3))], false, "1-1"),
+            Some(1)
+        );
+        // The note of that same event arrives one refresh late.
+        t.note(note("1-1", 2));
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(3))], false, "1-1"),
+            Some(1)
+        );
+        // A duplicate of the current count changes nothing either.
+        t.note(note("1-1", 3));
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(3))], false, "1-1"),
+            Some(1)
+        );
+        // A sysfs drop still rebases, and the next rise counts from there.
+        step(&mut t, &[dev("1-1", 1, 1, Some(0))], false, "1-1");
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(1))], false, "1-1"),
+            Some(2)
         );
     }
 
