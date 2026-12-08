@@ -136,7 +136,7 @@ Recent decisions affecting current work:
 
 - [Phase 1]: Resolved in 01-02: `resolver = "3"` and the zbus 5.13.2 lock make `cargo +1.85 build --locked --all-features` pass (re-verified in the 01-07 gate).
 - [Phases 4, 5, 7, 8]: The dev box has no Type-C, PD or Thunderbolt hardware, and the UCSI laptop exposes no cable or partner identity. Hardware UAT needs the user, and e-marker features are fixture-only.
-- [Phase 4]: CHG-05 may slip to v0.13.x if the VID/PID rating table isn't ready (inferred). Moving it is a scope change, so escalate first.
+- [Phase 4]: CHG-05 is pending user decision: no trustworthy VID/PID rating data exists (Apple chargers report VID 0 in PD identity; WhatCable rates by UVDM name). Phase 4 plans leave it out and keep the `charging` rule list open for a hold-back rule.
 - [All]: `yogi-charging*.json` captures stay untracked; never commit them.
 
 ## Deferred Items
