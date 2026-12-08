@@ -2,19 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v0.13
 milestone_name: WhatCable sync
-current_phase: 03
-current_phase_name: Model refactor and Devices6 skeleton
-status: phase-3-verified-human-uat-pending
-stopped_at: Phase 3 verified (human_needed: hardware UAT)
-last_updated: "2026-12-07T23:36:55.533Z"
+current_phase: 6
+current_phase_name: Network adapters
+status: executing
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-12-08T00:52:18.205Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-10 (live-bus smoke script, Phase 3 docs and Devices5 deprecation note, unknown for unmapped Devices6 tokens, release gate green)"
-state_head: db74e4f74231156869be984f788c5f7c9b1641d4
+last_activity_desc: Phase 6 execution started
+state_head: ce18c1e4d9eccddbb76eea3d86a7257a197374ff
 progress:
   total_phases: 9
   completed_phases: 1
-  total_plans: 21
-  completed_plans: 21
+  total_plans: 24
+  completed_plans: 22
+  percent: 11
 ---
 
 # Project State
@@ -24,16 +25,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-07)
 
 **Core value:** Tell the user, truthfully and in plain English, what is limiting a USB connection (cable, charger, host, device or hub) without ever blaming the wrong thing.
-**Current focus:** Phase 03 — Model refactor and Devices6 skeleton
+**Current focus:** Phase 6 — Network adapters
 
 ## Current Position
 
-Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 10 of 10
-Status: All 10 plans executed — ready for verification
-Last activity: 2026-12-07 — Completed 03-10 (scripts/dbus-smoke.sh proves Devices5 + Devices6 on a live private bus; unmapped Devices6 enum values publish `unknown`; CHANGELOG/README/AGENTS.md/dbus docs for Phase 3, Devices5 deprecated in docs only; nine-command release gate green; suites 432 / 256 / 491)
+Phase: 6 (Network adapters) — EXECUTING
+Plan: 2 of 3
+Status: Ready to execute
+Last activity: 2026-12-07 — Phase 6 execution started
 
-Progress: [██████████] 100%
+Progress: [█░░░░░░░░░] 11%
 
 ## Performance Metrics
 
@@ -68,6 +69,7 @@ Progress: [██████████] 100%
 | Phase 03 P08 | 8min | 3 tasks | 10 files |
 | Phase 03 P09 | 20min | 3 tasks | 9 files |
 | Phase 03 P10 | 6min | 3 tasks | 10 files |
+| Phase 06 P01 | 12min | 3 tasks | 38 files |
 
 ## Accumulated Context
 
@@ -124,6 +126,9 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-10: unmapped Devices6 enum values publish unknown in every section (spec section 4, orchestrator decision); empty kernel attributes, kernel unknown connect type and orientation, undefined product types and PowerRole::Unknown stay absent (inferred)
 - [Phase 03]: 03-10: kernel.quirks maps a name outside table 4.24 to unknown instead of dropping it (inferred)
 - [Phase 03]: 03-10: dbus-smoke.sh asserts shapes and error names only; Devices6 signal delivery over a live bus stays pending UAT (inferred)
+- [Phase 06]: 06-01: usb_link_limits text uses bos::rate_str (2.5 Gbps / 480 Mbps) (inferred)
+- [Phase 06]: 06-01: NetAdapter carries adapter_max_mbps/advertised_max_mbps, None until 06-03 (inferred)
+- [Phase 06]: 06-01: duplex folds to None without a known link speed (r8152 reports half with no cable)
 
 ### Pending Todos
 
@@ -149,6 +154,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T23:36:55.411Z
-Stopped at: Completed 03-10-PLAN.md
+Last session: 2026-12-08T00:52:17.992Z
+Stopped at: Completed 06-01-PLAN.md
 Resume file: None
