@@ -146,6 +146,12 @@ pub struct TypeCCable {
     pub pd_revision: String,
     /// Every regular file under the cable sysfs directory.
     pub raw_attributes: BTreeMap<String, String>,
+    /// The `vdo` of the cable plug's Thunderbolt 3 alternate mode
+    /// (`<port>-plug0/<port>-plug0.<N>` with SVID `8087`), decoded by
+    /// [`crate::pd::tbt3_cable_speed_mbps`]. `None` without one. Not
+    /// serialized: Devices5 `SnapshotJson` stays byte-identical.
+    #[serde(skip)]
+    pub tbt3_mode_vdo: Option<u32>,
 }
 
 /// UCSI power-supply view of an attached Type-C source.
@@ -228,6 +234,11 @@ pub struct TypeCPort {
     pub pd_revision: String,
     /// `usb_typec_revision`.
     pub usb_typec_rev: String,
+    /// `usb_capability`: the USB modes the port supports, the active one in
+    /// brackets (`"usb2 [usb3] usb4"`). Empty when the kernel publishes
+    /// none. Not serialized: Devices5 `SnapshotJson` stays byte-identical.
+    #[serde(skip)]
+    pub usb_capability: String,
     /// Companion UCSI power-supply, if one was located.
     pub power_supply: Option<TypeCPowerSupply>,
 

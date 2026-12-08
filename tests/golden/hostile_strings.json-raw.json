@@ -1,6 +1,12 @@
 [
   {
     "category": "typec",
+    "dataLink": {
+      "activeMbps": 480,
+      "code": "fine",
+      "culprit": "none",
+      "hostMaxMbps": 480
+    },
     "deviceClass": "Unknown",
     "deviceSubclass": "",
     "headline": "USB-C Port 0",

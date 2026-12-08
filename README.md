@@ -39,10 +39,22 @@ The Rust rewrite is forked from
 - **Charging diagnostics**: identifies bottlenecks — cable limiting speed, charger undersized, etc.
 - **Battery-aware charging**: reads the laptop battery, so a small draw is explained (charge limit reached, battery full, charging on hold, running on battery with a charger connected) instead of blamed on the charger
 - **Negotiated operating point** (UCSI): `voltage_now × current_now`, the sink's request rather than a metered flow, exposed as `negotiatedPowerMW` in JSON output and via `TypeCPowerSupply::negotiated_power_mw()` in the library.
-- **Partner identity**: decoded from PD Discover Identity VDOs
+- **Partner identity**: decoded from PD Discover Identity VDOs, including
+  the USB-IF XID the partner or cable claims ("claimed XID": a claim, never
+  verified)
 - **DisplayPort lanes**: with DisplayPort alt mode entered, the pin
   assignment and its lane count (4 for pin C/E, 2 for pin D, which keeps
   USB 3 alongside)
+- **Data link**: one line per port naming the active rate and what limits
+  it (host, cable, hub, device, a degraded link, a cable that contradicts
+  the active rate, a Thunderbolt link blocked by security or a host-to-host
+  link)
+- **Cable trust report**: a graded state (proven, clean, noted, warned,
+  e-marker not read) with one line per note or warning, PD 3.x conformance
+  checks of the Cable VDO, and "e-marker chip by X" when the VID is the
+  e-marker silicon maker's rather than the cable brand's. "Proven" needs
+  evidence: a link at the cable's rated speed or a negotiated contract at
+  its rated power
 
 ### Displays
 - **Monitor**: every connected external monitor (DP, HDMI, DVI, VGA) with
@@ -56,6 +68,53 @@ The Rust rewrite is forked from
   connected through and the DisplayPort lanes on that port
 - **Display verdict**: whether the monitor runs at its top mode; it never
   blames the cable, since the link rate cannot be read without root
+
+### Thunderbolt / USB4 links
+- **Routers and XDomain peers**: each non-host Thunderbolt/USB4 router and
+  each host-to-host peer is its own entry, with route, depth, lanes, lane
+  speed and a "class" label (for example "USB4 40 Gbps (Thunderbolt 4
+  class)")
+- **Port join**: a router attached through a Type-C port shows under that
+  port ("Thunderbolt route"), and the port's data link covers the
+  Thunderbolt link
+
+### Vendor names and cable fingerprints
+
+Vendor names come from the device's own iManufacturer string, then the
+system `usb.ids`, then a small built-in table. usbeehive looks for
+`usb.ids` in this order and uses the first file that exists:
+
+1. `$USBEEHIVE_USB_IDS` (when set, the only path tried)
+2. each absolute `$XDG_DATA_DIRS` entry plus `usb/usb.ids` (default
+   `/usr/local/share/:/usr/share/`)
+3. `/usr/share/hwdata/usb.ids`
+4. `/usr/share/misc/usb.ids`
+
+The list view shows a `usb.ids` name after the VID:PID; Devices6 publishes
+the name with `identity.vendor_source` / `cable.vendor_source`
+(`descriptor`, `usb_ids`, `builtin_table`, `kernel`). Devices5 strings
+never change.
+
+**Cable fingerprints (optional).** usbeehive bundles no cable database and
+no USB-IF data. If you have a list of known cables, save it as
+`$USBEEHIVE_CABLE_FINGERPRINTS`, else
+`$XDG_DATA_HOME/usbeehive/cable-fingerprints.json`, else
+`~/.local/share/usbeehive/cable-fingerprints.json`. The file is a JSON list:
+
+```json
+[
+  { "vid": 4660, "pid": 22136, "name": "Example Cable" },
+  { "vid": "0x1234", "pid": "0x5679", "xid": 4096, "name": "Example Cable 2" }
+]
+```
+
+`vid` and `pid` are the e-marker's ID Header VID and Product VDO PID,
+`xid` (optional) its `cert_stat` XID, as numbers or `"0x"` hex strings;
+`name` is at most 128 characters. Rows that do not fit are skipped and a
+file over 4 MiB is ignored. A matching cable shows "Cable matches
+fingerprint: NAME (by the e-marker's own claims)" and Devices6
+`cable.fingerprint_name`. A match is never a trust signal: the VID, PID and
+XID are the cable's own claims.
 
 ## Install
 
@@ -242,8 +301,9 @@ sections)`. Sections are dictionaries keyed by section name: `identity`,
 system battery exists) and `verdicts`. Enum values are
 lower_snake_case tokens (`unknown` when the daemon cannot map a value),
 an absent key means unknown, and a flag known to be false is sent as
-`false`. Every verdict (`data_rate`, `charging`, `hub_power`, `network`
-with `usb_link_limits` and `below_adapter_maximum`) uses one
+`false`. Every verdict (`data_rate`, `charging`, `data_link`,
+`cable_trust`, `hub_power`, `network` with `usb_link_limits` and
+`below_adapter_maximum`) uses one
 envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
 `facts`, `since_generation`. The `charging` family knows the battery:
 `battery_full`, `charge_limit_reached`, `firmware_charge_limit`,
@@ -266,7 +326,7 @@ External monitors are `display` entries (`drm:card1-HDMI-A-1`) with a
 | `DeviceCount` | property `u` | Number of entries. |
 | `SchemaVersion` | property `u` | Additive revision of the interface (1). |
 | `Generation` | property `u` | `0` before the first enumeration, `1` after it, then one more per refresh that sends a Devices6 signal. |
-| `Features` | property `as` | Sections and verdict families this daemon populates (`identity`, …, `verdict:data_rate`). |
+| `Features` | property `as` | Sections, verdict families and entry kinds this daemon populates (`identity`, …, `verdict:data_rate`, `thunderbolt`), plus `usb_ids` / `cable_fingerprints` when it loaded those files. |
 | `DevicesChanged` | signal `(ussa(ss)a{sv})` | `(generation, kind, root_id, members, detail)`; `kind` is `added`, `removed` or `changed`. |
 | `VerdictChanged` | signal `(sssa{sv})` | `(id, family, change, verdict)`; `change` is `raised`, `updated` or `cleared`. |
 
@@ -350,7 +410,7 @@ The CHANGELOG has the full break-by-break migration table.
 
 ## How it works
 
-usbeehive reads four areas of the Linux sysfs filesystem. No root access
+usbeehive reads these areas of the Linux sysfs filesystem. No root access
 required for basic info:
 
 | sysfs path | Provides |
@@ -361,7 +421,7 @@ required for basic info:
 | `/sys/class/power_supply/ucsi-source-psy-*` | Negotiated operating point (`voltage_now × current_now`, the sink's request, not a metered flow) |
 | `/sys/class/net/` | USB Ethernet adapters: speed, duplex, carrier, operstate, error counters |
 | `/sys/class/power_supply/` | System batteries and AC supplies, chosen by `type` and `scope`: status, capacity, charge limit, charge behaviour and type, online |
-
+| `/sys/bus/thunderbolt/devices/` | Thunderbolt / USB4 routers and XDomain peers: lanes, lane speed, authorization |
 
 Hotplug uses `libudev` to detect connect/disconnect events in real time.
 
@@ -386,10 +446,14 @@ strings as they are, with standard JSON escaping only.
   data; others expose only basic port info or nothing at all.
 - **Cable e-marker info only appears for cables that carry one.** Same as
   the original — most USB-C cables under 60W are unmarked.
-- **usbeehive trusts the e-marker.** Counterfeit or mis-flashed cables can
-  lie about their capabilities.
-- **Vendor name lookup is not exhaustive.** Common vendors are recognized;
-  others show the hex VID.
+- **The e-marker is a claim.** The cable trust report flags what it can
+  check (blank or unknown VIDs, reserved values, PD 3.x conformance, an EPR
+  claim with a 20 V maximum), and "proven" needs a link or contract that
+  meets the rating, but a counterfeit or mis-flashed cable can still lie
+  consistently.
+- **Vendor names depend on `usb.ids`.** Without a system `usb.ids`, only
+  the built-in table's common vendors are recognized; others show the hex
+  VID.
 - **Network facts can lag.** The kernel sends no uevent when an Ethernet
   link's carrier or speed changes, so `usbeehived` re-reads every 5 s
   while a USB network adapter is present. CLI `--watch` re-renders only on

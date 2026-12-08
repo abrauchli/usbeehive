@@ -49,7 +49,8 @@ const SERVICE_FILE_NAME: &str = "usbeehived.service";
 /// and rename; carrier and speed changes send no uevent, so the timer of
 /// [`usbeehive::net::next_refresh`] covers those. `power_supply` follows the
 /// battery and the AC supplies (D-12); a capacity tick alone signals nothing.
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply", "drm"];
+/// `thunderbolt` refreshes the `tb:` entries on router and XDomain hot-plug.
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "net", "power_supply", "drm", "thunderbolt"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -116,7 +117,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     // Manager + state are shared between dispatch thread (zbus) and the
     // background hot-plug thread.
-    let manager = DeviceManager::new();
+    let manager = DeviceManager::new().with_system_names();
     let state = Arc::new(Mutex::new(State::new(manager)));
     let iface = DevicesIface {
         state: state.clone(),
@@ -333,10 +334,10 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn daemon_watches_usb_typec_net_power_supply_and_drm() {
+    fn daemon_watches_usb_typec_net_power_supply_drm_and_thunderbolt() {
         assert_eq!(
             DAEMON_SUBSYSTEMS,
-            ["usb", "typec", "net", "power_supply", "drm"]
+            ["usb", "typec", "net", "power_supply", "drm", "thunderbolt"]
         );
     }
 

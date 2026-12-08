@@ -116,6 +116,17 @@
     ],
     "status": "Charging",
     "subtitle": "Device connected",
+    "trust": {
+      "code": "warned",
+      "flags": [
+        {
+          "code": "reserved_latency",
+          "kind": "decode",
+          "severity": "warning"
+        }
+      ],
+      "state": "warned"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

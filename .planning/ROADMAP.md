@@ -27,7 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Devices6 interface design** - Decide the Devices6 wire contract, the semantic-change ledger and the usbee consumer spec on paper, in parallel with Phase 1
 - [x] **Phase 3: Model refactor and Devices6 skeleton** - Topology and BuildContext, verdict envelope, module splits, watch-loop timer wake, hub depth and hub-aware data-rate advice; the daemon serves Devices6 next to Devices5
 - [ ] **Phase 4: Battery-aware charging** - Charging verdicts that know battery state, charge limits and holds, plus the charger hold-back hint
-- [ ] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
+- [x] **Phase 5: Thunderbolt link, data-link verdict and cable trust** - TB/USB4 link decode, a per-port data-link culprit, graded cable trust, e-marker silicon, `usb.ids` names and XID
 - [ ] **Phase 6: Network adapters** - USB Ethernet adapters say when the USB link limits them
 - [x] **Phase 7: Display and DisplayPort lanes** - DP lane count, EDID parsing and display verdicts without root
 - [ ] **Phase 8: Live events** - Grouped per-dock and "reconnected" daemon events, and hedged mid-session fault hints
@@ -130,7 +130,14 @@ CHG-05 (criterion 5) is not planned: pending user decision (D-16).
   3. The cable trust report shows graded note and warning flags: zero VID with a clean VDO is a note, and no flags appear when no VDOs were read. It shows decode warnings, plug type, EPR capability and latency, and says "known vendor", not "registered". The green "proven" state appears only after the data-link verdict or the PD contract showed the cable meeting its rating, worded as negotiated and never as delivered. There is no red tier.
   4. A cable whose VID belongs to an e-marker chip maker reads "e-marker chip by X". Vendor names come from the system `usb.ids` (`$USBEEHIVE_USB_IDS`, `XDG_DATA_DIRS`, `/usr/share/hwdata`, `/usr/share/misc`) with the static table as fallback, and goldens stay independent of the host. The `cert_stat` XID is shown as the cable's claim.
   5. When a user-fetched cable fingerprints file is present, matching cables are named from it. The crate bundles nothing from USB-IF.
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [x] 05-01-PLAN.md — Thunderbolt routers and XDomain peers as `tb:` entries, Devices6 link/chain keys, Devices5 filter (wave 1)
+- [x] 05-02-PLAN.md — `datalink.rs` classifier and the USB per-port data-link verdict, per-code goldens (wave 2)
+- [x] 05-03-PLAN.md — `usb4_portN` port join, `topology.via`, Thunderbolt data link, TBT3 cable VDO, security and host-to-host codes (wave 3)
+- [x] 05-04-PLAN.md — Graded cable trust (`trust.rs`), conformance decode warnings, e-marker silicon, evidence-only "proven" (wave 4)
+- [x] 05-05-PLAN.md — `usb.ids` names, XID claims, user-fetched fingerprints, docs and release gate (wave 5)
 
 ### Phase 6: Network adapters
 **Goal**: USB Ethernet adapters report whether the USB link is what limits their throughput.
@@ -232,7 +239,7 @@ Phases 1 and 2 in parallel, then 3, then 4, 5, 6, 7 and 8 in parallel (5 first),
 | 2. Devices6 interface design | 4/4 | Complete | 2026-12-07 |
 | 3. Model refactor and Devices6 skeleton | 10/10 | In Progress | - |
 | 4. Battery-aware charging | 4/4 | In Progress | - |
-| 5. Thunderbolt link, data-link verdict and cable trust | 0/TBD | Not started | - |
+| 5. Thunderbolt link, data-link verdict and cable trust | 5/5 | Complete (hardware UAT pending) | 2026-12-07 |
 | 6. Network adapters | 3/3 | In Progress | - |
 | 7. Display and DisplayPort lanes | 5/5 | In Progress | - |
 | 8. Live events | 0/TBD | Not started | - |

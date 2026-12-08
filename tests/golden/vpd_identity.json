@@ -53,6 +53,11 @@
     ],
     "status": "Connected",
     "subtitle": "",
+    "trust": {
+      "code": "clean",
+      "flags": [],
+      "state": "clean"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

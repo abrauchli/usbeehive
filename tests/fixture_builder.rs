@@ -218,6 +218,17 @@ pub fn write_typec_port(root: &Path, port_name: &str, fields: &[(&str, &str)]) -
     dir
 }
 
+/// Write a Type-C port's `usb_capability` (the USB modes it supports, the
+/// active one in brackets, e.g. `"usb2 [usb3] usb4"`).
+#[allow(dead_code)]
+pub fn write_usb_capability(root: &Path, port_name: &str, value: &str) {
+    write_attr(
+        &root.join("class/typec").join(port_name),
+        "usb_capability",
+        value,
+    );
+}
+
 /// Helper: write a Type-C port directory rooted under a fake UCSI platform
 /// path so `Sysfs::canonicalize` resolves to a path containing the
 /// `USBC000:00`-style controller id — needed for live-voltage / active-PDO
@@ -304,6 +315,39 @@ pub fn write_thunderbolt_router(
     dir
 }
 
+/// Helper: write `usb4_port<adapter>/` under the host router `host_route`
+/// (`<root>/bus/thunderbolt/devices/<host>/usb4_port<adapter>/`) and, when
+/// `typec_port` is given, its `connector` symlink to
+/// `../../../../../class/typec/<port>` the way the kernel links it. Only the
+/// target's basename is read.
+pub fn write_usb4_port(root: &Path, host_route: &str, adapter: u32, typec_port: Option<&str>) {
+    let dir = root
+        .join("bus/thunderbolt/devices")
+        .join(host_route)
+        .join(format!("usb4_port{adapter}"));
+    fs::create_dir_all(&dir).unwrap();
+    if let Some(port) = typec_port {
+        std::os::unix::fs::symlink(
+            format!("../../../../../class/typec/{port}"),
+            dir.join("connector"),
+        )
+        .unwrap();
+    }
+}
+
+/// Helper: write an XDomain (host-to-host) peer under
+/// `<root>/bus/thunderbolt/devices/<route>/`: `maxhopid` plus `fields`, and
+/// no `generation` (the kernel publishes none for a peer).
+pub fn write_xdomain_peer(root: &Path, route: &str, fields: &[(&str, &str)]) -> PathBuf {
+    let dir = root.join("bus/thunderbolt/devices").join(route);
+    fs::create_dir_all(&dir).unwrap();
+    write_attr(&dir, "maxhopid", "15");
+    for (k, v) in fields {
+        write_attr(&dir, k, v);
+    }
+    dir
+}
+
 /// Helper: write a Type-C cable directory `<port>-cable` with VDOs.
 pub fn write_typec_cable(
     root: &Path,
@@ -382,6 +426,21 @@ pub fn write_partner_dp(
     if let Some(hpd) = hpd {
         write_attr(&dir, "hpd", hpd);
     }
+}
+
+/// Helper: write one cable plug alternate mode,
+/// `class/typec/<port>-plug0/<port>-plug0.<index>/` with `svid` (4-digit
+/// lowercase hex), `vdo` (`0x%08x`), `mode` 1 and `active` `no` (the plug
+/// advertises the mode; the port enters it).
+pub fn write_plug_altmode(root: &Path, port_name: &str, index: u32, svid: u16, vdo: u32) {
+    let dir = root
+        .join("class/typec")
+        .join(format!("{port_name}-plug0"))
+        .join(format!("{port_name}-plug0.{index}"));
+    write_attr(&dir, "svid", &format!("{svid:04x}"));
+    write_attr(&dir, "vdo", &format!("0x{vdo:08x}"));
+    write_attr(&dir, "mode", "1");
+    write_attr(&dir, "active", "no");
 }
 
 /// Helper: write a Type-C partner directory with optional VDOs.

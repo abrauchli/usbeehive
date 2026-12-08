@@ -1,0 +1,22 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Charging in: up to 100W
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD contract: 20.0V @ 5.00A
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 5A
+  ⟨dim⟩• ⟨/⟩Cable max power: 100W
+  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Charger max: 100W
+  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, the negotiated 100 W PD contract meets this cable's rating (a contract, not a test)⟨/⟩
+  ⟨green⟩✓ Charging at up to 100W⟨/⟩
+  ⟨bold⟩Charger profiles:⟨/⟩
+    5.0V @ 3.00A — 15W
+    9.0V @ 3.00A — 27W
+    15.0V @ 3.00A — 45W
+    20.0V @ 5.00A — 100W⟨green⟩ ◀ active⟨/⟩
+

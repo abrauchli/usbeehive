@@ -53,18 +53,23 @@
 pub mod battery;
 pub mod bos;
 pub mod cable;
+pub mod datalink;
 pub mod diagnostic;
 pub mod display;
 pub mod edid;
+pub mod emarker_silicon;
+pub mod fingerprints;
 pub mod net;
 pub mod pd;
 pub mod power;
 pub mod summary;
 pub mod thunderbolt;
 pub mod topology;
+pub mod trust;
 pub mod typec;
 pub mod usb;
 pub mod usbclass;
+pub mod usbids;
 pub mod vendor;
 pub mod verdict;
 
@@ -88,7 +93,10 @@ pub use verdict::{Culprit, Family, Severity, VerdictRef};
 #[cfg(feature = "sysfs")]
 pub use sysfs::{
     error::{Error, Result},
-    manager::{build_summaries, build_summaries_with_net, DeviceManager, Snapshot, SnapshotDiff},
+    manager::{
+        build_summaries, build_summaries_with, build_summaries_with_net, DeviceManager, Snapshot,
+        SnapshotDiff,
+    },
     reader::Sysfs,
     typec::ucsi_controller,
 };

@@ -947,7 +947,7 @@ families' codes, each defined with its severity, culprit and facts in 7.2:
 | Family | Devices6 tokens |
 |---|---|
 | `data_link` | `cable_limit`, `host_limit`, `device_limit`, `hub_limit`, `degraded`, `unknown_cable`, `cable_contradicts_active`, `blocked_by_security`, `host_to_host`, `unknown` |
-| `cable_trust` | `proven`, `clean`, `noted`, `warned`, `not_read`, `unknown` |
+| `cable_trust` | `proven`, `clean`, `noted`, `warned`, `not_read`, `epr_contradiction`, `unknown` |
 | `network` | `usb_link_limits`, `below_adapter_maximum`, `unknown` |
 | `display` | `fine`, `below_monitor_maximum`, `adapter_limit`, `unknown_mode`, `unknown` |
 | `fault` | `over_current`, `reenumerated`, `unknown` |
@@ -1469,6 +1469,14 @@ contradicted by a 20 V maximum is a possible safety issue and warns). The proven
 | `warned` | `notice` | `cable` | `notes_count`, `warnings_count` | Phase 3 (existing flags); Phase 5 (LINK-04 decode warnings) | any `cable.trust.*` key |
 | `epr_contradiction` | `warning` | `cable` | `cable_max_vbus_mv` (20000) | Phase 5 (LINK-04: trust flag `epr_with_20v_max`; takes precedence over `warned`) | none |
 | `not_read` | `info` | `unknown` | none | Phase 5 (LINK-04: no VDOs read, so no flags) | none |
+
+A `proven` cable keeps `proven` over `warned` (D-15: the rate really ran) but
+never hides its flags: the verdict always carries `notes_count` and
+`warnings_count` next to the proof facts, and while any flag has severity
+`warning` it reads `notice` with culprit `cable` instead of `info` / `none`
+(still below `warning`, U-02). The `proven_power_mw` proof reads the PD
+contract (the selected source PDO), not the sink's requested current, and
+never lifts a warned cable.
 
 #### `network`
 

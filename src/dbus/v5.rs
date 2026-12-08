@@ -13,7 +13,7 @@ use zbus::zvariant::Type;
 
 use super::{emit, State};
 use crate::diagnostic::ChargingDiagnostic;
-use crate::summary::{Category, DeviceSummary, PowerSummary};
+use crate::summary::{is_devices5_id, DeviceSummary, PowerSummary};
 #[cfg(test)]
 use crate::sysfs::manager::DeviceManager;
 
@@ -288,10 +288,12 @@ impl From<&DeviceSummary> for DeviceEntry {
     }
 }
 
-/// The summaries Devices5 publishes: every one except display entries,
-/// which postdate the frozen interface (D-08).
+// The summaries Devices5 publishes: every entry kind it knew when it froze.
+// Later kinds (`tb:` Thunderbolt entries, `drm:` display entries) are
+// Devices6-only, so every Devices5 list, count and JSON snapshot goes
+// through this filter (D-26, D-08).
 fn devices5(devices: &[DeviceSummary]) -> impl Iterator<Item = &DeviceSummary> {
-    devices.iter().filter(|s| s.category != Category::Display)
+    devices.iter().filter(|s| is_devices5_id(&s.id()))
 }
 
 /// `org.usbeehive.Devices5` interface implementation.

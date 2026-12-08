@@ -1,0 +1,21 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Thunderbolt 3 altmode⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W
+  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: proven, negotiated 40 Gbps over this cable meets its rating⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
+  ⟨dim⟩• ⟨/⟩Thunderbolt route 0-1
+  ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — at the full rate of the host, cable and device
+
+⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩
+  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (Thunderbolt 3 (40 Gbps) class)
+  ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
+

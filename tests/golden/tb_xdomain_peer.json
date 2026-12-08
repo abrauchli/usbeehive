@@ -1,0 +1,41 @@
+[
+  {
+    "category": "thunderbolt_peer",
+    "dataLink": {
+      "activeMbps": 40000,
+      "code": "host_to_host",
+      "culprit": "none",
+      "lanes": 2
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "Other Laptop",
+    "icon": "thunderbolt",
+    "linkSpeedMbps": 40000,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "Other Laptop",
+    "productId": "0x0000",
+    "properties": [],
+    "status": "Connected",
+    "subtitle": "Example⟦U+202E⟧Corp",
+    "thunderbolt": {
+      "class": "USB4 40 Gbps (Thunderbolt 4 class)",
+      "depth": 1,
+      "route": "0-1",
+      "rxLaneSpeedMbps": 20000,
+      "rxLanes": 2,
+      "txLaneSpeedMbps": 20000,
+      "txLanes": 2,
+      "xdomain": true
+    },
+    "usbVersion": "",
+    "vendor": "Example⟦U+202E⟧Corp",
+    "vendorId": "0x0000"
+  }
+]

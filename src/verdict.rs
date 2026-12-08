@@ -34,9 +34,10 @@ pub enum Family {
     /// BOS capability against negotiated speed on one USB device.
     DataRate,
     /// Host, cable, hub and device ceilings against the active rate on one
-    /// port. No producer yet: Phase 5 adds it.
+    /// port, published on the entry attached to the port
+    /// ([`crate::datalink`]).
     DataLink,
-    /// Graded cable trust. No producer yet: Phase 5 adds it.
+    /// Graded cable trust on a Type-C port ([`crate::trust`]).
     CableTrust,
     /// USB network adapter throughput against its USB link, and against
     /// the adapter's own maximum when built with `ethtool`.
@@ -411,12 +412,19 @@ impl Verdict for ChargingDiagnostic {
 /// Every verdict producer, one per produced family. Each feature phase
 /// appends one line here (and one arm to [`Family`] if the family is new);
 /// the snapshot diff needs no change.
-const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] =
-    &[charging, data_rate, hub_power, network, display];
+const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[
+    charging,
+    data_rate,
+    hub_power,
+    crate::datalink::producer,
+    crate::trust::producer,
+    network,
+    display,
+];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
 /// verdict.
-fn envelope<V: Verdict>(
+pub(crate) fn envelope<V: Verdict>(
     v: &V,
     summary: String,
     detail: String,
@@ -435,7 +443,7 @@ fn envelope<V: Verdict>(
 
 /// Push an unsigned fact whose `0` means unknown; unknown facts are left
 /// out (spec 7.1).
-fn known_uint(facts: &mut Vec<(String, FactValue)>, key: &str, value: u32) {
+pub(crate) fn known_uint(facts: &mut Vec<(String, FactValue)>, key: &str, value: u32) {
     if value > 0 {
         facts.push((key.to_string(), FactValue::UInt(value)));
     }

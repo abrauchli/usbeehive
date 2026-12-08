@@ -7,8 +7,12 @@
 //! properties use, so the CLI and the wire share one derivation. Without a
 //! topology in the context those keys are absent.
 //!
-//! There is no `via` key: D-21 moves it to Phase 5, when `tb:` entries
-//! exist for it to point at. `tb_route` and `tb_depth` are Phase 5 too.
+//! Thunderbolt entries carry `tb_route`, `tb_depth` and a `tb:` `parent_id`,
+//! all derived from the route string ([`crate::topology::Topology::tb_depth`],
+//! [`crate::topology::Topology::tb_parent_route`]). A Type-C port entry
+//! whose host router links a `usb4_port` to it carries `via` = `tb:<route>`
+//! of the router behind it ([`crate::topology::Topology::router_for_typec`],
+//! stored on [`DeviceSummary::tb_route`]); without the join there is no key.
 //!
 //! Display entries (Phase 7) publish `via` only: the `typec:` id of the
 //! Type-C port a DisplayPort alt-mode monitor hangs off, when the join is
@@ -21,6 +25,7 @@
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
+use crate::topology::Topology;
 
 /// Build the `topology` section of `s`.
 ///
@@ -28,8 +33,11 @@ use crate::summary::{BuildContext, DeviceSummary};
 /// `typec_port_id`, `port_id`, `peer_port_id`, `peer_port_state`,
 /// `connect_type`, and on hubs `hub_ports_total`, `hub_ports_used`,
 /// `hub_power_budget_ma`, `hub_power_committed_ma`. Type-C port entries:
-/// `usb_device_id`. Display entries joined to a Type-C port: `via` (the
-/// port's id); an unjoined display has no section.
+/// `usb_device_id`, and `via` (`tb:<route>`) when a Thunderbolt router is
+/// joined to the port. Display entries joined to a Type-C port: `via` (the
+/// port's id); an unjoined display has no section. Thunderbolt entries:
+/// `tb_route`, `tb_depth`, and `parent_id` when the parent router is itself
+/// an entry (not a host).
 pub(super) fn topology(
     s: &DeviceSummary,
     ctx: &BuildContext<'_>,
@@ -40,6 +48,14 @@ pub(super) fn topology(
         if let Some(dev) = ctx.topology.and_then(|t| t.usb_for_typec(port)) {
             put(&mut map, "usb_device_id", format!("usb:{}", dev.bus_port));
         }
+        if let Some(route) = &s.tb_route {
+            put(&mut map, "via", format!("tb:{route}"));
+        }
+        return Some(("topology", map));
+    }
+
+    if let Some(r) = &s.tb_router {
+        put_tb_topology(&mut map, &r.route);
         return Some(("topology", map));
     }
 
@@ -98,6 +114,20 @@ pub(super) fn topology(
     }
 
     Some(("topology", map))
+}
+
+/// The Thunderbolt chain keys from a route string. Host routers are not
+/// entries, so a router on a host port (depth 1) has no `parent_id`.
+fn put_tb_topology(map: &mut SectionMap, route: &str) {
+    put(map, "tb_route", route.to_string());
+    if let Some(depth) = Topology::tb_depth(route) {
+        put(map, "tb_depth", depth);
+    }
+    if let Some(parent) = Topology::tb_parent_route(route) {
+        if Topology::tb_depth(&parent).is_some_and(|d| d >= 1) {
+            put(map, "parent_id", format!("tb:{parent}"));
+        }
+    }
 }
 
 /// Spec table 4.12, from the kernel port `connect_type`. `None` for the
@@ -250,6 +280,41 @@ mod tests {
         let (_, map) = topology(&port, &ctx).unwrap();
         assert_eq!(get(&map, "usb_device_id"), Some(&Value::from("usb:1-2")));
         assert_eq!(map.len(), 1, "{map:?}");
+    }
+
+    #[test]
+    fn typec_port_joined_to_a_router_carries_via() {
+        use crate::thunderbolt::{ThunderboltRouter, Usb4Port};
+        let (usb, ports) = fixture();
+        let tb = [
+            ThunderboltRouter {
+                route: "0-0".into(),
+                is_host: true,
+                generation: 4,
+                usb4_ports: vec![Usb4Port {
+                    adapter: 1,
+                    connector: Some("port0".into()),
+                }],
+                ..Default::default()
+            },
+            ThunderboltRouter {
+                route: "0-1".into(),
+                generation: 3,
+                ..Default::default()
+            },
+        ];
+        let topo = Topology::build(&usb, &ports, &[], &tb);
+        let ctx = BuildContext::with_topology(&topo);
+        let port = DeviceSummary::from_typec_port_in(&ports[0], None, None, None, &ctx);
+        let (_, map) = topology(&port, &ctx).unwrap();
+        assert_eq!(get(&map, "via"), Some(&Value::from("tb:0-1")));
+
+        // Without the usb4_port link: no key.
+        let topo = Topology::build(&usb, &ports, &[], &tb[1..]);
+        let ctx = BuildContext::with_topology(&topo);
+        let port = DeviceSummary::from_typec_port_in(&ports[0], None, None, None, &ctx);
+        let (_, map) = topology(&port, &ctx).unwrap();
+        assert!(!map.contains_key("via"));
     }
 
     #[test]

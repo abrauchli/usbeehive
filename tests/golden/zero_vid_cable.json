@@ -55,14 +55,26 @@
       [
         "cable_type",
         "passive"
-      ],
-      [
-        "cable.trust.zero_vid",
-        "true"
       ]
     ],
     "status": "Connected",
     "subtitle": "",
+    "trust": {
+      "code": "warned",
+      "flags": [
+        {
+          "code": "zero_vid",
+          "kind": "trust",
+          "severity": "warning"
+        },
+        {
+          "code": "reserved_latency",
+          "kind": "decode",
+          "severity": "warning"
+        }
+      ],
+      "state": "warned"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

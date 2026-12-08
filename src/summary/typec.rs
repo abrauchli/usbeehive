@@ -96,7 +96,43 @@ impl DeviceSummary {
             cable: cable_info,
             network: None,
             display: None,
+            tb_router: None,
+            data_link: ctx
+                .topology
+                .and_then(|t| crate::datalink::assess_port(port, t)),
+            tb_route: ctx
+                .topology
+                .and_then(|t| t.router_for_typec(port))
+                .map(|r| r.route.clone()),
+            trust: None,
+            vendor_db: None,
         };
+        // The cable vendor through the name databases (LINK-07) and its
+        // name from the user's fingerprints file (LINK-08).
+        let cable_id = port.cable.as_ref().and_then(|k| k.identity.as_ref());
+        if let (Some(c), Some(id)) = (s.cable.as_mut(), cable_id) {
+            if c.vendor_id != 0 {
+                c.vendor_db = ctx.vendor_name(c.vendor_id);
+            }
+            let xid = id.vdos.get(1).copied().filter(|&x| x != 0);
+            c.fingerprint_name = ctx
+                .names
+                .and_then(|n| n.cable_fingerprint(id.vendor_id, id.product_id, xid))
+                .map(str::to_string);
+        }
+        // Graded once, after the data link it may be proven by (D-15). A
+        // VID known to the system usb.ids counts as a known vendor (D-14).
+        if port.cable.is_some() {
+            s.trust = s.cable.as_ref().map(|c| {
+                crate::trust::grade(
+                    port,
+                    c,
+                    s.data_link.as_ref(),
+                    s.power_delivery.as_ref(),
+                    |vid| ctx.vendor_name(vid).map(|v| v.name),
+                )
+            });
+        }
 
         if !port.is_connected() {
             s.subtitle = "Nothing connected".into();
@@ -123,6 +159,7 @@ impl DeviceSummary {
                     .unwrap_or(ProductType::Undefined);
                 let product_label = product_type_label(product_type);
                 let vendor_label = vendor::lookup(hdr.vendor_id);
+                s.vendor_db = ctx.vendor_name(hdr.vendor_id);
                 s.vendor_id = hdr.vendor_id;
                 // The PID pairs with the ID Header VID: Product VDO bits
                 // 31:16 (see `sysfs::typec::read_identity`).

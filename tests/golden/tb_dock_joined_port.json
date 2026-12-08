@@ -1,0 +1,133 @@
+[
+  {
+    "cable": {
+      "current": "3A",
+      "maxWatts": 60,
+      "speed": "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)",
+      "type": "passive",
+      "vendorId": "0x05ac",
+      "vendorName": "Apple"
+    },
+    "category": "typec",
+    "dataLink": {
+      "activeMbps": 40000,
+      "cableMaxMbps": 40000,
+      "code": "fine",
+      "culprit": "none",
+      "deviceMaxMbps": 40000
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)"
+      ],
+      [
+        "cable_max_current",
+        "3A"
+      ],
+      [
+        "cable_max_power",
+        "60W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Device connected",
+    "trust": {
+      "cableMaxMbps": 40000,
+      "code": "proven",
+      "flags": [
+        {
+          "code": "reserved_latency",
+          "kind": "decode",
+          "severity": "warning"
+        }
+      ],
+      "provenSpeedMbps": 40000,
+      "state": "proven"
+    },
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink",
+      "thunderboltRoute": "0-1"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  },
+  {
+    "category": "thunderbolt",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "TB3 Dock",
+    "icon": "thunderbolt",
+    "linkSpeedMbps": 40000,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "TB3 Dock",
+    "productId": "0x0000",
+    "properties": [],
+    "status": "Connected",
+    "subtitle": "Example Docks",
+    "thunderbolt": {
+      "class": "Thunderbolt 3 (40 Gbps) class",
+      "depth": 1,
+      "generation": 3,
+      "route": "0-1",
+      "rxLaneSpeedMbps": 20000,
+      "rxLanes": 2,
+      "txLaneSpeedMbps": 20000,
+      "txLanes": 2,
+      "xdomain": false
+    },
+    "usbVersion": "",
+    "vendor": "Example Docks",
+    "vendorId": "0x0000"
+  }
+]

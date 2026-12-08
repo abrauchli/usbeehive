@@ -55,14 +55,31 @@
       [
         "cable_vendor",
         "Apple"
-      ],
-      [
-        "cable.decode_warning",
-        "reserved speed value 5, reserved current value 3"
       ]
     ],
     "status": "Connected",
     "subtitle": "",
+    "trust": {
+      "code": "warned",
+      "flags": [
+        {
+          "code": "reserved_speed",
+          "kind": "decode",
+          "severity": "warning"
+        },
+        {
+          "code": "reserved_current",
+          "kind": "decode",
+          "severity": "warning"
+        },
+        {
+          "code": "reserved_latency",
+          "kind": "decode",
+          "severity": "warning"
+        }
+      ],
+      "state": "warned"
+    },
     "typec": {
       "connected": true,
       "dataRole": "device",

@@ -4,11 +4,16 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 
 use serde_json::{json, Map, Value};
+use usbeehive::datalink::{DataLinkCode, DataLinkVerdict};
 use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
+use usbeehive::thunderbolt::ThunderboltRouter;
+use usbeehive::topology::Topology;
+use usbeehive::trust::{FlagSeverity, TrustReport, TrustState};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
+use usbeehive::usbids::VendorSource;
 use usbeehive::{DeviceManager, Family, LinkSpeed, NetAdapter, Severity, VerdictRef};
 
 /// Escape a device-supplied string for the terminal.
@@ -259,15 +264,18 @@ fn print_text_iter<W: Write>(
             Category::TypeCPort => CYAN,
             Category::Hub => BLUE,
             Category::UsbDevice => GREEN,
-            Category::Display => MAGENTA,
+            Category::Display | Category::ThunderboltDevice | Category::ThunderboltPeer => MAGENTA,
         };
         writeln!(w, "{BOLD}{color}{}{RESET}", term(&dev.headline))?;
         if !dev.subtitle.is_empty() {
             writeln!(w, "  {}", term(&dev.subtitle))?;
         }
         // Render the typed top-level fields first — link speed, version,
-        // VID:PID — then the looser properties bag.
-        if dev.link_speed_mbps > 0 {
+        // VID:PID — then the looser properties bag. A Thunderbolt entry
+        // shows its lanes and class instead of a USB speed tier.
+        if let Some(r) = &dev.tb_router {
+            write_tb_lines(w, r)?;
+        } else if dev.link_speed_mbps > 0 {
             let label = usbeehive::usb::link_speed_tier(dev.link_speed_mbps).label();
             writeln!(w, "  {DIM}• {RESET}{label}")?;
         }
@@ -275,9 +283,15 @@ fn print_text_iter<W: Write>(
             writeln!(w, "  {DIM}• {RESET}USB {}", term(&dev.usb_version))?;
         }
         if dev.vendor_id != 0 || dev.product_id != 0 {
+            // A usb.ids name (D-24) follows the IDs; the built-in table's
+            // name is already in the subtitle.
+            let db_name = match &dev.vendor_db {
+                Some(v) if v.source == VendorSource::UsbIds => format!(" ({})", term(&v.name)),
+                _ => String::new(),
+            };
             writeln!(
                 w,
-                "  {DIM}• {RESET}VID:PID {:04x}:{:04x}",
+                "  {DIM}• {RESET}VID:PID {:04x}:{:04x}{db_name}",
                 dev.vendor_id, dev.product_id
             )?;
         }
@@ -288,7 +302,18 @@ fn print_text_iter<W: Write>(
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
-            write_property(w, key, value)?;
+            if !graded_elsewhere(dev, key) {
+                write_property(w, key, value)?;
+            }
+        }
+        if let Some(r) = &dev.trust {
+            write_trust(w, r, dev)?;
+        }
+        write_tb_route(w, dev)?;
+        if shows_data_link(dev, devices) {
+            if let Some(v) = &dev.data_link {
+                write_data_link(w, v)?;
+            }
         }
         // The battery-aware verdict; `charging_diag` only for a summary built
         // without it.
@@ -339,7 +364,8 @@ fn print_text_iter<W: Write>(
                 .usb_device
                 .as_ref()
                 .map(|u| &u.raw_attributes)
-                .or_else(|| dev.typec_port.as_ref().map(|t| &t.raw_attributes));
+                .or_else(|| dev.typec_port.as_ref().map(|t| &t.raw_attributes))
+                .or_else(|| dev.tb_router.as_ref().map(|r| &r.raw_attributes));
             if let Some(attrs) = attrs {
                 if !attrs.is_empty() {
                     writeln!(w, "  {DIM}Raw sysfs attributes:{RESET}")?;
@@ -370,6 +396,12 @@ pub fn print_tree<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()> {
     for s in mgr.devices() {
         if s.category == Category::TypeCPort {
             print_typec_summary(w, s)?;
+            printed_anything = true;
+        }
+    }
+    for s in mgr.devices() {
+        if let Some(r) = &s.tb_router {
+            print_tb_summary(w, s, r, shows_data_link(s, mgr.devices()))?;
             printed_anything = true;
         }
     }
@@ -461,7 +493,275 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     }
     write_power_lines(w, &dev.power)?;
     for (key, value) in &dev.properties {
-        write_property(w, key, value)?;
+        if !graded_elsewhere(dev, key) {
+            write_property(w, key, value)?;
+        }
+    }
+    if let Some(r) = &dev.trust {
+        write_trust(w, r, dev)?;
+    }
+    write_tb_route(w, dev)?;
+    if let Some(v) = &dev.data_link {
+        write_data_link(w, v)?;
+    }
+    Ok(())
+}
+
+/// `true` when the Devices5 property `key` of `dev` is shown by the graded
+/// trust lines instead (the legacy `cable.trust.*` and `cable.decode_warning`
+/// keys, and `cable_vendor` when the VID is an e-marker chip maker's; they
+/// all stay in `properties` for Devices5).
+fn graded_elsewhere(dev: &DeviceSummary, key: &str) -> bool {
+    if dev.trust.is_none() {
+        return false;
+    }
+    let chip = dev
+        .cable
+        .as_ref()
+        .is_some_and(|c| c.emarker_chip_vendor.is_some());
+    key.starts_with("cable.trust.")
+        || key == "cable.decode_warning"
+        || (chip && key == "cable_vendor")
+}
+
+/// The graded cable trust under a Type-C port (D-15): "e-marker chip by X"
+/// when the VID is a chip maker's (D-16), "Cable claimed XID 0x…" when the
+/// e-marker declares one (D-22), "Cable matches fingerprint: …" for a match
+/// in the user's fingerprints file (D-23), then "Cable trust: {state}" and
+/// one indented line per flag. Warnings, a warned state and an EPR
+/// contradiction are yellow, a proven state green; notes use the normal
+/// style.
+fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io::Result<()> {
+    if let Some(chip) = dev.cable.as_ref().and_then(|c| c.emarker_chip_vendor) {
+        writeln!(w, "  {DIM}• {RESET}e-marker chip by {chip}")?;
+    }
+    // The e-marker's cert_stat VDO (vdos[1]): a USB-IF XID it claims,
+    // never verified (D-18, D-22: CLI text only).
+    if let Some(xid) = dev
+        .typec_port
+        .as_ref()
+        .and_then(|p| p.cable.as_ref())
+        .and_then(|c| c.identity.as_ref())
+        .and_then(|id| id.vdos.get(1).copied())
+        .filter(|&x| x != 0)
+    {
+        writeln!(w, "  {DIM}• {RESET}Cable claimed XID 0x{xid:x}")?;
+    }
+    // A name from the user's fingerprints file (LINK-08): a lookup on the
+    // e-marker's claims, not a trust signal (D-23).
+    if let Some(name) = dev
+        .cable
+        .as_ref()
+        .and_then(|c| c.fingerprint_name.as_deref())
+    {
+        writeln!(
+            w,
+            "  {DIM}• {RESET}Cable matches fingerprint: {} (by the e-marker's own claims)",
+            term(name)
+        )?;
+    }
+    // LINK-05: a green "proven"; a warned state, an EPR contradiction or a
+    // proven cable that still carries a warning is yellow (no red tier). The
+    // flags below keep their own colors.
+    let (color, reset) = if r.epr_contradiction() || r.warnings() > 0 {
+        (YELLOW, RESET)
+    } else {
+        match r.state {
+            TrustState::Proven => (GREEN, RESET),
+            TrustState::Warned => (YELLOW, RESET),
+            TrustState::Clean | TrustState::Noted | TrustState::NotRead => ("", ""),
+        }
+    };
+    writeln!(
+        w,
+        "  {DIM}• {RESET}{color}Cable trust: {}{reset}",
+        r.state_sentence()
+    )?;
+    for f in &r.flags {
+        let (color, reset) = match f.severity {
+            FlagSeverity::Warning => (YELLOW, RESET),
+            FlagSeverity::Note => ("", ""),
+        };
+        writeln!(
+            w,
+            "    {color}{}: {}{reset}",
+            f.severity.wire_token(),
+            f.sentence(r.vendor_id)
+        )?;
+    }
+    Ok(())
+}
+
+/// The CLI JSON `trust` object of a Type-C port with a cable: the state, the
+/// `cable_trust` code and every flag. Unknown figures are absent keys.
+fn trust_json(r: &TrustReport) -> Value {
+    let mut o = Map::new();
+    o.insert("state".into(), Value::String(r.state.wire_token().into()));
+    o.insert("code".into(), Value::String(r.code().into()));
+    let flags = r
+        .flags
+        .iter()
+        .map(|f| {
+            json!({
+                "code": f.code.wire_token(),
+                "severity": f.severity.wire_token(),
+                "kind": f.kind.wire_token(),
+            })
+        })
+        .collect();
+    // Not read: no flag is possible, so no list (like Devices6).
+    if r.state != TrustState::NotRead {
+        o.insert("flags".into(), Value::Array(flags));
+    }
+    for (k, x) in [
+        ("provenSpeedMbps", r.proven_speed_mbps),
+        ("provenPowerMW", r.proven_power_mw),
+        ("cableMaxMbps", r.cable_max_mbps),
+    ] {
+        if let Some(x) = x {
+            o.insert(k.into(), Value::Number(x.into()));
+        }
+    }
+    Value::Object(o)
+}
+
+/// "Thunderbolt route 0-1" under a Type-C port joined to a router (D-07).
+fn write_tb_route<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
+    match &dev.tb_route {
+        Some(route) => writeln!(w, "  {DIM}• {RESET}Thunderbolt route {}", term(route)),
+        None => Ok(()),
+    }
+}
+
+/// `true` when `dev` renders its own "Data link" line (D-13): a Type-C
+/// port always, a Thunderbolt entry only when no Type-C port in `devices`
+/// is joined to it (then the line sits under that port), so each verdict
+/// shows once. USB entries never: their verdict is the port's.
+fn shows_data_link(dev: &DeviceSummary, devices: &[DeviceSummary]) -> bool {
+    match dev.category {
+        Category::TypeCPort => true,
+        Category::ThunderboltDevice | Category::ThunderboltPeer => {
+            dev.tb_router.as_ref().is_some_and(|r| {
+                !devices.iter().any(|d| {
+                    d.category == Category::TypeCPort && d.tb_route.as_deref() == Some(&r.route)
+                })
+            })
+        }
+        Category::UsbDevice | Category::Hub | Category::Display => false,
+    }
+}
+
+/// The "Data link" bullet under a Type-C port (D-13): the active rate and
+/// the party that limits it, with the figures behind it. A finding that
+/// holds the link back (`notice`) is yellow.
+fn write_data_link<W: Write>(w: &mut W, v: &DataLinkVerdict) -> io::Result<()> {
+    let (color, reset) = match v.code.severity() {
+        usbeehive::Severity::Notice | usbeehive::Severity::Warning => (YELLOW, RESET),
+        usbeehive::Severity::Info | usbeehive::Severity::Fine => ("", ""),
+    };
+    let active = if v.code == DataLinkCode::BlockedBySecurity && v.ceilings.active == 0 {
+        "blocked".to_string()
+    } else {
+        usbeehive::datalink::rate_label(v.ceilings.active)
+    };
+    writeln!(
+        w,
+        "  {DIM}• {RESET}{color}Data link: {active} — {}{reset}",
+        v.finding()
+    )
+}
+
+/// The CLI JSON `dataLink` object of a Type-C port: the code (`fine` when nothing limits the
+/// link), the culprit and the known figures. An unknown figure is an absent
+/// key.
+fn data_link_json(v: &DataLinkVerdict) -> Value {
+    let mut o = Map::new();
+    o.insert(
+        "code".into(),
+        Value::String(v.code.wire_token().unwrap_or("fine").into()),
+    );
+    o.insert(
+        "culprit".into(),
+        Value::String(v.code.culprit().wire_token().into()),
+    );
+    let c = &v.ceilings;
+    if c.active > 0 {
+        o.insert("activeMbps".into(), Value::Number(c.active.into()));
+    }
+    for (k, x) in [
+        ("hostMaxMbps", c.host),
+        ("cableMaxMbps", c.cable),
+        ("deviceMaxMbps", c.device),
+        ("hubMaxMbps", c.hub),
+    ] {
+        if let Some(x) = x {
+            o.insert(k.into(), Value::Number(x.into()));
+        }
+    }
+    if let Some(id) = &v.path.limiting_hub_id {
+        o.insert("limitingHubId".into(), Value::String(id.clone()));
+    }
+    // The host-to-host fact (spec 7.2): the lanes the peer link uses.
+    if v.code == DataLinkCode::HostToHost {
+        if let Some(lanes) = v.path.lanes {
+            o.insert("lanes".into(), Value::Number(lanes.into()));
+        }
+    }
+    if v.path.companion_missing {
+        o.insert("companionMissing".into(), Value::Bool(true));
+    }
+    Value::Object(o)
+}
+
+/// A Thunderbolt router or XDomain peer entry in the tree view.
+fn print_tb_summary<W: Write>(
+    w: &mut W,
+    dev: &DeviceSummary,
+    r: &ThunderboltRouter,
+    show_link: bool,
+) -> io::Result<()> {
+    writeln!(w, "{BOLD}{MAGENTA}{}{RESET}", term(&dev.headline))?;
+    if !dev.subtitle.is_empty() {
+        writeln!(w, "  {}", term(&dev.subtitle))?;
+    }
+    write_tb_lines(w, r)?;
+    match &dev.data_link {
+        Some(v) if show_link => write_data_link(w, v),
+        _ => Ok(()),
+    }
+}
+
+/// Gb/s text for a per-lane rate in Mbps: `20000` gives `"20"`, `12500`
+/// gives `"12.5"`.
+fn gbps_text(mbps: u32) -> String {
+    if mbps % 1000 == 0 {
+        format!("{}", mbps / 1000)
+    } else {
+        format!("{:.1}", f64::from(mbps) / 1000.0)
+    }
+}
+
+/// The Thunderbolt bullets shared by the list and tree views: the link
+/// (lanes, per-lane rate and class), the chain position from the route, and
+/// the host-to-host marker of an XDomain peer.
+fn write_tb_lines<W: Write>(w: &mut W, r: &ThunderboltRouter) -> io::Result<()> {
+    if let (Some(lanes), Some(lane_mbps)) = (r.rx_lanes, r.rx_lane_speed_mbps) {
+        let class = r
+            .class_label()
+            .map(|l| format!(" ({l})"))
+            .unwrap_or_default();
+        writeln!(
+            w,
+            "  {DIM}• {RESET}Thunderbolt link: {lanes} × {} Gb/s{class}",
+            gbps_text(lane_mbps)
+        )?;
+    }
+    match Topology::tb_depth(&r.route) {
+        Some(depth) => writeln!(w, "  {DIM}• {RESET}Route {}, depth {depth}", term(&r.route))?,
+        None => writeln!(w, "  {DIM}• {RESET}Route {}", term(&r.route))?,
+    }
+    if r.xdomain {
+        writeln!(w, "  {DIM}• {RESET}Host-to-host (XDomain) link")?;
     }
     Ok(())
 }
@@ -622,10 +922,20 @@ fn first_class_name(dev: &UsbDevice) -> String {
 
 /// Render the manager's snapshot as pretty-printed JSON.
 pub fn print_json<W: Write>(w: &mut W, mgr: &DeviceManager, show_raw: bool) -> io::Result<()> {
-    let arr: Vec<Value> = mgr
-        .devices()
+    let devices = mgr.devices();
+    let arr: Vec<Value> = devices
         .iter()
-        .map(|d| device_json(d, show_raw))
+        .map(|d| {
+            let mut v = device_json(d, show_raw);
+            // A Thunderbolt entry carries `dataLink` only when no port shows
+            // it (the same rule as the text views).
+            if d.tb_router.is_some() && shows_data_link(d, devices) {
+                if let (Some(dl), Some(o)) = (&d.data_link, v.as_object_mut()) {
+                    o.insert("dataLink".into(), data_link_json(dl));
+                }
+            }
+            v
+        })
         .collect();
     let s = serde_json::to_string_pretty(&arr).unwrap();
     writeln!(w, "{s}")
@@ -686,12 +996,46 @@ fn network_json(dev: &DeviceSummary, n: &NetAdapter) -> Value {
     Value::Object(net)
 }
 
+/// The `thunderbolt` object of a router or XDomain peer entry. An absent
+/// fact is an absent key; `raw` never carries `key`, `unique_id` or
+/// `boot_acl` (they are not read into `raw_attributes`).
+fn tb_json(r: &ThunderboltRouter, show_raw: bool) -> Value {
+    let mut t = Map::new();
+    t.insert("route".into(), Value::String(r.route.clone()));
+    if let Some(depth) = Topology::tb_depth(&r.route) {
+        t.insert("depth".into(), Value::Number(depth.into()));
+    }
+    if r.generation > 0 {
+        t.insert("generation".into(), Value::Number(r.generation.into()));
+    }
+    for (k, v) in [
+        ("rxLanes", r.rx_lanes),
+        ("txLanes", r.tx_lanes),
+        ("rxLaneSpeedMbps", r.rx_lane_speed_mbps),
+        ("txLaneSpeedMbps", r.tx_lane_speed_mbps),
+    ] {
+        if let Some(v) = v {
+            t.insert(k.into(), Value::Number(v.into()));
+        }
+    }
+    if let Some(l) = r.class_label() {
+        t.insert("class".into(), Value::String(l.into()));
+    }
+    t.insert("xdomain".into(), Value::Bool(r.xdomain));
+    if show_raw {
+        t.insert("raw".into(), raw_to_value(&r.raw_attributes));
+    }
+    Value::Object(t)
+}
+
 pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     let category = match dev.category {
         Category::TypeCPort => "typec",
         Category::Hub => "hub",
         Category::UsbDevice => "usb",
         Category::Display => "display",
+        Category::ThunderboltDevice => "thunderbolt",
+        Category::ThunderboltPeer => "thunderbolt_peer",
     };
     let mut obj = Map::new();
     obj.insert("category".into(), Value::String(category.into()));
@@ -733,12 +1077,15 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         }),
     );
     // Properties: array of [key, value] tuples — mirrors the D-Bus a(ss)
-    // wire shape so jq users can use the same key vocabulary.
+    // wire shape so jq users can use the same key vocabulary. The legacy
+    // cable trust keys give way to the graded `trust` object, as in the text
+    // views (Devices5 still carries them).
     obj.insert(
         "properties".into(),
         Value::Array(
             dev.properties
                 .iter()
+                .filter(|(k, _)| !graded_elsewhere(dev, k))
                 .map(|(k, v)| {
                     Value::Array(vec![Value::String(k.clone()), Value::String(v.clone())])
                 })
@@ -809,6 +1156,18 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         obj.insert("network".into(), network_json(dev, n));
     }
 
+    if let Some(r) = &dev.tb_router {
+        obj.insert("thunderbolt".into(), tb_json(r, show_raw));
+    }
+
+    // On the port only, like the CLI "Data link" line (D-13); the attached
+    // entry's copy is the same outcome.
+    if dev.category == Category::TypeCPort {
+        if let Some(v) = &dev.data_link {
+            obj.insert("dataLink".into(), data_link_json(v));
+        }
+    }
+
     if let Some(tc) = &dev.typec_port {
         let mut t = json!({
             "port": tc.port_number,
@@ -842,6 +1201,11 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
                 .unwrap()
                 .insert("powerSupply".into(), Value::Object(ps));
         }
+        if let Some(route) = &dev.tb_route {
+            t.as_object_mut()
+                .unwrap()
+                .insert("thunderboltRoute".into(), Value::String(route.clone()));
+        }
         if show_raw {
             t.as_object_mut()
                 .unwrap()
@@ -857,6 +1221,11 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
             "vendorId": hex_vidpid(c.vendor_id),
             "vendorName": c.vendor_name,
         });
+        if let Some(chip) = c.emarker_chip_vendor {
+            cab.as_object_mut()
+                .unwrap()
+                .insert("emarkerChipVendor".into(), Value::String(chip.into()));
+        }
         if let Some(s) = c.speed {
             cab.as_object_mut()
                 .unwrap()
@@ -869,6 +1238,10 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
             );
         }
         obj.insert("cable".into(), cab);
+    }
+
+    if let Some(r) = &dev.trust {
+        obj.insert("trust".into(), trust_json(r));
     }
 
     if let Some(pd) = &dev.power_delivery {

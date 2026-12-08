@@ -130,9 +130,10 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
 
 /// Section and capability names this daemon populates (spec 2.3
 /// `Features`): the populated sections, then one `verdict:<family>` name
-/// per verdict family with a producer (D-23). Lists only what is populated;
-/// Phases 4, 5, 7 and 8 append their section (`battery`, `display`) and
-/// `verdict:<family>` names here.
+/// per verdict family with a producer (D-23), then the entry kinds beyond
+/// USB and Type-C (`thunderbolt`: `tb:` entries with Thunderbolt link and
+/// chain keys). Lists only what is populated; Phases 4, 5, 7 and 8 append
+/// their section (`battery`, `display`) and `verdict:<family>` names here.
 ///
 /// Capability names sit between the sections and the verdict families.
 /// `ethtool` means the daemon was built with the `ethtool` feature, so
@@ -157,9 +158,12 @@ pub const FEATURES: &[&str] = &[
     "ethtool",
     "verdict:charging",
     "verdict:data_rate",
+    "verdict:data_link",
+    "verdict:cable_trust",
     "verdict:network",
     "verdict:hub_power",
     "verdict:display",
+    "thunderbolt",
 ];
 
 /// The `Features` property: [`FEATURES`], plus the capability name `drm`
@@ -172,6 +176,21 @@ pub fn feature_names() -> Vec<&'static str> {
     names
 }
 
+/// The `Features` this daemon reports: [`feature_names`], then the name
+/// databases its manager loaded at start (D-25): `usb_ids` for a system
+/// `usb.ids` file, `cable_fingerprints` for a user's cable fingerprints
+/// file. Constant for the daemon's lifetime.
+pub fn runtime_features(names: &crate::usbids::NameDb) -> Vec<String> {
+    let mut out: Vec<String> = feature_names().into_iter().map(String::from).collect();
+    if names.has_usb_ids() {
+        out.push("usb_ids".into());
+    }
+    if names.has_fingerprints() {
+        out.push("cable_fingerprints".into());
+    }
+    out
+}
+
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -182,6 +201,8 @@ fn category_token(c: Category) -> &'static str {
         Category::TypeCPort => "typec_port",
         Category::Hub => "hub",
         Category::Display => "display",
+        Category::ThunderboltDevice => "thunderbolt_device",
+        Category::ThunderboltPeer => "thunderbolt_peer",
     }
 }
 
@@ -376,7 +397,13 @@ impl Devices6Iface {
     /// Section and capability names this daemon populates.
     #[zbus(property(emits_changed_signal = "const"))]
     fn features(&self) -> Vec<String> {
-        feature_names().into_iter().map(String::from).collect()
+        runtime_features(
+            self.state
+                .lock()
+                .expect("state mutex poisoned")
+                .manager
+                .names(),
+        )
     }
 
     /// A verdict of one family was raised, updated or cleared on entry `id`.
@@ -463,6 +490,26 @@ mod tests {
     }
 
     #[test]
+    fn features_add_usb_ids_only_when_loaded() {
+        let without = crate::DeviceManager::with_sysfs(crate::Sysfs::with_root("/nonexistent"));
+        assert_eq!(runtime_features(without.names()), feature_names());
+        let dir = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbeehive-features");
+        let ids = dir.path().join("usb.ids");
+        std::fs::write(&ids, "05ac  Apple, Inc.\n").unwrap();
+        let with = crate::DeviceManager::with_sysfs(crate::Sysfs::with_root("/nonexistent"))
+            .with_usb_ids(&ids);
+        let f = runtime_features(with.names());
+        assert_eq!(f.last().map(String::as_str), Some("usb_ids"));
+        assert_eq!(&f[..FEATURES.len()], FEATURES);
+        let both = crate::usbids::NameDb::default()
+            .and_fingerprints(crate::fingerprints::Fingerprints::default());
+        assert_eq!(
+            runtime_features(&both).last().map(String::as_str),
+            Some("cable_fingerprints")
+        );
+    }
+
+    #[test]
     fn features_list_the_populated_sections_and_families() {
         let mut expected = vec![
             "identity", "link", "topology", "power", "typec", "cable", "trust", "network",
@@ -474,9 +521,12 @@ mod tests {
         expected.extend([
             "verdict:charging",
             "verdict:data_rate",
+            "verdict:data_link",
+            "verdict:cable_trust",
             "verdict:network",
             "verdict:hub_power",
             "verdict:display",
+            "thunderbolt",
         ]);
         assert_eq!(FEATURES, expected.as_slice());
         assert_eq!(
@@ -491,6 +541,14 @@ mod tests {
         assert_eq!(category_token(Category::TypeCPort), "typec_port");
         assert_eq!(category_token(Category::Hub), "hub");
         assert_eq!(category_token(Category::Display), "display");
+        assert_eq!(
+            category_token(Category::ThunderboltDevice),
+            "thunderbolt_device"
+        );
+        assert_eq!(
+            category_token(Category::ThunderboltPeer),
+            "thunderbolt_peer"
+        );
         assert_eq!(status_token(Status::Empty), "empty");
         assert_eq!(status_token(Status::Sourcing), "sourcing");
     }

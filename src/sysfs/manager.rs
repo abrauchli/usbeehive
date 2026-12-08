@@ -16,9 +16,11 @@ use crate::thunderbolt::ThunderboltRouter;
 use crate::topology::Topology;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
+use crate::usbids::{self, NameDb};
 use crate::verdict::{Family, VerdictChange, VerdictRef};
 
 use super::reader::Sysfs;
+use std::path::Path;
 
 /// Bundle of structured data captured by one [`DeviceManager::refresh`].
 #[derive(Debug, Clone, Default)]
@@ -515,6 +517,7 @@ fn battery_fingerprint(s: &DeviceSummary) -> String {
 pub struct DeviceManager {
     sysfs: Sysfs,
     snapshot: Snapshot,
+    names: NameDb,
 }
 
 impl Default for Sysfs {
@@ -535,7 +538,56 @@ impl DeviceManager {
         DeviceManager {
             sysfs,
             snapshot: Snapshot::default(),
+            names: NameDb::default(),
         }
+    }
+
+    /// Name vendors from the `usb.ids` file at `path` (LINK-07). A missing,
+    /// non-regular or oversized file leaves the manager on the built-in
+    /// vendor table. Takes effect at the next [`Self::refresh`].
+    pub fn with_usb_ids(mut self, path: &Path) -> Self {
+        self.names.set_usb_ids(usbids::load(path));
+        self
+    }
+
+    /// Name matching cables from the fingerprints file at `path` (LINK-08,
+    /// [`crate::fingerprints`]). A missing, non-regular or oversized file
+    /// loads nothing. Takes effect at the next [`Self::refresh`]. Needs the
+    /// `cli` or `dbus` feature (the JSON parser).
+    #[cfg(any(feature = "cli", feature = "dbus"))]
+    pub fn with_fingerprints(mut self, path: &Path) -> Self {
+        self.names.set_fingerprints(crate::fingerprints::load(path));
+        self
+    }
+
+    /// Load the system name databases the environment points at: the first
+    /// of the `usb.ids` files [`usbids::usb_ids_candidates`] lists that
+    /// loads (an oversized or unreadable one is skipped, an explicit
+    /// `$USBEEHIVE_USB_IDS` is the only candidate) and (with the `cli` or
+    /// `dbus` feature) the cable fingerprints file at
+    /// [`crate::fingerprints::fingerprints_path`] when it exists.
+    /// [`Self::new`] and [`Self::with_sysfs`] read no name file; the CLI
+    /// and the daemon call this.
+    pub fn with_system_names(self) -> Self {
+        let env = |k: &str| std::env::var(k).ok();
+        let mut mgr = self;
+        if let Some(ids) = usbids::usb_ids_candidates(env, Path::is_file)
+            .iter()
+            .find_map(|p| usbids::load(p))
+        {
+            mgr.names.set_usb_ids(Some(ids));
+        }
+        #[cfg(any(feature = "cli", feature = "dbus"))]
+        let mgr = match crate::fingerprints::fingerprints_path(env).filter(|p| p.is_file()) {
+            Some(p) => mgr.with_fingerprints(&p),
+            None => mgr,
+        };
+        mgr
+    }
+
+    /// The name databases this manager builds summaries with.
+    pub fn names(&self) -> &NameDb {
+        &self.names
     }
 
     /// Re-read every backing directory and rebuild [`Snapshot::summaries`].
@@ -545,7 +597,7 @@ impl DeviceManager {
     /// callers that want the 5 s hold use [`Self::refresh_with_hold`].
     pub fn refresh(&mut self) {
         let raw = self.read_raw();
-        let summaries = raw.build(false);
+        let summaries = raw.build(&self.names, false);
         self.snapshot = raw.into_snapshot(summaries);
     }
 
@@ -567,7 +619,7 @@ impl DeviceManager {
     /// deadline), or `None` when no wake is needed.
     pub fn refresh_with_hold(&mut self, hold: &mut BatteryHold, now: Instant) -> Option<Instant> {
         let raw = self.read_raw();
-        let mut summaries = raw.build(false);
+        let mut summaries = raw.build(&self.names, false);
         let condition = summaries.iter().any(|s| {
             s.charging
                 .as_ref()
@@ -575,7 +627,7 @@ impl DeviceManager {
         });
         let (elapsed, wake) = hold.observe(condition, now);
         if condition && !elapsed {
-            summaries = raw.build(true);
+            summaries = raw.build(&self.names, true);
         }
         self.snapshot = raw.into_snapshot(summaries);
         wake
@@ -692,15 +744,16 @@ struct RawRead {
 }
 
 impl RawRead {
-    /// The summaries of this read, with the on-battery verdict held back
-    /// when `on_battery_pending`.
-    fn build(&self, on_battery_pending: bool) -> Vec<DeviceSummary> {
-        let mut summaries = build_summaries_with(
+    /// The summaries of this read, vendors named from `names`, with the
+    /// on-battery verdict held back when `on_battery_pending`.
+    fn build(&self, names: &NameDb, on_battery_pending: bool) -> Vec<DeviceSummary> {
+        let mut summaries = build_summaries_ctx(
             &self.usb_devices,
             &self.typec_ports,
             &self.pd_ports,
             &self.thunderbolt_routers,
             PowerContext {
+                names: Some(names),
                 battery: self.battery.as_ref(),
                 online_feeds: &self.online_feeds,
                 on_battery_pending,
@@ -763,7 +816,8 @@ fn live_mode_on_sys(c: &DrmConnector) -> LiveMode {
 /// Build per-device summaries from the structured snapshot inputs. Public so
 /// callers using a non-sysfs backend can still get the aggregate view.
 ///
-/// `tb` carries the Thunderbolt / USB4 router list — used to derive the
+/// `tb` carries the Thunderbolt / USB4 router list: every non-host router
+/// and XDomain peer becomes a `tb:<route>` entry, and the list derives the
 /// `transport.usb4` property on Type-C ports when both ends of the link
 /// negotiated USB4. Pass `&[]` if you don't have the data.
 ///
@@ -775,7 +829,28 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
-    build_summaries_with(usb, ports, pd, tb, PowerContext::default())
+    build_summaries_ctx(usb, ports, pd, tb, PowerContext::default())
+}
+
+/// [`build_summaries`] with name databases: vendor names come from `names`
+/// (system `usb.ids` first, then the built-in table).
+pub fn build_summaries_with(
+    names: &NameDb,
+    usb: &[UsbDevice],
+    ports: &[TypeCPort],
+    pd: &[PowerDeliveryPort],
+    tb: &[ThunderboltRouter],
+) -> Vec<DeviceSummary> {
+    build_summaries_ctx(
+        usb,
+        ports,
+        pd,
+        tb,
+        PowerContext {
+            names: Some(names),
+            ..PowerContext::default()
+        },
+    )
 }
 
 /// [`build_summaries`] plus the USB Ethernet interfaces `net`, which join
@@ -787,7 +862,7 @@ pub fn build_summaries_with_net(
     tb: &[ThunderboltRouter],
     net: &[NetAdapter],
 ) -> Vec<DeviceSummary> {
-    build_summaries_with(
+    build_summaries_ctx(
         usb,
         ports,
         pd,
@@ -799,10 +874,14 @@ pub fn build_summaries_with_net(
     )
 }
 
-/// The live facts [`build_summaries_with`] hands to every summary through
-/// [`BuildContext`]: the power supplies and the USB Ethernet interfaces.
+/// The live facts [`build_summaries_ctx`] hands to every summary through
+/// [`BuildContext`]: the name databases, the power supplies and the USB
+/// Ethernet interfaces.
 #[derive(Default)]
 struct PowerContext<'a> {
+    /// [`BuildContext::names`]; `None` names vendors from the built-in
+    /// table only.
+    names: Option<&'a NameDb>,
     /// The system battery state, which every Type-C port summary carries.
     battery: Option<&'a BatteryState>,
     /// [`BuildContext::online_feeds`].
@@ -815,12 +894,13 @@ struct PowerContext<'a> {
     net_adapters: &'a [NetAdapter],
 }
 
-/// [`build_summaries`] with the system battery state, the online supplies
-/// besides `Mains` ([`BuildContext::online_feeds`]), the on-battery hold
-/// state ([`BuildContext::on_battery_pending`]), the UCSI readings the
-/// previous refresh distrusted ([`BuildContext::ucsi_distrusted`]) and the
-/// USB Ethernet interfaces ([`BuildContext::net_adapters`]).
-fn build_summaries_with(
+/// [`build_summaries`] with the name databases ([`BuildContext::names`]),
+/// the system battery state, the online supplies besides `Mains`
+/// ([`BuildContext::online_feeds`]), the on-battery hold state
+/// ([`BuildContext::on_battery_pending`]), the UCSI readings the previous
+/// refresh distrusted ([`BuildContext::ucsi_distrusted`]) and the USB
+/// Ethernet interfaces ([`BuildContext::net_adapters`]).
+fn build_summaries_ctx(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
     pd: &[PowerDeliveryPort],
@@ -830,12 +910,13 @@ fn build_summaries_with(
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo)
+    let mut ctx = BuildContext::with_topology(&topo)
         .with_battery(power.battery)
         .with_online_feeds(power.online_feeds)
         .with_on_battery_pending(power.on_battery_pending)
         .with_ucsi_distrusted(power.ucsi_distrusted)
         .with_net_adapters(power.net_adapters);
+    ctx.names = power.names;
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 
@@ -865,6 +946,12 @@ fn build_summaries_with(
         out.push(DeviceSummary::from_usb_device_in(d, &ctx));
     }
 
+    // Thunderbolt routers and XDomain peers are their own `tb:` entries;
+    // host routers are the local controller, not entries (D-03).
+    for r in tb.iter().filter(|r| !r.is_host) {
+        out.push(DeviceSummary::from_thunderbolt_router_in(r, &ctx));
+    }
+
     out
 }
 
@@ -874,6 +961,25 @@ mod tests {
     use crate::power::PowerDataObject;
     use crate::summary::Category;
     use crate::typec::TypeCPartner;
+
+    #[test]
+    fn non_host_routers_become_tb_entries() {
+        let host = ThunderboltRouter {
+            route: "0-0".into(),
+            is_host: true,
+            generation: 4,
+            ..Default::default()
+        };
+        let dock = ThunderboltRouter {
+            route: "0-1".into(),
+            generation: 3,
+            ..Default::default()
+        };
+        let out = build_summaries(&[], &[], &[], &[host, dock]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id(), "tb:0-1");
+        assert_eq!(out[0].category, Category::ThunderboltDevice);
+    }
 
     #[test]
     fn root_hubs_are_excluded() {

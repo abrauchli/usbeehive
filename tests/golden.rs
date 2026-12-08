@@ -8,7 +8,7 @@
 //! | `<scenario>.tree.txt` | `usbeehive --sysfs-root <root>` (default tree) |
 //! | `<scenario>.list.txt` | `usbeehive --list` |
 //! | `<scenario>.json` | `usbeehive --json` |
-//! | `<scenario>.model.json` | in-process `mgr.devices()` without `display` entries, pretty-printed: the Devices5 `SnapshotJson` payload (a `dbus` build checks it against `DevicesIface::snapshot_json_string`) |
+//! | `<scenario>.model.json` | in-process `mgr.devices()` without the Devices6-only entries (`drm:` displays, `tb:` Thunderbolt), pretty-printed: the Devices5 `SnapshotJson` payload (a `dbus` build checks it against `DevicesIface::snapshot_json_string`) |
 //!
 //! Scenarios with hostile device strings also pin `<scenario>.list-raw.txt`
 //! (`--list --raw`) and `<scenario>.json-raw.json` (`--json --raw`). Each view
@@ -27,10 +27,13 @@
 //! a non-`/sys` path (each USB device in a `model.json` golden pins
 //! `"product_db": ""`).
 //!
-//! The child also gets `USBEEHIVE_USB_IDS` pointing at the pinned
-//! `tests/golden/usb.ids`. Nothing reads that variable yet: it is a harness
-//! pin for the planned `usb.ids` reader (LINK-07), so the goldens stay
-//! host-independent once vendor names come from a `usb.ids` file.
+//! The child also gets two pinned input files, so the goldens stay
+//! host-independent: `USBEEHIVE_USB_IDS` points at `tests/golden/usb.ids`
+//! (read by the `usb.ids` reader, LINK-07) and
+//! `USBEEHIVE_CABLE_FINGERPRINTS` at the synthetic
+//! `tests/golden/cable-fingerprints.json` (the fingerprints reader,
+//! LINK-08). The in-process model snapshot gets the same two files through
+//! `DeviceManager::with_usb_ids` and `with_fingerprints`.
 //!
 //! The output is then normalized:
 //!
@@ -59,6 +62,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use usbeehive::summary::is_devices5_id;
 use usbeehive::{DeviceManager, Sysfs};
 
 /// Set to any value to rewrite the goldens instead of comparing (D-02).
@@ -120,6 +124,28 @@ const SCENARIOS: &[&str] = &[
     "on_battery_with_charger",
     "hid_battery_only",
     "lenovo_ucsi_65w_pps",
+    "tb_dock_gen3_40g",
+    "tb_xdomain_peer",
+    "tb_chain_two_routers",
+    "tb_dock_joined_port",
+    "tb3_cable_20g_link",
+    "tb_unauthorized",
+    "usb_cable_limit_gen1_cable",
+    "usb_host_limit_usb2_capability",
+    "gen2x2_over_gen2_cable",
+    "usb_device_limit",
+    "usb_hub_limit",
+    "usb_degraded_link",
+    "unknown_cable_no_emarker",
+    "cable_contradicts_active",
+    "gen2x1_over_gen1_cable",
+    "cable_not_read",
+    "epr_with_20v_max",
+    "zero_vid_clean_cable",
+    "emarker_silicon_cps",
+    "cable_proven_by_contract",
+    "xid_claims",
+    "cable_fingerprint_match",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -133,7 +159,9 @@ const VIEWS: &[&str] = &[
 ];
 
 /// Files in `tests/golden/` that are harness inputs, not rendered views.
-const INPUT_FILES: &[&str] = &["usb.ids"];
+/// `cable-fingerprints.json` is synthetic (invented VID 0x1234, PID 0x5678):
+/// usbeehive bundles no USB-IF data.
+const INPUT_FILES: &[&str] = &["usb.ids", "cable-fingerprints.json"];
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -147,8 +175,13 @@ fn update_mode() -> bool {
 fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new(env!("CARGO_BIN_EXE_usbeehive"))
         .env_clear()
-        // Read by nothing yet: pinned for the future usb.ids reader (LINK-07).
+        // Pins the usb.ids reader to the fixture file (LINK-07).
         .env("USBEEHIVE_USB_IDS", golden_dir().join("usb.ids"))
+        // Pins the cable fingerprints reader to the synthetic file (LINK-08).
+        .env(
+            "USBEEHIVE_CABLE_FINGERPRINTS",
+            golden_dir().join("cable-fingerprints.json"),
+        )
         .args(args)
         .arg("--sysfs-root")
         .arg(root)
@@ -164,17 +197,20 @@ fn run_cli(root: &Path, args: &[&str]) -> Vec<u8> {
 }
 
 /// The in-process model snapshot: what D-Bus `SnapshotJson` returns,
-/// pretty-printed. Devices5 is frozen and never lists display entries
-/// (D-08), so neither does this view. With the `dbus` feature the filter
-/// here is checked against the real one, so a regression in Devices5's own
-/// filter cannot hide behind this copy.
+/// pretty-printed. Devices5 is frozen and never lists display or
+/// Thunderbolt entries (D-08, D-26: [`is_devices5_id`]), so neither does
+/// this view. With the `dbus` feature the filter here is checked against
+/// the real one, so a regression in Devices5's own filter cannot hide
+/// behind this copy.
 fn model_json(root: &Path) -> Vec<u8> {
-    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root))
+        .with_usb_ids(&golden_dir().join("usb.ids"))
+        .with_fingerprints(&golden_dir().join("cable-fingerprints.json"));
     mgr.refresh();
     let devices: Vec<&usbeehive::DeviceSummary> = mgr
         .devices()
         .iter()
-        .filter(|s| s.category != usbeehive::Category::Display)
+        .filter(|s| is_devices5_id(&s.id()))
         .collect();
     // Devices5 additionally clears the later `battery` and `charging`
     // fields (D-17), which the model view and `--json` keep.
@@ -203,7 +239,9 @@ fn model_json(root: &Path) -> Vec<u8> {
 /// The real Devices5 `SnapshotJson` payload over `root`.
 #[cfg(feature = "dbus")]
 fn devices5_snapshot_json(root: &Path) -> String {
-    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root))
+        .with_usb_ids(&golden_dir().join("usb.ids"))
+        .with_fingerprints(&golden_dir().join("cable-fingerprints.json"));
     mgr.refresh();
     let state = usbeehive::dbus::State::new(mgr);
     let iface = usbeehive::dbus::DevicesIface {
@@ -788,7 +826,9 @@ fn passive_vdo_bit3() {
     render_scenario("passive_vdo_bit3", r, false);
 }
 
-/// A blank e-marker: vendor ID 0 with an otherwise clean Cable VDO.
+/// A blank e-marker: vendor ID 0 on a Cable VDO that leaves the latency field
+/// at the reserved 0, so nothing corroborates the cable and the zero VID is a
+/// warning (`zero_vid_clean_cable` is the well-formed case).
 #[test]
 fn zero_vid_cable() {
     let root = TempRoot::new("golden-zero_vid_cable");
@@ -796,6 +836,114 @@ fn zero_vid_cable() {
     cable_port(r);
     cable(r, "passive", PASSIVE_CABLE, 1 | (1 << 5), Some("3.0"));
     render_scenario("zero_vid_cable", r, false);
+}
+
+/// A passive cable whose e-marker was never read: the kernel shows the cable
+/// node, but no Discover Identity on SOP' ran (a 3 A connection without
+/// Thunderbolt never wakes the e-marker), so no trust flag is possible.
+#[test]
+fn cable_not_read() {
+    let root = TempRoot::new("golden-cable_not_read");
+    let r = root.path();
+    cable_port(r);
+    let dir = r.join("class/typec/port0-cable");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_attr(&dir, "type", "passive");
+    write_attr(&dir, "plug_type", "type-c");
+    render_scenario("cable_not_read", r, false);
+}
+
+/// PD 3.x Cable VDO latency 1 (about 1 m, bits 16..13): a well-formed
+/// e-marker sets it; 0 is reserved.
+const LATENCY_1M: u32 = 1 << 13;
+/// PD 3.x Cable VDO plug field (bits 19..18): Type-C plug.
+const PLUG_TYPE_C: u32 = 2 << 18;
+
+/// A passive cable whose e-marker claims EPR (bit 17) but a 20 V maximum
+/// VBUS (bits 10..9 = 0), 5 A, 10 Gbps: the two fields contradict each
+/// other, the one warning-level cable trust finding (D-02).
+#[test]
+fn epr_with_20v_max() {
+    let root = TempRoot::new("golden-epr_with_20v_max");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 2 | (2 << 5) | LATENCY_1M | (1 << 17) | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("epr_with_20v_max", r, false);
+}
+
+/// A blank e-marker on an otherwise well-formed PD 3.x Cable VDO (Gen 1,
+/// 3 A, 1 m, Type-C plug): the zero vendor ID is a note (LINK-04).
+#[test]
+fn zero_vid_clean_cable() {
+    let root = TempRoot::new("golden-zero_vid_clean_cable");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 1 | (1 << 5) | LATENCY_1M | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE, vdo, Some("3.1"));
+    render_scenario("zero_vid_clean_cable", r, false);
+}
+
+/// A passive PD 3.x Gen 2 cable whose e-marker still carries its chip maker's
+/// factory VID 0x315C (CPS) and a well-formed Cable VDO: it reads "e-marker
+/// chip by CPS", never an unknown vendor (LINK-06).
+#[test]
+fn emarker_silicon_cps() {
+    let root = TempRoot::new("golden-emarker_silicon_cps");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 2 | (1 << 5) | LATENCY_1M | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE | 0x315C, vdo, Some("3.1"));
+    render_scenario("emarker_silicon_cps", r, false);
+}
+
+/// A laptop sinking 100 W (20 V, 5 A, the UCSI supply's negotiated operating
+/// point) from a charger through a passive PD 3.x cable rated 5 A at 20 V:
+/// the negotiated contract meets the cable's rating, so the cable is proven
+/// (LINK-05). No data link is up, so the proof is the contract alone.
+#[test]
+fn cable_proven_by_contract() {
+    let root = TempRoot::new("golden-cable_proven_by_contract");
+    let r = root.path();
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        r,
+        controller,
+        "port0",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("usb_power_delivery_revision", "3.1"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(r, "port0", "device", &[]);
+    write_ucsi_source_psy(
+        r,
+        controller,
+        1,
+        &[
+            ("online", "1"),
+            ("voltage_now", "20000000"),
+            ("current_now", "5000000"),
+        ],
+    );
+    write_pd_port(
+        r,
+        "pd0",
+        0,
+        &[
+            fixed(5000, 3000),
+            fixed(9000, 3000),
+            fixed(15_000, 3000),
+            fixed(20_000, 5000),
+        ],
+    );
+    let vdo = 2 | (2 << 5) | LATENCY_1M | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
+    render_scenario("cable_proven_by_contract", r, false);
 }
 
 /// A UCSI PPM reports the cable as active while its e-marker header says
@@ -1195,6 +1343,70 @@ fn dfp_host_partner() {
         ],
     );
     render_scenario("dfp_host_partner", r, false);
+}
+
+/// USB-IF XID claims (D-18, D-22): an Apple host partner whose cert_stat VDO
+/// declares XID 0x1234 (Devices6 `identity.xid`) behind an EPR cable from a
+/// VID the pinned usb.ids names (Realtek) whose e-marker declares XID
+/// 0x5678 (CLI "claimed XID" only). New scenario rather than an edit of
+/// `dfp_host_partner` / `epr_charger_epr_cable`, whose Devices5 `model.json`
+/// would change with the VDOs.
+#[test]
+fn xid_claims() {
+    let root = TempRoot::new("golden-xid_claims");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", USB_HOST_CAPABLE | DFP_HOST | APPLE_VID),
+            ("cert_stat", 0x1234),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17) | LATENCY_1M;
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", PASSIVE_CABLE | 0x0BDA),
+            ("cert_stat", 0x5678),
+            ("product", 0),
+            ("product_type_vdo1", vdo),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+    render_scenario("xid_claims", r, false);
+}
+
+/// A passive PD 3.x cable from an unknown vendor (VID 0x1234, PID 0x5678)
+/// that a row of the user's fingerprints file names (LINK-08): the CLI shows
+/// "Cable matches fingerprint: Example Fingerprinted Cable (by the
+/// e-marker's own claims)" and the trust grade is
+/// untouched (still `vid_unknown`, D-23).
+#[test]
+fn cable_fingerprint_match() {
+    let root = TempRoot::new("golden-cable_fingerprint_match");
+    let r = root.path();
+    cable_port(r);
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", PASSIVE_CABLE | 0x1234),
+            ("cert_stat", 0),
+            ("product", 0x5678_0000),
+            ("product_type_vdo1", 2 | (2 << 5) | (3 << 9) | LATENCY_1M),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+    render_scenario("cable_fingerprint_match", r, false);
 }
 
 /// An Apple USB-C power adapter: DFP product type Power Brick, UFP undefined,
@@ -1629,4 +1841,466 @@ fn display_dp_altmode_via_typec_link() {
     write_drm_connector(r, "card0-DP-1", "connected", Some(&edid), Some(98));
     link_drm_typec(r, "card0-DP-1", "port0");
     render_scenario("display_dp_altmode_via_typec_link", r, false);
+}
+
+// --- Thunderbolt / USB4 scenarios ---------------------------------------
+
+/// A Thunderbolt 3 dock on a USB4 host port: host router `0-0` (generation 4)
+/// and the dock `0-1` (generation 3) linked at two lanes of 20 Gb/s. The dock
+/// is at the `secure` level, so it carries `key`, and its `unique_id` is
+/// set: neither may render, raw views included.
+#[test]
+fn tb_dock_gen3_40g() {
+    let root = TempRoot::new("golden-tb_dock_gen3_40g");
+    let r = root.path();
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor", "0x8086"),
+            ("device", "0x1234"),
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+            ("authorized", "1"),
+            ("unique_id", "SERIAL-SHOULD-NOT-SHOW"),
+            ("key", "KEY-SHOULD-NOT-SHOW"),
+        ],
+    );
+    render_scenario("tb_dock_gen3_40g", r, true);
+}
+
+/// Two laptops cabled together (host-to-host networking): the local host
+/// router `0-0` and the other laptop as XDomain peer `0-1`, whose vendor name
+/// carries a hostile bidi override. The peer's service `0-1.1` and a retimer
+/// `0-0:1.1` share the bus directory and must never become entries.
+#[test]
+fn tb_xdomain_peer() {
+    let root = TempRoot::new("golden-tb_xdomain_peer");
+    let r = root.path();
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_xdomain_peer(
+        r,
+        "0-1",
+        &[
+            ("device_name", "Other Laptop"),
+            ("vendor_name", "Example\u{202E}Corp"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+        ],
+    );
+    let tb = r.join("bus/thunderbolt/devices");
+    let service = tb.join("0-1.1");
+    fs::create_dir_all(&service).unwrap();
+    write_attr(&service, "key", "x");
+    let retimer = tb.join("0-0:1.1");
+    fs::create_dir_all(&retimer).unwrap();
+    write_attr(&retimer, "vendor", "0x8087");
+    render_scenario("tb_xdomain_peer", r, false);
+}
+
+/// A daisy chain: a TB3 dock `0-1` on the USB4 host `0-0`, and an older
+/// Thunderbolt 2 class SSD `0-301` (generation 2) plugged into the dock's
+/// downstream port, both at two lanes of 20 Gb/s. The route string gives
+/// the SSD depth 2, and the dock's link compares against the end of the
+/// chain: the SSD's 20 Gbps is the floor (`device_limit`, multi-hop).
+#[test]
+fn tb_chain_two_routers() {
+    let root = TempRoot::new("golden-tb_chain_two_routers");
+    let r = root.path();
+    let link = [
+        ("rx_speed", "20.0 Gb/s"),
+        ("tx_speed", "20.0 Gb/s"),
+        ("rx_lanes", "2"),
+        ("tx_lanes", "2"),
+    ];
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    let dock = write_thunderbolt_router(r, "0-1", 3, &link);
+    write_attr(&dock, "device_name", "TB3 Dock");
+    let ssd = write_thunderbolt_router(r, "0-301", 2, &link);
+    write_attr(&ssd, "device_name", "TB2 SSD");
+    render_scenario("tb_chain_two_routers", r, false);
+}
+
+/// A TB3 dock on the laptop's Type-C port `port0` through a USB4 Gen 3
+/// passive cable: the USB4 host router `0-0` links its `usb4_port1` to
+/// `port0`, and the dock `0-1` behind adapter 1 trained two lanes of
+/// 20 Gb/s. The port shows "Thunderbolt route 0-1" and the dock's data link
+/// (at the full rate of the cable and the dock) sits under the port.
+#[test]
+fn tb_dock_joined_port() {
+    let root = TempRoot::new("golden-tb_dock_joined_port");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        3 | (1 << 5),
+        Some("3.1"),
+    );
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_usb4_port(r, "0-0", 1, Some("port0"));
+    write_usb4_port(r, "0-0", 2, None);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+            ("authorized", "1"),
+        ],
+    );
+    render_scenario("tb_dock_joined_port", r, false);
+}
+
+/// A TB3 cable on a TB3 host: its e-marker says only USB 3.2 Gen 2 (10 Gbps
+/// per lane), but the plug's Thunderbolt 3 mode VDO says 20 Gb/s per lane
+/// (`TBT_CABLE_SPEED` 3), and the dock links at two lanes of 20 Gb/s. The
+/// cable meets the link: no `cable_limit`, no `cable_contradicts_active`
+/// (D-09).
+#[test]
+fn tb3_cable_20g_link() {
+    let root = TempRoot::new("golden-tb3_cable_20g_link");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    write_partner_altmode(r, "port0", 0, 0x8087, 1, true);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    write_plug_altmode(r, "port0", 0, 0x8087, 3 << 16);
+    write_thunderbolt_router(r, "0-0", 3, &[]);
+    write_usb4_port(r, "0-0", 1, Some("port0"));
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+        ],
+    );
+    render_scenario("tb3_cable_20g_link", r, false);
+}
+
+/// A TB3 dock plugged into a USB4 host at the `user` security level and not
+/// approved yet: the kernel shows `authorized` 0 and no link speed. The
+/// dock's data link is `blocked_by_security` (culprit host, no facts).
+#[test]
+fn tb_unauthorized() {
+    let root = TempRoot::new("golden-tb_unauthorized");
+    let r = root.path();
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("authorized", "0"),
+        ],
+    );
+    render_scenario("tb_unauthorized", r, false);
+}
+
+// --- Data-link scenarios (LINK-02, LINK-03) -----------------------------
+//
+// Each is a Type-C port whose partner enumerated as a USB device, so the
+// port shows a "Data link" line and the device carries the `data_link`
+// verdict (D-04, D-13).
+
+/// BOS of a USB 3.2 Gen 2x1 device (10 Gbps): a USB 2.0 Extension, a
+/// SuperSpeed capability (5 Gbps, full function from High Speed) and a
+/// SuperSpeedPlus capability with one Rx and one Tx sublink at 10 Gbps per
+/// lane, one lane each way (USB 3.2 spec, table 9-19).
+const BOS_GEN2X1: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, //
+    0x14, 0x10, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, //
+    0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
+];
+
+/// The Type-C port of `cable_port` with a partner that enumerated as the
+/// USB 3 SSD `bus_port` at `speed_mbps`, carrying `bos` when given.
+fn usb_link_partner(r: &Path, bus_port: &str, bus_num: u32, speed_mbps: u32, bos: Option<&[u8]>) {
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", bus_port);
+    UsbDeviceFixture {
+        bus_port,
+        vendor: 0x04E8,
+        product: 0x4001,
+        product_name: "Portable SSD",
+        manufacturer: "Samsung",
+        serial: "",
+        speed_mbps,
+        max_power_ma: 896,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x62,
+            driver: "uas",
+        }],
+    }
+    .write(r);
+    if let Some(bos) = bos {
+        write_bos(r, bus_port, bos);
+    }
+}
+
+/// A 10 Gbps SSD on a 10 Gbps port through a passive cable whose e-marker
+/// says USB 3.2 Gen 1: the link trains at 5 Gbps and the cable is the
+/// unique floor (`cable_limit`).
+#[test]
+fn usb_cable_limit_gen1_cable() {
+    let root = TempRoot::new("golden-usb_cable_limit_gen1_cable");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_GEN2X1));
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        1 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_cable_limit_gen1_cable", r, false);
+}
+
+/// `BOS_GEN2X1` with two lanes each way (`wFunctionalitySupport` minimum Rx
+/// and Tx lane count 2): a USB 3.2 Gen 2x2 device, 20 Gbps.
+const BOS_GEN2X2: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, //
+    0x14, 0x10, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, //
+    0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
+];
+
+/// A Type-C port wired for USB 2 only (`usb_capability` lists `usb2` alone)
+/// on a controller whose SuperSpeed root hub `usb2` runs at 10 Gbps: a
+/// 5 Gbps device behind a Gen 2 cable links at 480 Mbps on `usb1`, and the
+/// port is the floor (`host_limit`), not the cable.
+#[test]
+fn usb_host_limit_usb2_capability() {
+    let root = TempRoot::new("golden-usb_host_limit_usb2_capability");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hotplug");
+    usb_link_partner(r, "1-1", 1, 480, Some(BOS_LAN_SUPERSPEED));
+    link_device_port(r, "1-1", &usb1_port1);
+    write_usb_capability(r, "port0", "[usb2]");
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_host_limit_usb2_capability", r, false);
+}
+
+/// A USB 3.2 Gen 2x2 SSD (20 Gbps over two lanes) on a 20 Gbps port through
+/// a passive cable whose e-marker says USB 3.2 Gen 2: Gen 2 is 10 Gbps per
+/// lane, so the cable carries the full 20 Gbps and nothing is limited
+/// (Pitfall 6: no `cable_limit`, no `cable_contradicts_active`).
+#[test]
+fn gen2x2_over_gen2_cable() {
+    let root = TempRoot::new("golden-gen2x2_over_gen2_cable");
+    let r = root.path();
+    root_hub(r, 1, 20_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 20_000, Some(BOS_GEN2X2));
+    let dev = r.join("bus/usb/devices/1-1");
+    write_attr(&dev, "rx_lanes", "2");
+    write_attr(&dev, "tx_lanes", "2");
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("gen2x2_over_gen2_cable", r, false);
+}
+
+/// One xHCI controller as Linux shows it: the USB 2 root hub `usb1` (480)
+/// and the SuperSpeed root hub `usb2` (10 Gbps), whose first ports are
+/// companions of one connector. `usb1-port1` gets `connect_type`; returns
+/// its directory.
+fn xhci_root_hubs(r: &Path, connect_type: &str) -> PathBuf {
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    root_hub(r, 2, 10_000, " 3.20", 0x0003);
+    let usb1_port1 = write_hub_port(
+        r,
+        "usb1",
+        "1-0:1.0",
+        "usb1-port1",
+        "configured",
+        connect_type,
+    );
+    let usb2_port1 = write_hub_port(
+        r,
+        "usb2",
+        "2-0:1.0",
+        "usb2-port1",
+        "not attached",
+        connect_type,
+    );
+    link_port_peer(&usb1_port1, &usb2_port1);
+    link_port_peer(&usb2_port1, &usb1_port1);
+    usb1_port1
+}
+
+/// A 5 Gbps SSD on a 10 Gbps port through a Gen 2 cable: the device's own
+/// maximum is the floor (`device_limit`).
+#[test]
+fn usb_device_limit() {
+    let root = TempRoot::new("golden-usb_device_limit");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_LAN_SUPERSPEED));
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_device_limit", r, false);
+}
+
+/// A laptop that routes its Type-C port through a hardwired internal USB 2.0
+/// hub `1-1`: the 10 Gbps SSD `1-1.1` behind it links at 480 Mbps although
+/// the controller's SuperSpeed root hub, the Gen 2 cable and the SSD could
+/// all do more. The hub `bos::attribute` names is the floor (`hub_limit`).
+#[test]
+fn usb_hub_limit() {
+    let root = TempRoot::new("golden-usb_hub_limit");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hardwired");
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x0BDA,
+        product: 0x5411,
+        product_name: "USB2.0 Hub",
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: " 2.10",
+        device_class: 0x09,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "fixed",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    link_device_port(r, "1-1", &usb1_port1);
+    write_maxchild(r, "1-1", 4);
+    let hub_port1 = write_hub_port(r, "1-1", "1-1:1.0", "1-1-port1", "configured", "");
+    usb_link_partner(r, "1-1.1", 1, 480, Some(BOS_GEN2X1));
+    link_device_port(r, "1-1.1", &hub_port1);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_hub_limit", r, false);
+}
+
+/// A 10 Gbps SSD through a Gen 2 cable on a 10 Gbps controller that came up
+/// at 480 Mbps on the USB 2 bus with no hub in between: every known part
+/// supports more, so the link is `degraded`, culprit unknown.
+#[test]
+fn usb_degraded_link() {
+    let root = TempRoot::new("golden-usb_degraded_link");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hotplug");
+    usb_link_partner(r, "1-1", 1, 480, Some(BOS_GEN2X1));
+    link_device_port(r, "1-1", &usb1_port1);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_degraded_link", r, false);
+}
+
+/// A 10 Gbps SSD at 5 Gbps on a 10 Gbps port through a cable without an
+/// e-marker: nothing says whether the cable is the limit (`unknown_cable`).
+#[test]
+fn unknown_cable_no_emarker() {
+    let root = TempRoot::new("golden-unknown_cable_no_emarker");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_GEN2X1));
+    render_scenario("unknown_cable_no_emarker", r, false);
+}
+
+/// A USB 3.2 Gen 2x1 SSD links at 10 Gbps over a cable whose e-marker says
+/// USB 3.2 Gen 1 (5 Gbps per lane). The kernel states one lane (`rx_lanes`
+/// 1), so no second lane explains the rate: `cable_contradicts_active`, and
+/// the cable is not proven (CR-01).
+#[test]
+fn gen2x1_over_gen1_cable() {
+    let root = TempRoot::new("golden-gen2x1_over_gen1_cable");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 10_000, Some(BOS_GEN2X1));
+    let dev = r.join("bus/usb/devices/1-1");
+    write_attr(&dev, "rx_lanes", "1");
+    write_attr(&dev, "tx_lanes", "1");
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        1 | (1 << 5) | (1 << 13),
+        Some("3.1"),
+    );
+    render_scenario("gen2x1_over_gen1_cable", r, false);
+}
+
+/// A cable whose e-marker claims USB 2.0 only, yet the SSD on it links at
+/// 5 Gbps: one of the two readings is wrong (`cable_contradicts_active`,
+/// with both numbers).
+#[test]
+fn cable_contradicts_active() {
+    let root = TempRoot::new("golden-cable_contradicts_active");
+    let r = root.path();
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 5000, Some(BOS_LAN_SUPERSPEED));
+    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, 1 << 5, Some("3.1"));
+    render_scenario("cable_contradicts_active", r, false);
 }

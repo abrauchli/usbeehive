@@ -8,4 +8,6 @@
   ⟨dim⟩• ⟨/⟩Cable max power: 100W
   ⟨dim⟩• ⟨/⟩Cable type: active
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
 

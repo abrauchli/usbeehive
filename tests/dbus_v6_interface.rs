@@ -970,11 +970,12 @@ fn flag(code: &str, severity: &str, kind: &str) -> (String, String, String) {
 
 #[test]
 fn zero_vid_cable_is_a_trust_note() {
-    // Golden `zero_vid_cable`: vendor ID 0, otherwise clean Cable VDO.
+    // Golden `zero_vid_clean_cable`: vendor ID 0, otherwise well-formed
+    // Cable VDO (Gen 1, 3 A, 1 m latency, Type-C plug).
     let root = TempRoot::new("dbus6-zero-vid");
     let iface = iface_over(&root, |r| {
         write_cable_port(r);
-        write_cable(r, PASSIVE_CABLE, 1 | (1 << 5), "3.0");
+        write_cable(r, PASSIVE_CABLE, CLEAN_GEN1_VDO, "3.1");
     });
     let port = entry_by_id(&iface, "typec:port0");
     assert_eq!(trust_flags(&port), [flag("zero_vid", "note", "trust")]);
@@ -985,8 +986,9 @@ fn zero_vid_cable_is_a_trust_note() {
 
 #[test]
 fn reserved_values_cable_raises_decode_warnings() {
-    // Golden `reserved_values_cable`: reserved speed 5, reserved current 3;
-    // its bits 8..7 are clear, so no reserved_bits flag.
+    // Golden `reserved_values_cable`: reserved speed 5, reserved current 3
+    // and the reserved latency 0; its bits 8..7 are clear, so no
+    // reserved_bits flag.
     let root = TempRoot::new("dbus6-reserved");
     let iface = iface_over(&root, |r| {
         write_cable_port(r);
@@ -998,6 +1000,7 @@ fn reserved_values_cable_raises_decode_warnings() {
         [
             flag("reserved_speed", "warning", "decode"),
             flag("reserved_current", "warning", "decode"),
+            flag("reserved_latency", "warning", "decode"),
         ]
     );
     let cable = section(&port, "cable");
@@ -1016,7 +1019,7 @@ fn reserved_bits_are_a_trust_warning() {
         write_cable(
             r,
             PASSIVE_CABLE | APPLE_VID,
-            2 | (2 << 5) | (1 << 7) | (1 << 8),
+            2 | (2 << 5) | (1 << 7) | (1 << 8) | (1 << 13),
             "3.1",
         );
     });
@@ -1028,11 +1031,16 @@ fn reserved_bits_are_a_trust_warning() {
 }
 
 #[test]
-fn clean_emarked_cable_publishes_its_claims_and_an_empty_flag_list() {
+fn emarked_epr_cable_publishes_its_claims() {
+    // Golden `epr_charger_epr_cable`: its Cable VDO leaves the latency field
+    // at the reserved 0 and the plug field at a reserved value.
     let root = TempRoot::new("dbus6-cable");
     let iface = iface_over(&root, write_epr_charger_epr_cable);
     let port = entry_by_id(&iface, "typec:port0");
-    assert!(trust_flags(&port).is_empty(), "read, nothing to flag");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("reserved_latency", "warning", "decode")]
+    );
 
     let cable = section(&port, "cable");
     assert_eq!(string(&cable["speed"]), "usb3_2_gen2");
@@ -1041,6 +1049,9 @@ fn clean_emarked_cable_publishes_its_claims_and_an_empty_flag_list() {
     assert_eq!(uint(&cable["max_current_ma"]), 5000);
     assert_eq!(uint(&cable["max_power_mw"]), 240_000);
     assert_eq!(uint(&cable["max_vbus_mv"]), 50_000);
+    assert!(boolean(&cable["epr_capable"]));
+    assert_eq!(string(&cable["plug_type"]), "reserved");
+    assert!(!cable.contains_key("latency_max_ns"), "reserved latency");
     assert_eq!(string(&cable["type"]), "passive");
     assert_eq!(string(&cable["vendor"]), "Apple");
     assert_eq!(uint(&cable["vendor_id"]), 0x05AC);
@@ -1078,6 +1089,229 @@ fn vpd_identity_and_a_port_without_cable_vdos() {
     );
 }
 
+/// A well-formed PD 3.x passive Cable VDO: Gen 1, 3 A, 1 m latency (bits
+/// 16..13), Type-C plug (bits 19..18).
+const CLEAN_GEN1_VDO: u32 = 1 | (1 << 5) | (1 << 13) | (2 << 18);
+
+/// `(code, severity, culprit)` of the entry's `cable_trust` verdict and its
+/// facts as `(key, u32)` pairs.
+fn cable_trust_verdict(e: &Entry) -> ((String, String, String), Vec<(String, u32)>) {
+    let v = verdict_of(e, "cable_trust").expect("cable_trust verdict");
+    let mut facts: Vec<(String, u32)> = dict(&v["facts"])
+        .iter()
+        .map(|(k, x)| (k.clone(), uint(x)))
+        .collect();
+    facts.sort();
+    (
+        (
+            string(&v["code"]),
+            string(&v["severity"]),
+            string(&v["culprit"]),
+        ),
+        facts,
+    )
+}
+
+fn triple(a: &str, b: &str, c: &str) -> (String, String, String) {
+    (a.into(), b.into(), c.into())
+}
+
+#[test]
+fn cable_trust_states_and_flags() {
+    // Golden `cable_not_read`: a cable node without identity VDOs.
+    let root = TempRoot::new("dbus6-trust-not-read");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        let dir = r.join("class/typec/port0-cable");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_attr(&dir, "type", "passive");
+        write_attr(&dir, "plug_type", "type-c");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    let trust = section(&port, "trust");
+    assert_eq!(string(&trust["state"]), "not_read");
+    assert!(!trust.contains_key("flags"), "no flags are possible");
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (triple("not_read", "info", "unknown"), vec![])
+    );
+
+    // A known vendor and a well-formed Cable VDO: clean, an empty list.
+    let root = TempRoot::new("dbus6-trust-clean");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, CLEAN_GEN1_VDO, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "clean");
+    assert!(trust_flags(&port).is_empty(), "read, nothing to flag");
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("clean", "info", "none"),
+            vec![("notes_count".into(), 0), ("warnings_count".into(), 0)]
+        )
+    );
+    let cable = section(&port, "cable");
+    assert_eq!(uint(&cable["latency_max_ns"]), 10);
+    assert_eq!(string(&cable["plug_type"]), "type_c");
+    assert!(!boolean(&cable["epr_capable"]));
+
+    // Zero VID with a clean Cable VDO: one note.
+    let root = TempRoot::new("dbus6-trust-noted");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE, CLEAN_GEN1_VDO, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "noted");
+    assert_eq!(trust_flags(&port), [flag("zero_vid", "note", "trust")]);
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("noted", "info", "cable"),
+            vec![("notes_count".into(), 1)]
+        )
+    );
+
+    // A VID no vendor table knows: a trust warning.
+    let root = TempRoot::new("dbus6-trust-warned");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | 0x1234, CLEAN_GEN1_VDO, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "warned");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("vid_unknown", "warning", "trust")]
+    );
+    let v = verdict_of(&port, "cable_trust").unwrap();
+    assert!(
+        string(&v["detail"]).contains("not a known vendor"),
+        "known-vendor wording"
+    );
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("warned", "notice", "cable"),
+            vec![("notes_count".into(), 0), ("warnings_count".into(), 1)]
+        )
+    );
+
+    // Golden `epr_with_20v_max`: the one warning-level cable_trust code.
+    let root = TempRoot::new("dbus6-trust-epr");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        let vdo = 2 | (2 << 5) | (1 << 13) | (1 << 17) | (2 << 18);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, vdo, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "warned");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("epr_with_20v_max", "warning", "decode")]
+    );
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("epr_contradiction", "warning", "cable"),
+            vec![("cable_max_vbus_mv".into(), 20_000)]
+        )
+    );
+    assert!(boolean(&section(&port, "cable")["epr_capable"]));
+
+    // Golden `emarker_silicon_cps`: the chip maker's factory VID names the
+    // silicon, not the cable, and is never an unknown vendor.
+    let root = TempRoot::new("dbus6-trust-cps");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | 0x315C, CLEAN_GEN1_VDO, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    let cable = section(&port, "cable");
+    assert_eq!(string(&cable["emarker_chip_vendor"]), "CPS");
+    assert!(!cable.contains_key("vendor"));
+    assert_eq!(string(&section(&port, "trust")["state"]), "clean");
+    assert!(trust_flags(&port).is_empty());
+
+    // Golden `cable_proven_by_contract`: a 20 V, 5 A PD contract through a
+    // 100 W cable proves it.
+    let root = TempRoot::new("dbus6-trust-proven");
+    let iface = iface_over(&root, |r| {
+        let controller = "USBC000:00";
+        write_typec_port_under_ucsi(
+            r,
+            controller,
+            "port0",
+            &[
+                ("data_role", "host [device]"),
+                ("power_role", "source [sink]"),
+                ("port_type", "dual"),
+                ("orientation", "normal"),
+                ("usb_power_delivery_revision", "3.1"),
+                ("power_operation_mode", "usb_power_delivery"),
+            ],
+        );
+        write_typec_partner(r, "port0", "device", &[]);
+        write_ucsi_source_psy(
+            r,
+            controller,
+            1,
+            &[
+                ("online", "1"),
+                ("voltage_now", "20000000"),
+                ("current_now", "5000000"),
+            ],
+        );
+        write_pd_port(r, "pd0", 0, &[fixed_pdo(20_000, 5000)]);
+        let vdo = 2 | (2 << 5) | (1 << 13) | (2 << 18);
+        write_cable(r, PASSIVE_CABLE | APPLE_VID, vdo, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "proven");
+    assert!(trust_flags(&port).is_empty());
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("proven", "info", "none"),
+            vec![
+                ("notes_count".into(), 0),
+                ("proven_power_mw".into(), 100_000),
+                ("warnings_count".into(), 0)
+            ]
+        )
+    );
+    let v = verdict_of(&port, "cable_trust").unwrap();
+    let summary = string(&v["summary"]);
+    assert!(summary.contains("PD contract"), "{summary}");
+    assert!(!summary.contains("delivered"), "{summary}");
+
+    // Golden `usb_cable_limit_gen1_cable`: the link runs at the cable's
+    // 5 Gbps rating, which proves it; its reserved-latency flag stays, in
+    // the flags and in the verdict (notice, culprit cable, one warning).
+    let root = TempRoot::new("dbus6-trust-proven-link");
+    let iface = iface_over(&root, write_cable_limit);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "trust")["state"]), "proven");
+    assert_eq!(
+        trust_flags(&port),
+        [flag("reserved_latency", "warning", "decode")]
+    );
+    assert_eq!(
+        cable_trust_verdict(&port),
+        (
+            triple("proven", "notice", "cable"),
+            vec![
+                ("cable_max_mbps".into(), 5000),
+                ("notes_count".into(), 0),
+                ("proven_speed_mbps".into(), 5000),
+                ("warnings_count".into(), 1)
+            ]
+        )
+    );
+}
+
 #[test]
 fn kernel_quirks_are_tokens_and_every_usb_entry_carries_the_list() {
     let root = TempRoot::new("dbus6-quirks");
@@ -1111,9 +1345,12 @@ fn features_lists_exactly_the_populated_sections_and_families() {
     expected.extend([
         "verdict:charging",
         "verdict:data_rate",
+        "verdict:data_link",
+        "verdict:cable_trust",
         "verdict:network",
         "verdict:hub_power",
         "verdict:display",
+        "thunderbolt",
     ]);
     assert_eq!(features, expected.as_slice());
     // Every section an entry carries is listed.
@@ -1351,4 +1588,445 @@ fn nic_behind_a_usb2_hub_publishes_its_network_section_and_verdict() {
             );
         }
     }
+}
+
+// --- Thunderbolt entries (05-01) ------------------------------------------
+
+/// Host router 0-0 (USB4), a TB3 dock 0-1 at two lanes of 20 Gb/s, a TB3
+/// device 0-301 behind it with an unreadable speed, and an XDomain peer 0-3.
+fn write_tb_chain(r: &Path) {
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(
+        r,
+        "0-1",
+        3,
+        &[
+            ("vendor", "0x8086"),
+            ("device", "0x1234"),
+            ("vendor_name", "Example Docks"),
+            ("device_name", "TB3 Dock"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("tx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+            ("tx_lanes", "2"),
+        ],
+    );
+    write_thunderbolt_router(r, "0-301", 3, &[("rx_speed", "garbled")]);
+    write_xdomain_peer(
+        r,
+        "0-3",
+        &[
+            ("device_name", "Other Laptop"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+        ],
+    );
+}
+
+#[test]
+fn thunderbolt_entries_carry_link_and_chain_keys() {
+    let root = TempRoot::new("dbus6-tb");
+    let iface = iface_over(&root, write_tb_chain);
+
+    let dock = entry_by_id(&iface, "tb:0-1");
+    assert_eq!(dock.category, "thunderbolt_device");
+    let link = section(&dock, "link");
+    assert_eq!(uint(&link["rx_lanes"]), 2);
+    assert_eq!(uint(&link["tx_lanes"]), 2);
+    assert_eq!(uint(&link["rx_lane_speed_mbps"]), 20_000);
+    assert_eq!(uint(&link["tx_lane_speed_mbps"]), 20_000);
+    assert_eq!(uint(&link["tb_generation"]), 3);
+    assert_eq!(string(&link["tb_class"]), "gen3_class");
+    assert!(!boolean(&link["xdomain"]));
+    assert_eq!(uint(&link["speed_mbps"]), 40_000);
+    let topo = section(&dock, "topology");
+    assert_eq!(string(&topo["tb_route"]), "0-1");
+    assert_eq!(uint(&topo["tb_depth"]), 1);
+    assert!(
+        !topo.contains_key("parent_id"),
+        "host routers are not entries"
+    );
+    let identity = section(&dock, "identity");
+    assert_eq!(string(&identity["vendor"]), "Example Docks");
+    assert_eq!(string(&identity["product"]), "TB3 Dock");
+    assert_eq!(uint(&identity["vendor_id"]), 0x8086);
+    assert_eq!(uint(&identity["product_id"]), 0x1234);
+    assert!(!identity.contains_key("device_class"));
+
+    let ssd = entry_by_id(&iface, "tb:0-301");
+    let topo = section(&ssd, "topology");
+    assert_eq!(uint(&topo["tb_depth"]), 2);
+    assert_eq!(string(&topo["parent_id"]), "tb:0-1");
+    let link = section(&ssd, "link");
+    assert!(!link.contains_key("rx_lane_speed_mbps"));
+    assert!(
+        !link.contains_key("tb_class"),
+        "generation 3 without a speed"
+    );
+    assert_eq!(uint(&link["tb_generation"]), 3);
+
+    let peer = entry_by_id(&iface, "tb:0-3");
+    assert_eq!(peer.category, "thunderbolt_peer");
+    let link = section(&peer, "link");
+    assert!(boolean(&link["xdomain"]));
+    assert!(!link.contains_key("tb_generation"));
+    assert_eq!(string(&link["tb_class"]), "gen3_class");
+
+    // No entry for the host router, and Devices5 sees no tb: entry at all.
+    assert!(iface.entries().iter().all(|e| e.id != "tb:0-0"));
+    let v5 = usbeehive::dbus::DevicesIface {
+        state: iface.state.clone(),
+    };
+    assert!(v5
+        .snapshot_entries()
+        .iter()
+        .all(|e| !e.id.starts_with("tb:")));
+    assert_eq!(v5.snapshot_json_string().unwrap(), "[]");
+}
+
+// --- data link (05-02) ------------------------------------------------------
+
+/// BOS of a USB 3.2 Gen 2x1 device (10 Gbps); same bytes as `BOS_GEN2X1` in
+/// `tests/golden.rs`.
+const BOS_GEN2X1: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, //
+    0x14, 0x10, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, //
+    0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
+];
+
+/// The golden `usb_cable_limit_gen1_cable` setup: a 10 Gbps SSD `1-1` on a
+/// 10 Gbps root hub, linked at 5 Gbps through a Gen 1 e-marked cable.
+fn write_cable_limit(r: &Path) {
+    root_hub(r, 1, 10_000, " 3.20", 0x0003);
+    write_cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "1-1");
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x04E8,
+        product: 0x4001,
+        product_name: "Portable SSD",
+        manufacturer: "Samsung",
+        serial: "",
+        speed_mbps: 5000,
+        max_power_ma: 896,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x62,
+            driver: "uas",
+        }],
+    }
+    .write(r);
+    write_bos(r, "1-1", BOS_GEN2X1);
+    write_cable(r, PASSIVE_CABLE | APPLE_VID, 1 | (1 << 5), "3.1");
+}
+
+#[test]
+fn data_link_verdict_and_path_ceilings_on_attached_entry() {
+    let root = TempRoot::new("dbus6-data-link");
+    let iface = iface_over(&root, write_cable_limit);
+
+    let ssd = entry_by_id(&iface, "usb:1-1");
+    let v = verdict_of(&ssd, "data_link").expect("data_link verdict");
+    assert_eq!(string(&v["code"]), "cable_limit");
+    assert_eq!(string(&v["severity"]), "notice");
+    assert_eq!(string(&v["culprit"]), "cable");
+    assert_eq!(uint(&v["since_generation"]), 1);
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["active_mbps"]), 5000);
+    assert_eq!(uint(&facts["cable_max_mbps"]), 5000);
+    assert_eq!(uint(&facts["host_max_mbps"]), 10_000);
+    assert_eq!(uint(&facts["device_max_mbps"]), 10_000);
+    assert_eq!(facts.len(), 4, "{facts:?}");
+    let summary = string(&v["summary"]);
+    assert!(summary.contains("5 Gbps"), "{summary}");
+
+    let link = section(&ssd, "link");
+    assert_eq!(uint(&link["host_max_mbps"]), 10_000);
+    assert_eq!(uint(&link["cable_max_mbps"]), 5000);
+
+    // The port keeps the outcome for its CLI line but publishes neither the
+    // verdict nor the ceilings (D-04).
+    let port = entry_by_id(&iface, "typec:port0");
+    assert!(verdict_of_opt(&port, "data_link").is_none());
+    if let Some(link) = port.sections.get("link") {
+        let link = dict(link);
+        assert!(!link.contains_key("host_max_mbps"));
+        assert!(!link.contains_key("cable_max_mbps"));
+    }
+}
+
+#[test]
+fn data_link_absent_without_a_type_c_join() {
+    // The hub fixture has no Type-C port: no entry gets a data_link verdict
+    // or path ceilings.
+    let root = TempRoot::new("dbus6-data-link-none");
+    let iface = hub_fixture_iface(&root);
+    for e in iface.entries() {
+        assert!(verdict_of_opt(&e, "data_link").is_none(), "{}", e.id);
+        if let Some(link) = e.sections.get("link") {
+            assert!(!dict(link).contains_key("host_max_mbps"), "{}", e.id);
+        }
+    }
+}
+
+// --- Thunderbolt data link (05-03) -----------------------------------------
+
+/// Host `0-0` (generation 4), an unauthorized dock `0-1` (kernel
+/// `authorized` 0, no link up yet), an authorized dock `0-5`, a router
+/// `0-7` whose kernel hides `authorized` (`nopcie`/`dponly`), and an
+/// XDomain peer `0-3` at two lanes of 20 Gb/s.
+fn write_tb_security(r: &Path) {
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_thunderbolt_router(r, "0-1", 3, &[("authorized", "0")]);
+    write_thunderbolt_router(
+        r,
+        "0-5",
+        3,
+        &[
+            ("authorized", "1"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+        ],
+    );
+    write_thunderbolt_router(r, "0-7", 3, &[]);
+    write_xdomain_peer(
+        r,
+        "0-3",
+        &[
+            ("device_name", "Other Laptop"),
+            ("rx_speed", "20.0 Gb/s"),
+            ("rx_lanes", "2"),
+        ],
+    );
+}
+
+#[test]
+fn thunderbolt_security_and_host_to_host_verdicts() {
+    let root = TempRoot::new("dbus6-tb-security");
+    let iface = iface_over(&root, write_tb_security);
+
+    let blocked = entry_by_id(&iface, "tb:0-1");
+    let v = verdict_of(&blocked, "data_link").expect("blocked_by_security");
+    assert_eq!(string(&v["code"]), "blocked_by_security");
+    assert_eq!(string(&v["severity"]), "notice");
+    assert_eq!(string(&v["culprit"]), "host");
+    assert!(dict(&v["facts"]).is_empty());
+    assert!(!boolean(&section(&blocked, "link")["authorized"]));
+
+    let open = entry_by_id(&iface, "tb:0-5");
+    assert!(boolean(&section(&open, "link")["authorized"]));
+    if let Some(v) = verdict_of_opt(&open, "data_link") {
+        assert_ne!(string(&v["code"]), "blocked_by_security");
+    }
+
+    // The kernel publishes no `authorized`: no key, and never blocked.
+    let hidden = entry_by_id(&iface, "tb:0-7");
+    assert!(!section(&hidden, "link").contains_key("authorized"));
+    assert!(verdict_of_opt(&hidden, "data_link").is_none());
+
+    let peer = entry_by_id(&iface, "tb:0-3");
+    let v = verdict_of(&peer, "data_link").expect("host_to_host");
+    assert_eq!(string(&v["code"]), "host_to_host");
+    assert_eq!(string(&v["severity"]), "info");
+    assert_eq!(string(&v["culprit"]), "none");
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["active_mbps"]), 40_000);
+    assert_eq!(uint(&facts["lanes"]), 2);
+    assert_eq!(facts.len(), 2, "{facts:?}");
+    assert!(!section(&peer, "link").contains_key("authorized"));
+}
+
+/// A Type-C port joined to the dock behind it: `typec:port0` carries
+/// `topology.via`, the dock carries the verdict, and no USB entry does.
+#[test]
+fn typec_port_joined_to_a_router_publishes_via() {
+    let root = TempRoot::new("dbus6-tb-via");
+    let iface = iface_over(&root, |r| {
+        write_typec_port(r, "port0", &[("data_role", "[host] device")]);
+        write_typec_partner(r, "port0", "device", &[]);
+        write_thunderbolt_router(r, "0-0", 3, &[]);
+        write_usb4_port(r, "0-0", 1, Some("port0"));
+        write_thunderbolt_router(r, "0-1", 3, &[("rx_speed", "20.0 Gb/s"), ("rx_lanes", "2")]);
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    assert_eq!(string(&section(&port, "topology")["via"]), "tb:0-1");
+    assert!(verdict_of_opt(&port, "data_link").is_none());
+    let dock = entry_by_id(&iface, "tb:0-1");
+    // At the full rate of host and dock: Fine, nothing published.
+    assert!(verdict_of_opt(&dock, "data_link").is_none());
+}
+
+// --- names: usb.ids vendor source and XID claims (05-05) -----------------
+
+/// The pinned mini usb.ids of the golden tests.
+fn pinned_usb_ids() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/usb.ids")
+}
+
+/// An Apple host partner declaring XID 0x1234 behind a passive cable whose
+/// e-marker carries `cable_vid` and declares XID 0x5678.
+fn write_xid_port(r: &Path, cable_vid: u32) {
+    write_cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", (1 << 31) | (2 << 23) | 0x05AC),
+            ("cert_stat", 0x1234),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", (3 << 27) | cable_vid),
+            ("cert_stat", 0x5678),
+            ("product", 0),
+            ("product_type_vdo1", 2 | (2 << 5) | (3 << 9) | (1 << 13)),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+}
+
+fn names_iface(root: &Path, usb_ids: bool) -> Devices6Iface {
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    if usb_ids {
+        mgr = mgr.with_usb_ids(&pinned_usb_ids());
+    }
+    let state = Arc::new(Mutex::new(State::new(mgr)));
+    state.lock().unwrap().refresh();
+    Devices6Iface { state }
+}
+
+#[test]
+fn identity_xid_and_vendor_source() {
+    let root = TempRoot::new("dbus6-xid");
+    write_xid_port(root.path(), 0x0BDA);
+    let iface = names_iface(root.path(), true);
+    let port = entry_by_id(&iface, "typec:port0");
+
+    // The partner's XID claim; the vendor from the system usb.ids.
+    let identity = section(&port, "identity");
+    assert_eq!(uint(&identity["xid"]), 0x1234);
+    assert_eq!(string(&identity["vendor"]), "Apple, Inc.");
+    assert_eq!(string(&identity["vendor_source"]), "usb_ids");
+
+    // The cable's vendor through usb.ids; its XID is CLI text only (D-22).
+    let cable = section(&port, "cable");
+    assert_eq!(string(&cable["vendor"]), "Realtek Semiconductor Corp.");
+    assert_eq!(string(&cable["vendor_source"]), "usb_ids");
+    assert!(!cable.contains_key("xid"));
+    assert!(trust_flags(&port).is_empty(), "a known vendor, no flags");
+
+    // Without usb.ids: the built-in table, and Features lists no usb_ids.
+    let plain = names_iface(root.path(), false);
+    let port = entry_by_id(&plain, "typec:port0");
+    assert_eq!(
+        string(&section(&port, "identity")["vendor_source"]),
+        "builtin_table"
+    );
+    assert_eq!(string(&section(&port, "cable")["vendor"]), "Realtek");
+    let features = |i: &Devices6Iface| {
+        usbeehive::dbus::v6::runtime_features(i.state.lock().unwrap().manager.names())
+    };
+    assert!(!features(&plain).iter().any(|f| f == "usb_ids"));
+    assert_eq!(features(&iface).last().map(String::as_str), Some("usb_ids"));
+}
+
+#[test]
+fn xid_zero_publishes_no_key_and_an_unknown_cable_vid_warns() {
+    let root = TempRoot::new("dbus6-xid-zero");
+    let r = root.path();
+    write_cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", (1 << 31) | (2 << 23) | 0x05AC),
+            ("cert_stat", 0),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    write_cable(
+        r,
+        (3 << 27) | 0x1234,
+        2 | (2 << 5) | (3 << 9) | (1 << 13),
+        "3.1",
+    );
+    let iface = names_iface(r, true);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert!(!section(&port, "identity").contains_key("xid"));
+    assert_eq!(
+        trust_flags(&port),
+        [flag("vid_unknown", "warning", "trust")]
+    );
+    let cable = section(&port, "cable");
+    assert!(!cable.contains_key("vendor"));
+    assert!(!cable.contains_key("vendor_source"));
+}
+
+#[test]
+fn fingerprint_match_names_the_cable_and_changes_no_trust() {
+    let root = TempRoot::new("dbus6-fingerprint");
+    let r = root.path();
+    write_cable_port(r);
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", (3 << 27) | 0x1234),
+            ("cert_stat", 0),
+            ("product", 0x5678_0000),
+            ("product_type_vdo1", 2 | (2 << 5) | (3 << 9) | (1 << 13)),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+    let fp = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/cable-fingerprints.json");
+    let entry = |with: bool| {
+        let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+        if with {
+            mgr = mgr.with_fingerprints(&fp);
+        }
+        let state = Arc::new(Mutex::new(State::new(mgr)));
+        state.lock().unwrap().refresh();
+        let iface = Devices6Iface { state };
+        let features =
+            usbeehive::dbus::v6::runtime_features(iface.state.lock().unwrap().manager.names());
+        (entry_by_id(&iface, "typec:port0"), features)
+    };
+    let (matched, features) = entry(true);
+    let cable = section(&matched, "cable");
+    assert_eq!(
+        string(&cable["fingerprint_name"]),
+        "Example Fingerprinted Cable"
+    );
+    assert!(!cable.contains_key("vendor_source"), "no `database` token");
+    assert!(features.iter().any(|f| f == "cable_fingerprints"));
+
+    let (plain, features) = entry(false);
+    assert!(!section(&plain, "cable").contains_key("fingerprint_name"));
+    assert!(!features.iter().any(|f| f == "cable_fingerprints"));
+    // Trust state and flags are the same with and without the match.
+    assert_eq!(trust_flags(&matched), trust_flags(&plain));
+    assert_eq!(
+        string(&section(&matched, "trust")["state"]),
+        string(&section(&plain, "trust")["state"])
+    );
 }

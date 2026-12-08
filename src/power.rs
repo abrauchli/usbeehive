@@ -134,23 +134,10 @@ impl Default for PowerDeliveryPort {
 pub const PDO_MATCH_TOLERANCE_MV: u32 = 500;
 
 impl PowerDeliveryPort {
-    /// Mark the source PDO that matches `live_voltage_mv` as `is_active`.
-    /// Returns the matched index in `source_capabilities`, or `None` when
-    /// no PDO matches within [`PDO_MATCH_TOLERANCE_MV`].
-    ///
-    /// sysfs doesn't publish a per-PDO "active" flag — the kernel exposes
-    /// every advertised PDO but not the contracted one. This helper bridges
-    /// the gap by cross-referencing the live UCSI `voltage_now` reading
-    /// against each PDO's voltage range.
-    ///
-    /// Match precedence:
-    ///   1. Closest fixed-supply / battery PDO within tolerance.
-    ///   2. PPS / Variable PDO whose `[voltage_mv, max_voltage_mv]` window
-    ///      contains the live voltage.
-    ///
-    /// Re-runnable: any previously-active PDO is cleared before the new
-    /// match is set.
-    pub fn infer_active_source_pdo(&mut self, live_voltage_mv: u32) -> Option<usize> {
+    /// The index in `source_capabilities` of the PDO a live voltage selects
+    /// (the matching rules of [`Self::infer_active_source_pdo`]), without
+    /// marking anything. `None` when no PDO matches.
+    fn match_source_pdo(&self, live_voltage_mv: u32) -> Option<usize> {
         if self.source_capabilities.is_empty() {
             return None;
         }
@@ -165,7 +152,7 @@ impl PowerDeliveryPort {
             .min_by_key(|(_, p)| p.voltage_mv.abs_diff(live_voltage_mv))
             .map(|(i, _)| i);
 
-        let idx = fixed.or_else(|| {
+        fixed.or_else(|| {
             // Second pass: PPS / Variable whose [min, max] window contains
             // the live voltage (with tolerance on both ends).
             self.source_capabilities
@@ -183,7 +170,43 @@ impl PowerDeliveryPort {
                     live_voltage_mv >= lo && live_voltage_mv <= hi
                 })
                 .map(|(i, _)| i)
-        })?;
+        })
+    }
+
+    /// The power in mW the contract offers: the maximum power of the source
+    /// PDO `live_voltage_mv` selects (a PPS or variable PDO is limited to the
+    /// live voltage times its current instead). This is what the source
+    /// agreed to deliver, not what the sink requests right now, so it holds
+    /// still while the load changes. `None` when no PDO matches.
+    pub fn contract_power_mw(&self, live_voltage_mv: u32) -> Option<u32> {
+        let pdo = &self.source_capabilities[self.match_source_pdo(live_voltage_mv)?];
+        Some(match pdo.r#type {
+            PdoType::Pps | PdoType::VariableSupply => {
+                let at_live = u64::from(live_voltage_mv) * u64::from(pdo.current_ma) / 1000;
+                u32::try_from(at_live).unwrap_or(u32::MAX)
+            }
+            _ => pdo.power_mw,
+        })
+    }
+
+    /// Mark the source PDO that matches `live_voltage_mv` as `is_active`.
+    /// Returns the matched index in `source_capabilities`, or `None` when
+    /// no PDO matches within [`PDO_MATCH_TOLERANCE_MV`].
+    ///
+    /// sysfs doesn't publish a per-PDO "active" flag — the kernel exposes
+    /// every advertised PDO but not the contracted one. This helper bridges
+    /// the gap by cross-referencing the live UCSI `voltage_now` reading
+    /// against each PDO's voltage range.
+    ///
+    /// Match precedence:
+    ///   1. Closest fixed-supply / battery PDO within tolerance.
+    ///   2. PPS / Variable PDO whose `[voltage_mv, max_voltage_mv]` window
+    ///      contains the live voltage.
+    ///
+    /// Re-runnable: any previously-active PDO is cleared before the new
+    /// match is set.
+    pub fn infer_active_source_pdo(&mut self, live_voltage_mv: u32) -> Option<usize> {
+        let idx = self.match_source_pdo(live_voltage_mv)?;
 
         for p in self.source_capabilities.iter_mut() {
             p.is_active = false;

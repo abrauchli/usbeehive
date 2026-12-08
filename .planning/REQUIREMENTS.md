@@ -56,14 +56,14 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Link verdicts, trust and names (LINK)
 
-- [ ] **LINK-01**: Thunderbolt/USB4 `rx_speed`/`tx_speed`/`rx_lanes`/`tx_lanes` are decoded into per-lane speed, width and generation class (labeled "class", never "Thunderbolt 4/5"); chain topology comes from the route string; XDomain entries are kept; `usb4_portN/connector` joins to a Type-C port when present
-- [ ] **LINK-02**: Per-port data-link verdict: min of host (root hub `usbN/speed`, `usb_capability` modes), cable (e-marker, TBT3 cable-mode VDO, max of fields) and device (BOS `max_capable_mbps`, TB `generation`) against the active rate (USB `speed` is already aggregate; multiply by lanes only for Thunderbolt)
-- [ ] **LINK-03**: Verdict codes `cableLimit`, `hostLimit`, `deviceLimit`, `hubLimit`, `degraded`, `unknownCable`, `cableContradictsActive` (both numbers), `blockedBySecurity`, and host-to-host (no culprit); drop limits far below the achieved rate; tie-break device, host, cable; multi-hop TB compares against the end device; ratio within 0.9..1.111 counts as the same tier
-- [ ] **LINK-04**: Cable trust grading with note vs warning flags (zero VID with clean VDO is a note; registered partner VID softens a blank e-marker VID unless a power brick; no flags when no VDOs were read), decode warnings (invalid VDO version, termination, EPR with 20 V max, reserved latency), plug type, EPR capable, latency; "known vendor" wording, not "registered"
-- [ ] **LINK-05**: A green "proven" cable state appears only when the cable was seen delivering its rated speed or power (data-link verdict plus PD contract); no red tier
-- [ ] **LINK-06**: E-marker silicon: a VID belonging to a chip maker (CPS, VIA, Injoinic, Hynetek, Cypress...) is reported as "e-marker chip by X"
-- [ ] **LINK-07**: Vendor names come from the system `usb.ids` (`$USBEEHIVE_USB_IDS`, `XDG_DATA_DIRS`, `/usr/share/hwdata`, `/usr/share/misc`) with the static table as fallback; tests inject the path; `identity/cert_stat` XID is decoded and shown
-- [ ] **LINK-08**: Optional user-fetched curated cable fingerprints file; nothing from USB-IF is bundled
+- [x] **LINK-01**: Thunderbolt/USB4 `rx_speed`/`tx_speed`/`rx_lanes`/`tx_lanes` are decoded into per-lane speed, width and generation class (labeled "class", never "Thunderbolt 4/5"); chain topology comes from the route string; XDomain entries are kept; `usb4_portN/connector` joins to a Type-C port when present
+- [x] **LINK-02**: Per-port data-link verdict: min of host (root hub `usbN/speed`, `usb_capability` modes), cable (e-marker, TBT3 cable-mode VDO, max of fields) and device (BOS `max_capable_mbps`, TB `generation`) against the active rate (USB `speed` is already aggregate; multiply by lanes only for Thunderbolt)
+- [x] **LINK-03**: Verdict codes `cableLimit`, `hostLimit`, `deviceLimit`, `hubLimit`, `degraded`, `unknownCable`, `cableContradictsActive` (both numbers), `blockedBySecurity`, and host-to-host (no culprit); drop limits far below the achieved rate; tie-break device, host, cable; multi-hop TB compares against the end device; ratio within 0.9..1.111 counts as the same tier
+- [x] **LINK-04**: Cable trust grading with note vs warning flags (zero VID with clean VDO is a note; registered partner VID softens a blank e-marker VID unless a power brick; no flags when no VDOs were read), decode warnings (invalid VDO version, termination, EPR with 20 V max, reserved latency), plug type, EPR capable, latency; "known vendor" wording, not "registered"
+- [x] **LINK-05**: A green "proven" cable state appears only when the cable was seen delivering its rated speed or power (data-link verdict plus PD contract); no red tier
+- [x] **LINK-06**: E-marker silicon: a VID belonging to a chip maker (CPS, VIA, Injoinic, Hynetek, Cypress...) is reported as "e-marker chip by X"
+- [x] **LINK-07**: Vendor names come from the system `usb.ids` (`$USBEEHIVE_USB_IDS`, `XDG_DATA_DIRS`, `/usr/share/hwdata`, `/usr/share/misc`) with the static table as fallback; tests inject the path; `identity/cert_stat` XID is decoded and shown
+- [x] **LINK-08**: Optional user-fetched curated cable fingerprints file; nothing from USB-IF is bundled
 - [x] **LINK-09**: DisplayPort lane count from `displayport/{configuration,pin_assignment}` (bracketed pin is current: C/E = 4 lanes, D = 2)
 
 ### Network (NET)
@@ -146,14 +146,14 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | CHG-03 | Phase 4 | Complete |
 | CHG-04 | Phase 4 | Complete |
 | CHG-05 | Phase 4 | Pending user decision |
-| LINK-01 | Phase 5 | Pending |
-| LINK-02 | Phase 5 | Pending |
-| LINK-03 | Phase 5 | Pending |
-| LINK-04 | Phase 5 | Pending |
-| LINK-05 | Phase 5 | Pending |
-| LINK-06 | Phase 5 | Pending |
-| LINK-07 | Phase 5 | Pending |
-| LINK-08 | Phase 5 | Pending |
+| LINK-01 | Phase 5 | Complete |
+| LINK-02 | Phase 5 | Complete |
+| LINK-03 | Phase 5 | Complete |
+| LINK-04 | Phase 5 | Complete |
+| LINK-05 | Phase 5 | Complete |
+| LINK-06 | Phase 5 | Complete |
+| LINK-07 | Phase 5 | Complete |
+| LINK-08 | Phase 5 | Complete |
 | LINK-09 | Phase 7 | Complete |
 | NET-01 | Phase 6 | Complete |
 | NET-02 | Phase 6 | Complete |

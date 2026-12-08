@@ -12,4 +12,6 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
   ⟨dim⟩• ⟨/⟩Charger max: 140W
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
 

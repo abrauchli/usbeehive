@@ -299,6 +299,7 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
         pd_revision: reader::read_attr(path.join("usb_power_delivery_revision"))
             .unwrap_or_default(),
         usb_typec_rev: reader::read_attr(path.join("usb_typec_revision")).unwrap_or_default(),
+        usb_capability: reader::read_attr(path.join("usb_capability")).unwrap_or_default(),
         power_supply: read_ucsi_power_supply(path, port_number, psy_root),
         partner: None,
         cable: None,
@@ -325,10 +326,37 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
             pd_revision: reader::read_attr(cable_path.join("usb_power_delivery_revision"))
                 .unwrap_or_default(),
             raw_attributes: reader::read_all_attrs(&cable_path),
+            tbt3_mode_vdo: read_tbt3_mode_vdo(&path.with_file_name(format!("{name}-plug0"))),
         });
     }
 
     Some(port)
+}
+
+/// The `vdo` of the first (lowest index) `<plug>.<N>` alternate mode of the
+/// cable plug `plug_dir` whose `svid` is the Thunderbolt 3 SVID `8087`.
+/// `None` when the plug, the mode or a readable `vdo` is missing.
+fn read_tbt3_mode_vdo(plug_dir: &Path) -> Option<u32> {
+    let prefix = plug_dir.file_name()?.to_str()?;
+    let needle = format!("{prefix}.");
+    let mut modes: Vec<(u64, PathBuf)> = reader::subdirs(plug_dir)
+        .into_iter()
+        .filter_map(|sub| {
+            let tail = sub.file_name()?.to_str()?.strip_prefix(&needle)?;
+            if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some((tail.parse().unwrap_or(u64::MAX), sub))
+        })
+        .collect();
+    modes.sort_by_key(|(i, _)| *i);
+    modes.into_iter().find_map(|(_, sub)| {
+        let svid = reader::read_hex(sub.join("svid"))?;
+        if (svid & 0xFFFF) as u16 != crate::pd::TBT3_SVID {
+            return None;
+        }
+        reader::read_hex(sub.join("vdo"))
+    })
 }
 
 pub(crate) fn enumerate_in(base: &Path, psy_root: &Path) -> Vec<TypeCPort> {
@@ -363,6 +391,39 @@ mod tests {
     fn ucsi_controller_none_when_missing() {
         assert!(ucsi_controller("/sys/class/typec/port0").is_none());
         assert!(ucsi_controller("USBCnope").is_none());
+    }
+
+    #[test]
+    fn cable_tbt3_mode_vdo_comes_from_the_plug_altmode() {
+        let d = super::super::reader::tempdir_lite::TmpDir::new("typec-tbt3");
+        let base = d.path();
+        let w = |dir: &Path, name: &str, v: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), v).unwrap();
+        };
+        w(&base.join("port0"), "data_role", "[host] device");
+        w(&base.join("port0-cable"), "type", "passive");
+        // DisplayPort first, then the TBT3 mode.
+        let dp = base.join("port0-plug0/port0-plug0.0");
+        w(&dp, "svid", "ff01");
+        w(&dp, "vdo", "0x00000405");
+        let tbt = base.join("port0-plug0/port0-plug0.1");
+        w(&tbt, "svid", "8087");
+        w(&tbt, "vdo", "0x00030001");
+        w(&base.join("port1"), "data_role", "[host] device");
+        w(&base.join("port1-cable"), "type", "passive");
+        w(&base.join("port1-plug0/port1-plug0.0"), "svid", "ff01");
+
+        let ports = enumerate_in(base, Path::new("/no/such"));
+        let vdo = |n: &str| {
+            ports
+                .iter()
+                .find(|p| p.port_name == n)
+                .and_then(|p| p.cable.as_ref())
+                .and_then(|c| c.tbt3_mode_vdo)
+        };
+        assert_eq!(vdo("port0"), Some(0x0003_0001));
+        assert_eq!(vdo("port1"), None);
     }
 
     #[test]

@@ -42,6 +42,7 @@ fn main() {
         }),
         pd_revision: String::new(),
         raw_attributes: BTreeMap::new(),
+        tbt3_mode_vdo: None,
     };
     let info = CableInfo::from_typec_cable(&cable);
 

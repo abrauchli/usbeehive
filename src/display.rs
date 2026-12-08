@@ -311,6 +311,11 @@ fn summary(info: DisplayInfo) -> DeviceSummary {
         cable: None,
         network: None,
         display: Some(info),
+        tb_router: None,
+        data_link: None,
+        tb_route: None,
+        trust: None,
+        vendor_db: None,
     }
 }
 

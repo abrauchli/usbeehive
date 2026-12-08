@@ -5,6 +5,7 @@
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerSummary, Status};
 use crate::usb::{UsbDevice, UsbInterface};
 use crate::usbclass;
+use crate::usbids::{VendorName, VendorSource};
 use crate::vendor;
 
 /// `true` when a hardware-database model name carries no information the
@@ -368,6 +369,14 @@ impl DeviceSummary {
         let (device_class, device_subclass) = classify_usb(dev);
         let icon = refine_audio_icon(device_class, &device_subclass).to_string();
 
+        let vendor_db = if dev.manufacturer.is_empty() {
+            ctx.vendor_name(dev.vendor_id)
+        } else {
+            Some(VendorName {
+                name: dev.manufacturer.clone(),
+                source: VendorSource::Descriptor,
+            })
+        };
         let vendor_display = if !dev.manufacturer.is_empty() {
             dev.manufacturer.clone()
         } else if has_vendor {
@@ -432,6 +441,16 @@ impl DeviceSummary {
         // `evaluate` compares the device against its own BOS only; the hub
         // chain above it, when the context has a topology, then says who
         // the shortfall points at (FIX-11).
+        // The data link of the Type-C port this device's partner enumerated
+        // as: computed from raw data through the topology, so it does not
+        // depend on the order summaries are built in (D-04).
+        // A port joined to a Thunderbolt router carries a Thunderbolt link:
+        // its verdict lives on the `tb:` entry, never on a USB device.
+        let data_link = ctx.topology.and_then(|topo| {
+            topo.typec_port_for_usb(&dev.bus_port)
+                .filter(|port| topo.router_for_typec(port).is_none())
+                .and_then(|port| crate::datalink::assess_port(port, topo))
+        });
         let mut data_rate = dev.data_rate();
         if let (Some(a), Some(topo)) = (data_rate.as_mut(), ctx.topology) {
             crate::bos::attribute(a, dev, topo);
@@ -619,6 +638,11 @@ impl DeviceSummary {
             cable: None,
             network,
             display: None,
+            tb_router: None,
+            data_link,
+            tb_route: None,
+            trust: None,
+            vendor_db,
         }
     }
 }

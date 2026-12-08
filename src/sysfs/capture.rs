@@ -76,9 +76,6 @@ const BOS_DESCRIPTORS: &str = "bos_descriptors";
 const USB_STRIP: &[&str] = &["serial"];
 /// Power-supply attributes that identify one physical unit.
 const PSY_STRIP: &[&str] = &["serial_number"];
-/// Thunderbolt router attributes that identify a unit or hold secrets
-/// (`key` is the secure-connect key, `boot_acl` lists `unique_id`s).
-const TB_STRIP: &[&str] = &["unique_id", "key", "boot_acl"];
 /// `uevent` line prefix carrying a power supply's serial number.
 const PSY_SERIAL_UEVENT: &[u8] = b"POWER_SUPPLY_SERIAL_NUMBER=";
 /// Recursion bound for `usb_power_delivery/pdN` trees (real ones are 3 deep).
@@ -361,8 +358,35 @@ impl Walker {
             Kind::TypeC => self.typec(src, rel, name),
             Kind::Pd => self.recursive(src, rel, 0),
             Kind::PowerSupply => self.power_supply(src, rel),
-            Kind::Thunderbolt => self.files(src, rel, TB_STRIP),
+            Kind::Thunderbolt => self.thunderbolt(src, rel),
         }
+    }
+
+    /// Thunderbolt router: files minus the private ones, and each
+    /// `usb4_port<N>` child with its files and its `connector` link (link
+    /// text recreated, never followed, T-05-11), so a replay keeps the
+    /// router-to-Type-C join.
+    fn thunderbolt(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
+        let strip = super::thunderbolt::PRIVATE_ATTRS;
+        self.files(src, rel, strip)?;
+        for e in reader::entries(src) {
+            let is_usb4_port = e
+                .name
+                .strip_prefix("usb4_port")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if e.kind != EntryKind::Dir || !is_usb4_port {
+                continue;
+            }
+            let child = rel.join(&e.name);
+            self.files(&e.path, &child, strip)?;
+            if let Some(c) = reader::entries(&e.path)
+                .into_iter()
+                .find(|c| c.kind == EntryKind::Symlink && c.name == "connector")
+            {
+                self.link(&c.path, &child.join("connector"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Regular files of `src`, minus `strip`, with the Container ID of a
@@ -751,6 +775,59 @@ mod tests {
         assert_eq!(reader::read_bytes(ctb.join("generation")).unwrap(), b"4");
         // serial_number + uevent line + unique_id + key
         assert_eq!(r.stripped, 4);
+    }
+
+    #[test]
+    fn thunderbolt_usb4_port_connector_survives_a_capture() {
+        let src = TmpDir::new("cap-src");
+        let out = TmpDir::new("cap-out");
+        let root = src.path();
+        w(
+            &root.join("class/typec/port0"),
+            "data_role",
+            b"[host] device",
+        );
+        let host = root.join("bus/thunderbolt/devices/0-0");
+        w(&host, "generation", b"4");
+        let p1 = host.join("usb4_port1");
+        w(&p1, "link", b"usb4");
+        w(&p1, "key", b"never");
+        symlink("../../../../../class/typec/port0", p1.join("connector")).unwrap();
+        w(&host.join("usb4_port2"), "link", b"none");
+        w(&host.join("power"), "control", b"auto");
+        let dev = root.join("bus/thunderbolt/devices/0-1");
+        w(&dev, "generation", b"3");
+        w(&dev, "rx_speed", b"20.0 Gb/s");
+        w(&dev, "rx_lanes", b"2");
+        let dest = dest_of(&out);
+        capture(root, &dest);
+
+        let ch = dest.join("bus/thunderbolt/devices/0-0");
+        assert_eq!(
+            link_text(&ch.join("usb4_port1/connector")),
+            Path::new("../../../../../class/typec/port0")
+        );
+        assert_eq!(
+            reader::read_bytes(ch.join("usb4_port1/link")).unwrap(),
+            b"usb4"
+        );
+        assert!(absent(&ch.join("usb4_port1/key")), "private attrs stripped");
+        assert!(absent(&ch.join("usb4_port2/connector")));
+        assert!(absent(&ch.join("power")));
+
+        // The replay joins the router to the port like the source does.
+        let joined = |root: &Path| {
+            let s = Sysfs::with_root(root);
+            let (tb, ports) = (s.thunderbolt_routers(), s.typec_ports());
+            let t = crate::topology::Topology::build(&[], &ports, &[], &tb);
+            ports.iter().find_map(|p| {
+                t.router_for_typec(p)
+                    .map(|r| (p.port_name.clone(), r.route.clone()))
+            })
+        };
+        let want = Some(("port0".to_string(), "0-1".to_string()));
+        assert_eq!(joined(root), want);
+        assert_eq!(joined(&dest), want);
     }
 
     /// The BOS Container ID identifies one unit: its 16 UUID bytes are

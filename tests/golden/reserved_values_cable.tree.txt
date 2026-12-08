@@ -7,5 +7,8 @@
   ⟨dim⟩• ⟨/⟩Cable max current: Reserved
   ⟨dim⟩• ⟨/⟩Cable type: passive
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable e-marker warning: reserved speed value 5, reserved current value 3⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved speed value 5⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved current value 3⟨/⟩
+    ⟨yellow⟩warning: the e-marker uses a reserved latency value 0⟨/⟩
 
