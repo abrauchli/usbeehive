@@ -21,10 +21,18 @@
 //!   re-raising the verdicts those ids carried.
 //! - SC3, fault hints: an `OVER_CURRENT_*` uevent note fed through
 //!   `State::note_over_current` together with the hub port's counter rise
-//!   raises one `fault` `over_current` warning counting one event.
-//! - SC4, resume (planner side): with `State::resumed` set, every
-//!   `DevicesChanged` of the refresh carries `reason` `resume` and `notable`
-//!   false.
+//!   raises one `fault` `over_current` warning counting one event; a
+//!   re-enumeration under the attached Type-C partner raises a hedged
+//!   `reenumerated` notice, which a partner detach ends without a
+//!   `cleared`; a dock without a partner never raises it; a
+//!   `DeviceManager` used alone (the CLI) never shows a hint.
+//! - SC4, resume: `State::refresh_at` fed a BOOTTIME / MONOTONIC gap marks
+//!   the refreshes of the resume window, every `DevicesChanged` of which
+//!   carries `reason` `resume` and `notable` false, and raises no fault
+//!   around the suspend.
+//!
+//! Tests that do not test resume refresh on steady synthetic clocks
+//! (`State::refresh_at`), so a host suspend during the run cannot flip them.
 //!
 //! Tests read only `DevicesChanged` events and never assert the total
 //! signal count: verdict signals join the same refreshes.
@@ -36,12 +44,14 @@ mod fixture_builder;
 use fixture_builder::*;
 
 use std::path::Path;
+use std::time::Duration;
 
 use usbeehive::dbus::emit::{self, Origin, Signal};
 use usbeehive::dbus::v6::SectionMap;
 use usbeehive::dbus::State;
 use usbeehive::fault::OverCurrentNote;
-use usbeehive::{DeviceManager, Sysfs};
+use usbeehive::sysfs::manager::SnapshotDiff;
+use usbeehive::{DeviceManager, Family, Sysfs};
 use zbus::zvariant::OwnedValue;
 
 // --- fixture helpers -----------------------------------------------------
@@ -355,12 +365,19 @@ fn uint(v: &OwnedValue) -> u32 {
     u32::try_from(v.try_clone().unwrap()).unwrap()
 }
 
-/// A verdict's `facts` dict.
-type Facts = std::collections::HashMap<String, OwnedValue>;
+/// One `VerdictChanged` of family `fault`, decoded.
+#[derive(Debug)]
+struct FaultChange {
+    id: String,
+    change: String,
+    code: String,
+    severity: String,
+    summary: String,
+    facts: std::collections::HashMap<String, OwnedValue>,
+}
 
-/// `(id, change, code, severity, facts)` of every `VerdictChanged` of
-/// family `fault` in `signals`, in order.
-fn fault_changes(signals: &[Signal]) -> Vec<(String, String, String, String, Facts)> {
+/// Every `VerdictChanged` of family `fault` in `signals`, in order.
+fn fault_changes(signals: &[Signal]) -> Vec<FaultChange> {
     signals
         .iter()
         .filter_map(|s| match s {
@@ -369,16 +386,69 @@ fn fault_changes(signals: &[Signal]) -> Vec<(String, String, String, String, Fac
                 family,
                 change,
                 verdict,
-            } if family == "fault" => Some((
-                id.clone(),
-                change.clone(),
-                string(&verdict["code"]),
-                string(&verdict["severity"]),
-                Facts::try_from(verdict["facts"].try_clone().unwrap()).unwrap(),
-            )),
+            } if family == "fault" => Some(FaultChange {
+                id: id.clone(),
+                change: change.clone(),
+                code: string(&verdict["code"]),
+                severity: string(&verdict["severity"]),
+                summary: string(&verdict["summary"]),
+                facts: std::collections::HashMap::try_from(verdict["facts"].try_clone().unwrap())
+                    .unwrap(),
+            }),
             _ => None,
         })
         .collect()
+}
+
+/// `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)` in seconds, for `State::refresh_at`.
+fn clocks(boot: f64, mono: f64) -> (Duration, Duration) {
+    (Duration::from_secs_f64(boot), Duration::from_secs_f64(mono))
+}
+
+/// Synthetic clocks with no suspend: both advance 1.5 s per refresh, so a
+/// host suspend during the test run cannot turn a refresh into a resume.
+struct Steady(f64);
+
+impl Steady {
+    fn new() -> Self {
+        Steady(100.0)
+    }
+
+    /// Refresh `state` at the next steady sample.
+    fn refresh(&mut self, state: &mut State) -> SnapshotDiff {
+        self.0 += 1.5;
+        let diff = state.refresh_at(clocks(self.0, self.0));
+        assert!(!state.resumed);
+        diff
+    }
+}
+
+/// A dock with its Type-C partner and a fresh state that has refreshed it
+/// twice on steady clocks, so the next refresh diffs against a primed
+/// baseline.
+fn primed_dock(r: &Path, partner: bool, steady: &mut Steady) -> State {
+    root_hubs(r);
+    write_dock(r);
+    if partner {
+        attach_partner(r);
+    }
+    let mut state = make_state(r);
+    steady.refresh(&mut state);
+    steady.refresh(&mut state);
+    state
+}
+
+/// Whether the entry `id` of the current snapshot carries a `fault` verdict.
+fn has_fault_verdict(state: &State, id: &str) -> bool {
+    state
+        .manager
+        .devices()
+        .iter()
+        .find(|s| s.id() == id)
+        .unwrap_or_else(|| panic!("no entry {id}"))
+        .verdicts()
+        .iter()
+        .any(|v| v.family == Family::Fault)
 }
 
 /// Write the lifetime over-current counter of the hub port `port_dir`.
@@ -726,13 +796,14 @@ fn dock_returning_on_new_buses_is_one_reconnected_group() {
 fn resumed_refresh_reports_reason_resume_and_nothing_notable() {
     let root = TempRoot::new("live-resume");
     let r = root.path();
-    let mut state = baseline_with_dock(r);
+    let mut state = primed_dock(r, true, &mut Steady::new());
 
+    // Slept 60 s between this refresh and the last one (BOOTTIME 103 s).
     for (bus_port, dev_num) in [("2-1", 6), ("1-1", 6), ("2-1.1", 7), ("1-1.2", 7)] {
         bump_devnum(r, bus_port, dev_num);
     }
-    let diff = state.refresh();
-    state.resumed = true;
+    let diff = state.refresh_at(clocks(165.0, 105.0));
+    assert!(state.resumed);
     let events = devices_changed_events(&emit::plan_v6(&state, &diff, Origin::Hotplug));
     let reconnected: Vec<_> = events.iter().filter(|e| e.0 == "reconnected").collect();
     assert_eq!(reconnected.len(), 1, "{events:?}");
@@ -744,7 +815,8 @@ fn resumed_refresh_reports_reason_resume_and_nothing_notable() {
 
     // A removal while still inside the window: `resume`, not notable.
     remove_dock(r);
-    let diff = state.refresh();
+    let diff = state.refresh_at(clocks(170.0, 110.0));
+    assert!(state.resumed);
     let events = devices_changed_events(&emit::plan_v6(&state, &diff, Origin::Hotplug));
     let removed: Vec<_> = events.iter().filter(|e| e.0 == "removed").collect();
     assert_eq!(removed.len(), 1, "{events:?}");
@@ -766,9 +838,10 @@ fn over_current_uevent_raises_a_warning_fault() {
     attach_partner(r);
     // A lifetime count from before the daemon started: never a fault.
     write_over_current(&dock_ss_port1(r), 2);
+    let mut steady = Steady::new();
     let mut state = make_state(r);
-    state.refresh();
-    state.refresh();
+    steady.refresh(&mut state);
+    steady.refresh(&mut state);
 
     // The uevent and the counter rise are one event (D-18).
     state.note_over_current([OverCurrentNote::from_uevent(
@@ -777,30 +850,194 @@ fn over_current_uevent_raises_a_warning_fault() {
     )
     .unwrap()]);
     write_over_current(&dock_ss_port1(r), 3);
-    let diff = state.refresh();
+    let diff = steady.refresh(&mut state);
     let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
     assert_eq!(faults.len(), 1, "{faults:?}");
-    let (id, change, code, severity, facts) = &faults[0];
+    let f = &faults[0];
     assert_eq!(
         (
-            id.as_str(),
-            change.as_str(),
-            code.as_str(),
-            severity.as_str()
+            f.id.as_str(),
+            f.change.as_str(),
+            f.code.as_str(),
+            f.severity.as_str()
         ),
         ("usb:2-1.1", "raised", "over_current", "warning")
     );
-    assert_eq!(uint(&facts["over_current_count"]), 1);
+    assert_eq!(uint(&f.facts["over_current_count"]), 1);
 
     // A note for a port with no counter file: an unseen location counts one.
     state.note_over_current([OverCurrentNote::from_uevent("1-1-port2", "7").unwrap()]);
-    let diff = state.refresh();
+    let diff = steady.refresh(&mut state);
     let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
     assert_eq!(faults.len(), 1, "{faults:?}");
-    let (id, change, code, _, facts) = &faults[0];
+    let f = &faults[0];
     assert_eq!(
-        (id.as_str(), change.as_str(), code.as_str()),
+        (f.id.as_str(), f.change.as_str(), f.code.as_str()),
         ("usb:1-1.2", "raised", "over_current")
     );
-    assert_eq!(uint(&facts["over_current_count"]), 1);
+    assert_eq!(uint(&f.facts["over_current_count"]), 1);
+}
+
+#[test]
+fn reenumeration_under_an_attached_partner_raises_a_hedged_notice() {
+    let root = TempRoot::new("live-reenumerated");
+    let r = root.path();
+    let mut steady = Steady::new();
+    let mut state = primed_dock(r, true, &mut steady);
+
+    bump_devnum(r, "2-1.1", 9);
+    let diff = steady.refresh(&mut state);
+    let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    let mut ids: Vec<&str> = faults.iter().map(|f| f.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["typec:port0", "usb:2-1.1"], "{faults:?}");
+    for f in &faults {
+        assert_eq!(
+            (f.change.as_str(), f.code.as_str(), f.severity.as_str()),
+            ("raised", "reenumerated", "notice"),
+            "{f:?}"
+        );
+        assert!(
+            f.summary.contains("re-established during this session"),
+            "{f:?}"
+        );
+        assert_eq!(uint(&f.facts["reenumeration_count"]), 1, "{f:?}");
+    }
+}
+
+#[test]
+fn usb_a_dock_never_raises_reenumerated() {
+    let root = TempRoot::new("live-usb-a-dock");
+    let r = root.path();
+    let mut steady = Steady::new();
+    let mut state = primed_dock(r, false, &mut steady);
+
+    bump_devnum(r, "2-1.1", 9);
+    let diff = steady.refresh(&mut state);
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    assert!(fault_changes(&signals).is_empty(), "{signals:?}");
+    // A reconnect event only.
+    let events = devices_changed_events(&signals);
+    let reconnected: Vec<_> = events.iter().filter(|e| e.0 == "reconnected").collect();
+    assert_eq!(reconnected.len(), 1, "{events:?}");
+    assert_eq!(reconnected[0].1, "usb:2-1.1");
+    assert!(!has_fault_verdict(&state, "usb:2-1.1"));
+}
+
+#[test]
+fn partner_detach_ends_a_fault_without_cleared() {
+    let root = TempRoot::new("live-partner-detach");
+    let r = root.path();
+    let mut steady = Steady::new();
+    let mut state = primed_dock(r, true, &mut steady);
+    bump_devnum(r, "2-1.1", 9);
+    let diff = steady.refresh(&mut state);
+    assert_eq!(
+        fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug)).len(),
+        2
+    );
+    assert!(has_fault_verdict(&state, "typec:port0"));
+
+    // Only the partner goes; the dock's USB devices stay.
+    std::fs::remove_dir_all(r.join("class/typec/port0-partner")).unwrap();
+    let diff = steady.refresh(&mut state);
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    assert!(fault_changes(&signals).is_empty(), "{signals:?}");
+    assert!(!has_fault_verdict(&state, "typec:port0"));
+    assert!(!has_fault_verdict(&state, "usb:2-1.1"));
+}
+
+#[test]
+fn no_hint_without_fault_tracking() {
+    let root = TempRoot::new("live-cli");
+    let r = root.path();
+    root_hubs(r);
+    write_dock(r);
+    attach_partner(r);
+    write_over_current(&dock_ss_port1(r), 0);
+    // The CLI path: a DeviceManager with no State around it.
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    mgr.refresh();
+
+    mgr.note_over_current(OverCurrentNote::from_uevent("2-1-port1", "3").unwrap());
+    write_over_current(&dock_ss_port1(r), 3);
+    bump_devnum(r, "2-1.1", 9);
+    mgr.refresh();
+    for s in mgr.devices() {
+        assert_eq!(s.fault, None, "{}", s.id());
+        assert!(
+            s.verdicts().iter().all(|v| v.family != Family::Fault),
+            "{}",
+            s.id()
+        );
+    }
+}
+
+#[test]
+fn no_fault_hint_around_suspend_and_resume() {
+    let root = TempRoot::new("live-suspend");
+    let r = root.path();
+    root_hubs(r);
+    write_dock(r);
+    attach_partner(r);
+    write_over_current(&dock_ss_port1(r), 0);
+    let mut state = make_state(r);
+
+    // Awake: steady clocks.
+    state.refresh_at(clocks(100.0, 100.0));
+    assert!(!state.resumed);
+    state.refresh_at(clocks(101.5, 101.5));
+    assert!(!state.resumed);
+
+    // Slept 60 s. Inside the resume window a counter rise, a re-enumeration
+    // under the attached partner and a queued uevent note raise nothing.
+    let assert_quiet_resume = |state: &State, diff: &SnapshotDiff| {
+        assert!(state.resumed);
+        let signals = emit::plan_v6(state, diff, Origin::Hotplug);
+        assert!(fault_changes(&signals).is_empty(), "{signals:?}");
+        let events = devices_changed_events(&signals);
+        for (kind, _, _, detail) in &events {
+            assert_eq!(string(&detail["reason"]), "resume", "{kind}");
+            assert!(!boolean(&detail["notable"]), "{kind}");
+        }
+        events
+    };
+    write_over_current(&dock_ss_port1(r), 4);
+    let diff = state.refresh_at(clocks(163.5, 103.5));
+    assert_quiet_resume(&state, &diff);
+
+    write_over_current(&dock_ss_port1(r), 5);
+    bump_devnum(r, "2-1.1", 9);
+    state.note_over_current([OverCurrentNote::from_uevent("2-1-port1", "5").unwrap()]);
+    let diff = state.refresh_at(clocks(168.5, 108.5));
+    let events = assert_quiet_resume(&state, &diff);
+    assert!(
+        events
+            .iter()
+            .any(|e| e.0 == "reconnected" && e.1 == "usb:2-1.1"),
+        "{events:?}"
+    );
+    for id in ["usb:2-1.1", "typec:port0"] {
+        assert!(!has_fault_verdict(&state, id), "{id}");
+    }
+
+    // After the window the resume rebased the baseline: a new rise counts
+    // one event.
+    write_over_current(&dock_ss_port1(r), 6);
+    let diff = state.refresh_at(clocks(175.5, 115.5));
+    assert!(!state.resumed);
+    let faults = fault_changes(&emit::plan_v6(&state, &diff, Origin::Hotplug));
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    let f = &faults[0];
+    assert_eq!(
+        (
+            f.id.as_str(),
+            f.change.as_str(),
+            f.code.as_str(),
+            f.severity.as_str()
+        ),
+        ("usb:2-1.1", "raised", "over_current", "warning")
+    );
+    assert_eq!(uint(&f.facts["over_current_count"]), 1);
 }

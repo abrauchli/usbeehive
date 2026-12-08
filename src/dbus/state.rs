@@ -7,7 +7,9 @@
 //! `since_generation` of every current verdict (spec 7.1).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
+use crate::resume::ResumeDetector;
 use crate::sysfs::manager::{DeviceManager, Snapshot, SnapshotDiff};
 use crate::verdict::Family;
 
@@ -36,9 +38,12 @@ pub struct State {
     /// Whether the last refresh fell inside the suspend and resume window
     /// (LIVE-02, D-13). [`crate::dbus::emit::plan_v6`] then reports every
     /// Devices6 `DevicesChanged` with `reason` `resume` and `notable`
-    /// false. `State` refreshes set it from the clocks; tests may set it
-    /// directly. `false` from [`Self::new`].
+    /// false. [`Self::refresh_at`] (and so every [`Self::refresh`]) sets it
+    /// from the clocks; tests may also set it directly. `false` from
+    /// [`Self::new`].
     pub resumed: bool,
+    /// Suspend detection over the clock samples of successive refreshes.
+    resume: ResumeDetector,
 }
 
 impl State {
@@ -59,6 +64,7 @@ impl State {
             prior: Snapshot::default(),
             prior_since: BTreeMap::new(),
             resumed: false,
+            resume: ResumeDetector::new(),
         }
     }
 
@@ -76,11 +82,28 @@ impl State {
     /// Re-enumerate `/sys`, advance `previous`, `generation` and
     /// `verdict_since`, and return the diff.
     ///
-    /// The old `previous` moves to `prior` and the old `verdict_since` to
-    /// `prior_since`, so the Devices6 signal planner sees both sides of the
-    /// transition.
+    /// Samples `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` ([`crate::resume::sample`])
+    /// and refreshes through [`Self::refresh_at`], so every refresher (the
+    /// hot-plug loop, its timer, both `Refresh` methods) feeds suspend and
+    /// resume detection (D-13).
     pub fn refresh(&mut self) -> SnapshotDiff {
-        self.manager.refresh();
+        self.refresh_at(crate::resume::sample())
+    }
+
+    /// [`Self::refresh`] at the given clock sample: `clocks` is
+    /// `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)`.
+    ///
+    /// Sets [`Self::resumed`] from the [`ResumeDetector`], and inside the
+    /// resume window the fault tracker rebases instead of counting
+    /// ([`DeviceManager::refresh_with_resume`]). The old `previous` moves
+    /// to `prior` and the old `verdict_since` to `prior_since`, so the
+    /// Devices6 signal planner sees both sides of the transition.
+    ///
+    /// Only [`Self::refresh`] feeds it real clocks; tests pass synthetic
+    /// ones.
+    pub fn refresh_at(&mut self, clocks: (Duration, Duration)) -> SnapshotDiff {
+        self.resumed = self.resume.observe(clocks.0, clocks.1);
+        self.manager.refresh_with_resume(self.resumed);
         let diff = self.manager.snapshot().diff(&self.previous);
         self.prior = std::mem::replace(&mut self.previous, self.manager.snapshot().clone());
         self.prior_since = self.verdict_since.clone();
@@ -195,6 +218,24 @@ mod tests {
     fn a_new_state_is_not_resumed() {
         let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
         assert!(!State::new(DeviceManager::with_sysfs(sysfs)).resumed);
+    }
+
+    #[test]
+    fn refresh_at_follows_the_resume_window() {
+        let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
+        let mut state = State::new(DeviceManager::with_sysfs(sysfs));
+        let at =
+            |boot: f64, mono: f64| (Duration::from_secs_f64(boot), Duration::from_secs_f64(mono));
+        for ((boot, mono), resumed) in [
+            ((100.0, 100.0), false),
+            ((101.5, 101.5), false),
+            ((163.5, 103.5), true),
+            ((168.5, 108.5), true),
+            ((175.5, 115.5), false),
+        ] {
+            state.refresh_at(at(boot, mono));
+            assert_eq!(state.resumed, resumed, "at ({boot}, {mono})");
+        }
     }
 
     #[test]
