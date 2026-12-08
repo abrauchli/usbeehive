@@ -1132,6 +1132,65 @@ fn a_non_pd_port_publishes_no_pd_contract() {
     assert_eq!(s.status, usbeehive::summary::Status::Charging);
 }
 
+/// The weak charger leaves the battery discharging above its limit while
+/// the ACPI AC adapter reads offline: that is the on-battery warning, not
+/// the limit.
+#[test]
+fn a_weak_charger_the_firmware_does_not_count_as_ac_is_on_battery() {
+    let root = TempRoot::new("lenovo-weak-charger");
+    let r = root.path();
+    lenovo_ucsi_5v_default_power_discharging(r);
+    assert_eq!(
+        Sysfs::with_root(r).power_supplies().mains_online,
+        Some(false)
+    );
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::OnBatteryWithCharger,
+            "on_battery_with_charger".into()
+        )
+    );
+    assert!(port_summary(r).charging.as_ref().unwrap().is_warning);
+}
+
+#[test]
+fn discharging_at_the_limit_on_ac_stays_charge_limit_reached() {
+    // D-19: the same discharge while the AC adapter reads online.
+    let root = TempRoot::new("lenovo-weak-charger-ac");
+    let r = root.path();
+    lenovo_ucsi_5v_default_power_discharging(r);
+    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "1")]);
+    assert_eq!(
+        Sysfs::with_root(r).power_supplies().mains_online,
+        Some(true)
+    );
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::ChargeLimitReached,
+            "charge_limit_reached".into()
+        )
+    );
+}
+
+#[test]
+fn discharging_at_the_limit_without_a_mains_supply_stays_charge_limit_reached() {
+    // No Mains supply published: no fact, no change.
+    let root = TempRoot::new("lenovo-weak-charger-no-ac");
+    let r = root.path();
+    lenovo_ucsi_5v_default_power_discharging(r);
+    std::fs::remove_dir_all(r.join("class/power_supply/AC")).unwrap();
+    assert_eq!(Sysfs::with_root(r).power_supplies().mains_online, None);
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::ChargeLimitReached,
+            "charge_limit_reached".into()
+        )
+    );
+}
+
 #[test]
 fn a_typec_1_5a_or_3_0a_port_reports_its_current_level() {
     for (mode, mw) in [("1.5A", 7_500), ("3.0A", 15_000)] {

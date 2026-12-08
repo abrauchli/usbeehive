@@ -4,5 +4,5 @@
   ⟨dim⟩• ⟨/⟩Data role: device
   ⟨dim⟩• ⟨/⟩Power mode: default
   ⟨dim⟩• ⟨/⟩PD revision: 2.0
-  ⟨green⟩✓ Charge limit reached⟨/⟩
-    ⟨dim⟩The battery is at 81% with a charge limit of 80%; charging pauses at the limit⟨/⟩
+  ⟨yellow⟩⚠ Charger connected but running on battery⟨/⟩
+    ⟨dim⟩The battery is discharging at 81% while a charger is connected⟨/⟩

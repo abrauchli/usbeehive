@@ -108,6 +108,13 @@ pub struct ChargingInputs<'a> {
     /// elapsed: `on_battery_with_charger` is held back meanwhile. One-shot
     /// callers leave it `false` and get the answer at once.
     pub on_battery_pending: bool,
+    /// `true` when the system publishes a `Mains` supply (the ACPI AC
+    /// adapter) and none reads online while this port's own UCSI supply is
+    /// online: the firmware does not count this port's charger as AC power.
+    /// A discharging battery then gets the on-battery warning ahead of
+    /// "Charge limit reached" and "Charging paused". `false`, the default,
+    /// keeps D-19.
+    pub mains_offline: bool,
 }
 
 /// One battery-aware charging rule: given the inputs and the base
@@ -122,9 +129,13 @@ type ChargingRule =
 ///
 /// 1. [`cable_warning_wins`]: a cable warning is the actionable fact.
 /// 2. [`on_battery_with_charger`]: discharging on a charger port with
-///    nothing that explains it (warning).
+///    nothing that explains it (warning). A reached limit or the hold band
+///    explains a discharge only while on AC (D-19): with
+///    [`ChargingInputs::mains_offline`] the warning comes first.
 /// 3. [`battery_explains`]: a hold, a reached limit, a paused charge, a
-///    full battery or a firmware battery-saver explains the charging state.
+///    full battery or a firmware battery-saver explains the charging state
+///    (a reached limit or a paused charge never for a battery discharging
+///    while [`ChargingInputs::mains_offline`]).
 /// 4. Reserved, no code: the CHG-05 charger hold-back rule goes here, below
 ///    the battery codes and above `not_charging` and the base codes (D-15,
 ///    D-16). It adds one entry to this list and, if it needs one, one field
@@ -190,6 +201,14 @@ fn in_hold_band(battery: &BatteryState) -> bool {
     capacity < end && capacity >= low
 }
 
+/// `true` when the battery discharges behind this port's charger while the
+/// firmware reports no AC power ([`ChargingInputs::mains_offline`]). D-19
+/// counts discharging at the limit as the limit only "while on AC", so
+/// neither the limit nor the hold band explains this discharge.
+fn on_battery_without_ac(battery: &BatteryState, inputs: &ChargingInputs<'_>) -> bool {
+    battery.status == BatteryStatus::Discharging && inputs.mains_offline
+}
+
 /// `true` when the battery's charge behaviour keeps it from charging.
 fn holds_charge(battery: &BatteryState) -> bool {
     battery
@@ -228,15 +247,21 @@ fn cable_warning_wins(
 /// no reached limit and no hold band explains it, and the on-battery hold
 /// has elapsed
 /// (or the caller does not hold, like one-shot `usbeehive`).
+///
+/// A reached limit or the hold band explains the discharge only while on AC
+/// (D-19): when the firmware reports no AC power for this port's charger
+/// ([`ChargingInputs::mains_offline`]) they are no exemption. A hold setting
+/// and the pending hold still are.
 fn on_battery_with_charger(
     inputs: &ChargingInputs<'_>,
     _base: Option<&ChargingDiagnostic>,
 ) -> Option<ChargingDiagnostic> {
     let battery = battery_on_charger(inputs)?;
+    let limit_explains =
+        !on_battery_without_ac(battery, inputs) && (at_limit(battery) || in_hold_band(battery));
     if battery.status != BatteryStatus::Discharging
         || holds_charge(battery)
-        || at_limit(battery)
-        || in_hold_band(battery)
+        || limit_explains
         || inputs.on_battery_pending
     {
         return None;
@@ -260,9 +285,13 @@ fn on_battery_with_charger(
 
 /// Rule 3: the battery state explains why the port is not charging. In
 /// order: a charge behaviour that holds charge, a reached limit while
-/// discharging or not charging (D-19), a paused charge in the hold band
-/// below the limit (D-14, D-29), a full battery, and a Long Life charge
-/// type without a numeric threshold.
+/// discharging on AC or not charging (D-19), a paused charge in the hold
+/// band below the limit (D-14, D-29), a full battery, and a Long Life
+/// charge type without a numeric threshold.
+///
+/// A battery discharging while the firmware reports no AC power
+/// ([`ChargingInputs::mains_offline`]) never reads limit or paused, not
+/// even while the on-battery hold is pending.
 fn battery_explains(
     inputs: &ChargingInputs<'_>,
     _base: Option<&ChargingDiagnostic>,
@@ -271,11 +300,16 @@ fn battery_explains(
     if let Some(behaviour) = battery.charge_behaviour.filter(|b| b.holds_charge()) {
         return Some(charging_on_hold(behaviour));
     }
+    let without_ac = on_battery_without_ac(battery, inputs);
     match battery.status {
-        BatteryStatus::Discharging | BatteryStatus::NotCharging if at_limit(battery) => {
+        BatteryStatus::Discharging | BatteryStatus::NotCharging
+            if !without_ac && at_limit(battery) =>
+        {
             Some(charge_limit_reached(battery))
         }
-        BatteryStatus::Discharging | BatteryStatus::NotCharging if in_hold_band(battery) => {
+        BatteryStatus::Discharging | BatteryStatus::NotCharging
+            if !without_ac && in_hold_band(battery) =>
+        {
             Some(charge_paused(battery))
         }
         BatteryStatus::Full => Some(ChargingDiagnostic {
@@ -926,6 +960,85 @@ mod tests {
     fn with_battery(b: &BatteryState) -> ChargingDiagnostic {
         let port = charger_140w();
         ChargingDiagnostic::evaluate_with_battery(&inputs(&port, None, Some(b))).unwrap()
+    }
+
+    /// [`with_battery`] with `mains_offline` and `on_battery_pending` set:
+    /// the port's UCSI supply online while the firmware reports no AC.
+    fn with_mains(b: &BatteryState, mains_offline: bool, pending: bool) -> Option<Bottleneck> {
+        let port = charger_140w();
+        let mut i = inputs(&port, None, Some(b));
+        i.mains_offline = mains_offline;
+        i.on_battery_pending = pending;
+        ChargingDiagnostic::evaluate_with_battery(&i).map(|d| d.bottleneck)
+    }
+
+    /// A battery with the 75-80 % thresholds of the user's Lenovo.
+    fn lenovo_bat(status: BatteryStatus, capacity: u8) -> BatteryState {
+        BatteryState {
+            charge_start_threshold_pct: Some(75),
+            ..bat(status, capacity, Some(80))
+        }
+    }
+
+    #[test]
+    fn discharging_without_ac_is_on_battery_ahead_of_limit_and_paused() {
+        for capacity in [81, 78] {
+            let b = lenovo_bat(BatteryStatus::Discharging, capacity);
+            assert_eq!(
+                with_mains(&b, true, false),
+                Some(Bottleneck::OnBatteryWithCharger),
+                "{capacity}%"
+            );
+            let port = charger_140w();
+            let mut i = inputs(&port, None, Some(&b));
+            i.mains_offline = true;
+            assert!(
+                ChargingDiagnostic::evaluate_with_battery(&i)
+                    .unwrap()
+                    .is_warning
+            );
+        }
+    }
+
+    #[test]
+    fn discharging_on_ac_keeps_limit_and_paused() {
+        // D-19 and WR-01: on AC (or with no Mains fact) the limit and the
+        // hold band still explain a discharge.
+        assert_eq!(
+            with_mains(&lenovo_bat(BatteryStatus::Discharging, 81), false, false),
+            Some(Bottleneck::ChargeLimitReached)
+        );
+        assert_eq!(
+            with_mains(&lenovo_bat(BatteryStatus::Discharging, 78), false, false),
+            Some(Bottleneck::ChargePaused)
+        );
+    }
+
+    #[test]
+    fn not_charging_without_ac_is_still_the_limit() {
+        assert_eq!(
+            with_mains(&lenovo_bat(BatteryStatus::NotCharging, 81), true, false),
+            Some(Bottleneck::ChargeLimitReached)
+        );
+    }
+
+    #[test]
+    fn a_pending_hold_without_ac_reads_neither_limit_nor_on_battery() {
+        let got = with_mains(&lenovo_bat(BatteryStatus::Discharging, 81), true, true);
+        assert_ne!(got, Some(Bottleneck::ChargeLimitReached));
+        assert_ne!(got, Some(Bottleneck::OnBatteryWithCharger));
+    }
+
+    #[test]
+    fn a_holding_charge_behaviour_without_ac_keeps_its_hold_verdict() {
+        let b = BatteryState {
+            charge_behaviour: Some(ChargeBehaviour::InhibitCharge),
+            ..lenovo_bat(BatteryStatus::Discharging, 81)
+        };
+        assert_eq!(
+            with_mains(&b, true, false),
+            Some(Bottleneck::ChargingOnHold)
+        );
     }
 
     #[test]

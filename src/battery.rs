@@ -335,6 +335,12 @@ pub struct PowerSupplies {
     /// adapter online for a USB-C charger too, so an online `Mains` does not
     /// show a second feed.
     pub online_feeds: Vec<String>,
+    /// `Some(true)` if any `Mains` supply (an ACPI AC adapter) is online,
+    /// `Some(false)` if `Mains` supplies are published and none is online,
+    /// `None` if none is published. Unlike [`Self::ac_online`], a USB-C
+    /// charger's own UCSI supply does not count, so `Some(false)` with that
+    /// supply online means the firmware does not count the charger as AC.
+    pub mains_online: Option<bool>,
 }
 
 impl PowerSupplies {

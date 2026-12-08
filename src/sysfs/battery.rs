@@ -96,6 +96,7 @@ impl Sysfs {
         let mut batteries = Vec::new();
         let mut external_online = Vec::new();
         let mut online_feeds = Vec::new();
+        let mut mains_online = None;
         for dir in reader::subdirs(self.power_supply_dir()) {
             let Some(kind) = supply_kind(&dir) else {
                 continue;
@@ -110,6 +111,9 @@ impl Sysfs {
                     let online = reader::read_int(dir.join("online")).is_some_and(|v| v != 0);
                     external_online.push(online);
                     let mains = reader::read_attr(dir.join("type")).as_deref() == Some("Mains");
+                    if mains {
+                        mains_online = Some(mains_online == Some(true) || online);
+                    }
                     if online && !mains {
                         online_feeds.push(name);
                     }
@@ -126,6 +130,7 @@ impl Sysfs {
             batteries,
             ac_online,
             online_feeds,
+            mains_online,
         }
     }
 }

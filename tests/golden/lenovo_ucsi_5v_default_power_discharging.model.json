@@ -36,10 +36,10 @@
     },
     "charging_diag": null,
     "charging": {
-      "bottleneck": "ChargeLimitReached",
-      "summary": "Charge limit reached",
-      "detail": "The battery is at 81% with a charge limit of 80%; charging pauses at the limit",
-      "is_warning": false
+      "bottleneck": "OnBatteryWithCharger",
+      "summary": "Charger connected but running on battery",
+      "detail": "The battery is discharging at 81% while a charger is connected",
+      "is_warning": true
     },
     "data_rate": null,
     "battery": {

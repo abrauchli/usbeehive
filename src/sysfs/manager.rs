@@ -759,6 +759,7 @@ impl DeviceManager {
             thunderbolt_routers: self.sysfs.thunderbolt_routers(),
             battery: supplies.battery_state(),
             online_feeds: supplies.online_feeds,
+            mains_online: supplies.mains_online,
             ucsi_distrusted: self
                 .snapshot
                 .summaries
@@ -843,6 +844,8 @@ struct RawRead {
     battery: Option<BatteryState>,
     /// Online external supplies other than `Mains`.
     online_feeds: Vec<String>,
+    /// Whether a `Mains` supply reads online (`None`: none published).
+    mains_online: Option<bool>,
     /// UCSI readings the previous snapshot distrusted.
     ucsi_distrusted: Vec<(i32, u32)>,
     /// USB Ethernet interfaces, with the last known link maxima carried.
@@ -864,6 +867,7 @@ impl RawRead {
                 names: Some(names),
                 battery: self.battery.as_ref(),
                 online_feeds: &self.online_feeds,
+                mains_online: self.mains_online,
                 on_battery_pending,
                 ucsi_distrusted: &self.ucsi_distrusted,
                 net_adapters: &self.net_adapters,
@@ -994,6 +998,8 @@ struct PowerContext<'a> {
     battery: Option<&'a BatteryState>,
     /// [`BuildContext::online_feeds`].
     online_feeds: &'a [String],
+    /// [`BuildContext::mains_online`].
+    mains_online: Option<bool>,
     /// [`BuildContext::on_battery_pending`].
     on_battery_pending: bool,
     /// [`BuildContext::ucsi_distrusted`].
@@ -1004,7 +1010,8 @@ struct PowerContext<'a> {
 
 /// [`build_summaries`] with the name databases ([`BuildContext::names`]),
 /// the system battery state, the online supplies besides `Mains`
-/// ([`BuildContext::online_feeds`]), the on-battery hold state
+/// ([`BuildContext::online_feeds`]), the `Mains` supply state
+/// ([`BuildContext::mains_online`]), the on-battery hold state
 /// ([`BuildContext::on_battery_pending`]), the UCSI readings the previous
 /// refresh distrusted ([`BuildContext::ucsi_distrusted`]) and the USB
 /// Ethernet interfaces ([`BuildContext::net_adapters`]).
@@ -1021,6 +1028,7 @@ fn build_summaries_ctx(
     let mut ctx = BuildContext::with_topology(&topo)
         .with_battery(power.battery)
         .with_online_feeds(power.online_feeds)
+        .with_mains_online(power.mains_online)
         .with_on_battery_pending(power.on_battery_pending)
         .with_ucsi_distrusted(power.ucsi_distrusted)
         .with_net_adapters(power.net_adapters);

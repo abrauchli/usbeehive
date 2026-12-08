@@ -665,6 +665,10 @@ impl DeviceSummary {
             battery: ctx.battery,
             port_has_charger: s.status == Status::Charging && sinking,
             on_battery_pending: ctx.on_battery_pending,
+            // Both signals, never Mains alone: this port's UCSI supply is
+            // online and every published Mains supply is offline.
+            mains_offline: ctx.mains_online == Some(false)
+                && port.power_supply.as_ref().is_some_and(|p| p.online),
         });
         s.charging = charging;
 

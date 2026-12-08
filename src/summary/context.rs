@@ -53,6 +53,13 @@ pub struct BuildContext<'a> {
     /// port's own UCSI supply is in this list. Empty, the default, knows of
     /// no other feed.
     pub online_feeds: &'a [String],
+    /// Whether a `Mains` supply (the ACPI AC adapter) reads online
+    /// ([`crate::battery::PowerSupplies::mains_online`]): `Some(false)` when
+    /// Mains supplies are published and none is online, `None`, the
+    /// default, when none is published. A Type-C port whose own UCSI supply
+    /// is online while this reads `Some(false)` feeds a charger the firmware
+    /// does not count as AC power.
+    pub mains_online: Option<bool>,
     /// Name databases (system `usb.ids`). `None` names vendors from the
     /// built-in table only.
     pub names: Option<&'a NameDb>,
@@ -107,6 +114,13 @@ impl<'a> BuildContext<'a> {
     /// ([`Self::online_feeds`]).
     pub fn with_online_feeds(mut self, feeds: &'a [String]) -> Self {
         self.online_feeds = feeds;
+        self
+    }
+
+    /// This context with `mains` as the `Mains` supply state
+    /// ([`Self::mains_online`]).
+    pub fn with_mains_online(mut self, mains: Option<bool>) -> Self {
+        self.mains_online = mains;
         self
     }
 }
