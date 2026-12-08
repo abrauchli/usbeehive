@@ -253,22 +253,23 @@ mod tests {
         );
         assert_eq!(f.rows().len(), 2);
         assert_eq!(f.lookup(1, 2, Some(16)), Some("Hex"));
-        // A sign or any non-hex character is no hex number (IN-04).
-        let f = parse(
-            r#"[{"vid":"0x+ff","pid":1,"name":"plus"},
-                {"vid":"0x-1","pid":1,"name":"minus"},
-                {"vid":"0x","pid":1,"name":"empty"},
-                {"vid":"0x1 ","pid":1,"name":"space"},
-                {"vid":"0xff","pid":"0X0a","name":"ok"}]"#,
-        );
-        assert_eq!(f.rows().len(), 1);
-        assert_eq!(f.lookup(0xff, 0x0a, None), Some("ok"));
         assert_eq!(
             f.lookup(1, 2, None),
             None,
             "an xid row matches only that xid"
         );
         assert_eq!(f.lookup(3, 4, None), Some("zero xid"));
+
+        // A sign or any non-hex character is no hex number (IN-04).
+        let signed = parse(
+            r#"[{"vid":"0x+ff","pid":1,"name":"plus"},
+                {"vid":"0x-1","pid":1,"name":"minus"},
+                {"vid":"0x","pid":1,"name":"empty"},
+                {"vid":"0x1 ","pid":1,"name":"space"},
+                {"vid":"0xff","pid":"0X0a","name":"ok"}]"#,
+        );
+        assert_eq!(signed.rows().len(), 1);
+        assert_eq!(signed.lookup(0xff, 0x0a, None), Some("ok"));
 
         let long = format!(
             r#"[{{"vid":1,"pid":1,"name":"{}"}}]"#,
