@@ -26,8 +26,8 @@ const SVID_TB: u16 = 0x8087;
 /// Build the `typec` section of `s`.
 ///
 /// Type-C port entries: `port_number`, `data_role`, `power_role`,
-/// `port_type`, `power_op_mode`, `orientation`, `pd_revision`, and with a
-/// partner `dp_active`, `dp_advertised`, `tb_active`, `tb_advertised`,
+/// `port_type`, `power_op_mode`, `orientation`, `pd_revision` (only with
+/// USB PD in use, [`TypeCPort::uses_usb_pd`]), and with a partner `dp_active`, `dp_advertised`, `tb_active`, `tb_advertised`,
 /// `dp_pin_assignment` and `dp_lanes` (entered DisplayPort mode only),
 /// `usb4_active`, `altmodes`, `partner_ufp_type`, `partner_dfp_type`. USB
 /// device and hub entries with a Billboard capability: `billboard_altmodes`,
@@ -63,7 +63,9 @@ fn port_keys(port: &TypeCPort, ctx: &BuildContext<'_>) -> SectionMap {
     if let Some(t) = orientation_token(&port.orientation) {
         put(&mut map, "orientation", t);
     }
-    if !port.pd_revision.is_empty() {
+    // A port on Type-C current whose partner shows no PD evidence runs no
+    // USB PD: its PD revision would imply a PD link that does not exist.
+    if !port.pd_revision.is_empty() && port.uses_usb_pd() {
         put(&mut map, "pd_revision", port.pd_revision.clone());
     }
     if let Some(partner) = &port.partner {

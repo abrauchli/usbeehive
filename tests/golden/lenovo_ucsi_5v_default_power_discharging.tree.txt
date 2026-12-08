@@ -3,4 +3,3 @@
   ⟨dim⟩• ⟨/⟩Charging in: USB default power ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
   ⟨dim⟩• ⟨/⟩Power mode: default
-  ⟨dim⟩• ⟨/⟩PD revision: 2.0

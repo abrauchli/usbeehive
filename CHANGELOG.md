@@ -209,6 +209,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   charger offers 9 V or more to a battery-powered sink). A port without USB
   PD (`typec.power_op_mode` `default`, `typec_1_5a` or `typec_3_0a`) has no
   contract: it publishes neither the three keys nor `contract_trusted`.
+- A port without USB PD (`power_operation_mode` `default`, `1.5A` or
+  `3.0A`) whose partner shows no Discover Identity or PD node no longer
+  carries the port's PD revision: no `pd_revision` property in the CLI
+  JSON `properties` and no Devices6 `typec.pd_revision`. Devices5 and
+  SnapshotJson keep it.
 - New Devices6 key `battery.charge_start_threshold_pct` (`u`, the kernel's
   `charge_control_start_threshold`: the level below which charging begins),
   absent when the driver does not publish it; the CLI model's `battery`
@@ -935,6 +940,16 @@ section 4 tables):
   "up to 7.5W" or "up to 15W", tagged as the charger's claim. Power
   figures that are not whole watts print with one decimal everywhere, so
   no figure reads "0W".
+
+- **No PD revision without USB PD.** The same port still showed "PD
+  revision: 2.0", the port's own PD support, although no PD runs on the
+  link. A port on Type-C current (`power_operation_mode` `default`, `1.5A`
+  or `3.0A`) whose partner shows no PD identity (no Discover Identity with
+  a non-zero ID Header, no linked PD node) no longer shows its PD revision
+  in the CLI tree and list, the CLI JSON `properties` or Devices6
+  `typec.pd_revision` (`TypeCPort::uses_usb_pd`). PD ports, and ports
+  whose mode is empty or unknown, keep it; Devices5 and SnapshotJson are
+  unchanged.
 
 - **On battery behind a weak charger.** A battery discharging while the
   port's UCSI supply is online and the ACPI AC adapter (every published

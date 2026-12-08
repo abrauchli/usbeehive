@@ -1130,6 +1130,16 @@ fn a_non_pd_port_publishes_no_pd_contract() {
     assert_eq!(s.power.power_in_mw, 0);
     assert_eq!(s.power.contract_mw, 0);
     assert_eq!(s.status, usbeehive::summary::Status::Charging);
+    // The Devices5 input keeps the port's PD revision (Devices5 is frozen);
+    // the CLI and Devices6 hide it because the port runs without USB PD.
+    assert!(
+        s.properties
+            .iter()
+            .any(|(k, v)| k == "pd_revision" && v == "2.0"),
+        "{:?}",
+        s.properties
+    );
+    assert!(!s.typec_port.as_ref().unwrap().uses_usb_pd());
 }
 
 /// The weak charger leaves the battery discharging above its limit while
@@ -1206,6 +1216,7 @@ fn a_typec_1_5a_or_3_0a_port_reports_its_current_level() {
             "{mode}: {:?}",
             s.properties
         );
+        assert!(!s.typec_port.as_ref().unwrap().uses_usb_pd(), "{mode}");
     }
 }
 
@@ -1913,11 +1924,43 @@ mod devices6 {
         let typec: HashMap<String, OwnedValue> =
             HashMap::try_from(port.sections["typec"].try_clone().unwrap()).unwrap();
         assert_eq!(string(&typec["power_op_mode"]), "default");
+        assert!(
+            !typec.contains_key("pd_revision"),
+            "pd_revision published without USB PD: {typec:?}"
+        );
         assert_two_way(&port);
         let src = sources_section(&port);
         assert!(
             !src.keys().any(|k| k.starts_with("power.")),
             "power keys labeled: {src:?}"
+        );
+    }
+
+    #[test]
+    fn a_zeroed_partner_identity_still_hides_the_pd_revision() {
+        // UCSI can publish the identity directory with zeroed VDOs for a
+        // partner that never answered Discover Identity: no PD evidence.
+        let root = TempRoot::new("bat-dbus6-non-pd-zero-identity");
+        let r = root.path();
+        lenovo_ucsi_5v_default_power_discharging(r);
+        let identity = r.join("class/typec/port1-partner/identity");
+        for vdo in ["id_header", "cert_stat", "product"] {
+            write_attr(&identity, vdo, "0x00000000");
+        }
+        // The sysfs reader already reads an all-zero identity as none;
+        // `TypeCPort::uses_usb_pd` also treats a zero ID Header as no
+        // evidence for a port built without the reader.
+        let s = port_summary(r);
+        let partner = s.typec_port.as_ref().unwrap().partner.as_ref().unwrap();
+        assert_eq!(partner.identity, None);
+        assert!(!s.typec_port.as_ref().unwrap().uses_usb_pd());
+        let port = port_entry(r);
+        let typec: HashMap<String, OwnedValue> =
+            HashMap::try_from(port.sections["typec"].try_clone().unwrap()).unwrap();
+        assert_eq!(string(&typec["power_op_mode"]), "default");
+        assert!(
+            !typec.contains_key("pd_revision"),
+            "pd_revision published without USB PD: {typec:?}"
         );
     }
 

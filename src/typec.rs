@@ -280,6 +280,31 @@ impl TypeCPort {
             _ => None,
         }
     }
+
+    /// Whether the port may run USB PD, so its PD-only facts (the port's PD
+    /// revision, a PD contract) mean something.
+    ///
+    /// False only when the port runs on Type-C current ([`typec_current`]
+    /// is `Some`: `power_operation_mode` `default`, `1.5A` or `3.0A`) and
+    /// the partner shows no PD evidence: neither a Discover Identity whose
+    /// ID Header VDO is non-zero nor a linked `usb_power_delivery` node. No
+    /// partner counts as no evidence. An all-zero identity counts as none,
+    /// since the kernel (UCSI) can publish the identity directory with
+    /// zeroed VDOs for a partner that never answered Discover Identity. An
+    /// empty or unknown mode keeps `true`: non-PD is not proven then.
+    ///
+    /// [`typec_current`]: TypeCPort::typec_current
+    pub fn uses_usb_pd(&self) -> bool {
+        if self.typec_current().is_none() {
+            return true;
+        }
+        self.partner.as_ref().is_some_and(|p| {
+            !p.pd_name.is_empty()
+                || p.identity
+                    .as_ref()
+                    .is_some_and(|id| id.vdos.first().is_some_and(|&h| h != 0))
+        })
+    }
 }
 
 /// The current a Type-C source advertises through its Rp pull-up when no
@@ -345,6 +370,52 @@ mod tests {
         assert_eq!(TypeCCurrent::Default.power_mw(), None);
         assert_eq!(TypeCCurrent::Current1_5A.power_mw(), Some(7_500));
         assert_eq!(TypeCCurrent::Current3_0A.power_mw(), Some(15_000));
+    }
+
+    #[test]
+    fn uses_usb_pd_is_false_only_on_type_c_current_without_partner_pd_evidence() {
+        let port = |mode: &str, partner: Option<TypeCPartner>| TypeCPort {
+            power_op_mode: mode.into(),
+            partner,
+            ..Default::default()
+        };
+        let identity = |vdos: Vec<u32>| TypeCPartner {
+            identity: Some(TypeCIdentity {
+                vdos,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for mode in ["usb_power_delivery", "", "unknown"] {
+            assert!(port(mode, None).uses_usb_pd(), "{mode:?}");
+        }
+        for mode in ["default", "1.5A", "3.0A"] {
+            assert!(!port(mode, None).uses_usb_pd(), "{mode:?}, no partner");
+            assert!(
+                !port(mode, Some(TypeCPartner::default())).uses_usb_pd(),
+                "{mode:?}, partner without identity"
+            );
+            assert!(
+                !port(mode, Some(identity(vec![0, 0, 0]))).uses_usb_pd(),
+                "{mode:?}, zeroed identity"
+            );
+            assert!(
+                !port(mode, Some(identity(Vec::new()))).uses_usb_pd(),
+                "{mode:?}, identity without VDOs"
+            );
+            assert!(
+                port(mode, Some(identity(vec![0x1800_05ac, 0, 0]))).uses_usb_pd(),
+                "{mode:?}, non-zero ID Header"
+            );
+            let linked = TypeCPartner {
+                pd_name: "pd1".into(),
+                ..Default::default()
+            };
+            assert!(
+                port(mode, Some(linked)).uses_usb_pd(),
+                "{mode:?}, linked PD node"
+            );
+        }
     }
 
     #[test]

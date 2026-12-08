@@ -1071,7 +1071,7 @@ section 3; enum columns point at the table in section 4.
 | `typec.port_type` | `s` | enum 4.16 | 1 | Phase 3 (WIRE-04) | existing | `power.power_role` input (not published raw) | No `port_type` attribute |
 | `typec.power_op_mode` | `s` | enum 4.17 | 1 | Phase 3 (WIRE-04) | existing | `power_mode` | No `power_operation_mode` attribute |
 | `typec.orientation` | `s` | enum 4.18 | 1 | Phase 3 (WIRE-04) | existing | `plug_orientation` | Kernel says `unknown`, or nothing attached |
-| `typec.pd_revision` | `s` | `"2.0"`, `"3.0"`, `"3.1"` | 1 | Phase 3 (WIRE-04) | existing | `pd_revision` | Attribute empty |
+| `typec.pd_revision` | `s` | `"2.0"`, `"3.0"`, `"3.1"` | 1 | Phase 3 (WIRE-04) | existing | `pd_revision` | Attribute empty, or no USB PD in use (`power_op_mode` `default`, `typec_1_5a` or `typec_3_0a` and the partner shows no Discover Identity or PD node) |
 | `typec.dp_active` | `b` | DisplayPort altmode active (FIX-08) | 1 | Phase 3 (WIRE-04); value Phase 1 (FIX-08) | existing | `transport.dp_altmode` | No partner |
 | `typec.dp_advertised` | `b` | partner advertises DisplayPort | 1 | Phase 3 (WIRE-04); key Phase 1 (FIX-08) | existing | `transport.dp_advertised` | No partner |
 | `typec.tb_active` | `b` | Thunderbolt altmode active (FIX-08) | 1 | Phase 3 (WIRE-04); value Phase 1 (FIX-08) | existing | `transport.tb` | No partner |

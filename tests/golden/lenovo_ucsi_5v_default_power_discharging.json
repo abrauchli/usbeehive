@@ -28,10 +28,6 @@
       [
         "power_mode",
         "default"
-      ],
-      [
-        "pd_revision",
-        "2.0"
       ]
     ],
     "sources": {

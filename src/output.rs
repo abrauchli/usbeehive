@@ -445,7 +445,7 @@ fn print_text_iter<W: Write>(
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
-            if !graded_elsewhere(dev, key) {
+            if !hidden_property(dev, key) {
                 write_property(w, key, value, property_source(&sources, key))?;
             }
         }
@@ -644,7 +644,7 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     let sources = sources_for(dev);
     write_power_lines(w, &dev.power, &sources, sinking_typec_level(dev))?;
     for (key, value) in &dev.properties {
-        if !graded_elsewhere(dev, key) {
+        if !hidden_property(dev, key) {
             write_property(w, key, value, property_source(&sources, key))?;
         }
     }
@@ -656,6 +656,22 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
         write_data_link(w, v)?;
     }
     Ok(())
+}
+
+/// Property keys that only mean something with USB PD in use.
+const PD_ONLY_KEYS: &[&str] = &["pd_revision", "pd_contract"];
+
+/// True for a property the CLI text and JSON views leave out: one shown
+/// graded elsewhere ([`graded_elsewhere`]), or a PD-only key
+/// ([`PD_ONLY_KEYS`]) on a Type-C port that runs without USB PD
+/// (`TypeCPort::uses_usb_pd`). Both stay in `properties` for Devices5.
+fn hidden_property(dev: &DeviceSummary, key: &str) -> bool {
+    graded_elsewhere(dev, key) || (PD_ONLY_KEYS.contains(&key) && !may_use_usb_pd(dev))
+}
+
+/// False only for a Type-C port that runs without USB PD.
+fn may_use_usb_pd(dev: &DeviceSummary) -> bool {
+    dev.typec_port.as_ref().is_none_or(|p| p.uses_usb_pd())
 }
 
 /// `true` when the Devices5 property `key` of `dev` is shown by the graded
@@ -1277,7 +1293,7 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         Value::Array(
             dev.properties
                 .iter()
-                .filter(|(k, _)| !graded_elsewhere(dev, k))
+                .filter(|(k, _)| !hidden_property(dev, k))
                 .map(|(k, v)| {
                     Value::Array(vec![Value::String(k.clone()), Value::String(v.clone())])
                 })
