@@ -1,0 +1,11 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Apple — USB Peripheral
+  ⟨dim⟩• ⟨/⟩VID:PID 05ac:0000
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩DisplayPort altmode⟨/⟩
+  ⟨dim⟩• ⟨/⟩DisplayPort lanes: 2
+  ⟨dim⟩• ⟨/⟩DisplayPort pin assignment: d
+

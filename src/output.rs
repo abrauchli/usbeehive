@@ -86,6 +86,9 @@ fn property_label(key: &str) -> String {
         "usb_altmode_svids" => "Alt-mode SVIDs".into(),
         "usb_altmode_state" => "Alt-mode state".into(),
         "usb_altmode_failure" => "Alt-mode failure".into(),
+        // DisplayPort altmode lane count and pin assignment (LINK-09).
+        "transport.dp_lanes" => "DisplayPort lanes".into(),
+        "transport.dp_pin_assignment" => "DisplayPort pin assignment".into(),
         // Physical connector / port.
         "port.id" => "Port".into(),
         "port.peer_id" => "Companion port".into(),
@@ -744,6 +747,14 @@ mod tests {
         let mut buf = Vec::new();
         write_property(&mut buf, key, value).unwrap();
         String::from_utf8(buf).unwrap()
+    }
+
+    #[test]
+    fn dp_lane_properties_render_with_values() {
+        let out = render_property_string("transport.dp_lanes", "2");
+        assert!(out.contains("DisplayPort lanes: 2"), "{out}");
+        let out = render_property_string("transport.dp_pin_assignment", "d");
+        assert!(out.contains("DisplayPort pin assignment: d"), "{out}");
     }
 
     #[test]

@@ -214,6 +214,22 @@ impl DeviceSummary {
                     s.properties.push((advertised_key.into(), "true".into()));
                 }
             }
+            // DisplayPort lanes (LINK-09): only from an entered, configured
+            // DP altmode; the pin token also when the pin has no lane count.
+            let entered = partner
+                .altmodes
+                .iter()
+                .find_map(|a| a.dp_entered_pin().map(|pin| (a, pin)));
+            if let Some((dp, pin)) = entered {
+                if let Some(lanes) = dp.dp_lanes() {
+                    s.properties
+                        .push(("transport.dp_lanes".into(), lanes.to_string()));
+                }
+                s.properties.push((
+                    "transport.dp_pin_assignment".into(),
+                    crate::typec::dp_pin_token(pin).into(),
+                ));
+            }
         }
 
         if let Some(c) = &s.cable {
@@ -518,6 +534,7 @@ mod tests {
                         svid,
                         mode: 1,
                         active,
+                        ..Default::default()
                     })
                     .collect(),
                 ..Default::default()
@@ -569,6 +586,60 @@ mod tests {
         assert!(transport_keys_for(&[]).is_empty());
         // Unknown SVIDs map to nothing either.
         assert!(transport_keys_for(&[(0x1234, true)]).is_empty());
+    }
+
+    /// Transport properties of a port whose only partner altmode is one DP
+    /// mode with these facts.
+    fn dp_transport_props(active: bool, pin: &str, configuration: &str) -> Vec<(String, String)> {
+        use crate::typec::{TypeCAltMode, TypeCPartner};
+        let port = TypeCPort {
+            port_number: 0,
+            partner: Some(TypeCPartner {
+                altmodes: vec![TypeCAltMode {
+                    svid: 0xFF01,
+                    mode: 1,
+                    active,
+                    dp_pin_assignment: Some(pin.into()),
+                    dp_configuration: Some(configuration.into()),
+                    dp_hpd: Some(true),
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        DeviceSummary::from_typec_port(&port, None, None, None)
+            .properties
+            .into_iter()
+            .filter(|(k, _)| k.starts_with("transport."))
+            .collect()
+    }
+
+    #[test]
+    fn transport_dp_lanes_for_entered_pin_d() {
+        let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            dp_transport_props(true, "D", "source"),
+            vec![
+                kv("transport.dp_altmode", "true"),
+                kv("transport.dp_lanes", "2"),
+                kv("transport.dp_pin_assignment", "d"),
+            ]
+        );
+    }
+
+    #[test]
+    fn transport_dp_lanes_absent_when_advertised_or_unconfigured() {
+        let keys = |props: Vec<(String, String)>| -> Vec<String> {
+            props.into_iter().map(|(k, _)| k).collect()
+        };
+        assert_eq!(
+            keys(dp_transport_props(false, "D", "source")),
+            vec!["transport.dp_advertised"]
+        );
+        assert_eq!(
+            keys(dp_transport_props(true, "C", "USB")),
+            vec!["transport.dp_altmode"]
+        );
     }
 
     #[test]

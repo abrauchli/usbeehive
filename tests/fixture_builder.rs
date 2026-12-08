@@ -343,6 +343,33 @@ pub fn write_partner_altmode(
     write_attr(&dir, "active", if active { "yes" } else { "no" });
 }
 
+/// Helper: write the `displayport/` attribute group of a partner DisplayPort
+/// altmode the way the kernel lays it out:
+/// `<port>-partner/<port>-partner.<index>/displayport/` holding
+/// `pin_assignment` and `configuration` (the active choice bracketed, e.g.
+/// `C [D]`, `USB [source] sink`) and, when given, `hpd` (`1`/`0`). See the
+/// kernel's Documentation/ABI/testing/sysfs-driver-typec-displayport.
+/// Pair it with [`write_partner_altmode`] for SVID `0xFF01` at the same index.
+pub fn write_partner_dp(
+    root: &Path,
+    port_name: &str,
+    index: u32,
+    pin_assignment: &str,
+    configuration: &str,
+    hpd: Option<&str>,
+) {
+    let dir = root
+        .join("class/typec")
+        .join(format!("{port_name}-partner"))
+        .join(format!("{port_name}-partner.{index}"))
+        .join("displayport");
+    write_attr(&dir, "pin_assignment", pin_assignment);
+    write_attr(&dir, "configuration", configuration);
+    if let Some(hpd) = hpd {
+        write_attr(&dir, "hpd", hpd);
+    }
+}
+
 /// Helper: write a Type-C partner directory with optional VDOs.
 pub fn write_typec_partner(root: &Path, port_name: &str, partner_type: &str, vdos: &[(&str, u32)]) {
     let dir = root

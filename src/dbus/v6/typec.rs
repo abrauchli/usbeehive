@@ -352,11 +352,13 @@ mod tests {
                     svid: SVID_DP,
                     mode: 1,
                     active: true,
+                    ..Default::default()
                 },
                 TypeCAltMode {
                     svid: SVID_TB,
                     mode: 1,
                     active: false,
+                    ..Default::default()
                 },
             ],
             // UFP peripheral (2 << 27), DFP power brick (3 << 23).

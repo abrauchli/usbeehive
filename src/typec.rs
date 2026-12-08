@@ -40,6 +40,71 @@ pub struct TypeCAltMode {
     /// The kernel's entered state (`active` attribute, `yes`/`no`): `true`
     /// when the mode has been entered, `false` when it is only advertised.
     pub active: bool,
+    /// Bracketed choice of the DisplayPort altmode's
+    /// `displayport/pin_assignment` attribute (e.g. `D` for `C [D]`).
+    /// Read only for SVID `0xFF01`; see the kernel's
+    /// `Documentation/ABI/testing/sysfs-driver-typec-displayport`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dp_pin_assignment: Option<String>,
+    /// Bracketed choice of `displayport/configuration`: `USB` (not
+    /// configured for DisplayPort), `source` or `sink`. Read only for SVID
+    /// `0xFF01`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dp_configuration: Option<String>,
+    /// `displayport/hpd`: the DisplayPort hot-plug-detect state
+    /// (`true` when a sink is detected). Read only for SVID `0xFF01`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dp_hpd: Option<bool>,
+}
+
+impl TypeCAltMode {
+    /// The bracketed DisplayPort pin assignment of an **entered and
+    /// configured** DisplayPort altmode, else `None`.
+    ///
+    /// Some only when the SVID is `0xFF01`, the mode is active, the
+    /// `displayport/configuration` bracket is present and not `USB`
+    /// (ASCII case-insensitive), and a pin is bracketed. The kernel ABI
+    /// (`Documentation/ABI/testing/sysfs-driver-typec-displayport`) lets a
+    /// pin be chosen before the connector is configured, so the pin bracket
+    /// alone is not enough; an unreadable `configuration` gives `None`.
+    pub fn dp_entered_pin(&self) -> Option<&str> {
+        if self.svid != 0xFF01 || !self.active {
+            return None;
+        }
+        let configuration = self.dp_configuration.as_deref()?;
+        if configuration.eq_ignore_ascii_case("usb") {
+            return None;
+        }
+        self.dp_pin_assignment.as_deref()
+    }
+
+    /// DisplayPort lane count of an entered, configured DisplayPort
+    /// altmode: pin assignment C or E gives 4 lanes, D gives 2 (the other
+    /// two SuperSpeed pairs stay with USB data). Pins A, B and F are
+    /// deprecated in the kernel ABI and give `None`, as does any mode
+    /// [`dp_entered_pin`](Self::dp_entered_pin) rejects.
+    pub fn dp_lanes(&self) -> Option<u32> {
+        match self.dp_entered_pin()? {
+            "C" | "E" => Some(4),
+            "D" => Some(2),
+            _ => None,
+        }
+    }
+}
+
+/// Devices6 / summary token for a DisplayPort pin assignment (spec table
+/// 4.40): `A`..`F` map to `a`..`f`; anything else, lowercase input
+/// included, is `unknown`. Never returns the raw kernel string.
+pub fn dp_pin_token(pin: &str) -> &'static str {
+    match pin {
+        "A" => "a",
+        "B" => "b",
+        "C" => "c",
+        "D" => "d",
+        "E" => "e",
+        "F" => "f",
+        _ => "unknown",
+    }
 }
 
 /// Snapshot of a Type-C **partner** device attached to a port.
@@ -214,6 +279,71 @@ mod tests {
         assert_eq!(bracketed("[source] sink"), "source");
         assert_eq!(bracketed("plain"), "plain");
         assert_eq!(bracketed(""), "");
+    }
+
+    fn dp_mode(pin: Option<&str>, configuration: Option<&str>) -> TypeCAltMode {
+        TypeCAltMode {
+            svid: 0xFF01,
+            mode: 1,
+            active: true,
+            dp_pin_assignment: pin.map(str::to_string),
+            dp_configuration: configuration.map(str::to_string),
+            dp_hpd: None,
+        }
+    }
+
+    #[test]
+    fn dp_lanes_by_pin() {
+        let lanes = |pin| dp_mode(Some(pin), Some("source")).dp_lanes();
+        assert_eq!(lanes("C"), Some(4));
+        assert_eq!(lanes("E"), Some(4));
+        assert_eq!(lanes("D"), Some(2));
+        assert_eq!(lanes("A"), None);
+        assert_eq!(lanes("B"), None);
+        assert_eq!(lanes("F"), None);
+    }
+
+    #[test]
+    fn dp_lanes_none_unless_entered_and_configured() {
+        let mut m = dp_mode(Some("C"), Some("source"));
+        m.active = false;
+        assert_eq!(m.dp_lanes(), None);
+        assert_eq!(dp_mode(Some("C"), Some("USB")).dp_lanes(), None);
+        assert_eq!(dp_mode(Some("C"), Some("usb")).dp_lanes(), None);
+        assert_eq!(dp_mode(Some("C"), None).dp_lanes(), None);
+        assert_eq!(dp_mode(None, Some("source")).dp_lanes(), None);
+        let mut tb = dp_mode(Some("C"), Some("source"));
+        tb.svid = 0x8087;
+        assert_eq!(tb.dp_lanes(), None);
+        assert_eq!(dp_mode(Some("D"), Some("sink")).dp_lanes(), Some(2));
+    }
+
+    #[test]
+    fn dp_entered_pin_reports_pins_without_lanes() {
+        assert_eq!(
+            dp_mode(Some("A"), Some("source")).dp_entered_pin(),
+            Some("A")
+        );
+        let mut unentered = dp_mode(Some("A"), Some("source"));
+        unentered.active = false;
+        assert_eq!(unentered.dp_entered_pin(), None);
+    }
+
+    #[test]
+    fn dp_pin_token_maps_table_4_40() {
+        for (pin, token) in [
+            ("A", "a"),
+            ("B", "b"),
+            ("C", "c"),
+            ("D", "d"),
+            ("E", "e"),
+            ("F", "f"),
+        ] {
+            assert_eq!(dp_pin_token(pin), token);
+        }
+        assert_eq!(dp_pin_token("G"), "unknown");
+        assert_eq!(dp_pin_token(""), "unknown");
+        assert_eq!(dp_pin_token("c"), "unknown");
     }
 
     #[test]

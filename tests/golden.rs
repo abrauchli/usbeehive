@@ -102,6 +102,7 @@ const SCENARIOS: &[&str] = &[
     "dfp_host_partner",
     "power_brick_partner",
     "altmode_dp_active_tb_advertised",
+    "dp_altmode_pin_d_two_lanes",
     "hostile_strings",
 ];
 
@@ -986,6 +987,29 @@ fn altmode_dp_active_tb_advertised() {
     write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
     write_partner_altmode(r, "port0", 1, 0x8087, 1, false);
     render_scenario("altmode_dp_active_tb_advertised", r, false);
+}
+
+/// A USB-C dock or adapter that keeps USB 3 data next to DisplayPort, so it
+/// picks pin assignment D: two DisplayPort lanes, the other two SuperSpeed
+/// pairs stay with USB (LINK-09).
+#[test]
+fn dp_altmode_pin_d_two_lanes() {
+    let root = TempRoot::new("golden-dp_altmode_pin_d_two_lanes");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", UFP_PERIPHERAL | MODAL_OPERATION | APPLE_VID),
+            ("cert_stat", 0),
+            ("product", 0),
+        ],
+    );
+    write_partner_altmode(r, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(r, "port0", 0, "C [D]", "USB [source] sink", Some("1"));
+    render_scenario("dp_altmode_pin_d_two_lanes", r, false);
 }
 
 /// A malicious USB device whose descriptor strings carry an OSC title escape,
