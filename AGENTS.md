@@ -33,6 +33,8 @@ usbeehive/
 │   ├── thunderbolt.rs                  # Thunderbolt / USB4 types   ← always
 │   ├── topology.rs                     # Topology: hub chains, hub depth, joins ← always
 │   ├── verdict.rs                      # verdict envelope, Family, PRODUCERS ← always
+│   ├── net.rs                          # NetAdapter, pick_for_usb, refresh timer ← always
+│   ├── net/ethtool.rs                  # pure genetlink LINKMODES codec ← always
 │   ├── summary/                        # DeviceSummary              ← always
 │   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
 │   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
@@ -41,6 +43,8 @@ usbeehive/
 │   ├── sysfs/                          ← #[cfg(feature = "sysfs")]
 │   │   ├── mod.rs / reader.rs          # Sysfs handle + read helpers
 │   │   ├── usb.rs / typec.rs / power.rs / thunderbolt.rs # impl Sysfs::*
+│   │   ├── net.rs                      # Sysfs::usb_net_adapters (class/net)
+│   │   ├── ethtool.rs                  # rustix netlink probe ← #[cfg(feature = "ethtool")]
 │   │   ├── manager.rs                  # DeviceManager + Snapshot + SnapshotDiff
 │   │   ├── capture.rs                  # --capture-sysfs walker
 │   │   └── error.rs                    # Error / Result
@@ -50,13 +54,14 @@ usbeehive/
 │   │   ├── state.rs                    # State shared by both interfaces
 │   │   ├── v5.rs                       # org.usbeehive.Devices5 (deprecated, frozen)
 │   │   ├── v6.rs                       # org.usbeehive.Devices6, SECTION_BUILDERS, FEATURES
-│   │   ├── v6/                         # one file per Devices6 section
+│   │   ├── v6/                         # one file per Devices6 section (network.rs, …)
 │   │   └── emit.rs                     # pure signal planning + send
 │   └── bin/usbeehived.rs               # D-Bus daemon  ← gated on `dbus`
 ├── tests/
 │   ├── fixture_builder.rs              # programmatic sysfs-tree builder
 │   ├── usb_enumeration.rs              # gated on `sysfs`
 │   ├── typec_pd_scenarios.rs           # gated on `sysfs`
+│   ├── net_adapters.rs                 # gated on `sysfs` (USB Ethernet join)
 │   ├── cli_smoke.rs                    # gated on `cli`
 │   ├── capture.rs                      # gated on `cli` (capture round trip)
 │   ├── golden.rs + golden/             # gated on `cli` (byte-for-byte output)
@@ -76,6 +81,7 @@ usbeehive/
 | `sysfs` | yes | `std::fs` | `/sys` enumeration, `Sysfs`, `DeviceManager` |
 | `watch` | yes | `udev`, `libc` | libudev hotplug (`Watcher`, `run_loop`) — implies `sysfs` |
 | `cli` | yes | `clap`, `serde_json` | `usbeehive` binary — implies `sysfs` |
+| `ethtool` | no | `rustix` (`net`) | Each USB Ethernet adapter's link modes over generic netlink, no root (`adapter_max_mbps`, `below_adapter_maximum`); live `/sys` only — implies `sysfs` |
 | `dbus` | no | `zbus`, `serde_json` | `usbeehive::dbus` module + `usbeehived` daemon publishing `org.usbeehive.Devices6` and the deprecated, frozen `org.usbeehive.Devices5` on one path — implies `watch` |
 
 `watch` and `cli` both transitively enable `sysfs`; `dbus` enables `watch`
@@ -177,7 +183,7 @@ Manual smoke tests:
 
 1. Build the desired tree with `tests/fixture_builder.rs` helpers
    (`UsbDeviceFixture`, `write_typec_port`, `write_typec_cable`,
-   `write_pd_port`).
+   `write_pd_port`, `write_usb_netdev`).
 2. Construct a `DeviceManager::with_sysfs(Sysfs::with_root(path))`.
 3. Assert against `mgr.snapshot()` — `usb_devices`, `typec_ports`,
    `pd_ports`, or the rendered `summaries`.
@@ -230,6 +236,8 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext` |
 | `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
 | `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
+| `src/net.rs` + `src/net/ethtool.rs` | `NetAdapter` model, adapter pick, daemon refresh interval; pure genetlink link-mode codec |
+| `src/sysfs/net.rs` + `src/sysfs/ethtool.rs` | `Sysfs::usb_net_adapters` (`/sys/class/net` join to USB); the `ethtool` socket probe, run only when `Sysfs::is_live` |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
 | `src/sysfs/manager.rs` | `DeviceManager` + `Snapshot` |
 | `src/sysfs/capture.rs` | `Sysfs::capture_into` — whitelisted, serial-free copy of a sysfs tree (`--capture-sysfs`) |
@@ -264,6 +272,7 @@ cargo clippy --all-targets --all-features -- -D warnings  # also lint the dbus/d
 cargo test                                         # full suite (includes the golden tests)
 cargo test --no-default-features                   # pure-decoder build
 cargo test --no-default-features --features dbus   # daemon + DeviceChanged signal paths
+cargo test --features ethtool                      # link-mode probe + goldens unchanged with it
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus/ (CI: docs)
 cargo +1.85 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
