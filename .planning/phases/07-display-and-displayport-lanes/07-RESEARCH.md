@@ -628,7 +628,7 @@ impl Sysfs {
 | A6 | DP 2.x UHBR over 2 lanes could carry modes the HBR3 threshold flags | Verdict | `adapter_limit` hedged; UHBR alt mode is rare today |
 | A7 | No existing Rust EDID crate ports DisplayID/CTA tables faithfully | Alternatives | Irrelevant: D-03 locks the port |
 
-## Open Questions
+## Open Questions (RESOLVED: 1-3 by CONTEXT amendments D-05a, D-13a and the not_live token; 4 by leaving WatchConfig alone and adding --features drm to CI and the gate)
 
 1. **Top-mode rule (conflicts with locked D-05).**
    - What we know: D-05 and upstream's chain both pick a scaler-accepted VIC (3840x2160@60) on this host's 3440x1440 ultrawide; upstream relies on macOS's node list to drop it, which Linux lacks.
