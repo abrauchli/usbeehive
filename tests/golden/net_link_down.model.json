@@ -1,0 +1,191 @@
+[
+  {
+    "category": "UsbDevice",
+    "device_class": "NetworkWired",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB 10/100/1G/2.5G LAN",
+    "subtitle": "Realtek · Vendor Specific",
+    "icon": "network-wired",
+    "vendor": "Realtek",
+    "product": "USB 10/100/1G/2.5G LAN",
+    "vendor_id": 3034,
+    "product_id": 33110,
+    "primary_driver": "r8152",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "288"
+      ],
+      [
+        "transport.usb3",
+        "true"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "5000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed 5 Gbps"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "AtCapability"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "net.ifname",
+        "enp0s20f0u3"
+      ],
+      [
+        "net.carrier",
+        "false"
+      ],
+      [
+        "net.operstate",
+        "down"
+      ],
+      [
+        "net.rx_errors",
+        "0"
+      ],
+      [
+        "net.tx_errors",
+        "0"
+      ]
+    ],
+    "link_speed_mbps": 5000,
+    "usb_version": "3.2",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": {
+      "verdict": "AtCapability",
+      "negotiated_mbps": 5000,
+      "capable_mbps": 5000,
+      "functional_floor_mbps": 480,
+      "capable_gen": "",
+      "summary": "Running at its full 5 Gbps capability",
+      "detail": "",
+      "is_warning": false,
+      "culprit": "none"
+    },
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/3-1",
+      "bus_port": "3-1",
+      "vendor_id": 3034,
+      "product_id": 33110,
+      "manufacturer": "Realtek",
+      "product": "USB 10/100/1G/2.5G LAN",
+      "serial": "",
+      "version": "3.20",
+      "speed": 5000,
+      "max_power_ma": 288,
+      "device_class": 0,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 3,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 255,
+          "sub_class": 255,
+          "protocol": 0,
+          "driver": "r8152"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": {
+        "num_device_caps": 2,
+        "total_length": 22,
+        "capabilities": [
+          {
+            "kind": "Usb2Extension",
+            "bm_attributes": 6,
+            "lpm": true,
+            "besl": true,
+            "baseline_besl_valid": false,
+            "deep_besl_valid": false,
+            "baseline_besl": 0,
+            "deep_besl": 0
+          },
+          {
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "functionality_support": 2,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          }
+        ],
+        "truncated": false
+      },
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "00",
+        "bMaxPower": "288mA",
+        "bNumInterfaces": "1",
+        "busnum": "3",
+        "devnum": "2",
+        "idProduct": "8156",
+        "idVendor": "0bda",
+        "manufacturer": "Realtek",
+        "product": "USB 10/100/1G/2.5G LAN",
+        "removable": "removable",
+        "speed": "5000",
+        "version": "3.20"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null,
+    "network": {
+      "ifname": "enp0s20f0u3",
+      "usb_bus_port": "3-1",
+      "speed_mbps": null,
+      "duplex": null,
+      "carrier": false,
+      "operstate": "down",
+      "rx_errors": 0,
+      "tx_errors": 0,
+      "adapter_max_mbps": null,
+      "advertised_max_mbps": null
+    }
+  }
+]

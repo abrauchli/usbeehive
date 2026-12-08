@@ -1,0 +1,109 @@
+[
+  {
+    "category": "UsbDevice",
+    "device_class": "Mouse",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB Optical Mouse",
+    "subtitle": "Logitech · HID",
+    "icon": "input-mouse",
+    "vendor": "Logitech",
+    "product": "USB Optical Mouse",
+    "vendor_id": 1133,
+    "product_id": 49271,
+    "primary_driver": "usbhid",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "link_speed_mbps": 12,
+    "usb_version": "2.0",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1",
+      "bus_port": "1-1",
+      "vendor_id": 1133,
+      "product_id": 49271,
+      "manufacturer": "Logitech",
+      "product": "USB Optical Mouse",
+      "serial": "",
+      "version": "2.00",
+      "speed": 12,
+      "max_power_ma": 100,
+      "device_class": 0,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 3,
+          "sub_class": 1,
+          "protocol": 2,
+          "driver": "usbhid"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "00",
+        "bMaxPower": "100mA",
+        "bNumInterfaces": "1",
+        "busnum": "1",
+        "devnum": "2",
+        "idProduct": "c077",
+        "idVendor": "046d",
+        "manufacturer": "Logitech",
+        "product": "USB Optical Mouse",
+        "removable": "removable",
+        "speed": "12",
+        "version": "2.00"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  }
+]

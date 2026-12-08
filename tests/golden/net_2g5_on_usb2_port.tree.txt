@@ -1,0 +1,4 @@
+⟨green⟩● usb2⟨/⟩  ⟨dim⟩USB 2.0 root⟨/⟩
+⟨green⟩└─ USB 10/100/1G/2.5G LAN⟨/⟩  ⟨dim⟩(enp0s20f0u1: 2.5 Gbps Ethernet)⟨/⟩
+
+⟨dim⟩Link:⟨/⟩  ⟨bright-magenta⟩●⟨/⟩ ⟨dim⟩40G⟨/⟩  ⟨magenta⟩●⟨/⟩ ⟨dim⟩20G⟨/⟩  ⟨bright-blue⟩●⟨/⟩ ⟨dim⟩10G⟨/⟩  ⟨cyan⟩●⟨/⟩ ⟨dim⟩5G⟨/⟩  ⟨green⟩●⟨/⟩ ⟨dim⟩480M⟨/⟩  ⟨yellow⟩●⟨/⟩ ⟨dim⟩12M⟨/⟩  ⟨gray⟩●⟨/⟩ ⟨dim⟩1.5M⟨/⟩   ⟨dim⟩⟨italic⟩italic⟨/⟩⟨dim⟩ = hub⟨/⟩

@@ -1,0 +1,261 @@
+[
+  {
+    "category": "hub",
+    "deviceClass": "Hub",
+    "deviceSubclass": "",
+    "headline": "4-Port USB 2.0 Hub",
+    "icon": "network-wired",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "hub",
+    "product": "4-Port USB 2.0 Hub",
+    "productId": "0x5411",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "port.id",
+        "usb2-port1"
+      ],
+      [
+        "port.peer_id",
+        "usb3-port1"
+      ],
+      [
+        "port.peer_state",
+        "not attached"
+      ],
+      [
+        "port.connect_type",
+        "hotplug"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "hub.ports_total",
+        "4"
+      ],
+      [
+        "hub.ports_used",
+        "1"
+      ],
+      [
+        "hub.power_committed_ma",
+        "248"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Realtek · Hub",
+    "usb": {
+      "bus": 2,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Hub",
+          "driver": "hub"
+        }
+      ],
+      "isHub": true,
+      "manufacturer": "Generic",
+      "maxPowerMA": 0,
+      "product": "4-Port USB 2.0 Hub",
+      "productId": "0x5411",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x0bda",
+      "version": "2.10"
+    },
+    "usbVersion": "2.1",
+    "vendor": "Generic",
+    "vendorId": "0x0bda"
+  },
+  {
+    "category": "usb",
+    "dataRate": {
+      "capable_gen": "",
+      "capable_mbps": 5000,
+      "culprit": "hub",
+      "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
+      "functional_floor_mbps": 480,
+      "is_warning": false,
+      "limiting_hub_id": "usb:2-1",
+      "limiting_hub_mbps": 480,
+      "negotiated_mbps": 480,
+      "summary": "Linked at 480 Mbps of an advertised 5 Gbps",
+      "verdict": "BelowCapability"
+    },
+    "deviceClass": "NetworkWired",
+    "deviceSubclass": "",
+    "headline": "AX88179A",
+    "icon": "network-wired",
+    "linkSpeedMbps": 480,
+    "network": {
+      "carrier": true,
+      "duplex": "full",
+      "ifname": "enp0s20f0u1u1",
+      "operstate": "up",
+      "rxErrors": 0,
+      "speedMbps": 1000,
+      "txErrors": 0,
+      "verdict": {
+        "code": "usb_link_limits",
+        "detail": "The hub usb:2-1 on the USB path holds the link at 480 Mbps, less than the Ethernet link",
+        "severity": "notice",
+        "summary": "Ethernet linked at 1 Gbps over a 480 Mbps USB link"
+      }
+    },
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "ax88179_178a",
+    "product": "AX88179A",
+    "productId": "0x1790",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "248"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "5000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed 5 Gbps"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "BelowCapability"
+      ],
+      [
+        "usb_link_limited_by",
+        "4-Port USB 2.0 Hub (2-1)"
+      ],
+      [
+        "port.id",
+        "2-1-port1"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
+      ],
+      [
+        "net.ifname",
+        "enp0s20f0u1u1"
+      ],
+      [
+        "net.speed_mbps",
+        "1000"
+      ],
+      [
+        "net.duplex",
+        "full"
+      ],
+      [
+        "net.carrier",
+        "true"
+      ],
+      [
+        "net.operstate",
+        "up"
+      ],
+      [
+        "net.rx_errors",
+        "0"
+      ],
+      [
+        "net.tx_errors",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "ASIX Electronics · Vendor Specific",
+    "usb": {
+      "bos": {
+        "capabilities": [
+          {
+            "baseline_besl": 0,
+            "baseline_besl_valid": false,
+            "besl": true,
+            "bm_attributes": 6,
+            "deep_besl": 0,
+            "deep_besl_valid": false,
+            "kind": "Usb2Extension",
+            "lpm": true
+          },
+          {
+            "functionality_support": 2,
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          }
+        ],
+        "num_device_caps": 2,
+        "total_length": 22,
+        "truncated": false
+      },
+      "bus": 2,
+      "device": 3,
+      "interfaces": [
+        {
+          "class": "Vendor Specific",
+          "driver": "ax88179_178a"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "ASIX",
+      "maxPowerMA": 248,
+      "product": "AX88179A",
+      "productId": "0x1790",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x0b95",
+      "version": "3.20"
+    },
+    "usbVersion": "3.2",
+    "vendor": "ASIX",
+    "vendorId": "0x0b95"
+  }
+]

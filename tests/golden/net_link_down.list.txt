@@ -1,0 +1,21 @@
+⟨bold⟩⟨green⟩USB 10/100/1G/2.5G LAN⟨/⟩
+  Realtek · Vendor Specific
+  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩VID:PID 0bda:8156
+  ⟨dim⟩• ⟨/⟩Driver: r8152
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 288
+  ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Link vs capability: AtCapability
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+  ⟨dim⟩• ⟨/⟩Network interface: enp0s20f0u3
+  ⟨dim⟩• ⟨/⟩Carrier: false
+  ⟨dim⟩• ⟨/⟩Interface state: down
+  ⟨dim⟩• ⟨/⟩RX errors: 0
+  ⟨dim⟩• ⟨/⟩TX errors: 0
+

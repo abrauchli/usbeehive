@@ -1,0 +1,104 @@
+[
+  {
+    "category": "usb",
+    "deviceClass": "NetworkWired",
+    "deviceSubclass": "",
+    "headline": "AX88179A",
+    "icon": "network-wired",
+    "linkSpeedMbps": 5000,
+    "network": {
+      "carrier": true,
+      "duplex": "full",
+      "ifname": "enp0s20f0u3",
+      "operstate": "up",
+      "rxErrors": 0,
+      "speedMbps": 1000,
+      "txErrors": 0
+    },
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "ax88179_178a",
+    "product": "AX88179A",
+    "productId": "0x1790",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "248"
+      ],
+      [
+        "transport.usb3",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "net.ifname",
+        "enp0s20f0u3"
+      ],
+      [
+        "net.speed_mbps",
+        "1000"
+      ],
+      [
+        "net.duplex",
+        "full"
+      ],
+      [
+        "net.carrier",
+        "true"
+      ],
+      [
+        "net.operstate",
+        "up"
+      ],
+      [
+        "net.rx_errors",
+        "0"
+      ],
+      [
+        "net.tx_errors",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "ASIX Electronics · Vendor Specific",
+    "usb": {
+      "bus": 3,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Vendor Specific",
+          "driver": "ax88179_178a"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "ASIX",
+      "maxPowerMA": 248,
+      "product": "AX88179A",
+      "productId": "0x1790",
+      "removable": "removable",
+      "serial": "",
+      "speed": 5000,
+      "speedLabel": "SuperSpeed 5 Gbps",
+      "vendorId": "0x0b95",
+      "version": "3.20"
+    },
+    "usbVersion": "3.2",
+    "vendor": "ASIX",
+    "vendorId": "0x0b95"
+  }
+]

@@ -1,0 +1,67 @@
+[
+  {
+    "category": "usb",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "802.11ac NIC",
+    "icon": "drive-removable-media-usb",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "rtw88_8821cu",
+    "product": "802.11ac NIC",
+    "productId": "0xc811",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "500"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Realtek · Vendor Specific",
+    "usb": {
+      "bus": 2,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Vendor Specific",
+          "driver": "rtw88_8821cu"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Realtek",
+      "maxPowerMA": 500,
+      "product": "802.11ac NIC",
+      "productId": "0xc811",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x0bda",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "Realtek",
+    "vendorId": "0x0bda"
+  }
+]

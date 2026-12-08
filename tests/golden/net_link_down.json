@@ -1,0 +1,146 @@
+[
+  {
+    "category": "usb",
+    "dataRate": {
+      "capable_gen": "",
+      "capable_mbps": 5000,
+      "culprit": "none",
+      "detail": "",
+      "functional_floor_mbps": 480,
+      "is_warning": false,
+      "negotiated_mbps": 5000,
+      "summary": "Running at its full 5 Gbps capability",
+      "verdict": "AtCapability"
+    },
+    "deviceClass": "NetworkWired",
+    "deviceSubclass": "",
+    "headline": "USB 10/100/1G/2.5G LAN",
+    "icon": "network-wired",
+    "linkSpeedMbps": 5000,
+    "network": {
+      "carrier": false,
+      "ifname": "enp0s20f0u3",
+      "operstate": "down",
+      "rxErrors": 0,
+      "txErrors": 0
+    },
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "r8152",
+    "product": "USB 10/100/1G/2.5G LAN",
+    "productId": "0x8156",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "288"
+      ],
+      [
+        "transport.usb3",
+        "true"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "5000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed 5 Gbps"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "AtCapability"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "net.ifname",
+        "enp0s20f0u3"
+      ],
+      [
+        "net.carrier",
+        "false"
+      ],
+      [
+        "net.operstate",
+        "down"
+      ],
+      [
+        "net.rx_errors",
+        "0"
+      ],
+      [
+        "net.tx_errors",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Realtek · Vendor Specific",
+    "usb": {
+      "bos": {
+        "capabilities": [
+          {
+            "baseline_besl": 0,
+            "baseline_besl_valid": false,
+            "besl": true,
+            "bm_attributes": 6,
+            "deep_besl": 0,
+            "deep_besl_valid": false,
+            "kind": "Usb2Extension",
+            "lpm": true
+          },
+          {
+            "functionality_support": 2,
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          }
+        ],
+        "num_device_caps": 2,
+        "total_length": 22,
+        "truncated": false
+      },
+      "bus": 3,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Vendor Specific",
+          "driver": "r8152"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Realtek",
+      "maxPowerMA": 288,
+      "product": "USB 10/100/1G/2.5G LAN",
+      "productId": "0x8156",
+      "removable": "removable",
+      "serial": "",
+      "speed": 5000,
+      "speedLabel": "SuperSpeed 5 Gbps",
+      "vendorId": "0x0bda",
+      "version": "3.20"
+    },
+    "usbVersion": "3.2",
+    "vendor": "Realtek",
+    "vendorId": "0x0bda"
+  }
+]

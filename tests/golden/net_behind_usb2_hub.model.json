@@ -1,0 +1,424 @@
+[
+  {
+    "category": "Hub",
+    "device_class": "Hub",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "4-Port USB 2.0 Hub",
+    "subtitle": "Realtek · Hub",
+    "icon": "network-wired",
+    "vendor": "Generic",
+    "product": "4-Port USB 2.0 Hub",
+    "vendor_id": 3034,
+    "product_id": 21521,
+    "primary_driver": "hub",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "port.id",
+        "usb2-port1"
+      ],
+      [
+        "port.peer_id",
+        "usb3-port1"
+      ],
+      [
+        "port.peer_state",
+        "not attached"
+      ],
+      [
+        "port.connect_type",
+        "hotplug"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "hub.ports_total",
+        "4"
+      ],
+      [
+        "hub.ports_used",
+        "1"
+      ],
+      [
+        "hub.power_committed_ma",
+        "248"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.1",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/2-1",
+      "bus_port": "2-1",
+      "vendor_id": 3034,
+      "product_id": 21521,
+      "manufacturer": "Generic",
+      "product": "4-Port USB 2.0 Hub",
+      "serial": "",
+      "version": "2.10",
+      "speed": 480,
+      "max_power_ma": 0,
+      "device_class": 9,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 2,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 9,
+          "sub_class": 0,
+          "protocol": 0,
+          "driver": "hub"
+        }
+      ],
+      "children": [
+        {
+          "sysfs_path": "<ROOT>/bus/usb/devices/2-1.1",
+          "bus_port": "2-1.1",
+          "vendor_id": 2965,
+          "product_id": 6032,
+          "manufacturer": "ASIX",
+          "product": "AX88179A",
+          "serial": "",
+          "version": "3.20",
+          "speed": 480,
+          "max_power_ma": 248,
+          "device_class": 255,
+          "device_sub_class": 0,
+          "device_protocol": 0,
+          "bus_num": 2,
+          "dev_num": 3,
+          "rx_lanes": 0,
+          "tx_lanes": 0,
+          "removable": "removable",
+          "num_interfaces": 1,
+          "num_configurations": 0,
+          "interfaces": [
+            {
+              "number": 0,
+              "class_code": 255,
+              "sub_class": 255,
+              "protocol": 0,
+              "driver": "ax88179_178a"
+            }
+          ],
+          "children": [],
+          "is_hub": false,
+          "is_root_hub": false,
+          "bos": {
+            "num_device_caps": 2,
+            "total_length": 22,
+            "capabilities": [
+              {
+                "kind": "Usb2Extension",
+                "bm_attributes": 6,
+                "lpm": true,
+                "besl": true,
+                "baseline_besl_valid": false,
+                "deep_besl_valid": false,
+                "baseline_besl": 0,
+                "deep_besl": 0
+              },
+              {
+                "kind": "SuperSpeed",
+                "ltm_capable": true,
+                "speeds_supported": 14,
+                "functionality_support": 2,
+                "u1_dev_exit_lat_us": 10,
+                "u2_dev_exit_lat_us": 2047
+              }
+            ],
+            "truncated": false
+          },
+          "quirks": 0,
+          "port_id": "2-1-port1",
+          "port_peer_id": "",
+          "port_peer_state": "",
+          "port_connect_type": "",
+          "max_child": 0,
+          "ports_used": null,
+          "bm_attributes": 0,
+          "product_db": "",
+          "raw_attributes": {
+            "bDeviceClass": "ff",
+            "bMaxPower": "248mA",
+            "bNumInterfaces": "1",
+            "busnum": "2",
+            "devnum": "3",
+            "idProduct": "1790",
+            "idVendor": "0b95",
+            "manufacturer": "ASIX",
+            "product": "AX88179A",
+            "removable": "removable",
+            "speed": "480",
+            "version": "3.20"
+          }
+        }
+      ],
+      "is_hub": true,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "usb2-port1",
+      "port_peer_id": "usb3-port1",
+      "port_peer_state": "not attached",
+      "port_connect_type": "hotplug",
+      "max_child": 4,
+      "ports_used": 1,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "09",
+        "bMaxPower": "0mA",
+        "bNumInterfaces": "1",
+        "busnum": "2",
+        "devnum": "2",
+        "idProduct": "5411",
+        "idVendor": "0bda",
+        "manufacturer": "Generic",
+        "maxchild": "4",
+        "product": "4-Port USB 2.0 Hub",
+        "removable": "removable",
+        "speed": "480",
+        "version": "2.10"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  },
+  {
+    "category": "UsbDevice",
+    "device_class": "NetworkWired",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "AX88179A",
+    "subtitle": "ASIX Electronics · Vendor Specific",
+    "icon": "network-wired",
+    "vendor": "ASIX",
+    "product": "AX88179A",
+    "vendor_id": 2965,
+    "product_id": 6032,
+    "primary_driver": "ax88179_178a",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "248"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "usb_capable_speed_mbps",
+        "5000"
+      ],
+      [
+        "usb_capable_speed",
+        "SuperSpeed 5 Gbps"
+      ],
+      [
+        "usb_functional_floor_mbps",
+        "480"
+      ],
+      [
+        "usb_link_verdict",
+        "BelowCapability"
+      ],
+      [
+        "usb_link_limited_by",
+        "4-Port USB 2.0 Hub (2-1)"
+      ],
+      [
+        "port.id",
+        "2-1-port1"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
+      ],
+      [
+        "net.ifname",
+        "enp0s20f0u1u1"
+      ],
+      [
+        "net.speed_mbps",
+        "1000"
+      ],
+      [
+        "net.duplex",
+        "full"
+      ],
+      [
+        "net.carrier",
+        "true"
+      ],
+      [
+        "net.operstate",
+        "up"
+      ],
+      [
+        "net.rx_errors",
+        "0"
+      ],
+      [
+        "net.tx_errors",
+        "0"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "3.2",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": {
+      "verdict": "BelowCapability",
+      "negotiated_mbps": 480,
+      "capable_mbps": 5000,
+      "functional_floor_mbps": 480,
+      "capable_gen": "",
+      "summary": "Linked at 480 Mbps of an advertised 5 Gbps",
+      "detail": "Vendor declares full functionality from 480 Mbps — not a fault",
+      "is_warning": false,
+      "culprit": "hub",
+      "limiting_hub_id": "usb:2-1",
+      "limiting_hub_mbps": 480
+    },
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/2-1.1",
+      "bus_port": "2-1.1",
+      "vendor_id": 2965,
+      "product_id": 6032,
+      "manufacturer": "ASIX",
+      "product": "AX88179A",
+      "serial": "",
+      "version": "3.20",
+      "speed": 480,
+      "max_power_ma": 248,
+      "device_class": 255,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 2,
+      "dev_num": 3,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 255,
+          "sub_class": 255,
+          "protocol": 0,
+          "driver": "ax88179_178a"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": {
+        "num_device_caps": 2,
+        "total_length": 22,
+        "capabilities": [
+          {
+            "kind": "Usb2Extension",
+            "bm_attributes": 6,
+            "lpm": true,
+            "besl": true,
+            "baseline_besl_valid": false,
+            "deep_besl_valid": false,
+            "baseline_besl": 0,
+            "deep_besl": 0
+          },
+          {
+            "kind": "SuperSpeed",
+            "ltm_capable": true,
+            "speeds_supported": 14,
+            "functionality_support": 2,
+            "u1_dev_exit_lat_us": 10,
+            "u2_dev_exit_lat_us": 2047
+          }
+        ],
+        "truncated": false
+      },
+      "quirks": 0,
+      "port_id": "2-1-port1",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "ff",
+        "bMaxPower": "248mA",
+        "bNumInterfaces": "1",
+        "busnum": "2",
+        "devnum": "3",
+        "idProduct": "1790",
+        "idVendor": "0b95",
+        "manufacturer": "ASIX",
+        "product": "AX88179A",
+        "removable": "removable",
+        "speed": "480",
+        "version": "3.20"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null,
+    "network": {
+      "ifname": "enp0s20f0u1u1",
+      "usb_bus_port": "2-1.1",
+      "speed_mbps": 1000,
+      "duplex": "full",
+      "carrier": true,
+      "operstate": "up",
+      "rx_errors": 0,
+      "tx_errors": 0,
+      "adapter_max_mbps": null,
+      "advertised_max_mbps": null
+    }
+  }
+]

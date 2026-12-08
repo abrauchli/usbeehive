@@ -1,0 +1,25 @@
+⟨bold⟩⟨green⟩USB 10/100/1G/2.5G LAN⟨/⟩
+  Realtek · Vendor Specific
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
+  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩VID:PID 0bda:8156
+  ⟨dim⟩• ⟨/⟩Driver: r8152
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 288
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+  ⟨dim⟩• ⟨/⟩Network interface: enp0s20f0u1
+  ⟨dim⟩• ⟨/⟩Ethernet speed (Mbps): 2500
+  ⟨dim⟩• ⟨/⟩Duplex: full
+  ⟨dim⟩• ⟨/⟩Carrier: true
+  ⟨dim⟩• ⟨/⟩Interface state: up
+  ⟨dim⟩• ⟨/⟩RX errors: 0
+  ⟨dim⟩• ⟨/⟩TX errors: 0
+  ⟨dim⟩• ⟨/⟩Network: Ethernet linked at 2.5 Gbps over a 480 Mbps USB link
+    ⟨dim⟩The USB link carries less than the Ethernet link⟨/⟩
+

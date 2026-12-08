@@ -1,0 +1,149 @@
+[
+  {
+    "category": "UsbDevice",
+    "device_class": "NetworkWired",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "AX88179A",
+    "subtitle": "ASIX Electronics · Vendor Specific",
+    "icon": "network-wired",
+    "vendor": "ASIX",
+    "product": "AX88179A",
+    "vendor_id": 2965,
+    "product_id": 6032,
+    "primary_driver": "ax88179_178a",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "248"
+      ],
+      [
+        "transport.usb3",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "net.ifname",
+        "enp0s20f0u3"
+      ],
+      [
+        "net.speed_mbps",
+        "1000"
+      ],
+      [
+        "net.duplex",
+        "full"
+      ],
+      [
+        "net.carrier",
+        "true"
+      ],
+      [
+        "net.operstate",
+        "up"
+      ],
+      [
+        "net.rx_errors",
+        "0"
+      ],
+      [
+        "net.tx_errors",
+        "0"
+      ]
+    ],
+    "link_speed_mbps": 5000,
+    "usb_version": "3.2",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/3-1",
+      "bus_port": "3-1",
+      "vendor_id": 2965,
+      "product_id": 6032,
+      "manufacturer": "ASIX",
+      "product": "AX88179A",
+      "serial": "",
+      "version": "3.20",
+      "speed": 5000,
+      "max_power_ma": 248,
+      "device_class": 255,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 3,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 255,
+          "sub_class": 255,
+          "protocol": 0,
+          "driver": "ax88179_178a"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "ff",
+        "bMaxPower": "248mA",
+        "bNumInterfaces": "1",
+        "busnum": "3",
+        "devnum": "2",
+        "idProduct": "1790",
+        "idVendor": "0b95",
+        "manufacturer": "ASIX",
+        "product": "AX88179A",
+        "removable": "removable",
+        "speed": "5000",
+        "version": "3.20"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null,
+    "network": {
+      "ifname": "enp0s20f0u3",
+      "usb_bus_port": "3-1",
+      "speed_mbps": 1000,
+      "duplex": "full",
+      "carrier": true,
+      "operstate": "up",
+      "rx_errors": 0,
+      "tx_errors": 0,
+      "adapter_max_mbps": null,
+      "advertised_max_mbps": null
+    }
+  }
+]

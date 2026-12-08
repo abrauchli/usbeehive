@@ -1,0 +1,67 @@
+[
+  {
+    "category": "usb",
+    "deviceClass": "Mouse",
+    "deviceSubclass": "",
+    "headline": "USB Optical Mouse",
+    "icon": "input-mouse",
+    "linkSpeedMbps": 12,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "usbhid",
+    "product": "USB Optical Mouse",
+    "productId": "0xc077",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "status": "Connected",
+    "subtitle": "Logitech · HID",
+    "usb": {
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "HID",
+          "driver": "usbhid"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Logitech",
+      "maxPowerMA": 100,
+      "product": "USB Optical Mouse",
+      "productId": "0xc077",
+      "removable": "removable",
+      "serial": "",
+      "speed": 12,
+      "speedLabel": "Full Speed 12 Mbps",
+      "vendorId": "0x046d",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "Logitech",
+    "vendorId": "0x046d"
+  }
+]
