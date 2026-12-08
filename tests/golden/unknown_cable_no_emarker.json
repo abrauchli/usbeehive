@@ -135,6 +135,19 @@
         "0"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.capable_gen": "descriptor",
+      "link.capable_rx_lanes": "descriptor",
+      "link.capable_speed_mbps": "descriptor",
+      "link.capable_tx_lanes": "descriptor",
+      "link.functional_floor_mbps": "descriptor",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "Samsung · Mass Storage",
     "usb": {

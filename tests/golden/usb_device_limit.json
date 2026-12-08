@@ -73,6 +73,21 @@
         "Apple"
       ]
     ],
+    "sources": {
+      "cable.current": "emarker_claim",
+      "cable.epr_capable": "emarker_claim",
+      "cable.latency_max_ns": "emarker_claim",
+      "cable.max_current_ma": "emarker_claim",
+      "cable.max_power_mw": "emarker_claim",
+      "cable.max_vbus_mv": "emarker_claim",
+      "cable.plug_type": "emarker_claim",
+      "cable.product_id": "emarker_claim",
+      "cable.speed": "emarker_claim",
+      "cable.speed_mbps": "emarker_claim",
+      "cable.type": "emarker_claim",
+      "cable.vendor": "database",
+      "cable.vendor_id": "emarker_claim"
+    },
     "status": "Connected",
     "subtitle": "Samsung Portable SSD",
     "trust": {
@@ -157,6 +172,16 @@
         "0"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.capable_speed_mbps": "descriptor",
+      "link.functional_floor_mbps": "descriptor",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "Samsung · Mass Storage",
     "usb": {

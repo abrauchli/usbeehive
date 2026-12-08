@@ -75,6 +75,11 @@
         "60W"
       ]
     ],
+    "sources": {
+      "identity.vendor": "database",
+      "power.charger_max_mw": "charger_claim",
+      "power.pdos": "charger_claim"
+    },
     "status": "Charging",
     "subtitle": "Apple — Power Brick",
     "typec": {

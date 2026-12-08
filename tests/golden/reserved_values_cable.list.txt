@@ -3,10 +3,10 @@
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Cable speed: Reserved
-  ⟨dim⟩• ⟨/⟩Cable max current: Reserved
-  ⟨dim⟩• ⟨/⟩Cable type: passive
-  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable speed: Reserved ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max current: Reserved ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Cable trust: warned⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved speed value 5⟨/⟩
     ⟨yellow⟩warning: the e-marker uses a reserved current value 3⟨/⟩

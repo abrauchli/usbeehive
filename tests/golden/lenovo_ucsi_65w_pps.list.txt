@@ -1,12 +1,12 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 1⟨/⟩
   Device connected
-  ⟨dim⟩• ⟨/⟩Charging in: up to 65W
+  ⟨dim⟩• ⟨/⟩Charging in: up to 65W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 2.0
-  ⟨dim⟩• ⟨/⟩Charger max: 65W
+  ⟨dim⟩• ⟨/⟩Charger max: 65W ⟨dim⟩[charger claim]⟨/⟩
   ⟨green⟩✓ Charging at up to 65W⟨/⟩
-  ⟨bold⟩Charger profiles:⟨/⟩
+  ⟨bold⟩Charger profiles:⟨/⟩ ⟨dim⟩[charger claim]⟨/⟩
     5.0V @ 3.00A — 15W
     9.0V @ 3.00A — 27W
     12.0V @ 3.00A — 36W

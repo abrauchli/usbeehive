@@ -76,6 +76,13 @@
         "248"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "Realtek · Hub",
     "usb": {
@@ -214,6 +221,16 @@
         "1"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.capable_speed_mbps": "descriptor",
+      "link.functional_floor_mbps": "descriptor",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "ASIX Electronics · Vendor Specific",
     "usb": {
@@ -351,6 +368,15 @@
         "4"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.capable_speed_mbps": "descriptor",
+      "link.functional_floor_mbps": "descriptor",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "Realtek · Hub",
     "usb": {

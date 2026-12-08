@@ -74,6 +74,19 @@
         "0"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "network.carrier": "negotiated",
+      "network.duplex": "negotiated",
+      "network.rx_errors_count": "measured",
+      "network.speed_mbps": "negotiated",
+      "network.tx_errors_count": "measured",
+      "power.declared_max_ma": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "ASIX Electronics · Vendor Specific",
     "usb": {

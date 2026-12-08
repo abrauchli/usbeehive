@@ -37,6 +37,14 @@
         "0"
       ]
     ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "Logitech · HID",
     "usb": {
@@ -118,6 +126,13 @@
         "3440x1440@99.98"
       ]
     ],
+    "sources": {
+      "display.edid_version": "descriptor",
+      "display.max_height_px": "descriptor",
+      "display.max_refresh_hz": "descriptor",
+      "display.max_width_px": "descriptor",
+      "display.pnp_id": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "HDMI-A-1",
     "usbVersion": "",

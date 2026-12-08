@@ -215,6 +215,18 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   thresholds, or within 5 points below the end threshold when no start
   threshold is known (hedged), the code is `charge_paused` and the CLI
   reads "Charging paused".
+- New Devices6 section `sources` (`a{sv}`, `section.key` to a spec 4.21
+  token: `emarker_claim`, `charger_claim`, `measured`, `negotiated`,
+  `database`, `kernel`, `descriptor`) on every entry with a labeled fact,
+  and `Features` lists `sources` right after `verdicts`. A distrusted UCSI
+  reading carries no label (OUT-01).
+- `--json` entries gain a `sources` object with the same keys and tokens,
+  absent when the entry has no labeled fact; SnapshotJson and Devices5 are
+  unchanged (OUT-01).
+- CLI text (`--list`, the tree, `--watch`) ends each labeled fact's line
+  with a dim source tag, for example `[charger claim]` or
+  `[emarker claim]`; flag lines, verdicts and trust lines carry none
+  (OUT-01).
 
 ### Added
 
@@ -505,6 +517,12 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   The `charging` verdict gains `charge_paused` (`Bottleneck::ChargePaused`)
   for a battery waiting for its start threshold (F2).
 
+- **Source labels (OUT-01).** `usbeehive::sources::sources_for` decides
+  where each labeled fact came from (`Source`, `LABELED_KEYS`); Devices6
+  publishes it as the `sources` section, `--json` as a per-entry `sources`
+  object and the CLI text as a dim trailing tag, so a cable's or charger's
+  claim reads apart from a negotiated or measured figure.
+
 ### Changed
 
 - **"Charge limit reached" needs the capacity at or above the end
@@ -514,6 +532,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   example "The battery is at 78%; charging resumes below 75% and stops at
   80%". Inside that band a discharging battery on a charger is still not
   reported as running on battery (F2).
+
+- **CLI text shows a dim source tag after each labeled fact**, for
+  example `Charger max: 65W [charger claim]` or `Cable max power: 240W
+  [emarker claim]` (OUT-01).
 
 - **CLI text output no longer ends with an empty line.** `--list`,
   `--list --raw` and the default tree stop after their last line; scripts

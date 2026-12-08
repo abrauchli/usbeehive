@@ -1,20 +1,20 @@
 ⟨bold⟩⟨green⟩USB 10/100/1G/2.5G LAN⟨/⟩
   Realtek · Vendor Specific
-  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps
-  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.2 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 0bda:8156
-  ⟨dim⟩• ⟨/⟩Driver: r8152
+  ⟨dim⟩• ⟨/⟩Driver: r8152 ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 288
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 288 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
-  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
-  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Link vs capability: AtCapability
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0
   ⟨dim⟩• ⟨/⟩Network interface: enp0s20f0u3
-  ⟨dim⟩• ⟨/⟩Carrier: false
+  ⟨dim⟩• ⟨/⟩Carrier: false ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩Interface state: down
-  ⟨dim⟩• ⟨/⟩RX errors: 0
-  ⟨dim⟩• ⟨/⟩TX errors: 0
+  ⟨dim⟩• ⟨/⟩RX errors: 0 ⟨dim⟩[measured]⟨/⟩
+  ⟨dim⟩• ⟨/⟩TX errors: 0 ⟨dim⟩[measured]⟨/⟩

@@ -22,6 +22,10 @@
     "product": "TB3 Dock",
     "productId": "0x1234",
     "properties": [],
+    "sources": {
+      "identity.vendor": "kernel",
+      "link.speed_mbps": "negotiated"
+    },
     "status": "Connected",
     "subtitle": "Example Docks",
     "thunderbolt": {

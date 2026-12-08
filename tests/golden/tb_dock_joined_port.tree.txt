@@ -4,11 +4,11 @@
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Cable speed: USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)
-  ⟨dim⟩• ⟨/⟩Cable max current: 3A
-  ⟨dim⟩• ⟨/⟩Cable max power: 60W
-  ⟨dim⟩• ⟨/⟩Cable type: passive
-  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable speed: USB4 Gen 3 (40 Gbps, Thunderbolt 4 class) ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, negotiated 40 Gbps over this cable meets its rating⟨/⟩
   ⟨dim⟩• ⟨/⟩Thunderbolt route 0-1
   ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — at the full rate of the cable and device

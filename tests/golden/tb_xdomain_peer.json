@@ -22,6 +22,10 @@
     "product": "Other Laptop",
     "productId": "0x0000",
     "properties": [],
+    "sources": {
+      "identity.vendor": "kernel",
+      "link.speed_mbps": "negotiated"
+    },
     "status": "Connected",
     "subtitle": "Example⟦U+202E⟧Corp",
     "thunderbolt": {

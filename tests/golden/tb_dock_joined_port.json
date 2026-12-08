@@ -68,6 +68,21 @@
         "Apple"
       ]
     ],
+    "sources": {
+      "cable.current": "emarker_claim",
+      "cable.epr_capable": "emarker_claim",
+      "cable.latency_max_ns": "emarker_claim",
+      "cable.max_current_ma": "emarker_claim",
+      "cable.max_power_mw": "emarker_claim",
+      "cable.max_vbus_mv": "emarker_claim",
+      "cable.plug_type": "emarker_claim",
+      "cable.product_id": "emarker_claim",
+      "cable.speed": "emarker_claim",
+      "cable.speed_mbps": "emarker_claim",
+      "cable.type": "emarker_claim",
+      "cable.vendor": "database",
+      "cable.vendor_id": "emarker_claim"
+    },
     "status": "Connected",
     "subtitle": "Device connected",
     "trust": {
@@ -107,6 +122,10 @@
     "product": "TB3 Dock",
     "productId": "0x0000",
     "properties": [],
+    "sources": {
+      "identity.vendor": "kernel",
+      "link.speed_mbps": "negotiated"
+    },
     "status": "Connected",
     "subtitle": "Example Docks",
     "thunderbolt": {

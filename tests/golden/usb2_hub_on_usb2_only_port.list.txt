@@ -1,9 +1,9 @@
 ⟨bold⟩⟨blue⟩4-Port USB 2.0 Hub⟨/⟩
   Realtek · Hub
-  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
-  ⟨dim⟩• ⟨/⟩USB 2.1
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.1 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 0bda:5411
-  ⟨dim⟩• ⟨/⟩Driver: hub
+  ⟨dim⟩• ⟨/⟩Driver: hub ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: usb2-port1
@@ -16,16 +16,16 @@
 
 ⟨bold⟩⟨green⟩AX88179A⟨/⟩
   ASIX Electronics · Vendor Specific
-  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
-  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.2 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 0b95:1790
-  ⟨dim⟩• ⟨/⟩Driver: ax88179_178a
+  ⟨dim⟩• ⟨/⟩Driver: ax88179_178a ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 248
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 248 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
-  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
-  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Link vs capability: Degraded
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Linked below this device's own requirement⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1

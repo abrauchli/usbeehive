@@ -5,26 +5,26 @@
   ⟨dim⟩• ⟨/⟩USB device: usb:1-1
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
-  ⟨dim⟩• ⟨/⟩Cable max current: 3A
-  ⟨dim⟩• ⟨/⟩Cable max power: 60W
-  ⟨dim⟩• ⟨/⟩Cable type: passive
-  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps) ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
   ⟨dim⟩• ⟨/⟩Data link: 480 Mbps — this computer's port caps it at 480 Mbps; the cable and device can do 5 Gbps
 
 ⟨bold⟩⟨green⟩Portable SSD⟨/⟩
   Samsung · Mass Storage
-  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
-  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.2 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 04e8:4001
-  ⟨dim⟩• ⟨/⟩Driver: uas
+  ⟨dim⟩• ⟨/⟩Driver: uas ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
-  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
-  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
   ⟨dim⟩• ⟨/⟩Port: usb1-port1
   ⟨dim⟩• ⟨/⟩Companion port: usb2-port1

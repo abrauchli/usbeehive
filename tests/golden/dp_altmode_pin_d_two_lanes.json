@@ -45,6 +45,9 @@
         "d"
       ]
     ],
+    "sources": {
+      "identity.vendor": "database"
+    },
     "status": "Connected",
     "subtitle": "Apple — USB Peripheral",
     "typec": {

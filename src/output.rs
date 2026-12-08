@@ -1,12 +1,14 @@
 //! Text and JSON rendering for [`DeviceManager`].
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use serde_json::{json, Map, Value};
 use usbeehive::datalink::{DataLinkCode, DataLinkVerdict};
 use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
+use usbeehive::sources::{sources_for, Source};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::thunderbolt::ThunderboltRouter;
 use usbeehive::topology::Topology;
@@ -172,9 +174,61 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
     })
 }
 
+/// The Devices6 `section.key` whose source labels the Devices5 property
+/// `key` in text (OUT-01); `None` for a property that is never labeled.
+fn property_source_key(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "cable_speed" => "cable.speed",
+        "cable_max_current" => "cable.current",
+        "cable_max_power" => "cable.max_power_mw",
+        "cable_type" => "cable.type",
+        "cable_vendor" => "cable.vendor",
+        "charger_max" => "power.charger_max_mw",
+        "pd_contract" => "power.contract_mv",
+        "usb_max_power_ma" => "power.declared_max_ma",
+        "usb_capable_speed" | "usb_capable_speed_mbps" => "link.capable_speed_mbps",
+        "usb_capable_gen" => "link.capable_gen",
+        "usb_capable_rx_lanes" => "link.capable_rx_lanes",
+        "usb_capable_tx_lanes" => "link.capable_tx_lanes",
+        "usb_functional_floor_mbps" => "link.functional_floor_mbps",
+        "product_db" => "identity.product_db",
+        "kernel.quirks" => "kernel.quirks",
+        "net.speed_mbps" => "network.speed_mbps",
+        "net.duplex" => "network.duplex",
+        "net.carrier" => "network.carrier",
+        "net.rx_errors" => "network.rx_errors_count",
+        "net.tx_errors" => "network.tx_errors_count",
+        "net.adapter_max_mbps" => "network.adapter_max_mbps",
+        "display.pnp_id" => "display.pnp_id",
+        "display.edid_version" => "display.edid_version",
+        "display.top_mode" => "display.max_width_px",
+        "display.live_mode" => "display.live_width_px",
+        _ => return None,
+    })
+}
+
+/// The source of the Devices5 property `key`, from the entry's
+/// [`sources_for`] map.
+fn property_source(sources: &BTreeMap<&'static str, Source>, key: &str) -> Option<Source> {
+    property_source_key(key).and_then(|k| sources.get(k).copied())
+}
+
+/// The dim trailing source tag (` [charger claim]`), empty without a
+/// source. Formatter text: never passed through `term`.
+fn source_tag(source: Option<Source>) -> String {
+    source.map_or_else(String::new, |s| format!(" {DIM}[{}]{RESET}", s.label()))
+}
+
 /// Render one property as a bullet line, handling both flag-style
 /// (`{label}` when value == "true") and value-bearing (`{label}: {value}`).
-fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()> {
+/// A value-bearing line ends with the dim tag of `source`; flag lines and
+/// the two yellow cable warnings never carry one.
+fn write_property<W: Write>(
+    w: &mut W,
+    key: &str,
+    value: &str,
+    source: Option<Source>,
+) -> io::Result<()> {
     if let Some(label) = property_flag_label(key) {
         if value == "true" {
             // Cable-trust flags are warnings; color them yellow so they
@@ -210,16 +264,22 @@ fn write_property<W: Write>(w: &mut W, key: &str, value: &str) -> io::Result<()>
     // Display modes travel as `3440x1440@99.98`; print them in words.
     if key == "display.top_mode" || key == "display.live_mode" {
         if let Some(text) = mode_text(value) {
-            return writeln!(w, "  {DIM}• {RESET}{}: {text}", property_label(key));
+            return writeln!(
+                w,
+                "  {DIM}• {RESET}{}: {text}{}",
+                property_label(key),
+                source_tag(source)
+            );
         }
     }
     // Unknown keys fall through to their raw (device-reachable) form, so
     // the label is escaped as well as the value.
     writeln!(
         w,
-        "  {DIM}• {RESET}{}: {}",
+        "  {DIM}• {RESET}{}: {}{}",
         term(&property_label(key)),
-        term(value)
+        term(value),
+        source_tag(source)
     )
 }
 
@@ -273,6 +333,8 @@ fn print_text_iter<W: Write>(
         if !dev.subtitle.is_empty() {
             writeln!(w, "  {}", term(&dev.subtitle))?;
         }
+        let sources = sources_for(dev);
+        let tag = |key: &str| source_tag(sources.get(key).copied());
         // Render the typed top-level fields first — link speed, version,
         // VID:PID — then the looser properties bag. A Thunderbolt entry
         // shows its lanes and class instead of a USB speed tier.
@@ -280,16 +342,23 @@ fn print_text_iter<W: Write>(
             write_tb_lines(w, r)?;
         } else if dev.link_speed_mbps > 0 {
             let label = usbeehive::usb::link_speed_tier(dev.link_speed_mbps).label();
-            writeln!(w, "  {DIM}• {RESET}{label}")?;
+            writeln!(w, "  {DIM}• {RESET}{label}{}", tag("link.speed_mbps"))?;
         }
         if !dev.usb_version.is_empty() {
-            writeln!(w, "  {DIM}• {RESET}USB {}", term(&dev.usb_version))?;
+            writeln!(
+                w,
+                "  {DIM}• {RESET}USB {}{}",
+                term(&dev.usb_version),
+                tag("link.usb_version")
+            )?;
         }
         if dev.vendor_id != 0 || dev.product_id != 0 {
             // A usb.ids name (D-24) follows the IDs; the built-in table's
             // name is already in the subtitle.
             let db_name = match &dev.vendor_db {
-                Some(v) if v.source == VendorSource::UsbIds => format!(" ({})", term(&v.name)),
+                Some(v) if v.source == VendorSource::UsbIds => {
+                    format!(" ({}){}", term(&v.name), tag("identity.vendor"))
+                }
                 _ => String::new(),
             };
             writeln!(
@@ -299,14 +368,19 @@ fn print_text_iter<W: Write>(
             )?;
         }
         if !dev.primary_driver.is_empty() {
-            writeln!(w, "  {DIM}• {RESET}Driver: {}", term(&dev.primary_driver))?;
+            writeln!(
+                w,
+                "  {DIM}• {RESET}Driver: {}{}",
+                term(&dev.primary_driver),
+                tag("identity.driver")
+            )?;
         }
-        write_power_lines(w, &dev.power)?;
+        write_power_lines(w, &dev.power, &sources)?;
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
             if !graded_elsewhere(dev, key) {
-                write_property(w, key, value)?;
+                write_property(w, key, value, property_source(&sources, key))?;
             }
         }
         if let Some(r) = &dev.trust {
@@ -344,7 +418,7 @@ fn print_text_iter<W: Write>(
         write_display_verdict(w, dev)?;
         if let Some(pd) = &dev.power_delivery {
             if !pd.source_capabilities.is_empty() {
-                writeln!(w, "  {BOLD}Charger profiles:{RESET}")?;
+                writeln!(w, "  {BOLD}Charger profiles:{RESET}{}", tag("power.pdos"))?;
                 for pdo in &pd.source_capabilities {
                     let marker = if pdo.is_active {
                         format!("{GREEN} ◀ active{RESET}")
@@ -456,8 +530,9 @@ fn print_displays<W: Write>(w: &mut W, displays: &[&DeviceSummary], gap: bool) -
         if !dev.subtitle.is_empty() {
             writeln!(w, "  {}", term(&dev.subtitle))?;
         }
+        let sources = sources_for(dev);
         for (key, value) in &dev.properties {
-            write_property(w, key, value)?;
+            write_property(w, key, value, property_source(&sources, key))?;
         }
         write_display_verdict(w, dev)?;
     }
@@ -495,10 +570,11 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     if !dev.subtitle.is_empty() {
         writeln!(w, "  {}", term(&dev.subtitle))?;
     }
-    write_power_lines(w, &dev.power)?;
+    let sources = sources_for(dev);
+    write_power_lines(w, &dev.power, &sources)?;
     for (key, value) in &dev.properties {
         if !graded_elsewhere(dev, key) {
-            write_property(w, key, value)?;
+            write_property(w, key, value, property_source(&sources, key))?;
         }
     }
     if let Some(r) = &dev.trust {
@@ -775,22 +851,36 @@ fn write_tb_lines<W: Write>(w: &mut W, r: &ThunderboltRouter) -> io::Result<()> 
 /// so every figure carries "up to"; when the active contract allows more
 /// than the sink requests, the contract is shown alongside so a low
 /// number reads as sink policy rather than a bad cable.
-fn write_power_lines<W: Write>(w: &mut W, power: &PowerSummary) -> io::Result<()> {
+/// The "Charging in" and "Sourcing out" lines. "Charging in" is labeled
+/// with the UCSI request's source when it is published, else as the
+/// charger's claim: the summary then estimates it from the charger's PDOs.
+fn write_power_lines<W: Write>(
+    w: &mut W,
+    power: &PowerSummary,
+    sources: &BTreeMap<&'static str, Source>,
+) -> io::Result<()> {
     if power.power_in_mw > 0 {
         let w_in = power.power_in_mw / 1000;
         let contract = power.contract_mw / 1000;
+        let tag = source_tag(Some(
+            sources
+                .get("power.requested_mw")
+                .copied()
+                .unwrap_or(Source::ChargerClaim),
+        ));
         if contract > w_in {
             writeln!(
                 w,
-                "  {DIM}• {RESET}Charging in: up to {w_in}W ({contract}W contract)"
+                "  {DIM}• {RESET}Charging in: up to {w_in}W ({contract}W contract){tag}"
             )?;
         } else {
-            writeln!(w, "  {DIM}• {RESET}Charging in: up to {w_in}W")?;
+            writeln!(w, "  {DIM}• {RESET}Charging in: up to {w_in}W{tag}")?;
         }
     }
     if power.power_out_mw > 0 {
         let w_out = power.power_out_mw / 1000;
-        writeln!(w, "  {DIM}• {RESET}Sourcing out: up to {w_out}W")?;
+        let tag = source_tag(sources.get("power.sourcing_mw").copied());
+        writeln!(w, "  {DIM}• {RESET}Sourcing out: up to {w_out}W{tag}")?;
     }
     Ok(())
 }
@@ -1096,6 +1186,20 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
                 .collect(),
         ),
     );
+    // Where each labeled fact came from (OUT-01): the Devices6 `sources`
+    // keys and tokens, only when the entry has a labeled fact.
+    let sources = sources_for(dev);
+    if !sources.is_empty() {
+        obj.insert(
+            "sources".into(),
+            Value::Object(
+                sources
+                    .iter()
+                    .map(|(k, s)| ((*k).to_string(), Value::String(s.wire_token().into())))
+                    .collect(),
+            ),
+        );
+    }
 
     if let Some(u) = &dev.usb_device {
         let interfaces: Vec<Value> = u
@@ -1378,8 +1482,72 @@ mod tests {
 
     fn render_property_string(key: &str, value: &str) -> String {
         let mut buf = Vec::new();
-        write_property(&mut buf, key, value).unwrap();
+        write_property(&mut buf, key, value, None).unwrap();
         String::from_utf8(buf).unwrap()
+    }
+
+    fn render_sourced(key: &str, value: &str, source: Option<Source>) -> String {
+        let mut buf = Vec::new();
+        write_property(&mut buf, key, value, source).unwrap();
+        String::from_utf8(buf).unwrap()
+    }
+
+    #[test]
+    fn a_sourced_value_line_ends_with_its_dim_tag() {
+        let tagged = render_sourced("charger_max", "65W", Some(Source::ChargerClaim));
+        let plain = render_sourced("charger_max", "65W", None);
+        assert_eq!(
+            tagged,
+            format!(
+                "{} {DIM}[charger claim]{RESET}\n",
+                plain.trim_end_matches('\n')
+            )
+        );
+        assert_eq!(plain, render_property_string("charger_max", "65W"));
+        let mode = render_sourced(
+            "display.live_mode",
+            "2560x1440@59.95",
+            Some(Source::Negotiated),
+        );
+        assert!(
+            mode.ends_with(&format!("59.95 Hz {DIM}[negotiated]{RESET}\n")),
+            "{mode:?}"
+        );
+    }
+
+    #[test]
+    fn a_flag_line_never_carries_a_tag() {
+        let out = render_sourced("cable.trust.zero_vid", "true", Some(Source::EmarkerClaim));
+        assert!(!out.contains("claim]"), "{out:?}");
+        let out = render_sourced(
+            "cable.data_speed_limit",
+            "USB 2.0",
+            Some(Source::EmarkerClaim),
+        );
+        assert!(!out.contains("claim]"), "{out:?}");
+    }
+
+    #[test]
+    fn json_sources_equal_sources_for() {
+        let mut s = DeviceSummary::from_typec_port(
+            &usbeehive::typec::TypeCPort::default(),
+            None,
+            None,
+            None,
+        );
+        assert!(device_json(&s, false).get("sources").is_none());
+        s.cable = Some(usbeehive::cable::CableInfo {
+            max_watts: 100,
+            ..Default::default()
+        });
+        let v = device_json(&s, false);
+        let obj = v["sources"].as_object().expect("sources object");
+        let expected = sources_for(&s);
+        assert_eq!(obj.len(), expected.len());
+        for (k, src) in expected {
+            assert_eq!(obj[k], src.wire_token(), "{k}");
+        }
+        assert_eq!(obj["cable.max_power_mw"], "emarker_claim");
     }
 
     #[test]

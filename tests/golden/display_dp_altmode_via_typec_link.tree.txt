@@ -12,9 +12,9 @@
 ⟨bold⟩⟨magenta⟩LS34A650U⟨/⟩
   DP-1
   ⟨dim⟩• ⟨/⟩Connector: DP-1
-  ⟨dim⟩• ⟨/⟩Manufacturer code: SAM
-  ⟨dim⟩• ⟨/⟩EDID version: 1.3
-  ⟨dim⟩• ⟨/⟩Top mode: 3440×1440 at 99.98 Hz
+  ⟨dim⟩• ⟨/⟩Manufacturer code: SAM ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩EDID version: 1.3 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Top mode: 3440×1440 at 99.98 Hz ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Connected through: typec:port0
   ⟨dim⟩• ⟨/⟩The monitor reports up to 3440×1440 at 100 Hz; the live mode is unknown
     ⟨dim⟩Read from a captured tree; the live mode was not read⟨/⟩

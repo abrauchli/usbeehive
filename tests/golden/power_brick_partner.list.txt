@@ -1,14 +1,14 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
   Apple — Power Brick
-  ⟨dim⟩• ⟨/⟩VID:PID 05ac:0000 (Apple, Inc.)
-  ⟨dim⟩• ⟨/⟩Charging in: up to 60W
+  ⟨dim⟩• ⟨/⟩VID:PID 05ac:0000 (Apple, Inc.) ⟨dim⟩[database]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Charging in: up to 60W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Charger max: 60W
+  ⟨dim⟩• ⟨/⟩Charger max: 60W ⟨dim⟩[charger claim]⟨/⟩
   ⟨green⟩✓ Charging at up to 60W⟨/⟩
-  ⟨bold⟩Charger profiles:⟨/⟩
+  ⟨bold⟩Charger profiles:⟨/⟩ ⟨dim⟩[charger claim]⟨/⟩
     5.0V @ 3.00A — 15W
     9.0V @ 3.00A — 27W
     15.0V @ 3.00A — 45W

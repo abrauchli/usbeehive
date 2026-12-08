@@ -20,6 +20,9 @@
     "product": "TB3 Dock",
     "productId": "0x0000",
     "properties": [],
+    "sources": {
+      "identity.vendor": "kernel"
+    },
     "status": "Connected",
     "subtitle": "Example Docks",
     "thunderbolt": {

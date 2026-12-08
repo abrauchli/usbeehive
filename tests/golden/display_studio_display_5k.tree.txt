@@ -2,8 +2,8 @@
 ⟨bold⟩⟨magenta⟩StudioDisplay⟨/⟩
   DP-1
   ⟨dim⟩• ⟨/⟩Connector: DP-1
-  ⟨dim⟩• ⟨/⟩Manufacturer code: APP
-  ⟨dim⟩• ⟨/⟩EDID version: 1.4
-  ⟨dim⟩• ⟨/⟩Top mode: 5120×2880 at 60.00 Hz
+  ⟨dim⟩• ⟨/⟩Manufacturer code: APP ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩EDID version: 1.4 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Top mode: 5120×2880 at 60.00 Hz ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩The monitor reports up to 5120×2880 at 60 Hz; the live mode is unknown
     ⟨dim⟩Read from a captured tree; the live mode was not read⟨/⟩

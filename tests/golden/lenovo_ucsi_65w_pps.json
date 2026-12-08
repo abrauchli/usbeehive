@@ -85,6 +85,10 @@
         "65W"
       ]
     ],
+    "sources": {
+      "power.charger_max_mw": "charger_claim",
+      "power.pdos": "charger_claim"
+    },
     "status": "Charging",
     "subtitle": "Device connected",
     "typec": {

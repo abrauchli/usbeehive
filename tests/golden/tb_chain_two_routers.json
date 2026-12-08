@@ -22,6 +22,9 @@
     "product": "TB3 Dock",
     "productId": "0x0000",
     "properties": [],
+    "sources": {
+      "link.speed_mbps": "negotiated"
+    },
     "status": "Connected",
     "subtitle": "",
     "thunderbolt": {
@@ -56,6 +59,9 @@
     "product": "TB2 SSD",
     "productId": "0x0000",
     "properties": [],
+    "sources": {
+      "link.speed_mbps": "negotiated"
+    },
     "status": "Connected",
     "subtitle": "",
     "thunderbolt": {

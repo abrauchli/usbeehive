@@ -413,13 +413,18 @@ fn committed_goldens_contain_no_raw_controls() {
 }
 
 /// CHG-04 (D-13): UCSI figures are negotiated, offered or requested, never
-/// "delivered" or "measured". No committed golden view says either word.
+/// "delivered" or "measured". No committed golden view says either word in
+/// prose. The one carve-out is OUT-01's source label (D-25): a `[measured]`
+/// text tag or a `"measured"` CLI JSON value may say it, and only for a
+/// battery fact or a network error counter, never a `power.*` figure.
 #[test]
 fn goldens_never_claim_delivered_or_measured() {
     for path in golden_view_files() {
         let text = fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("{} is not UTF-8 text: {e}", path.display()))
-            .to_lowercase();
+            .to_lowercase()
+            .replace("[measured]", "")
+            .replace("\"measured\"", "");
         for word in text.split(|c: char| !c.is_alphanumeric()) {
             assert!(
                 word != "delivered" && word != "measured",
@@ -427,7 +432,42 @@ fn goldens_never_claim_delivered_or_measured() {
                 path.display()
             );
         }
+        let name = path.to_string_lossy();
+        if !name.ends_with(".json") || name.ends_with(".model.json") {
+            continue;
+        }
+        let raw = fs::read_to_string(&path).unwrap();
+        let entries: serde_json::Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()));
+        for entry in entries.as_array().into_iter().flatten() {
+            let Some(sources) = entry.get("sources").and_then(|v| v.as_object()) else {
+                continue;
+            };
+            for (key, token) in sources {
+                if token == "measured" {
+                    assert!(
+                        measured_key(key),
+                        "{} labels {key} measured",
+                        path.display()
+                    );
+                }
+            }
+        }
     }
+}
+
+/// The only Devices6 keys a `measured` source may label: battery facts and
+/// the network error counters.
+fn measured_key(key: &str) -> bool {
+    key.starts_with("battery.") || (key.starts_with("network.") && key.ends_with("_errors_count"))
+}
+
+#[test]
+fn only_battery_and_error_counters_may_be_measured() {
+    assert!(measured_key("battery.capacity_pct"));
+    assert!(measured_key("network.rx_errors_count"));
+    assert!(!measured_key("power.requested_mw"));
+    assert!(!measured_key("network.speed_mbps"));
 }
 
 #[test]

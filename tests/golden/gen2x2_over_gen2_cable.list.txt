@@ -5,29 +5,29 @@
   ⟨dim⟩• ⟨/⟩USB device: usb:1-1
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
-  ⟨dim⟩• ⟨/⟩Cable max current: 3A
-  ⟨dim⟩• ⟨/⟩Cable max power: 60W
-  ⟨dim⟩• ⟨/⟩Cable type: passive
-  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps) ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, negotiated 20 Gbps over this cable meets its rating⟨/⟩
   ⟨dim⟩• ⟨/⟩Data link: 20 Gbps — at the full rate of the host, cable and device
 
 ⟨bold⟩⟨green⟩Portable SSD⟨/⟩
   Samsung · Mass Storage
-  ⟨dim⟩• ⟨/⟩USB4 20 Gbps
-  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩USB4 20 Gbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.2 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 04e8:4001
-  ⟨dim⟩• ⟨/⟩Driver: uas
+  ⟨dim⟩• ⟨/⟩Driver: uas ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Capable RX lanes: 2
-  ⟨dim⟩• ⟨/⟩Capable TX lanes: 2
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 20000
-  ⟨dim⟩• ⟨/⟩Device capable of: USB4 20 Gbps
-  ⟨dim⟩• ⟨/⟩Device generation: Gen 2x2
-  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Capable RX lanes: 2 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Capable TX lanes: 2 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 20000 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of: USB4 20 Gbps ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device generation: Gen 2x2 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Link vs capability: AtCapability
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0

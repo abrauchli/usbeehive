@@ -9,19 +9,19 @@
 
 ⟨bold⟩⟨green⟩Portable SSD⟨/⟩
   Samsung · Mass Storage
-  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps
-  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.2 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 04e8:4001
-  ⟨dim⟩• ⟨/⟩Driver: uas
+  ⟨dim⟩• ⟨/⟩Driver: uas ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Capable RX lanes: 1
-  ⟨dim⟩• ⟨/⟩Capable TX lanes: 1
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 10000
-  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed+ 10 Gbps
-  ⟨dim⟩• ⟨/⟩Device generation: Gen 2x1
-  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Capable RX lanes: 1 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Capable TX lanes: 1 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 10000 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed+ 10 Gbps ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device generation: Gen 2x1 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0

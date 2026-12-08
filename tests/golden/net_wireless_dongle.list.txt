@@ -1,11 +1,11 @@
 ⟨bold⟩⟨green⟩802.11ac NIC⟨/⟩
   Realtek · Vendor Specific
-  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
-  ⟨dim⟩• ⟨/⟩USB 2.0
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 0bda:c811
-  ⟨dim⟩• ⟨/⟩Driver: rtw88_8821cu
+  ⟨dim⟩• ⟨/⟩Driver: rtw88_8821cu ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 500
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 500 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0

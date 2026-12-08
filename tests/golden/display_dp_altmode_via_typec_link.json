@@ -45,6 +45,9 @@
         "c"
       ]
     ],
+    "sources": {
+      "identity.vendor": "database"
+    },
     "status": "Connected",
     "subtitle": "Apple — USB Peripheral",
     "typec": {
@@ -119,6 +122,13 @@
         "typec:port0"
       ]
     ],
+    "sources": {
+      "display.edid_version": "descriptor",
+      "display.max_height_px": "descriptor",
+      "display.max_refresh_hz": "descriptor",
+      "display.max_width_px": "descriptor",
+      "display.pnp_id": "descriptor"
+    },
     "status": "Connected",
     "subtitle": "DP-1",
     "usbVersion": "",

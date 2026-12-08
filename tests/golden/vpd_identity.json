@@ -51,6 +51,12 @@
         "Apple"
       ]
     ],
+    "sources": {
+      "cable.product_id": "emarker_claim",
+      "cable.type": "kernel",
+      "cable.vendor": "database",
+      "cable.vendor_id": "emarker_claim"
+    },
     "status": "Connected",
     "subtitle": "",
     "trust": {

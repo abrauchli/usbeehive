@@ -33,6 +33,9 @@
         "normal"
       ]
     ],
+    "sources": {
+      "identity.vendor": "database"
+    },
     "status": "Connected",
     "subtitle": "Apple — USB Host",
     "typec": {

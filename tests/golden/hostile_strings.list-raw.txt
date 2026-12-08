@@ -16,13 +16,13 @@
 
 ⟨bold⟩⟨green⟩Evil\u{1B}]0;pwned\u{7}Cable\u{202E}gpj.exe⟨/⟩
   Apple · HID
-  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
-  ⟨dim⟩• ⟨/⟩USB 2.0
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 05ac:1234
-  ⟨dim⟩• ⟨/⟩Driver: usbhid
+  ⟨dim⟩• ⟨/⟩Driver: usbhid ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Serial: SN\u{2066}123
   ⟨dim⟩• ⟨/⟩Mount: removable
-  ⟨dim⟩• ⟨/⟩Max bus power (mA): 100
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 100 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0

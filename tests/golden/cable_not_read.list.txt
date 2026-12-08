@@ -3,5 +3,5 @@
   ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[kernel]⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable trust: e-marker not read, no flags possible

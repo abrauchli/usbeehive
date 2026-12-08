@@ -43,6 +43,9 @@
         "passive"
       ]
     ],
+    "sources": {
+      "cable.type": "kernel"
+    },
     "status": "Connected",
     "subtitle": "",
     "trust": {
