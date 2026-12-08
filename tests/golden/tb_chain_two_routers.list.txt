@@ -1,5 +1,5 @@
 ⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩
-  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (USB4 40 Gbps (Thunderbolt 4 class))
+  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (Thunderbolt 3 (40 Gbps) class)
   ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
   ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — the maximum of the device at the end of the chain is 20 Gbps
 

@@ -114,6 +114,13 @@ impl ThunderboltRouter {
     pub fn class(&self) -> Option<TbClass> {
         tb_class(self.generation, self.rx_lane_speed_mbps)
     }
+
+    /// The English label of [`Self::class`] for this router
+    /// ([`TbClass::label_for_generation`]).
+    pub fn class_label(&self) -> Option<&'static str> {
+        self.class()
+            .map(|c| c.label_for_generation(self.generation))
+    }
 }
 
 /// Per-lane Mbps from a kernel `rx_speed` / `tx_speed` value
@@ -157,6 +164,22 @@ impl TbClass {
             TbClass::Gen3 => "USB4 40 Gbps (Thunderbolt 4 class)",
             TbClass::Gen4 => "USB4 80 Gbps (Thunderbolt 5 class)",
             TbClass::Unknown => "unknown class",
+        }
+    }
+
+    /// [`Self::label`] for a router of `generation`. A generation 3 router
+    /// is Thunderbolt 3 only, not USB4 (the module docs): it reads
+    /// "Thunderbolt 3 (40 Gbps) class", never "USB4" or "Thunderbolt 4". The
+    /// token ([`TbClass`] itself) stays the lane speed's class; only the
+    /// English changes. Generation 4 and a peer (generation 0) keep the USB4
+    /// labels, and so do legacy and unknown classes.
+    pub fn label_for_generation(self, generation: u8) -> &'static str {
+        match (generation, self) {
+            (3, TbClass::Gen2) => "Thunderbolt 3 (20 Gbps) class",
+            (3, TbClass::Gen3) => "Thunderbolt 3 (40 Gbps) class",
+            // A Thunderbolt 3 router has no 40 Gb/s lane: never "USB4 v2".
+            (3, TbClass::Gen4) => "Thunderbolt 3 class",
+            _ => self.label(),
         }
     }
 }
@@ -277,6 +300,38 @@ mod tests {
                 if let Some(i) = l.find(brand) {
                     assert!(l[i + brand.len()..].starts_with(" class"), "{l}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_generation_3_router_is_labeled_thunderbolt_3_never_usb4() {
+        let mut r = router("0-1", false, 3);
+        r.rx_lane_speed_mbps = Some(20_000);
+        assert_eq!(r.class_label(), Some("Thunderbolt 3 (40 Gbps) class"));
+        r.rx_lane_speed_mbps = Some(10_000);
+        assert_eq!(r.class_label(), Some("Thunderbolt 3 (20 Gbps) class"));
+        // The token's class does not change, only the English.
+        assert_eq!(r.class(), Some(TbClass::Gen2));
+        for (generation, lane, label) in [
+            (4, 20_000, "USB4 40 Gbps (Thunderbolt 4 class)"),
+            (4, 10_000, "USB4 20 Gbps class"),
+            (4, 40_000, "USB4 80 Gbps (Thunderbolt 5 class)"),
+            (0, 20_000, "USB4 40 Gbps (Thunderbolt 4 class)"),
+            (2, 20_000, "Thunderbolt 1/2 class"),
+        ] {
+            let mut r = router("0-1", false, generation);
+            r.rx_lane_speed_mbps = Some(lane);
+            assert_eq!(r.class_label(), Some(label), "gen {generation} {lane}");
+        }
+        // Whatever the speed, a generation 3 router never reads USB4 or
+        // Thunderbolt 4/5.
+        for lane in [10_000, 20_000, 40_000, 12_345] {
+            let mut r = router("0-1", false, 3);
+            r.rx_lane_speed_mbps = Some(lane);
+            let l = r.class_label().unwrap();
+            for banned in ["USB4", "Thunderbolt 4", "Thunderbolt 5"] {
+                assert!(!l.contains(banned), "{l}");
             }
         }
     }

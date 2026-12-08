@@ -635,8 +635,8 @@ fn gbps_text(mbps: u32) -> String {
 fn write_tb_lines<W: Write>(w: &mut W, r: &ThunderboltRouter) -> io::Result<()> {
     if let (Some(lanes), Some(lane_mbps)) = (r.rx_lanes, r.rx_lane_speed_mbps) {
         let class = r
-            .class()
-            .map(|c| format!(" ({})", c.label()))
+            .class_label()
+            .map(|l| format!(" ({l})"))
             .unwrap_or_default();
         writeln!(
             w,
@@ -841,8 +841,8 @@ fn tb_json(r: &ThunderboltRouter, show_raw: bool) -> Value {
             t.insert(k.into(), Value::Number(v.into()));
         }
     }
-    if let Some(c) = r.class() {
-        t.insert("class".into(), Value::String(c.label().into()));
+    if let Some(l) = r.class_label() {
+        t.insert("class".into(), Value::String(l.into()));
     }
     t.insert("xdomain".into(), Value::Bool(r.xdomain));
     if show_raw {

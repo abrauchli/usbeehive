@@ -25,7 +25,7 @@
     "status": "Connected",
     "subtitle": "Example Docks",
     "thunderbolt": {
-      "class": "USB4 40 Gbps (Thunderbolt 4 class)",
+      "class": "Thunderbolt 3 (40 Gbps) class",
       "depth": 1,
       "generation": 3,
       "raw": {

@@ -15,6 +15,6 @@
   ⟨dim⟩• ⟨/⟩Data link: 40 Gbps — at the full rate of the cable and device
 ⟨bold⟩⟨magenta⟩TB3 Dock⟨/⟩
   Example Docks
-  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (USB4 40 Gbps (Thunderbolt 4 class))
+  ⟨dim⟩• ⟨/⟩Thunderbolt link: 2 × 20 Gb/s (Thunderbolt 3 (40 Gbps) class)
   ⟨dim⟩• ⟨/⟩Route 0-1, depth 1
 
