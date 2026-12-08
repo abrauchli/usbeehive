@@ -2,13 +2,13 @@
 
 **Generated:** 2026-12-08
 **Phase:** 09-output-polish-and-release
-**Status:** Incomplete
+**Status:** Complete (2026-12-08: v0.13.0 published and pushed, `cable-report` label created)
 
 Nothing in this phase is pushed. After you push the release, one GitHub setting remains.
 
 ## Dashboard Configuration
 
-- [ ] **Create the `cable-report` label** (from plan 09-06)
+- [x] **Create the `cable-report` label** (from plan 09-06)
   - Location: GitHub -> abrauchli/usbeehive -> Issues -> Labels -> New label
   - Set to: name `cable-report`
   - Notes: `.github/ISSUE_TEMPLATE/cable-report.yml` sets `labels: ["cable-report"]`; GitHub attaches the label only when it exists in the repository. The `--report` link carries no `labels=` parameter on purpose.
