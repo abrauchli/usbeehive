@@ -946,7 +946,7 @@ families' codes, each defined with its severity, culprit and facts in 7.2:
 | Family | Devices6 tokens |
 |---|---|
 | `data_link` | `cable_limit`, `host_limit`, `device_limit`, `hub_limit`, `degraded`, `unknown_cable`, `cable_contradicts_active`, `blocked_by_security`, `host_to_host`, `unknown` |
-| `cable_trust` | `proven`, `clean`, `noted`, `warned`, `not_read`, `unknown` |
+| `cable_trust` | `proven`, `clean`, `noted`, `warned`, `not_read`, `epr_contradiction`, `unknown` |
 | `network` | `usb_link_limits`, `below_adapter_maximum`, `unknown` |
 | `display` | `fine`, `below_monitor_maximum`, `adapter_limit`, `unknown_mode`, `unknown` |
 | `fault` | `over_current`, `reenumerated`, `unknown` |

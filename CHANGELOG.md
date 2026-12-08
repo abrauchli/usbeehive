@@ -60,6 +60,42 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   signal, but now sends the Devices6 `DevicesChanged` / `VerdictChanged`
   signals for the transitions it consumed; Devices6 `Refresh` sends both
   interfaces' signals (WIRE-04).
+- Devices6 `thunderbolt_device` / `thunderbolt_peer` entries (`tb:<route>`)
+  for every non-host Thunderbolt / USB4 router and XDomain peer, with
+  `link.rx_lanes`, `tx_lanes`, `rx_lane_speed_mbps`, `tx_lane_speed_mbps`,
+  `tb_generation`, `tb_class`, `xdomain`, `authorized` and
+  `topology.tb_route`, `tb_depth`, `parent_id`. Devices5 is unchanged: every
+  Devices5 list, count, `SnapshotJson` and signal filters `tb:` entries out
+  (LINK-01).
+- Devices6 `topology.via` (`tb:<route>`) on a Type-C port joined to a
+  Thunderbolt router, and `link.host_max_mbps` / `link.cable_max_mbps` on the
+  entry a port's data link is published on (LINK-02, LINK-03).
+- New Devices6 verdict families `data_link` and `cable_trust`. `Features`
+  gains `thunderbolt`, `verdict:data_link`,
+  `verdict:cable_trust`, and `usb_ids` / `cable_fingerprints` when the
+  daemon loaded those files (LINK-02..LINK-08).
+- Devices6 `trust.state` is graded (`proven`, `clean`, `noted`, `warned`,
+  `not_read`) and `trust.flags` carry `code`, `severity` (`note` /
+  `warning`) and `kind` (`trust` / `decode`), including the PD 3.x
+  conformance codes and the warning-level `epr_contradiction` (LINK-04,
+  LINK-05).
+- New Devices6 cable keys `epr_capable`, `plug_type`, `latency_max_ns`,
+  `emarker_chip_vendor` (replaces `vendor` for an e-marker chip maker's VID),
+  `vendor_source` and `fingerprint_name`; new identity keys
+  `identity.vendor_source` and `identity.xid`. `identity.vendor` /
+  `cable.vendor` now prefer the system `usb.ids` name over the built-in
+  table (LINK-04, LINK-06..LINK-08).
+- CLI `--json`: `tb:` entries with a `thunderbolt` object; a `dataLink`
+  object on the Type-C port (or on a `tb:` entry no port shows);
+  `typec.thunderboltRoute`; a `trust` object (`state`, `code`, `flags`,
+  `provenSpeedMbps`, `provenPowerMW`, `cableMaxMbps`) and
+  `cable.emarkerChipVendor`. When a port has a trust report, its
+  `properties` array drops `cable.trust.*`, `cable.decode_warning` (and
+  `cable_vendor` for a chip maker's VID), like the text views. Devices5 and
+  SnapshotJson keep those keys.
+- Cable goldens: a PD 3.x Cable VDO whose latency field is the reserved 0
+  now raises a `reserved_latency` decode warning, so such cables read
+  "warned" (LINK-04).
 
 ### Added
 
@@ -149,6 +185,69 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   (`0x8087`) altmode but none of its entries is active. One SVID never
   carries both its active and its advertised key.
 
+- **Thunderbolt / USB4 links (LINK-01).** Every non-host router and
+  XDomain peer is its own entry (CLI tree, list and JSON; Devices6) with
+  lanes, lane speed, aggregate rate, route, depth and a class label ("USB4
+  40 Gbps (Thunderbolt 4 class)"; never a bare "Thunderbolt 4/5"). A router
+  attached through a Type-C port joins that port (`usb4_port<N>/connector`,
+  "Thunderbolt route" line). The router's `key` file is never read and
+  `--capture-sysfs` keeps the `usb4_port<N>` connector links. The daemon now
+  watches the `thunderbolt` uevent subsystem.
+
+- **Per-port data-link verdict (LINK-02, LINK-03).** One "Data link" line
+  per port names the active rate and what limits it: `cable_limit`,
+  `host_limit`, `device_limit`, `hub_limit`, `degraded`, `unknown_cable`,
+  `cable_contradicts_active`, `blocked_by_security` or `host_to_host`, from
+  the host's root hub and companion, the cable's e-marker (including the
+  TBT3 cable-mode VDO), the hubs on the path, the device's BOS or the
+  Thunderbolt generation. Library: `datalink` (`assess_port`,
+  `assess_router`, `classify`, `DataLinkVerdict`, `DataLinkCode`).
+
+- **Graded cable trust report (LINK-04..LINK-06).** A "Cable trust" line per
+  port with a cable (proven, clean, noted, warned, e-marker not read) and
+  one line per note or warning: blank or unknown VID, reserved bits, PD 3.x
+  conformance (invalid VDO version or termination, reserved latency, EPR
+  with a 20 V maximum). "Proven" needs a link at the cable's rated speed or
+  a negotiated contract at its rated power. An e-marker chip maker's
+  factory VID (CPS, VIA, Injoinic, Hynetek, Cypress) reads "e-marker chip by
+  X" and is no unknown-vendor warning. Library: `trust` (`grade`,
+  `TrustReport`, `TrustState`, `TrustFlag`, `FlagCode`), `emarker_silicon`,
+  `pd::{cable_conformance_warnings, cable_plug, cable_latency_max_ns,
+  tbt3_cable_speed_mbps, active_cable_two_lanes}`, `CablePlug` and the
+  `CableDecodeWarning` variants `InvalidVdoVersion`, `InvalidTermination`,
+  `EprWith20vMax`, `ReservedLatency`.
+
+- **Vendor names from the system `usb.ids` (LINK-07).** Searched at
+  `$USBEEHIVE_USB_IDS`, each `$XDG_DATA_DIRS` entry plus `usb/usb.ids`,
+  `/usr/share/hwdata/usb.ids`, then `/usr/share/misc/usb.ids`, with the
+  built-in table as fallback; a usb.ids-known VID counts as a known cable
+  vendor. The list view shows the name after the VID:PID ("VID:PID
+  05ac:12a8 (Apple, Inc.)"). The partner's and the cable's `cert_stat` XID
+  show as claims ("Cable claimed XID 0x5678" in the CLI; Devices6
+  `identity.xid` for the partner). Library: `usbids` (`parse`, `load`,
+  `usb_ids_path`, `NameDb`, `VendorName`, `VendorSource`),
+  `DeviceManager::{with_usb_ids, with_system_names, names}`,
+  `build_summaries_with`, `BuildContext::names` and
+  `BuildContext::vendor_name`. `DeviceManager::new` / `with_sysfs` still
+  read no name file; the CLI and the daemon call `with_system_names`.
+
+- **Optional user-fetched cable fingerprints (LINK-08).** A JSON list of
+  `{vid, pid, xid?, name}` at `$USBEEHIVE_CABLE_FINGERPRINTS`, else
+  `$XDG_DATA_HOME/usbeehive/cable-fingerprints.json`, else
+  `~/.local/share/usbeehive/cable-fingerprints.json`, names a matching cable
+  ("Cable fingerprint: NAME", Devices6 `cable.fingerprint_name`). Bad rows
+  are skipped, files over 4 MiB ignored, and a match never changes the
+  trust grade. Nothing from USB-IF is bundled. Library: `fingerprints`,
+  `DeviceManager::with_fingerprints` (with the `cli` or `dbus` feature).
+
+- **More library API.** `thunderbolt::{parse_tb_lane_speed_mbps, tb_class,
+  TbClass, tb_generation_ceiling_mbps}`, `ThunderboltRouter` link fields
+  (`rx/tx_lane_speed_mbps`, `rx/tx_lanes`, `authorized`, `key_present`,
+  `xdomain`, `usb4_ports`), `Topology::{companion_root_hub,
+  router_for_typec, typec_port_for_router, tb_routers_in}`,
+  `summary::is_devices5_id`, `sysfs::reader::read_all_attrs_except` and
+  `dbus::v6::runtime_features`.
+
 ### Changed
 
 - **`transport.dp_altmode` and `transport.tb` mean "entered".** They now
@@ -237,6 +336,20 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - **`summary` and `dbus` are directory modules.** `src/summary/` (`usb`,
   `typec`, `context`) and `src/dbus/` (`state`, `v5`, `v6` with one file
   per section, `emit`); every public path is unchanged.
+
+- **New public fields on non-`#[non_exhaustive]` structs (breaking for
+  struct literals, for 0.13).** `DeviceSummary` gains `tb_router`,
+  `data_link`, `tb_route`, `trust` and `vendor_db`; `CableInfo` gains
+  `conformance_warnings`, `vdo_plug`, `latency_max_ns`,
+  `emarker_chip_vendor`, `vendor_db` and `fingerprint_name`; `TypeCPort`
+  gains `usb_capability` and `TypeCCable` gains `tbt3_mode_vdo`. All are
+  `#[serde(skip)]`, so SnapshotJson and Devices5 are unchanged. Use
+  `..Default::default()` where the type has a `Default`.
+
+- **The CLI cable lines are graded.** The legacy "Cable trust" / "Cable
+  note" / "Cable e-marker warning" lines of a port with a trust report are
+  replaced by the "Cable trust" line and its flag lines (Devices5 keeps the
+  `cable.trust.*` and `cable.decode_warning` keys).
 
 ### Deprecated
 

@@ -33,11 +33,17 @@ usbeehive/
 │   ├── thunderbolt.rs                  # Thunderbolt / USB4 types   ← always
 │   ├── topology.rs                     # Topology: hub chains, hub depth, joins ← always
 │   ├── verdict.rs                      # verdict envelope, Family, PRODUCERS ← always
+│   ├── datalink.rs                     # per-port data-link verdict  ← always
+│   ├── trust.rs                        # graded cable trust report  ← always
+│   ├── emarker_silicon.rs              # e-marker chip-maker VIDs   ← always
 │   ├── summary/                        # DeviceSummary              ← always
 │   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
 │   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
+│   │   ├── thunderbolt.rs              # from_thunderbolt_router_in (tb: entries)
 │   │   └── context.rs                  # BuildContext (non_exhaustive)
 │   ├── usbclass.rs / vendor.rs         # lookup tables              ← always
+│   ├── usbids.rs                       # system usb.ids reader, NameDb ← always
+│   ├── fingerprints.rs                 # user cable fingerprints file ← always (parse: cli/dbus)
 │   ├── sysfs/                          ← #[cfg(feature = "sysfs")]
 │   │   ├── mod.rs / reader.rs          # Sysfs handle + read helpers
 │   │   ├── usb.rs / typec.rs / power.rs / thunderbolt.rs # impl Sysfs::*
@@ -143,7 +149,12 @@ the pinned file come from the compiled-in `vendor.rs` table, and the udev
 hwdb lookup behind `product_db` fails on a non-`/sys` path (the `model.json`
 goldens pin it empty). `model.json` is the Devices5 `SnapshotJson` payload:
 Devices5 entries only (Thunderbolt `tb:` entries are filtered out) and
-Devices5 strings only, so `usb.ids` names never reach it. Normalization then makes the fixture
+Devices5 strings only, so `usb.ids` names never reach it. The cable
+fingerprints reader is pinned the same way: the CLI gets
+`USBEEHIVE_CABLE_FINGERPRINTS` set to the synthetic
+`tests/golden/cable-fingerprints.json` (invented values, no USB-IF data)
+and the model snapshot gets it through `DeviceManager::with_fingerprints`;
+both pinned inputs are listed in `INPUT_FILES`. Normalization then makes the fixture
 root `<ROOT>` and the crate version `<VERSION>`; the formatter's own color
 codes become readable tags (`⟨yellow⟩`, `⟨/⟩`); any other control or bidi
 character from a device becomes a visible `⟦U+XXXX⟧` marker.
@@ -212,8 +223,16 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
   spec section 4 token: an empty or absent fact publishes no key, any other
   unmapped value publishes `unknown`, never the raw string.
 - **Verdict family:** its `Family` variant already exists in
-  `src/verdict.rs`; add one producer fn and one line in `PRODUCERS`, and
-  `verdict:<family>` in `FEATURES`. Devices6 needs no other edit.
+  `src/verdict.rs`; the producer fn lives in the family's own module
+  (`datalink::producer`, `trust::producer`) and is listed in `PRODUCERS`,
+  plus `verdict:<family>` in `FEATURES`. Devices6 needs no other edit.
+- **New entry kind:** Devices5 membership goes through
+  `summary::is_devices5_id` (the single filter every Devices5 list, count,
+  JSON snapshot and signal plan uses); an entry kind added after Devices5
+  froze (like `tb:`) must return `false` there.
+- **Runtime feature:** a capability that depends on what the daemon loaded
+  (`usb_ids`, `cable_fingerprints`) is appended by `runtime_features` in
+  `src/dbus/v6.rs`; `FEATURES` stays static.
 - **Cross-device fact:** one field on `BuildContext`
   (`src/summary/context.rs`, `#[non_exhaustive]`), filled in
   `sysfs/manager.rs`, read in `from_usb_device_in` / `from_typec_port_in`;
@@ -234,6 +253,12 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/summary/` | Plain-English `DeviceSummary`: `usb.rs` / `typec.rs` builders, `context.rs` `BuildContext` |
 | `src/topology.rs` | `Topology`: USB hub chains, `hub_depth`, `parent_id`, Type-C / PD / USB joins, Thunderbolt routes |
 | `src/verdict.rs` | Generic verdict envelope (`Family`, `Severity`, `Culprit`, `VerdictRef`) and the `PRODUCERS` table |
+| `src/datalink.rs` | Per-port data-link verdict: host, cable, hub and device ceilings against the active rate (USB and Thunderbolt) |
+| `src/trust.rs` | Graded cable trust (`TrustReport`, `grade`): state, note / warning flags, proven by link or contract, `cable_trust` producer |
+| `src/emarker_silicon.rs` | E-marker chip makers' factory VIDs ("e-marker chip by X") |
+| `src/usbids.rs` | System `usb.ids` search order, parser and capped loader; `NameDb`, `VendorSource` |
+| `src/fingerprints.rs` | Optional user-fetched cable fingerprints file: path order, tolerant JSON parse, lookup |
+| `src/summary/thunderbolt.rs` | `tb:<route>` entries for Thunderbolt / USB4 routers and XDomain peers |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
 | `src/sysfs/manager.rs` | `DeviceManager` + `Snapshot` |
 | `src/sysfs/capture.rs` | `Sysfs::capture_into` — whitelisted, serial-free copy of a sysfs tree (`--capture-sysfs`) |
