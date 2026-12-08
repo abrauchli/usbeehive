@@ -6,10 +6,10 @@ current_phase: 4
 current_phase_name: Battery-aware charging
 status: verifying
 stopped_at: Phase 9 complete, ready to verify Phase 4
-last_updated: "2026-12-08T05:47:26.547Z"
+last_updated: "2026-12-08T15:01:52.780Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 9 complete, transitioned to Phase 4
-state_head: af94c49fa3a6105441925879b493798fabf107a3
+state_head: f1f891cc8c031fd7eab3b46e899397d06276e8ee
 progress:
   total_phases: 9
   completed_phases: 4
@@ -208,6 +208,7 @@ Recent decisions affecting current work:
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261208-0j6 | Distrust UCSI vSafe5V PD contract; no PD contract without PD; discharging-with-charger verdict | 2026-12-08 | b14b891 | [261208-0j6-distrust-ucsi-vsafe5v-pd-contract-when-b](./quick/261208-0j6-distrust-ucsi-vsafe5v-pd-contract-when-b/) |
+| 261208-c6n | Gate CLI colors (tty, NO_COLOR, CLICOLOR_FORCE, --color) and hide PD revision without USB PD | 2026-12-08 | f1f891c | [261208-c6n-fix-cli-color-gating-color-no-color-clic](./quick/261208-c6n-fix-cli-color-gating-color-no-color-clic/) |
 
 ## Deferred Items
 
