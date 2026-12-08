@@ -102,15 +102,19 @@ impl DeviceSummary {
             trust: None,
             vendor_db: None,
         };
-        // Graded once, after the data link it may be proven by (D-15).
+        // The cable vendor through the name databases (LINK-07).
+        if let Some(c) = s.cable.as_mut() {
+            if c.vendor_id != 0 && port.cable.as_ref().is_some_and(|k| k.identity.is_some()) {
+                c.vendor_db = ctx.vendor_name(c.vendor_id);
+            }
+        }
+        // Graded once, after the data link it may be proven by (D-15). A
+        // VID known to the system usb.ids counts as a known vendor (D-14).
         if port.cable.is_some() {
             s.trust = s.cable.as_ref().map(|c| {
-                crate::trust::grade(
-                    port,
-                    c,
-                    s.data_link.as_ref(),
-                    crate::trust::builtin_vendor_name,
-                )
+                crate::trust::grade(port, c, s.data_link.as_ref(), |vid| {
+                    ctx.vendor_name(vid).map(|v| v.name)
+                })
             });
         }
 

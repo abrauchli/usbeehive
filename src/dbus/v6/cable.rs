@@ -8,14 +8,16 @@
 //! `false`: UCSI may hide cable nodes, so "not visible" is not "missing".
 //! `epr_capable`, `plug_type` and `latency_max_ns` (LINK-04) come from the
 //! Cable VDO; `emarker_chip_vendor` (LINK-06) replaces `vendor` when the VID
-//! is an e-marker chip maker's. `vendor_source` and `fingerprint_name` are
-//! not published yet.
+//! is an e-marker chip maker's. `vendor_source` (spec 4.38) says whether
+//! `vendor` came from the system `usb.ids` or the built-in table.
 
+use super::identity::vendor_source_token;
 use super::{put, SectionMap};
 use crate::cable::CableInfo;
 use crate::pd::{CableCurrent, CablePlug, CableSpeed};
 use crate::summary::{BuildContext, DeviceSummary};
 use crate::typec::TypeCIdentity;
+use crate::usbids::VendorSource;
 use crate::vendor;
 
 /// The cable's SOP' identity, when its VDOs were read.
@@ -34,8 +36,8 @@ pub(super) fn cable_identity(s: &DeviceSummary) -> Option<&TypeCIdentity> {
 ///
 /// Keys: `speed`, `speed_mbps`, `current`, `max_current_ma`,
 /// `max_power_mw`, `max_vbus_mv`, `epr_capable`, `plug_type`,
-/// `latency_max_ns`, `type`, `vendor` or `emarker_chip_vendor`,
-/// `vendor_id`, `product_id`, `emarker_read`, `vpd`.
+/// `latency_max_ns`, `type`, `vendor` and `vendor_source` or
+/// `emarker_chip_vendor`, `vendor_id`, `product_id`, `emarker_read`, `vpd`.
 pub(super) fn cable(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -83,11 +85,15 @@ pub(super) fn cable(
     // (D-16): `emarker_chip_vendor` instead of `vendor`.
     if let Some(chip) = c.emarker_chip_vendor {
         put(&mut map, "emarker_chip_vendor", chip);
-    } else if c.vendor_id != 0
-        && !c.vendor_name.is_empty()
-        && !vendor::is_hex_fallback(&c.vendor_name)
-    {
-        put(&mut map, "vendor", c.vendor_name.clone());
+    } else if c.vendor_id != 0 {
+        let (name, source) = match &c.vendor_db {
+            Some(v) => (v.name.clone(), v.source),
+            None => (c.vendor_name.clone(), VendorSource::BuiltinTable),
+        };
+        if !name.is_empty() && !vendor::is_hex_fallback(&name) {
+            put(&mut map, "vendor", name);
+            put(&mut map, "vendor_source", vendor_source_token(source));
+        }
     }
 
     if let Some(id) = cable_identity(s) {

@@ -1618,3 +1618,117 @@ fn typec_port_joined_to_a_router_publishes_via() {
     // At the full rate of host and dock: Fine, nothing published.
     assert!(verdict_of_opt(&dock, "data_link").is_none());
 }
+
+// --- names: usb.ids vendor source and XID claims (05-05) -----------------
+
+/// The pinned mini usb.ids of the golden tests.
+fn pinned_usb_ids() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/usb.ids")
+}
+
+/// An Apple host partner declaring XID 0x1234 behind a passive cable whose
+/// e-marker carries `cable_vid` and declares XID 0x5678.
+fn write_xid_port(r: &Path, cable_vid: u32) {
+    write_cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", (1 << 31) | (2 << 23) | 0x05AC),
+            ("cert_stat", 0x1234),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", (3 << 27) | cable_vid),
+            ("cert_stat", 0x5678),
+            ("product", 0),
+            ("product_type_vdo1", 2 | (2 << 5) | (3 << 9) | (1 << 13)),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+}
+
+fn names_iface(root: &Path, usb_ids: bool) -> Devices6Iface {
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    if usb_ids {
+        mgr = mgr.with_usb_ids(&pinned_usb_ids());
+    }
+    let state = Arc::new(Mutex::new(State::new(mgr)));
+    state.lock().unwrap().refresh();
+    Devices6Iface { state }
+}
+
+#[test]
+fn identity_xid_and_vendor_source() {
+    let root = TempRoot::new("dbus6-xid");
+    write_xid_port(root.path(), 0x0BDA);
+    let iface = names_iface(root.path(), true);
+    let port = entry_by_id(&iface, "typec:port0");
+
+    // The partner's XID claim; the vendor from the system usb.ids.
+    let identity = section(&port, "identity");
+    assert_eq!(uint(&identity["xid"]), 0x1234);
+    assert_eq!(string(&identity["vendor"]), "Apple, Inc.");
+    assert_eq!(string(&identity["vendor_source"]), "usb_ids");
+
+    // The cable's vendor through usb.ids; its XID is CLI text only (D-22).
+    let cable = section(&port, "cable");
+    assert_eq!(string(&cable["vendor"]), "Realtek Semiconductor Corp.");
+    assert_eq!(string(&cable["vendor_source"]), "usb_ids");
+    assert!(!cable.contains_key("xid"));
+    assert!(trust_flags(&port).is_empty(), "a known vendor, no flags");
+
+    // Without usb.ids: the built-in table, and Features lists no usb_ids.
+    let plain = names_iface(root.path(), false);
+    let port = entry_by_id(&plain, "typec:port0");
+    assert_eq!(
+        string(&section(&port, "identity")["vendor_source"]),
+        "builtin_table"
+    );
+    assert_eq!(string(&section(&port, "cable")["vendor"]), "Realtek");
+    let features = |i: &Devices6Iface| {
+        usbeehive::dbus::v6::runtime_features(i.state.lock().unwrap().manager.names())
+    };
+    assert!(!features(&plain).iter().any(|f| f == "usb_ids"));
+    assert_eq!(features(&iface).last().map(String::as_str), Some("usb_ids"));
+}
+
+#[test]
+fn xid_zero_publishes_no_key_and_an_unknown_cable_vid_warns() {
+    let root = TempRoot::new("dbus6-xid-zero");
+    let r = root.path();
+    write_cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", (1 << 31) | (2 << 23) | 0x05AC),
+            ("cert_stat", 0),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    write_cable(
+        r,
+        (3 << 27) | 0x1234,
+        2 | (2 << 5) | (3 << 9) | (1 << 13),
+        "3.1",
+    );
+    let iface = names_iface(r, true);
+    let port = entry_by_id(&iface, "typec:port0");
+    assert!(!section(&port, "identity").contains_key("xid"));
+    assert_eq!(
+        trust_flags(&port),
+        [flag("vid_unknown", "warning", "trust")]
+    );
+    let cable = section(&port, "cable");
+    assert!(!cable.contains_key("vendor"));
+    assert!(!cable.contains_key("vendor_source"));
+}

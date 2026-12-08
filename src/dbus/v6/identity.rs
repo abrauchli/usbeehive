@@ -15,7 +15,9 @@ use crate::usbids::VendorSource;
 ///
 /// Keys: `device_class`, `device_subclass`, `vendor`, `vendor_source`,
 /// `product`, `vendor_id`, `product_id`, `driver`, `drivers`, `serial`,
-/// `mount`, `product_db`, `container_id`. `vendor` follows the source order
+/// `mount`, `product_db`, `container_id`, `xid` (the partner's USB-IF XID
+/// claim from `identity/cert_stat`, Type-C port entries only, absent when
+/// zero). `vendor` follows the source order
 /// of spec 4.38 (iManufacturer, system `usb.ids`, built-in table, kernel)
 /// and `vendor_source` names the one that answered.
 pub(super) fn identity(
@@ -80,6 +82,19 @@ pub(super) fn identity(
         if let Some(cid) = dev.bos.as_ref().and_then(|b| b.container_id_string()) {
             put("container_id", cid.into());
         }
+    }
+
+    // The partner's cert_stat VDO (vdos[1], USB-PD spec order): a claim,
+    // never verified (D-18).
+    if let Some(xid) = s
+        .typec_port
+        .as_ref()
+        .and_then(|p| p.partner.as_ref())
+        .and_then(|p| p.identity.as_ref())
+        .and_then(|id| id.vdos.get(1).copied())
+        .filter(|&x| x != 0)
+    {
+        put("xid", xid.into());
     }
 
     // The summary already applies the "adds nothing over iProduct" rule to

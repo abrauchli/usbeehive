@@ -693,6 +693,23 @@ mod tests {
     }
 
     #[test]
+    fn a_vid_known_to_usb_ids_is_a_known_vendor() {
+        // D-14 with LINK-07: the system usb.ids makes a VID known.
+        let names = crate::usbids::NameDb::with_usb_ids(crate::usbids::parse("1234  Example\n"));
+        let (p, c) = port(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None);
+        let r = grade(&p, &c, None, |vid| names.vendor_name(vid).map(|v| v.name));
+        assert!(r.flags.is_empty(), "{:?}", r.flags);
+        assert_eq!(r.state, TrustState::Clean);
+        // Without it, the same VID is unknown.
+        let r = grade(&p, &c, None, |vid| {
+            crate::usbids::NameDb::default()
+                .vendor_name(vid)
+                .map(|v| v.name)
+        });
+        assert_eq!(codes(&r), [("vid_unknown", "warning", "trust")]);
+    }
+
+    #[test]
     fn a_chip_maker_vid_is_never_unknown() {
         // No built-in name for 0x315C, but it is CPS's e-marker silicon.
         assert!(builtin_vendor_name(0x315C).is_none());

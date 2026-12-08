@@ -147,6 +147,17 @@ pub const FEATURES: &[&str] = &[
     "thunderbolt",
 ];
 
+/// The `Features` this daemon reports: [`FEATURES`], then the name
+/// databases its manager loaded at start (D-25): `usb_ids` for a system
+/// `usb.ids` file. Constant for the daemon's lifetime.
+pub fn runtime_features(names: &crate::usbids::NameDb) -> Vec<String> {
+    let mut out: Vec<String> = FEATURES.iter().map(|f| f.to_string()).collect();
+    if names.has_usb_ids() {
+        out.push("usb_ids".into());
+    }
+    out
+}
+
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -352,7 +363,13 @@ impl Devices6Iface {
     /// Section and capability names this daemon populates.
     #[zbus(property(emits_changed_signal = "const"))]
     fn features(&self) -> Vec<String> {
-        FEATURES.iter().map(|f| f.to_string()).collect()
+        runtime_features(
+            self.state
+                .lock()
+                .expect("state mutex poisoned")
+                .manager
+                .names(),
+        )
     }
 
     /// A verdict of one family was raised, updated or cleared on entry `id`.
@@ -436,6 +453,21 @@ mod tests {
         insert_section(&mut sections, "identity", ov(Value::from("x")));
         insert_section(&mut sections, "link", None);
         assert_eq!(sections.keys().collect::<Vec<_>>(), vec!["identity"]);
+    }
+
+    #[test]
+    fn features_add_usb_ids_only_when_loaded() {
+        let without = crate::DeviceManager::with_sysfs(crate::Sysfs::with_root("/nonexistent"));
+        assert_eq!(runtime_features(without.names()), FEATURES);
+        let ids =
+            std::env::temp_dir().join(format!("usbeehive-features-{}.ids", std::process::id()));
+        std::fs::write(&ids, "05ac  Apple, Inc.\n").unwrap();
+        let with = crate::DeviceManager::with_sysfs(crate::Sysfs::with_root("/nonexistent"))
+            .with_usb_ids(&ids);
+        std::fs::remove_file(&ids).unwrap();
+        let f = runtime_features(with.names());
+        assert_eq!(f.last().map(String::as_str), Some("usb_ids"));
+        assert_eq!(&f[..FEATURES.len()], FEATURES);
     }
 
     #[test]

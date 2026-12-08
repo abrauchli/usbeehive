@@ -128,6 +128,15 @@ pub struct CableInfo {
     /// presentation hint, never a trust signal. Not serialized.
     #[serde(skip)]
     pub emarker_chip_vendor: Option<&'static str>,
+    /// The cable vendor's name with its source ([`crate::usbids`]): the
+    /// system `usb.ids` first, then the built-in table. Set by
+    /// [`crate::DeviceSummary::from_typec_port_in`] from its context;
+    /// `None` from [`Self::from_typec_cable`] alone, for a zero VID and for
+    /// a VID no database knows. Devices6 `cable.vendor` /
+    /// `cable.vendor_source` read it; [`Self::vendor_name`] keeps the
+    /// Devices5 string. Not serialized.
+    #[serde(skip)]
+    pub vendor_db: Option<crate::usbids::VendorName>,
 
     /// Trust signals derived from the cable's e-marker. See [`CableTrust`].
     pub trust: CableTrust,

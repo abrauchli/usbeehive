@@ -123,6 +123,7 @@ const SCENARIOS: &[&str] = &[
     "zero_vid_clean_cable",
     "emarker_silicon_cps",
     "cable_proven_by_contract",
+    "xid_claims",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1069,6 +1070,44 @@ fn dfp_host_partner() {
         ],
     );
     render_scenario("dfp_host_partner", r, false);
+}
+
+/// USB-IF XID claims (D-18, D-22): an Apple host partner whose cert_stat VDO
+/// declares XID 0x1234 (Devices6 `identity.xid`) behind an EPR cable from a
+/// VID the pinned usb.ids names (Realtek) whose e-marker declares XID
+/// 0x5678 (CLI "claimed XID" only). New scenario rather than an edit of
+/// `dfp_host_partner` / `epr_charger_epr_cable`, whose Devices5 `model.json`
+/// would change with the VDOs.
+#[test]
+fn xid_claims() {
+    let root = TempRoot::new("golden-xid_claims");
+    let r = root.path();
+    cable_port(r);
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[
+            ("id_header", USB_HOST_CAPABLE | DFP_HOST | APPLE_VID),
+            ("cert_stat", 0x1234),
+            ("product", 0x12A8_0001),
+        ],
+    );
+    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17) | LATENCY_1M;
+    write_typec_cable(
+        r,
+        "port0",
+        "passive",
+        "type-c",
+        &[
+            ("id_header", PASSIVE_CABLE | 0x0BDA),
+            ("cert_stat", 0x5678),
+            ("product", 0),
+            ("product_type_vdo1", vdo),
+        ],
+    );
+    write_cable_pd_revision(r, "port0", "3.1");
+    render_scenario("xid_claims", r, false);
 }
 
 /// An Apple USB-C power adapter: DFP product type Power Brick, UFP undefined,

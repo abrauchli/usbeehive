@@ -271,7 +271,7 @@ fn print_text_iter<W: Write>(
             }
         }
         if let Some(r) = &dev.trust {
-            write_trust(w, r, dev.cable.as_ref())?;
+            write_trust(w, r, dev)?;
         }
         write_tb_route(w, dev)?;
         if shows_data_link(dev, devices) {
@@ -390,7 +390,7 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
         }
     }
     if let Some(r) = &dev.trust {
-        write_trust(w, r, dev.cable.as_ref())?;
+        write_trust(w, r, dev)?;
     }
     write_tb_route(w, dev)?;
     if let Some(v) = &dev.data_link {
@@ -417,17 +417,26 @@ fn graded_elsewhere(dev: &DeviceSummary, key: &str) -> bool {
 }
 
 /// The graded cable trust under a Type-C port (D-15): "e-marker chip by X"
-/// when the VID is a chip maker's (D-16), then "Cable trust: {state}" and
+/// when the VID is a chip maker's (D-16), "Cable claimed XID 0x…" when the
+/// e-marker declares one (D-22), then "Cable trust: {state}" and
 /// one indented line per flag. Warnings, a warned state and an EPR
 /// contradiction are yellow, a proven state green; notes use the normal
 /// style.
-fn write_trust<W: Write>(
-    w: &mut W,
-    r: &TrustReport,
-    cable: Option<&usbeehive::CableInfo>,
-) -> io::Result<()> {
-    if let Some(chip) = cable.and_then(|c| c.emarker_chip_vendor) {
+fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io::Result<()> {
+    if let Some(chip) = dev.cable.as_ref().and_then(|c| c.emarker_chip_vendor) {
         writeln!(w, "  {DIM}• {RESET}e-marker chip by {chip}")?;
+    }
+    // The e-marker's cert_stat VDO (vdos[1]): a USB-IF XID it claims,
+    // never verified (D-18, D-22: CLI text only).
+    if let Some(xid) = dev
+        .typec_port
+        .as_ref()
+        .and_then(|p| p.cable.as_ref())
+        .and_then(|c| c.identity.as_ref())
+        .and_then(|id| id.vdos.get(1).copied())
+        .filter(|&x| x != 0)
+    {
+        writeln!(w, "  {DIM}• {RESET}Cable claimed XID 0x{xid:x}")?;
     }
     // LINK-05: a green "proven"; a warned state or an EPR contradiction is
     // yellow (no red tier). The flags below keep their own colors.
