@@ -39,11 +39,14 @@ use crate::summary::DeviceSummary;
 ///    a SuperSpeed entry (`speed >= 5000`) hangs under that entry when it
 ///    is itself slower. Only the USB 2 half moves; the SuperSpeed half
 ///    never hangs under it.
-/// 3. Type-C: the top of the tree a port's partner enumerated (its
-///    `partner.usb_name`, whichever half the kernel linked) hangs under the
-///    Type-C entry, so a dock folds under the port it is plugged into. Tops
-///    come from links 1 and 2; the first port in `summaries` wins a tree
-///    two ports claim.
+/// 3. Type-C: the top of the tree a port's partner enumerated hangs under
+///    the Type-C entry, so a dock folds under the port it is plugged into.
+///    The top is the partner's own device (`partner.usb_name`, whichever
+///    half the kernel linked), or its SuperSpeed twin when link 2 hung it
+///    there; it never climbs the bus chain, so an internal hub the partner
+///    sits behind (and its other devices) stays out of the port's group.
+///    A top that already has a parent gets no port link, and the first
+///    port in `summaries` wins a tree two ports claim.
 ///
 /// Links are applied in that order. No link depends on an id's kind or
 /// prefix beyond reading the struct it describes: a future entry kind
@@ -74,20 +77,20 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
         }
     }
     // 2. Companion: the USB 2 half under its SuperSpeed twin.
+    let mut companions = BTreeMap::new();
     for (id, dev) in usb_entries() {
         if parents.contains_key(&id) || dev.port_peer_id.is_empty() || dev.speed >= 5000 {
             continue;
         }
         if let Some((twin, speed)) = by_port_id.get(dev.port_peer_id.as_str()) {
             if *speed >= 5000 && *twin != id {
-                parents.insert(id, twin.clone());
+                parents.insert(id.clone(), twin.clone());
+                companions.insert(id, twin.clone());
             }
         }
     }
-    // 3. Type-C: the partner's tree top under the port. Tops are read from
-    // links 1 and 2 only, so a tree an earlier port already claimed keeps
-    // that port.
-    let usb_links = parents.clone();
+    // 3. Type-C: the partner's device, or its SuperSpeed twin, under the
+    // port. A tree an earlier port already claimed keeps that port.
     for s in summaries {
         let Some(usb_name) = s
             .typec_port
@@ -101,26 +104,13 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
         let Some(start) = by_bus_port.get(usb_name) else {
             continue;
         };
-        let top = top_of(start, &usb_links);
+        let top = companions.get(start).unwrap_or(start).as_str();
         let port_id = s.id();
         if top != port_id && !parents.contains_key(top) {
             parents.insert(top.to_string(), port_id);
         }
     }
     parents
-}
-
-/// The top of `id`'s chain in `parents`, bounded by `parents.len() + 1`
-/// steps so a cycle cannot loop.
-fn top_of<'a>(id: &'a str, parents: &'a BTreeMap<String, String>) -> &'a str {
-    let mut cur = id;
-    for _ in 0..=parents.len() {
-        match parents.get(cur) {
-            Some(parent) => cur = parent.as_str(),
-            None => break,
-        }
-    }
-    cur
 }
 
 /// One `DevicesChanged` group: its root and every member, root first.
@@ -452,6 +442,22 @@ mod tests {
             assert_eq!(parent(&p, "usb:1-1"), Some("usb:2-1"), "{usb_name}");
             assert_eq!(parent(&p, "typec:port0"), None, "{usb_name}");
         }
+    }
+
+    /// IN-03: a partner behind an internal hub (`1-3.2`) used to pull the
+    /// internal hub `1-3` and its webcam `1-3.1` under the port.
+    #[test]
+    fn a_partner_behind_an_internal_hub_never_claims_the_hub() {
+        let s = vec![
+            typec("port0", "1-3.2"),
+            usb("1-3", 480, "usb1-port3", ""),
+            usb("1-3.1", 480, "1-3-port1", ""),
+            usb("1-3.2", 480, "1-3-port2", ""),
+        ];
+        let p = entry_parents(&s);
+        assert_eq!(parent(&p, "usb:1-3"), None);
+        assert_eq!(parent(&p, "usb:1-3.1"), Some("usb:1-3"));
+        assert_eq!(parent(&p, "usb:1-3.2"), Some("usb:1-3"));
     }
 
     #[test]
