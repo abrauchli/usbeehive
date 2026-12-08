@@ -18,6 +18,13 @@ Range Limits and 0xF8 CVT 3-byte code descriptors), and the
 `established_timings3_dmt_ids[]` table (the 44 DMT ids Established Timings
 III's bitmap indexes).
 
+`src/edid/cta.rs` carries the CTA-861 extension block layout ported from
+`utils/edid-decode/parse-cta-block.cpp` at the same commit (`parse_cta_block`,
+`cta_block`, `cta_svd` and the embedded DisplayID Type VII, VIII and X video
+timing data blocks). `src/edid/displayid.rs` and `src/edid/displayid_timing.rs`
+carry the DisplayID section walk and the Type I to X timing record layouts
+ported from `utils/edid-decode/parse-displayid-block.cpp` at the same commit.
+
 The five non-DMT rows of `src/edid/established.rs` (two IBM 720x400 modes,
 Apple 640x480@67, Apple 832x624@75 and Apple 1152x870@75) carry
 h_total/v_total/pixel-clock figures for those named hardware standards,
@@ -67,9 +74,13 @@ table or code was copied from either.
 ## WhatCable
 
 The `src/edid/` parsers (`mod.rs`, `mode.rs`, `walker.rs`, `base_block.rs`,
-`established.rs`, `formulas.rs`, `tables.rs`) are a Rust port of WhatCable's
-Swift parsers under `Sources/WhatCableCore/Display/` at commit `96c118e2`
+`established.rs`, `formulas.rs`, `tables.rs`, `cta.rs`, `displayid.rs`,
+`displayid_timing.rs`) are a Rust port of WhatCable's Swift parsers under
+`Sources/WhatCableCore/Display/` at commit `96c118e2`
 (<https://github.com/darrylmorley/whatcable>), MIT, Copyright (c) 2026 Darryl
 Morley. Their unit-test vectors are ported from WhatCable's
-`Tests/WhatCableCoreTests/` (MIT). usbeehive as a whole is a Linux port of
+`Tests/WhatCableCoreTests/` (MIT); the EDID hex vectors in
+`src/edid/test_vectors.rs` come from `EDIDInfoTests.swift` and
+`EDIDDisplayIDTimingDecoderTests.swift` there, several of them edid-decode's
+own MIT test data (serial bytes zeroed). usbeehive as a whole is a Linux port of
 WhatCable; see `README.md`.

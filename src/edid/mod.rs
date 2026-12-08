@@ -51,6 +51,8 @@ mod displayid_timing;
 mod established;
 mod formulas;
 mod mode;
+#[cfg(test)]
+mod no_panic;
 mod tables;
 #[cfg(test)]
 pub(crate) mod test_vectors;
@@ -1376,6 +1378,39 @@ mod tests {
         assert!(bitmap.contains(&(640, 480, 800, 525, 25_175_000)));
         assert!(bitmap.contains(&(1680, 1050, 2240, 1089, 146_250_000)));
         assert!(bitmap.contains(&(1920, 1200, 2592, 1245, 193_250_000)));
+    }
+
+    /// DISP-01: every ported file names its WhatCable lineage in its header
+    /// (`no_panic.rs` is this project's own), and the notices name the CTA
+    /// and DisplayID edid-decode sources.
+    #[test]
+    fn every_edid_file_has_an_attribution_header() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/edid");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(dir).expect("src/edid") {
+            let path = entry.expect("dir entry").path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name == "no_panic.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("source file");
+            let head: Vec<&str> = text.lines().take(15).collect();
+            assert!(
+                head.iter().any(|l| l.contains("WhatCable")),
+                "{name} has no WhatCable attribution in its first 15 lines"
+            );
+            seen += 1;
+        }
+        assert!(seen >= 11, "only {seen} files checked");
+
+        let notices = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/THIRD_PARTY_NOTICES.md"
+        ))
+        .expect("THIRD_PARTY_NOTICES.md");
+        for source in ["parse-cta-block.cpp", "parse-displayid-block.cpp"] {
+            assert!(notices.contains(source), "notices miss {source}");
+        }
     }
 
     #[test]

@@ -223,7 +223,6 @@ pub(crate) fn hex(s: &str) -> Vec<u8> {
 }
 
 /// Every vector above as bytes, for the robustness suite.
-#[allow(dead_code)] // read by the no-panic suite (Task 3)
 pub(crate) fn all() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("samsung", SAMSUNG.to_vec()),
