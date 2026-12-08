@@ -32,7 +32,6 @@ pub(crate) struct DmtTiming {
 /// One CTA-861 Video Identification Code timing (upstream
 /// `EDIDTimingTables.VICTiming`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // read by the CTA parser (plan 07-03)
 pub(crate) struct VicTiming {
     pub(crate) vic: u8,
     pub(crate) width: u32,
@@ -56,7 +55,6 @@ pub(crate) fn dmt_by_std_code(code: u16) -> Option<&'static DmtTiming> {
 }
 
 /// Look up a CTA-861 timing by its VIC.
-#[cfg_attr(not(test), allow(dead_code))] // used by the CTA parser (plan 07-03)
 pub(crate) fn vic(n: u8) -> Option<&'static VicTiming> {
     VIC.iter().find(|t| t.vic == n)
 }
@@ -154,7 +152,6 @@ pub(crate) const DMT: &[DmtTiming] = &[
 ];
 
 #[rustfmt::skip]
-#[cfg_attr(not(test), allow(dead_code))] // read by the CTA parser (plan 07-03)
 pub(crate) const VIC: &[VicTiming] = &[
     VicTiming { vic: 1, width: 640, height: 480, h_total: 800, v_total: 525, pixel_clock_khz: 25175, interlaced: false },
     VicTiming { vic: 2, width: 720, height: 480, h_total: 858, v_total: 525, pixel_clock_khz: 27000, interlaced: false },

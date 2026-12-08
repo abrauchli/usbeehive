@@ -45,10 +45,13 @@
 //! ```
 
 mod base_block;
+mod cta;
 mod established;
 mod formulas;
 mod mode;
 mod tables;
+#[cfg(test)]
+pub(crate) mod test_vectors;
 mod walker;
 
 use serde::Serialize;
@@ -220,6 +223,84 @@ pub struct StandardTimingId {
     pub source_index: u8,
 }
 
+impl EdidInfo {
+    /// The mode the display's own picture tops out at (D-05a, which
+    /// supersedes D-05): the mode a "below the monitor's maximum" check
+    /// compares against.
+    ///
+    /// Candidates are modes with width, height, horizontal and vertical
+    /// totals above zero that are not YCbCr 4:2:0-only. When the EDID names
+    /// a [`Self::preferred`] mode, only candidates with its width and height
+    /// count; if none has them, every candidate does. The winner is the first
+    /// candidate no later one beats on upstream WhatCable's `isHigherPriority`
+    /// chain: picture pixels per second at the refresh rounded to whole hertz
+    /// (halved for interlaced), then picture area, rounded refresh, pixel
+    /// clock and exact refresh.
+    ///
+    /// Why not the whole list, as upstream ranks it: a CTA Video Data Block
+    /// lists TV formats the monitor's scaler accepts. A 3440x1440 ultrawide
+    /// declares VIC 97 (3840x2160 at 60 Hz), whose pixel rate edges out its
+    /// native 3440x1440 at 100 Hz, so a user at native 100 Hz would read as
+    /// below maximum. macOS drops such modes with the display node's own list;
+    /// Linux has none, so the native picture is the filter (07-RESEARCH
+    /// Pitfall 1).
+    pub fn top_mode(&self) -> Option<&EdidMode> {
+        let candidates = || {
+            self.modes.iter().filter(|m| {
+                m.width > 0 && m.height > 0 && m.h_total > 0 && m.v_total > 0 && !m.ycbcr420_only
+            })
+        };
+        let native = self.preferred.as_ref().and_then(|p| {
+            rank(candidates().filter(|m| m.width == p.width && m.height == p.height))
+        });
+        native.or_else(|| rank(candidates()))
+    }
+}
+
+/// The first mode no later one beats on [`is_higher_priority`]: a full tie
+/// keeps the earlier mode.
+fn rank<'a>(modes: impl Iterator<Item = &'a EdidMode>) -> Option<&'a EdidMode> {
+    modes.fold(None, |best, m| match best {
+        Some(b) if !is_higher_priority(m, b) => Some(b),
+        _ => Some(m),
+    })
+}
+
+/// `a` beats `b` on upstream's top-mode chain (WhatCable
+/// `EDIDInfo.isHigherPriority`), field by field: picture pixels per second
+/// at the refresh rounded to whole hertz (width x height x rounded refresh,
+/// halved for interlaced; blanking left out), picture area, rounded refresh,
+/// pixel clock, exact refresh. Not the clock first: it counts blanking, so
+/// the same picture at a lower refresh can carry the higher clock (CTA 4K50
+/// at 594 MHz against CVT-RB 4K60 at 533.25 MHz). Refresh is rounded so
+/// that two entries for one mode are told apart by clock, and rounding keeps
+/// the chain a strict ordering. A full tie is `false`.
+pub(crate) fn is_higher_priority(a: &EdidMode, b: &EdidMode) -> bool {
+    let a_refresh = a.refresh_hz().round();
+    let b_refresh = b.refresh_hz().round();
+    // Widened before multiplying: u32 x u32 can overflow u32.
+    let a_area = u64::from(a.width) * u64::from(a.height);
+    let b_area = u64::from(b.width) * u64::from(b.height);
+    let rate = |area: u64, refresh: f64, interlaced: bool| {
+        area as f64 * refresh / if interlaced { 2.0 } else { 1.0 }
+    };
+    let a_rate = rate(a_area, a_refresh, a.interlaced);
+    let b_rate = rate(b_area, b_refresh, b.interlaced);
+    if a_rate != b_rate {
+        return a_rate > b_rate;
+    }
+    if a_area != b_area {
+        return a_area > b_area;
+    }
+    if a_refresh != b_refresh {
+        return a_refresh > b_refresh;
+    }
+    if a.pixel_clock_hz != b.pixel_clock_hz {
+        return a.pixel_clock_hz > b.pixel_clock_hz;
+    }
+    a.refresh_hz() > b.refresh_hz()
+}
+
 /// Parse a whole EDID buffer: the base block plus every complete extension
 /// block present (upstream `EDIDInfo.init?(_:)`).
 ///
@@ -265,24 +346,7 @@ pub(crate) mod testutil {
     //! Byte builders for EDID tests (upstream `EDIDTestBuilder.swift` and
     //! `EDIDInfoTests.hexBytes`, MIT).
 
-    /// The Lenovo G34w-10 base block from upstream `EDIDInfoTests.g34wBaseBlock`
-    /// (EDID 1.3, default-GTF 0xFD), 0xFF serial descriptor zeroed and the
-    /// checksum fixed.
-    pub(crate) const G34W_BASE: &str = concat!(
-        "00ffffffffffff0030aea16600000000341d010380502178b6ee95a3544c9926",
-        "0f5054afef0081c081809500a9c0b300d1c0714f818af57c70a0d0a029503020",
-        "35001d4e3100001a000000ff0000000000000000000000000000000000fd0030",
-        "6417a03c000a202020202020000000fc004c454e20473334772d31300a2001bd",
-    );
-
-    /// Decode a hex string, ignoring whitespace.
-    pub(crate) fn hex(s: &str) -> Vec<u8> {
-        let s: String = s.split_whitespace().collect();
-        (0..s.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
-            .collect()
-    }
+    pub(crate) use super::test_vectors::{hex, G34W_BASE};
 
     /// A 128-byte base block: header, version, established bytes 35-37,
     /// standard timings (unused slots `01 01`), the four descriptors (empty
@@ -337,12 +401,7 @@ pub(crate) mod testutil {
 mod tests {
     use super::*;
 
-    /// This host's Samsung LS34A650U, serial bytes and the 0xFF descriptor
-    /// zeroed, both checksums fixed (07-RESEARCH "Real-hardware sanity").
-    const SAMSUNG: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/edid/samsung-ls34a650u.bin"
-    ));
+    use test_vectors::SAMSUNG;
 
     #[test]
     fn samsung_parses_to_name_pnp_id_version_and_checksums() {
@@ -569,6 +628,333 @@ mod tests {
         b[8] = 0x30; // 0x30AE = LEN
         b[9] = 0xAE;
         assert_eq!(pnp_id(&b).as_deref(), Some("LEN"));
+    }
+
+    fn mode(w: u32, h: u32, totals: (u32, u32), clock_hz: u64, source: ModeSource) -> EdidMode {
+        EdidMode {
+            width: w,
+            height: h,
+            h_total: totals.0,
+            v_total: totals.1,
+            pixel_clock_hz: clock_hz,
+            interlaced: false,
+            ycbcr420_only: false,
+            source,
+        }
+    }
+
+    fn dtd(index: u32) -> ModeSource {
+        ModeSource::DetailedTiming { block: 0, index }
+    }
+
+    fn info_with(modes: Vec<EdidMode>, preferred: Option<EdidMode>) -> EdidInfo {
+        EdidInfo {
+            pnp_id: None,
+            edid_version: None,
+            monitor_name: None,
+            modes,
+            preferred,
+            base_checksum_ok: true,
+            blocks: Vec::new(),
+            declared_extension_count: 0,
+            range_limits: None,
+            undecoded_standard_timings: Vec::new(),
+        }
+    }
+
+    /// Upstream `EDIDInfo.topMode`: the whole list ranked by
+    /// `isHigherPriority`, no native-picture or 4:2:0 filter.
+    fn upstream_top(modes: &[EdidMode]) -> Option<&EdidMode> {
+        rank(
+            modes
+                .iter()
+                .filter(|m| m.width > 0 && m.height > 0 && m.h_total > 0 && m.v_total > 0),
+        )
+    }
+
+    fn g34w_full() -> Vec<u8> {
+        [
+            test_vectors::hex(test_vectors::G34W_BASE),
+            test_vectors::hex(test_vectors::G34W_EXTENSION),
+        ]
+        .concat()
+    }
+
+    /// 07-RESEARCH "Real-hardware sanity": the CTA block's VICs and DTDs.
+    #[test]
+    fn samsung_modes_include_the_cta_vics_and_dtds() {
+        let info = parse(SAMSUNG).unwrap();
+        let vics: Vec<(u8, bool, bool)> = info
+            .modes
+            .iter()
+            .filter_map(|m| match m.source {
+                ModeSource::CtaVic {
+                    block: 1,
+                    vic,
+                    native,
+                    ycbcr420_only,
+                } => Some((vic, native, ycbcr420_only)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            vics,
+            [16, 31, 4, 19, 3, 18, 93, 96, 97]
+                .iter()
+                .map(|&v| (v, v == 16, false))
+                .collect::<Vec<_>>()
+        );
+        let dtds: Vec<&EdidMode> = info
+            .modes
+            .iter()
+            .filter(|m| matches!(m.source, ModeSource::CtaDetailedTiming { block: 1, .. }))
+            .collect();
+        assert_eq!(dtds.len(), 4);
+        let first = dtds[0];
+        assert_eq!((first.width, first.height), (3440, 1440));
+        assert_eq!(first.pixel_clock_hz, 543_500_000);
+        assert_eq!((first.h_total, first.v_total), (3600, 1510));
+    }
+
+    /// D-05a: the Samsung top mode is its native 3440x1440 at 100 Hz, not
+    /// VIC 97's scaled 3840x2160, which upstream's whole-list chain picks.
+    #[test]
+    fn samsung_top_mode_is_the_native_100_hz_picture() {
+        let info = parse(SAMSUNG).unwrap();
+        let top = info.top_mode().expect("top mode");
+        assert_eq!((top.width, top.height), (3440, 1440));
+        assert_eq!(top.pixel_clock_hz, 543_500_000);
+        assert!(
+            (top.refresh_hz() - 99.98).abs() < 0.01,
+            "{}",
+            top.refresh_hz()
+        );
+        assert_eq!(
+            top.source,
+            ModeSource::CtaDetailedTiming { block: 1, index: 0 }
+        );
+
+        let upstream = upstream_top(&info.modes).unwrap();
+        assert_eq!((upstream.width, upstream.height), (3840, 2160));
+        assert!(matches!(
+            upstream.source,
+            ModeSource::CtaVic { vic: 97, .. }
+        ));
+    }
+
+    /// A Y420VDB VIC is 4:2:0-only and never the top, even with the most
+    /// pixels; upstream's whole-list chain would pick it.
+    #[test]
+    fn a_ycbcr420_only_vic_is_never_the_top() {
+        // No DTD (so no preferred mode), Established Timing 640x480@60, and a
+        // CTA block whose only data block is a Y420VDB naming VIC 97.
+        let mut base = testutil::base_block((1, 4), (0x20, 0, 0), &[], &[]);
+        base[126] = 1;
+        let mut cta = vec![0u8; 128];
+        cta[..7].copy_from_slice(&[0x02, 0x03, 7, 0x00, 0xE2, 0x0E, 97]);
+        let bytes = [testutil::with_checksum(base), testutil::with_checksum(cta)].concat();
+        let info = parse(&bytes).unwrap();
+        assert!(info.preferred.is_none());
+        let vic97 = info.modes.iter().find(|m| m.ycbcr420_only).expect("VIC 97");
+        assert_eq!(
+            vic97.source,
+            ModeSource::CtaVic {
+                block: 1,
+                vic: 97,
+                native: false,
+                ycbcr420_only: true
+            }
+        );
+        assert_eq!(upstream_top(&info.modes), Some(vic97));
+        let top = info.top_mode().unwrap();
+        assert_eq!((top.width, top.height), (640, 480));
+    }
+
+    /// D-05a fallback: with no preferred mode every non-4:2:0 mode with a
+    /// picture and totals ranks; a 128x0 detailed timing stays in `modes`
+    /// but is never the top.
+    #[test]
+    fn without_a_preferred_mode_all_whole_modes_rank() {
+        let p1080 = mode(1920, 1080, (2200, 1125), 148_500_000, dtd(0));
+        let zero_high = mode(128, 0, (144, 0), 640_000_000, dtd(1));
+        let p720 = mode(1280, 720, (1650, 750), 74_250_000, dtd(2));
+        let info = info_with(vec![zero_high.clone(), p720, p1080.clone()], None);
+        assert!(info.modes.contains(&zero_high));
+        assert_eq!(info.top_mode(), Some(&p1080));
+    }
+
+    /// D-05a fallback: a preferred picture no candidate shares (a 4:2:0-only
+    /// preferred, here) falls back to every candidate.
+    #[test]
+    fn a_preferred_picture_no_candidate_has_falls_back_to_all() {
+        let mut preferred = mode(3840, 2160, (4400, 2250), 594_000_000, dtd(0));
+        preferred.ycbcr420_only = true;
+        let p1080 = mode(1920, 1080, (2200, 1125), 148_500_000, dtd(1));
+        let info = info_with(vec![preferred.clone(), p1080.clone()], Some(preferred));
+        assert_eq!(info.top_mode(), Some(&p1080));
+    }
+
+    /// Upstream `topModePrefersRefreshOverClock` (#677): the same picture at
+    /// a higher refresh beats a higher clock that only carries blanking.
+    #[test]
+    fn ranking_prefers_refresh_over_clock() {
+        let rb60 = mode(3840, 2160, (4000, 2222), 533_250_000, dtd(0));
+        let cta50 = mode(
+            3840,
+            2160,
+            (5280, 2250),
+            594_000_000,
+            ModeSource::CtaVic {
+                block: 1,
+                vic: 96,
+                native: false,
+                ycbcr420_only: false,
+            },
+        );
+        let modes = vec![rb60.clone(), cta50];
+        assert_eq!(upstream_top(&modes), Some(&rb60));
+        assert_eq!(info_with(modes, Some(rb60.clone())).top_mode(), Some(&rb60));
+    }
+
+    /// Upstream `sameModeTwinsRankByClock`: two entries for one 4K60 are told
+    /// apart by clock, not by thousandths of a hertz.
+    #[test]
+    fn ranking_tells_twins_apart_by_clock() {
+        let dtd60 = mode(3840, 2160, (4000, 2222), 533_290_000, dtd(0));
+        let vic97 = mode(
+            3840,
+            2160,
+            (4400, 2250),
+            594_000_000,
+            ModeSource::CtaVic {
+                block: 1,
+                vic: 97,
+                native: false,
+                ycbcr420_only: false,
+            },
+        );
+        assert!(dtd60.refresh_hz() > vic97.refresh_hz(), "fixture guard");
+        let modes = vec![dtd60.clone(), vic97.clone()];
+        assert_eq!(upstream_top(&modes), Some(&vic97));
+        assert_eq!(info_with(modes, Some(dtd60)).top_mode(), Some(&vic97));
+    }
+
+    /// Upstream `topModeIsOrderIndependent`, plus: a full tie keeps the
+    /// earlier mode.
+    #[test]
+    fn ranking_never_depends_on_list_order() {
+        let a = mode(1920, 1080, (2200, 1350), 177_012_000, dtd(0));
+        let b = mode(1920, 1080, (2200, 1125), 148_500_000, dtd(1));
+        let c = mode(1920, 1080, (2080, 1111), 139_577_000, dtd(2));
+        let orders = [
+            [&a, &b, &c],
+            [&c, &a, &b],
+            [&b, &c, &a],
+            [&c, &b, &a],
+            [&a, &c, &b],
+            [&b, &a, &c],
+        ];
+        let tops: Vec<EdidMode> = orders
+            .iter()
+            .map(|o| {
+                let modes: Vec<EdidMode> = o.iter().map(|&m| m.clone()).collect();
+                upstream_top(&modes).unwrap().clone()
+            })
+            .collect();
+        assert!(tops.windows(2).all(|w| w[0] == w[1]), "{tops:?}");
+
+        let first = mode(1920, 1080, (2200, 1125), 148_500_000, dtd(0));
+        let twin = mode(1920, 1080, (2200, 1125), 148_500_000, dtd(1));
+        assert!(!is_higher_priority(&twin, &first));
+        assert_eq!(upstream_top(&[first.clone(), twin]), Some(&first));
+    }
+
+    /// Upstream `parsesFullBlockWithExtension`, `scansAllDetailedTimings`,
+    /// `ceilingIsNotAMode` and `ctaG34wVICsAndDTDs`.
+    #[test]
+    fn g34w_with_its_cta_extension() {
+        let bytes = g34w_full();
+        assert_eq!(bytes.len(), 256);
+        let info = parse(&bytes).unwrap();
+        assert_eq!(info.preferred.as_ref().map(|p| p.width), Some(3440));
+        assert_eq!(
+            info.range_limits.as_ref().unwrap().max_pixel_clock_hz,
+            Some(600_000_000)
+        );
+
+        let mut vics: Vec<(u8, bool)> = info
+            .modes
+            .iter()
+            .filter_map(|m| match m.source {
+                ModeSource::CtaVic {
+                    block: 1,
+                    vic,
+                    native,
+                    ycbcr420_only: false,
+                } => Some((vic, native)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(vics.len(), 11);
+        assert_eq!(
+            vics.iter().filter(|v| v.1).map(|v| v.0).collect::<Vec<_>>(),
+            vec![16]
+        );
+        vics.sort_unstable();
+        assert_eq!(
+            vics.iter().map(|v| v.0).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5, 16, 18, 19, 20, 31, 78]
+        );
+        let clocks: Vec<u64> = info
+            .modes
+            .iter()
+            .filter(|m| matches!(m.source, ModeSource::CtaDetailedTiming { block: 1, .. }))
+            .map(|m| m.pixel_clock_hz)
+            .collect();
+        assert_eq!(
+            clocks,
+            vec![533_160_000, 85_500_000, 241_700_000, 266_580_000]
+        );
+
+        let up = upstream_top(&info.modes).unwrap();
+        assert_eq!(
+            (up.width, up.height, up.pixel_clock_hz),
+            (3440, 1440, 533_160_000)
+        );
+        assert_eq!(info.top_mode(), Some(up));
+    }
+
+    /// Upstream `extensionModeBecomesTopTiming`: a 640 MHz 128x64 CTA DTD
+    /// tops the whole list, while D-05a keeps the native 3440x1440 picture.
+    #[test]
+    fn a_tiny_fast_cta_dtd_tops_upstream_but_not_the_native_rank() {
+        let mut bytes = test_vectors::hex(test_vectors::G34W_BASE);
+        let mut ext = vec![0u8; 128];
+        ext[..11].copy_from_slice(&[0x02, 0x03, 0x04, 0, 0x00, 0xFA, 0x80, 0x10, 0, 0x40, 0x08]);
+        bytes.extend(ext);
+        let info = parse(&bytes).unwrap();
+        assert_eq!(
+            upstream_top(&info.modes).unwrap().pixel_clock_hz,
+            640_000_000
+        );
+        assert_eq!(
+            info.range_limits.as_ref().unwrap().max_pixel_clock_hz,
+            Some(600_000_000)
+        );
+        let top = info.top_mode().unwrap();
+        assert_eq!((top.width, top.height), (3440, 1440));
+    }
+
+    /// Upstream `parsesLGUltraFine`.
+    #[test]
+    fn lg_ultrafine() {
+        let info = parse(&test_vectors::hex(test_vectors::LG_ULTRAFINE)).unwrap();
+        assert_eq!(info.monitor_name.as_deref(), Some("LG UltraFine"));
+        let p = info.preferred.as_ref().unwrap();
+        assert_eq!((p.width, p.height), (3840, 2160));
+        let r = info.range_limits.as_ref().unwrap();
+        assert_eq!(r.max_vertical_hz, 60);
+        assert_eq!(r.max_pixel_clock_hz, Some(600_000_000));
     }
 
     #[test]

@@ -14,6 +14,7 @@
 //! `EDIDVTBParser` is not ported (D-03).
 
 use super::base_block::{self, BaseBlock};
+use super::cta;
 use super::{BlockFact, BlockKind, EdidMode};
 
 /// Length of every EDID block.
@@ -53,9 +54,12 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
         let index = u32::try_from(ext + 1).unwrap_or(u32::MAX);
         let tag = block.first().copied().unwrap_or(0);
         let kind = match tag {
-            // CTA-861: VICs, CTA DTDs and embedded DisplayID timings are
-            // decoded by the CTA parser (plan 07-03).
-            0x02 => BlockKind::Cta,
+            // CTA-861: VICs (plain and 4:2:0-only), embedded DisplayID
+            // timings and the CTA DTDs, in block order.
+            0x02 => {
+                out.modes.extend(cta::parse(bytes, start, index).modes);
+                BlockKind::Cta
+            }
             // DisplayID: decoded by the DisplayID parser (plan 07-03).
             0x70 => BlockKind::DisplayId {
                 version: block.get(1).copied().unwrap_or(0),

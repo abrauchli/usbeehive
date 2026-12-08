@@ -771,15 +771,11 @@ mod tests {
         assert_eq!(r.modes.len(), 4);
     }
 
-    /// The Samsung fixture's standard timings are all in DMT; its CTA block
-    /// adds no mode yet (plan 07-03).
+    /// The Samsung fixture's standard timings are all in DMT; base-block
+    /// DTDs are labelled block 0 (CTA DTDs carry their own source).
     #[test]
-    fn samsung_standard_timings_and_no_cta_modes() {
-        let samsung: &[u8] = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/edid/samsung-ls34a650u.bin"
-        ));
-        let info = crate::edid::parse(samsung).unwrap();
+    fn samsung_standard_timings_in_dmt() {
+        let info = crate::edid::parse(crate::edid::test_vectors::SAMSUNG).unwrap();
         let std: Vec<Option<u8>> = info
             .modes
             .iter()
@@ -801,7 +797,6 @@ mod tests {
         assert!(info.undecoded_standard_timings.is_empty());
         assert!(info.modes.iter().all(|m| match m.source {
             ModeSource::DetailedTiming { block, .. } => block == 0,
-            ModeSource::CtaVic { .. } | ModeSource::CtaDetailedTiming { .. } => false,
             _ => true,
         }));
     }
