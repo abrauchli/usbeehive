@@ -76,9 +76,11 @@ fn charge_power_mw(dir: &Path) -> Option<u32> {
     let uw = reader::read_int(dir.join("power_now")).or_else(|| {
         let ua = reader::read_int(dir.join("current_now"))?;
         let uv = reader::read_int(dir.join("voltage_now"))?;
-        // µA × µV = pW; / 10^6 = µW. i128 so no reading overflows.
+        // µA × µV = pW; / 10^6 = µW. i128 so no reading overflows; an
+        // out-of-range product saturates toward its own sign, so a huge
+        // negative one stays negative and is dropped below.
         let uw = (i128::from(ua) * i128::from(uv)) / 1_000_000;
-        Some(i64::try_from(uw).unwrap_or(i64::MAX))
+        Some(i64::try_from(uw).unwrap_or(if uw < 0 { i64::MIN } else { i64::MAX }))
     });
     microwatts_to_mw(uw)
 }

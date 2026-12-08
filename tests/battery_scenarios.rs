@@ -1238,6 +1238,27 @@ fn charge_power_falls_back_to_current_times_voltage() {
     assert_eq!(active_pdo(&s), None);
 }
 
+/// IN-01: a malformed, hugely negative `current_now` × `voltage_now` must
+/// not saturate to the maximum charge power (which would "prove" every UCSI
+/// reading wrong); it is no reading at all.
+#[test]
+fn a_huge_negative_current_times_voltage_is_no_charge_power() {
+    let root = TempRoot::new("lenovo-neg");
+    let r = root.path();
+    lenovo_ucsi_65w_pps_charger(r);
+    write_bat0(
+        r,
+        &[
+            ("status", "Charging"),
+            ("current_now", "-9000000000000000000"),
+            ("voltage_now", "9000000000000000000"),
+        ],
+    );
+    let s = port_summary(r);
+    assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, None);
+    assert_eq!(active_pdo(&s), Some(0), "the 5 V reading is not disproved");
+}
+
 // --- the 5 s on-battery hold (CHG-03, D-11) -------------------------------
 
 /// The 140 W charger port with BAT0 discharging at 60 % and AC online: the
