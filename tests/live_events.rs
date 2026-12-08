@@ -157,6 +157,76 @@ fn root_port(r: &Path, bus: u32) -> std::path::PathBuf {
         .join(format!("usb{bus}-port1"))
 }
 
+/// A USB 3 dock on root port 1 of both buses: SuperSpeed hub `2-1` with a
+/// LAN adapter `2-1.1`, and its USB 2 companion hub `1-1` with a 12 Mbps
+/// receiver `1-1.2`.
+fn write_dock(r: &Path) {
+    write_hub(
+        r,
+        "2-1",
+        "USB3.1 Hub",
+        5000,
+        " 3.20",
+        2,
+        2,
+        &root_port(r, 2),
+    );
+    write_hub(r, "1-1", "USB2.1 Hub", 480, " 2.10", 1, 2, &root_port(r, 1));
+    let ss_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
+    let hs_port2 = write_hub_port(r, "1-1", "1-1:1.0", "1-1-port2", "configured", "");
+    write_leaf(
+        r,
+        "2-1.1",
+        "USB 10/100/1000 LAN",
+        5000,
+        2,
+        3,
+        0xFF,
+        "ax88179_178a",
+        &ss_port1,
+    );
+    write_leaf(
+        r,
+        "1-1.2",
+        "Unifying Receiver",
+        12,
+        1,
+        3,
+        0x03,
+        "usbhid",
+        &hs_port2,
+    );
+}
+
+/// A partner on Type-C `port0` whose USB device is the dock's SuperSpeed
+/// hub `2-1`.
+fn attach_partner(r: &Path) {
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "2-1");
+}
+
+/// Unplug the dock: its four device directories and the `port0` partner.
+fn remove_dock(r: &Path) {
+    let devices = r.join("bus/usb/devices");
+    for bus_port in ["2-1", "1-1", "2-1.1", "1-1.2"] {
+        std::fs::remove_dir_all(devices.join(bus_port)).unwrap();
+    }
+    std::fs::remove_dir_all(r.join("class/typec/port0-partner")).unwrap();
+}
+
+/// A state refreshed over the bare tree, then over the attached dock.
+fn state_with_dock(r: &Path) -> State {
+    root_hubs(r);
+    let mut state = make_state(r);
+    state.refresh();
+    write_dock(r);
+    attach_partner(r);
+    state.refresh();
+    state
+}
+
+const DOCK_MEMBERS: [&str; 4] = ["usb:2-1", "usb:1-1", "usb:1-1.2", "usb:2-1.1"];
+
 /// `(kind, root_id, member ids, detail)` of every `DevicesChanged` event in
 /// `signals`, in order.
 fn devices_changed_events(signals: &[Signal]) -> Vec<(String, String, Vec<String>, SectionMap)> {
@@ -223,4 +293,130 @@ fn hub_with_two_children_adds_as_one_group() {
     assert_eq!(members, &["usb:2-1", "usb:2-1.1", "usb:2-1.2"]);
     assert!(boolean(&detail["notable"]));
     assert_eq!(string(&detail["reason"]), "hotplug");
+}
+
+#[test]
+fn usb3_dock_on_two_buses_adds_as_one_group() {
+    let root = TempRoot::new("live-dock-add");
+    let r = root.path();
+    root_hubs(r);
+    let mut state = make_state(r);
+    state.refresh();
+
+    write_dock(r);
+    attach_partner(r);
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let events = devices_changed_events(&signals);
+    let added: Vec<_> = events.iter().filter(|e| e.0 == "added").collect();
+    assert_eq!(added.len(), 1, "{events:?}");
+    assert_eq!(added[0].1, "usb:2-1");
+    assert_eq!(added[0].2, DOCK_MEMBERS);
+    for e in events.iter().filter(|e| e.0 != "added") {
+        assert_eq!((e.0.as_str(), e.1.as_str()), ("changed", "typec:port0"));
+        assert_eq!(e.2, ["typec:port0"]);
+    }
+
+    // Devices5 keeps one DeviceAdded per entry.
+    let v5 = emit::plan_v5(state.manager.devices(), &diff);
+    let mut v5_added: Vec<&str> = v5
+        .iter()
+        .filter_map(|s| match s {
+            Signal::DeviceAdded { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    v5_added.sort_unstable();
+    let mut want = DOCK_MEMBERS;
+    want.sort_unstable();
+    assert_eq!(v5_added, want);
+}
+
+#[test]
+fn usb3_dock_unplug_removes_as_one_group() {
+    let root = TempRoot::new("live-dock-remove");
+    let r = root.path();
+    let mut state = state_with_dock(r);
+
+    remove_dock(r);
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let removed: Vec<_> = signals
+        .iter()
+        .filter_map(|s| match s {
+            Signal::DevicesChanged {
+                kind,
+                root_id,
+                members,
+                ..
+            } if kind == "removed" => Some((root_id, members)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed.len(), 1, "{signals:?}");
+    let (root_id, members) = removed[0];
+    assert_eq!(root_id, "usb:2-1");
+    let ids: Vec<&str> = members.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, DOCK_MEMBERS);
+    for (id, headline) in members {
+        let prior = state
+            .prior
+            .summaries
+            .iter()
+            .find(|s| &s.id() == id)
+            .unwrap();
+        assert_eq!(headline, &prior.headline, "{id}");
+    }
+
+    // Devices5 keeps one DeviceRemoved per entry.
+    let v5 = emit::plan_v5(state.manager.devices(), &diff);
+    let mut v5_removed: Vec<&str> = v5
+        .iter()
+        .filter_map(|s| match s {
+            Signal::DeviceRemoved { id } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    v5_removed.sort_unstable();
+    let mut want = DOCK_MEMBERS;
+    want.sort_unstable();
+    assert_eq!(v5_removed, want);
+}
+
+#[test]
+fn two_devices_into_an_unchanged_dock_are_two_groups() {
+    let root = TempRoot::new("live-dock-siblings");
+    let r = root.path();
+    let mut state = state_with_dock(r);
+
+    let p2 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port2", "configured", "");
+    let p3 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port3", "configured", "");
+    write_leaf(r, "2-1.2", "Disk", 5000, 2, 4, 0x08, "uas", &p2);
+    write_leaf(
+        r,
+        "2-1.3",
+        "Card Reader",
+        5000,
+        2,
+        5,
+        0x08,
+        "usb-storage",
+        &p3,
+    );
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let events = devices_changed_events(&signals);
+    let added: Vec<(&str, &[String])> = events
+        .iter()
+        .filter(|e| e.0 == "added")
+        .map(|e| (e.1.as_str(), e.2.as_slice()))
+        .collect();
+    assert_eq!(added.len(), 2, "{events:?}");
+    assert_eq!(added[0].0, "usb:2-1.2");
+    assert_eq!(added[0].1, ["usb:2-1.2"]);
+    assert_eq!(added[1].0, "usb:2-1.3");
+    assert_eq!(added[1].1, ["usb:2-1.3"]);
 }
