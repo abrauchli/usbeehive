@@ -248,6 +248,26 @@ impl<'a> Topology<'a> {
         crate::thunderbolt::system_has_usb4_link(self.tb)
     }
 
+    // Companion root hub
+
+    /// The root hub of the companion bus of `bus_port`'s port: an xHCI
+    /// controller exposes its USB 2 and SuperSpeed halves as two root hubs,
+    /// and a device's port `peer` (`port_peer_id`, e.g. `"usb2-port1"` or
+    /// `"2-1-port3"`) names the port on the other half. `None` when the
+    /// device has no peer, the peer name has no `-port<N>` suffix, or that
+    /// bus's root hub is not enumerated.
+    ///
+    /// The peer is a firmware join: it only widens the host's known
+    /// ceiling (Pitfall 5) and never names a culprit on its own.
+    pub fn companion_root_hub(&self, bus_port: &str) -> Option<&'a UsbDevice> {
+        let dev = self.usb(bus_port)?;
+        let (owner, n) = dev.port_peer_id.rsplit_once("-port")?;
+        if owner.is_empty() || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        self.root_hub(owner)
+    }
+
     // Thunderbolt route tree
 
     /// Route of the router one hop closer to the host than `route`
@@ -523,6 +543,24 @@ mod tests {
         ];
         assert!(Topology::build(&[], &[], &[], &tb).system_has_usb4_link());
         assert!(!Topology::build(&[], &[], &[], &tb[..1]).system_has_usb4_link());
+    }
+
+    #[test]
+    fn companion_root_hub_follows_the_port_peer() {
+        let mut d = dev("1-1");
+        d.port_peer_id = "usb2-port1".into();
+        let mut behind = dev("2-1.3");
+        behind.port_peer_id = "1-1-port3".into();
+        let mut odd = dev("1-2");
+        odd.port_peer_id = "usb2-portx".into();
+        let usb = [dev("usb1"), dev("usb2"), d, behind, odd, dev("1-4")];
+        let t = Topology::build(&usb, &[], &[], &[]);
+        let name = |bp: &str| t.companion_root_hub(bp).map(|r| r.bus_port.clone());
+        assert_eq!(name("1-1").as_deref(), Some("usb2"));
+        assert_eq!(name("2-1.3").as_deref(), Some("usb1"));
+        assert_eq!(name("1-2"), None);
+        assert_eq!(name("1-4"), None);
+        assert_eq!(name("9-9"), None);
     }
 
     #[test]

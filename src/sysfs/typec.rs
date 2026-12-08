@@ -283,6 +283,7 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
         pd_revision: reader::read_attr(path.join("usb_power_delivery_revision"))
             .unwrap_or_default(),
         usb_typec_rev: reader::read_attr(path.join("usb_typec_revision")).unwrap_or_default(),
+        usb_capability: reader::read_attr(path.join("usb_capability")).unwrap_or_default(),
         power_supply: read_ucsi_power_supply(path, port_number, psy_root),
         partner: None,
         cable: None,

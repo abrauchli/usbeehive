@@ -1,0 +1,34 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Samsung Portable SSD
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps)
+  ⟨dim⟩• ⟨/⟩Cable max current: 3A
+  ⟨dim⟩• ⟨/⟩Cable max power: 60W
+  ⟨dim⟩• ⟨/⟩Cable type: passive
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple
+  ⟨dim⟩• ⟨/⟩Data link: 480 Mbps — this computer's port caps it at 480 Mbps; the cable and device can do 5 Gbps
+
+⟨bold⟩⟨green⟩Portable SSD⟨/⟩
+  Samsung · Mass Storage
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps
+  ⟨dim⟩• ⟨/⟩USB 3.2
+  ⟨dim⟩• ⟨/⟩VID:PID 04e8:4001
+  ⟨dim⟩• ⟨/⟩Driver: uas
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000
+  ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps
+  ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480
+  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
+  ⟨dim⟩• ⟨/⟩Port: usb1-port1
+  ⟨dim⟩• ⟨/⟩Companion port: usb2-port1
+  ⟨dim⟩• ⟨/⟩Companion port state: not attached
+  ⟨dim⟩• ⟨/⟩Connector: hotplug
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+

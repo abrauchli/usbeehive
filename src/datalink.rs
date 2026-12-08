@@ -309,12 +309,37 @@ pub fn cable_ceiling_mbps(speed: CableSpeed, active: u32, rx_lanes: u32) -> Opti
     }
 }
 
-/// The host ceiling of `dev`'s port: the speed of its root hub (`0` is
-/// unknown).
+/// The host ceiling of `dev`'s controller: the faster of its own root hub
+/// and the companion root hub of the other half of the controller (Pitfall
+/// 5: a USB 3 device that came up on the USB 2 bus would otherwise see a
+/// 480 Mbps host). A root hub speed of `0` is unknown.
 fn host_ceiling_mbps(dev: &UsbDevice, topo: &Topology<'_>) -> Option<u32> {
-    topo.root_hub(&dev.bus_port)
-        .map(|r| r.speed)
-        .filter(|&s| s > 0)
+    // The device on the root port carries the port peer: `dev` itself, or
+    // the first hub above it.
+    let on_root_port = topo
+        .hub_chain(&dev.bus_port)
+        .and_then(|chain| chain.first().copied())
+        .unwrap_or(dev);
+    [
+        topo.root_hub(&dev.bus_port),
+        topo.companion_root_hub(&on_root_port.bus_port),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|r| r.speed)
+    .filter(|&s| s > 0)
+    .max()
+}
+
+/// `true` when the port's `usb_capability` lists modes but neither `usb3`
+/// nor `usb4` (brackets around the active mode ignored): the port itself
+/// carries USB 2 only. An empty value says nothing.
+pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
+    let mut tokens = usb_capability
+        .split_whitespace()
+        .map(|t| t.trim_matches(|c| c == '[' || c == ']'))
+        .peekable();
+    tokens.peek().is_some() && !tokens.any(|t| t == "usb3" || t == "usb4")
 }
 
 /// Gather the ceilings of the USB link on `port` and classify them. `None`
@@ -335,9 +360,16 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
         .as_ref()
         .and_then(|c| CableInfo::from_typec_cable(c).speed)
         .and_then(|s| cable_ceiling_mbps(s, active, dev.rx_lanes));
+    let host = host_ceiling_mbps(dev, topo).map(|h| {
+        if caps_host_to_usb2(&port.usb_capability) {
+            h.min(USB2_MBPS)
+        } else {
+            h
+        }
+    });
     let ceilings = Ceilings {
         active,
-        host: host_ceiling_mbps(dev, topo),
+        host,
         cable,
         device,
         hub: None,
@@ -754,5 +786,382 @@ mod tests {
         assert_eq!(v.code, DataLinkCode::UnknownCable);
         let empty = TypeCPort::default();
         assert!(assess_port(&empty, &topo).is_none());
+    }
+
+    struct Row {
+        name: &'static str,
+        c: Ceilings,
+        p: LinkPath,
+        code: Option<DataLinkCode>,
+        culprit: Culprit,
+    }
+
+    fn row(
+        name: &'static str,
+        c: Ceilings,
+        p: LinkPath,
+        code: Option<DataLinkCode>,
+        culprit: Culprit,
+    ) -> Row {
+        Row {
+            name,
+            c,
+            p,
+            code,
+            culprit,
+        }
+    }
+
+    fn hub_path() -> LinkPath {
+        LinkPath {
+            limiting_hub_id: Some("usb:1-1".into()),
+            ..Default::default()
+        }
+    }
+
+    /// One row per LINK-03 rule; a failing row is a porting bug in
+    /// `classify`, never a reason to change the row.
+    #[test]
+    fn every_rule_has_a_row() {
+        use DataLinkCode::*;
+        let d = LinkPath::default;
+        let with_hub = |mut c: Ceilings, hub: u32| {
+            c.hub = Some(hub);
+            c
+        };
+        let rows = [
+            row(
+                "cable_limit",
+                ceil(5000, Some(10_000), Some(5000), Some(10_000)),
+                d(),
+                Some(CableLimit),
+                Culprit::Cable,
+            ),
+            row(
+                "host_limit",
+                ceil(5000, Some(5000), Some(10_000), Some(10_000)),
+                d(),
+                Some(HostLimit),
+                Culprit::Host,
+            ),
+            row(
+                "device_limit",
+                ceil(5000, Some(10_000), Some(10_000), Some(5000)),
+                d(),
+                Some(DeviceLimit),
+                Culprit::Device,
+            ),
+            row(
+                "hub_limit",
+                with_hub(ceil(480, Some(10_000), Some(10_000), Some(5000)), 480),
+                hub_path(),
+                Some(HubLimit),
+                Culprit::Hub,
+            ),
+            row(
+                "hub_limit ties with the host: the hub is named first",
+                with_hub(ceil(480, Some(480), None, Some(5000)), 480),
+                hub_path(),
+                Some(HubLimit),
+                Culprit::Hub,
+            ),
+            row(
+                "a hub figure without attribution is ignored",
+                with_hub(ceil(480, Some(10_000), Some(10_000), Some(10_000)), 480),
+                d(),
+                Some(Degraded),
+                Culprit::Unknown,
+            ),
+            row(
+                "degraded",
+                ceil(480, Some(10_000), Some(10_000), Some(10_000)),
+                d(),
+                Some(Degraded),
+                Culprit::Unknown,
+            ),
+            row(
+                "unknown_cable: no device figure",
+                ceil(480, Some(10_000), Some(10_000), None),
+                d(),
+                Some(UnknownCable),
+                Culprit::Unknown,
+            ),
+            row(
+                "unknown_cable: no cable figure",
+                ceil(5000, Some(10_000), None, Some(10_000)),
+                d(),
+                Some(UnknownCable),
+                Culprit::Unknown,
+            ),
+            row(
+                "unknown_cable: nothing known",
+                ceil(5000, None, None, None),
+                d(),
+                Some(UnknownCable),
+                Culprit::Unknown,
+            ),
+            row(
+                "cable_contradicts_active",
+                ceil(5000, None, Some(480), None),
+                d(),
+                Some(CableContradictsActive),
+                Culprit::Cable,
+            ),
+            row(
+                "a cable figure in the link's tier does not contradict it",
+                ceil(10_000, None, Some(9500), None),
+                d(),
+                Some(Fine),
+                Culprit::None,
+            ),
+            row(
+                "a live Thunderbolt link floors the cable figure",
+                ceil(40_000, None, Some(10_000), None),
+                LinkPath {
+                    live_tb: true,
+                    ..Default::default()
+                },
+                Some(Fine),
+                Culprit::None,
+            ),
+            row(
+                "blocked_by_security",
+                ceil(0, None, None, None),
+                LinkPath {
+                    authorized: Some(false),
+                    ..Default::default()
+                },
+                Some(BlockedBySecurity),
+                Culprit::Host,
+            ),
+            row(
+                "authorized absent never blocks",
+                ceil(10_000, Some(10_000), Some(10_000), Some(10_000)),
+                d(),
+                Some(Fine),
+                Culprit::None,
+            ),
+            row(
+                "authorized true never blocks",
+                ceil(10_000, Some(10_000), None, None),
+                LinkPath {
+                    authorized: Some(true),
+                    ..Default::default()
+                },
+                Some(Fine),
+                Culprit::None,
+            ),
+            row(
+                "host_to_host",
+                ceil(40_000, None, Some(40_000), None),
+                LinkPath {
+                    xdomain: true,
+                    lanes: Some(2),
+                    ..Default::default()
+                },
+                Some(HostToHost),
+                Culprit::None,
+            ),
+            row(
+                "fine",
+                ceil(10_000, Some(10_000), Some(10_000), Some(10_000)),
+                d(),
+                Some(Fine),
+                Culprit::None,
+            ),
+            row(
+                "gen 2x2 at the full rate",
+                ceil(20_000, Some(20_000), Some(20_000), Some(20_000)),
+                d(),
+                Some(Fine),
+                Culprit::None,
+            ),
+            row(
+                "host below the link is dropped",
+                ceil(5000, Some(480), Some(5000), Some(10_000)),
+                d(),
+                Some(CableLimit),
+                Culprit::Cable,
+            ),
+            row(
+                "unknown_cable: the direct device's figure is below the link and dropped",
+                ceil(5000, Some(10_000), Some(10_000), Some(480)),
+                d(),
+                Some(UnknownCable),
+                Culprit::Unknown,
+            ),
+            row(
+                "the terminal device of a multi-hop chain is kept",
+                ceil(5000, Some(10_000), Some(10_000), Some(480)),
+                LinkPath {
+                    multi_hop: true,
+                    ..Default::default()
+                },
+                Some(DeviceLimit),
+                Culprit::Device,
+            ),
+            row(
+                "tie: device before host",
+                ceil(5000, Some(5000), Some(10_000), Some(5000)),
+                d(),
+                Some(DeviceLimit),
+                Culprit::Device,
+            ),
+            row(
+                "tie: host before cable",
+                ceil(5000, Some(5000), Some(5000), Some(10_000)),
+                d(),
+                Some(HostLimit),
+                Culprit::Host,
+            ),
+            row(
+                "zero ceilings are unknown",
+                Ceilings {
+                    active: 5000,
+                    host: Some(0),
+                    cable: Some(0),
+                    device: Some(0),
+                    hub: Some(0),
+                },
+                hub_path(),
+                Some(UnknownCable),
+                Culprit::Unknown,
+            ),
+            row(
+                "an unknown active rate gives nothing",
+                ceil(0, Some(10_000), Some(10_000), Some(10_000)),
+                d(),
+                None,
+                Culprit::None,
+            ),
+        ];
+        for r in rows {
+            let got = classify(&r.c, &r.p);
+            assert_eq!(got.as_ref().map(|v| v.code), r.code, "{}", r.name);
+            if let Some(v) = got {
+                assert_eq!(v.code.culprit(), r.culprit, "{}", r.name);
+            }
+        }
+    }
+
+    #[test]
+    fn dropped_ceilings_are_left_out_of_the_outcome() {
+        let v = classify(
+            &ceil(5000, Some(480), Some(5000), Some(10_000)),
+            &LinkPath::default(),
+        )
+        .unwrap();
+        assert_eq!(v.ceilings.host, None);
+        let v = classify(
+            &ceil(40_000, None, Some(10_000), None),
+            &LinkPath {
+                live_tb: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(v.ceilings.cable, Some(40_000));
+    }
+
+    #[test]
+    fn same_tier_band() {
+        assert!(same_tier(9000, 10_000));
+        assert!(!same_tier(8900, 10_000));
+        assert!(same_tier(11_110, 10_000));
+        assert!(!same_tier(11_200, 10_000));
+        assert!(same_tier(0, 0));
+        assert!(!same_tier(0, 5));
+        assert!(!same_tier(5, 0));
+        assert!(meaningfully_slower(480, 5000));
+        assert!(!meaningfully_slower(9000, 10_000));
+        assert!(!meaningfully_slower(0, 0));
+    }
+
+    #[test]
+    fn cable_ceiling_counts_the_lanes_in_use() {
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen2, 20_000, 2),
+            Some(20_000)
+        );
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen2, 10_000, 1),
+            Some(10_000)
+        );
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen1, 5000, 0),
+            Some(5000)
+        );
+        // A link above one lane's rate proves the second lane.
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb32Gen1, 10_000, 1),
+            Some(10_000)
+        );
+        assert_eq!(cable_ceiling_mbps(CableSpeed::Usb20, 480, 1), Some(480));
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb4Gen3, 40_000, 2),
+            Some(40_000)
+        );
+        assert_eq!(
+            cable_ceiling_mbps(CableSpeed::Usb4Gen4, 80_000, 2),
+            Some(80_000)
+        );
+        assert_eq!(cable_ceiling_mbps(CableSpeed::Reserved(5), 5000, 1), None);
+    }
+
+    #[test]
+    fn usb_capability_caps_the_host_only_without_usb3_or_usb4() {
+        assert!(caps_host_to_usb2("usb2"));
+        assert!(caps_host_to_usb2("[usb2]"));
+        assert!(!caps_host_to_usb2("usb2 [usb3]"));
+        assert!(!caps_host_to_usb2("usb2 usb3 [usb4]"));
+        assert!(!caps_host_to_usb2(""));
+        assert!(!caps_host_to_usb2("  \n"));
+    }
+
+    fn root(bus: &str, speed: u32) -> UsbDevice {
+        UsbDevice {
+            bus_port: bus.into(),
+            is_root_hub: true,
+            speed,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn host_ceiling_sees_the_companion_root_hub_and_usb_capability() {
+        let usb = [
+            root("usb1", 480),
+            root("usb2", 10_000),
+            UsbDevice {
+                bus_port: "1-1".into(),
+                speed: 480,
+                port_peer_id: "usb2-port1".into(),
+                bos: crate::bos::parse(&[
+                    0x05, 0x0f, 0x16, 0x00, 0x02, //
+                    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+                    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07,
+                ]),
+                ..Default::default()
+            },
+        ];
+        let mut ports = [TypeCPort {
+            partner: Some(TypeCPartner {
+                usb_name: "1-1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let topo = Topology::build(&usb, &ports, &[], &[]);
+        let v = assess_port(&ports[0], &topo).unwrap();
+        // max(usb1 480, usb2 10000): a USB 3 device on the USB 2 bus is not
+        // host-limited (Pitfall 5).
+        assert_eq!(v.ceilings.host, Some(10_000));
+        assert_ne!(v.code, DataLinkCode::HostLimit);
+
+        ports[0].usb_capability = "usb2".into();
+        let topo = Topology::build(&usb, &ports, &[], &[]);
+        let v = assess_port(&ports[0], &topo).unwrap();
+        assert_eq!(v.ceilings.host, Some(480));
+        assert_eq!(v.code, DataLinkCode::HostLimit);
     }
 }

@@ -218,6 +218,17 @@ pub fn write_typec_port(root: &Path, port_name: &str, fields: &[(&str, &str)]) -
     dir
 }
 
+/// Write a Type-C port's `usb_capability` (the USB modes it supports, the
+/// active one in brackets, e.g. `"usb2 [usb3] usb4"`).
+#[allow(dead_code)]
+pub fn write_usb_capability(root: &Path, port_name: &str, value: &str) {
+    write_attr(
+        &root.join("class/typec").join(port_name),
+        "usb_capability",
+        value,
+    );
+}
+
 /// Helper: write a Type-C port directory rooted under a fake UCSI platform
 /// path so `Sysfs::canonicalize` resolves to a path containing the
 /// `USBC000:00`-style controller id — needed for live-voltage / active-PDO

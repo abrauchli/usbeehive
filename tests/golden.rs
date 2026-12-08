@@ -108,6 +108,8 @@ const SCENARIOS: &[&str] = &[
     "tb_xdomain_peer",
     "tb_chain_two_routers",
     "usb_cable_limit_gen1_cable",
+    "usb_host_limit_usb2_capability",
+    "gen2x2_over_gen2_cable",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -1207,4 +1209,71 @@ fn usb_cable_limit_gen1_cable() {
         Some("3.1"),
     );
     render_scenario("usb_cable_limit_gen1_cable", r, false);
+}
+
+/// `BOS_GEN2X1` with two lanes each way (`wFunctionalitySupport` minimum Rx
+/// and Tx lane count 2): a USB 3.2 Gen 2x2 device, 20 Gbps.
+const BOS_GEN2X2: &[u8] = &[
+    0x05, 0x0f, 0x2a, 0x00, 0x03, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07, //
+    0x14, 0x10, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, //
+    0x30, 0x40, 0x0a, 0x00, 0xb0, 0x40, 0x0a, 0x00,
+];
+
+/// A Type-C port wired for USB 2 only (`usb_capability` lists `usb2` alone)
+/// on a controller whose SuperSpeed root hub `usb2` runs at 10 Gbps: a
+/// 5 Gbps device behind a Gen 2 cable links at 480 Mbps on `usb1`, and the
+/// port is the floor (`host_limit`), not the cable.
+#[test]
+fn usb_host_limit_usb2_capability() {
+    let root = TempRoot::new("golden-usb_host_limit_usb2_capability");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    root_hub(r, 2, 10_000, " 3.20", 0x0003);
+    let usb1_port1 = write_hub_port(r, "usb1", "1-0:1.0", "usb1-port1", "configured", "hotplug");
+    let usb2_port1 = write_hub_port(
+        r,
+        "usb2",
+        "2-0:1.0",
+        "usb2-port1",
+        "not attached",
+        "hotplug",
+    );
+    link_port_peer(&usb1_port1, &usb2_port1);
+    link_port_peer(&usb2_port1, &usb1_port1);
+    usb_link_partner(r, "1-1", 1, 480, Some(BOS_LAN_SUPERSPEED));
+    link_device_port(r, "1-1", &usb1_port1);
+    write_usb_capability(r, "port0", "[usb2]");
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("usb_host_limit_usb2_capability", r, false);
+}
+
+/// A USB 3.2 Gen 2x2 SSD (20 Gbps over two lanes) on a 20 Gbps port through
+/// a passive cable whose e-marker says USB 3.2 Gen 2: Gen 2 is 10 Gbps per
+/// lane, so the cable carries the full 20 Gbps and nothing is limited
+/// (Pitfall 6: no `cable_limit`, no `cable_contradicts_active`).
+#[test]
+fn gen2x2_over_gen2_cable() {
+    let root = TempRoot::new("golden-gen2x2_over_gen2_cable");
+    let r = root.path();
+    root_hub(r, 1, 20_000, " 3.20", 0x0003);
+    usb_link_partner(r, "1-1", 1, 20_000, Some(BOS_GEN2X2));
+    let dev = r.join("bus/usb/devices/1-1");
+    write_attr(&dev, "rx_lanes", "2");
+    write_attr(&dev, "tx_lanes", "2");
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5),
+        Some("3.1"),
+    );
+    render_scenario("gen2x2_over_gen2_cable", r, false);
 }

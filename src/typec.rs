@@ -163,6 +163,11 @@ pub struct TypeCPort {
     pub pd_revision: String,
     /// `usb_typec_revision`.
     pub usb_typec_rev: String,
+    /// `usb_capability`: the USB modes the port supports, the active one in
+    /// brackets (`"usb2 [usb3] usb4"`). Empty when the kernel publishes
+    /// none. Not serialized: Devices5 `SnapshotJson` stays byte-identical.
+    #[serde(skip)]
+    pub usb_capability: String,
     /// Companion UCSI power-supply, if one was located.
     pub power_supply: Option<TypeCPowerSupply>,
 
