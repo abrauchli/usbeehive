@@ -361,7 +361,7 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
         .join(",");
 
     format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{}",
+        "{:?}|{:?}|{}|{}|{}|{}|{}{}",
         s.status,
         s.power.power_role,
         s.link_speed_mbps,
@@ -369,6 +369,46 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, include_verdict: bo
         s.primary_driver,
         active_pdo,
         props_str,
+        s.display
+            .as_ref()
+            .map(display_fingerprint)
+            .unwrap_or_default(),
+    )
+}
+
+/// The display facts a Devices6 `changed` covers (WR-01): which monitor
+/// (EDID identity and top mode), the live mode and its status, and the
+/// Type-C join with its lanes. Every other field of a display entry is
+/// constant, so without these a display never changes. Modes go in as the
+/// `display.*_mode` property text (refresh to two decimals); the live
+/// refresh comes from integer KMS timings, so it does not jitter between
+/// reads.
+fn display_fingerprint(d: &crate::display::DisplayInfo) -> String {
+    let mode = |w: u32, h: u32, hz: f64| format!("{w}x{h}@{hz:.2}");
+    let live = match d.live {
+        LiveMode::Read {
+            width_px,
+            height_px,
+            refresh_hz,
+        } => mode(width_px, height_px, refresh_hz),
+        _ => String::new(),
+    };
+    let top = d
+        .top_mode
+        .map(|t| mode(t.width_px, t.height_px, t.refresh_hz))
+        .unwrap_or_default();
+    format!(
+        "|display={:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{}",
+        d.pnp_id,
+        d.monitor_name,
+        d.edid_version,
+        top,
+        d.live.status_token(),
+        live,
+        d.typec_port_id,
+        d.dp_lanes,
+        d.typec_join,
+        d.dp_partner_is_adapter,
     )
 }
 
@@ -1323,6 +1363,57 @@ mod tests {
             "link_speed change must be in changed; got {:?}",
             diff.changed
         );
+    }
+
+    /// A one-display snapshot: the Samsung on `card0-DP-1` with `live`,
+    /// joined to `port0` with `lanes` DisplayPort lanes when given.
+    fn display_snapshot(live: LiveMode, lanes: Option<u32>) -> Snapshot {
+        let c = DrmConnector {
+            live,
+            ..drm_connector(Some(true), Some(129))
+        };
+        let mut summaries = display::summaries(&[c], &[]);
+        let d = summaries[0].display.as_mut().unwrap();
+        d.dp_lanes = lanes;
+        d.typec_port_id = lanes.map(|_| "typec:port0".to_string());
+        Snapshot {
+            summaries,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn display_changes_are_state_changed() {
+        let read = |w, h, hz| LiveMode::Read {
+            width_px: w,
+            height_px: h,
+            refresh_hz: hz,
+        };
+        let base = display_snapshot(read(2560, 1440, 59.95), Some(4));
+        let id = base.summaries[0].id();
+        assert!(base.diff(&base.clone()).is_empty());
+        // Each of these moves only display facts, so each must reach Devices6
+        // as a `changed` event.
+        let moved = [
+            display_snapshot(read(3440, 1440, 99.98), Some(4)),
+            display_snapshot(read(2560, 1440, 120.0), Some(4)),
+            display_snapshot(LiveMode::NotDriven, Some(4)),
+            display_snapshot(read(2560, 1440, 59.95), Some(2)),
+            display_snapshot(read(2560, 1440, 59.95), None),
+        ];
+        for cur in moved {
+            let diff = cur.diff(&base);
+            assert_eq!(diff.state_changed, vec![id.clone()], "{diff:?}");
+            assert!(diff.has_generation_events());
+        }
+        // A different monitor on the same connector.
+        let mut cur = base.clone();
+        cur.summaries[0].display.as_mut().unwrap().monitor_name = Some("Other".into());
+        assert_eq!(cur.diff(&base).state_changed, vec![id.clone()]);
+        // not_permitted -> not_driven: the status alone moves.
+        let a = display_snapshot(LiveMode::NotPermitted, None);
+        let b = display_snapshot(LiveMode::NotDriven, None);
+        assert_eq!(b.diff(&a).state_changed, vec![id]);
     }
 
     /// A connector `live_mode_for` can decide without touching `/dev`.
