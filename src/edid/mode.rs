@@ -112,7 +112,7 @@ pub enum ModeSource {
         byte: u16,
         /// Bit, 7 to 0.
         bit: u8,
-        /// DMT id, `None` for the four legacy pre-DMT rows.
+        /// DMT id, `None` for the five legacy pre-DMT rows.
         dmt_id: Option<u8>,
     },
     /// Base slots 0 to 7, the 0xFA descriptor's six as 8 to 13.

@@ -8,14 +8,17 @@
 //! Hat, Inc., Copyright 2018-2020 Cisco Systems, Inc.; see
 //! THIRD_PARTY_NOTICES.md.
 //!
-//! Every mode the base block declares: the up to four Detailed Timing
-//! Descriptors, plus the 0xFD Display Range Limits descriptor in full and the
-//! 0xFC monitor name.
+//! Every mode the base block declares: Established Timings I, II and III,
+//! the 8 Standard Timing slots (plus the 6 more a 0xFA descriptor can add)
+//! and the up to four Detailed Timing Descriptors, plus the 0xFD Display
+//! Range Limits descriptor in full and the 0xFC monitor name.
 //!
 //! Privacy (D-06): the ID serial number (bytes 12 to 15) is never read, and
 //! the 0xFF serial-string descriptor is skipped without decoding its payload.
 
-use super::{EdidMode, ModeSource, RangeLimits, StandardTimingId, TimingSupport};
+use super::established;
+use super::tables;
+use super::{Derivation, EdidMode, ModeSource, RangeLimits, StandardTimingId, TimingSupport};
 
 /// Byte offsets of the four 18-byte descriptor slots.
 const DESCRIPTOR_OFFSETS: [usize; 4] = [54, 72, 90, 108];
@@ -54,8 +57,29 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
     let edid_minor = b[19];
     let is_edid14 = edid_major == 1 && edid_minor >= 4;
 
+    // Established Timings I & II: bytes 35, 36, 37 bit 7, bit order 7 to 0.
+    for legacy in established::LEGACY {
+        let Some(&byte) = b.get(usize::from(legacy.byte)) else {
+            continue;
+        };
+        if byte & (1 << legacy.bit) == 0 {
+            continue;
+        }
+        let Some(totals) = legacy.totals() else {
+            continue;
+        };
+        out.modes.push(mode_from_totals(
+            totals,
+            ModeSource::EstablishedTiming {
+                byte: u16::from(legacy.byte),
+                bit: legacy.bit,
+                dmt_id: legacy.dmt_id(),
+            },
+        ));
+    }
+
     // Display Range Limits (0xFD) and the monitor name (0xFC) in one pass,
-    // before anything that depends on the range limits.
+    // before the standard timings, whose derivation depends on 0xFD.
     for d in descriptors(b) {
         if !is_display_descriptor(d) {
             continue;
@@ -68,11 +92,16 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
         }
     }
 
-    // Detailed Timing Descriptors in slot order; the index only advances on a
-    // real DTD.
+    // Detailed Timing Descriptors and the other display descriptors (0xF7,
+    // 0xFA), in slot order. The DTD index only advances on a real DTD.
     let mut dtd_index = 0u32;
     for d in descriptors(b) {
         if is_display_descriptor(d) {
+            match d[3] {
+                0xF7 => out.modes.extend(established_iii_modes(d)),
+                0xFA => append_standard_timings(&d[5..17], 8, &mut out),
+                _ => {}
+            }
             continue;
         }
         let Some(mode) = detailed_timing(d, 0, dtd_index) else {
@@ -85,7 +114,82 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
         dtd_index += 1;
     }
 
+    // Standard Timings, bytes 38-53, slots 0-7.
+    append_standard_timings(&b[38..54], 0, &mut out);
+
     out
+}
+
+/// A mode from resolved established/DMT totals.
+fn mode_from_totals(totals: established::Totals, source: ModeSource) -> EdidMode {
+    let (width, height, h_total, v_total, pixel_clock_khz, interlaced) = totals;
+    EdidMode {
+        width,
+        height,
+        h_total,
+        v_total,
+        pixel_clock_hz: u64::from(pixel_clock_khz) * 1000,
+        interlaced,
+        ycbcr420_only: false,
+        source,
+    }
+}
+
+/// Decode the 2-byte standard-timing pairs in `pairs` (base slots, or a
+/// 0xFA descriptor's six), labelled from `start_index` (upstream
+/// `appendStandardTimings`).
+fn append_standard_timings(pairs: &[u8], start_index: u8, out: &mut BaseBlock) {
+    for (i, pair) in pairs.chunks_exact(2).enumerate() {
+        let index = start_index.saturating_add(u8::try_from(i).unwrap_or(u8::MAX));
+        if let Some(mode) = standard_timing(pair[0], pair[1], index) {
+            out.modes.push(mode);
+        }
+    }
+}
+
+/// Decode one 2-byte standard timing (upstream `standardTiming`). `None`
+/// for the unused code (`byte1 <= 0x01`) and, until the formulas land, for a
+/// code that is not in the DMT table.
+fn standard_timing(byte1: u8, byte2: u8, index: u8) -> Option<EdidMode> {
+    if byte1 <= 0x01 {
+        return None;
+    }
+    let dmt = tables::dmt_by_std_code(u16::from_be_bytes([byte1, byte2]))?;
+    Some(mode_from_totals(
+        established::dmt_totals(dmt.id)?,
+        ModeSource::StandardTiming {
+            index,
+            derivation: Derivation::Dmt,
+            dmt_id: Some(dmt.id),
+        },
+    ))
+}
+
+/// 0xF7 Established Timings III (upstream `establishedIIIModes`): descriptor
+/// bytes 6-11 are a 48-bit map read bit 7 first, indexed like
+/// [`established::III_DMT_IDS`].
+fn established_iii_modes(d: &[u8; DESCRIPTOR_LEN]) -> Vec<EdidMode> {
+    established::III_DMT_IDS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &id)| {
+            let descriptor_byte = 6 + i / 8;
+            let bit = 7 - (i % 8) as u8;
+            if d.get(descriptor_byte)? & (1 << bit) == 0 {
+                return None;
+            }
+            Some(mode_from_totals(
+                established::dmt_totals(id)?,
+                // Offset by 1000 so this never collides with a byte 35-37
+                // established timing: 1006 to 1011.
+                ModeSource::EstablishedTiming {
+                    byte: 1000 + descriptor_byte as u16,
+                    bit,
+                    dmt_id: Some(id),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// The four descriptor slots as fixed 18-byte arrays.
@@ -260,5 +364,219 @@ mod tests {
             decode_descriptor_string(b"AB\x1b[31mCD\n  ").as_deref(),
             Some("AB")
         );
+    }
+
+    use crate::edid::testutil::{base_block, descriptor, hex, with_checksum, G34W_BASE};
+
+    fn mode(
+        (width, height, h_total, v_total): (u32, u32, u32, u32),
+        khz: u64,
+        interlaced: bool,
+        source: ModeSource,
+    ) -> EdidMode {
+        EdidMode {
+            width,
+            height,
+            h_total,
+            v_total,
+            pixel_clock_hz: khz * 1000,
+            interlaced,
+            ycbcr420_only: false,
+            source,
+        }
+    }
+
+    fn est(
+        dims: (u32, u32, u32, u32),
+        khz: u64,
+        byte: u16,
+        bit: u8,
+        dmt_id: Option<u8>,
+    ) -> EdidMode {
+        mode(
+            dims,
+            khz,
+            false,
+            ModeSource::EstablishedTiming { byte, bit, dmt_id },
+        )
+    }
+
+    fn std_dmt(index: u8, dims: (u32, u32, u32, u32), khz: u64, dmt_id: u8) -> EdidMode {
+        mode(
+            dims,
+            khz,
+            false,
+            ModeSource::StandardTiming {
+                index,
+                derivation: Derivation::Dmt,
+                dmt_id: Some(dmt_id),
+            },
+        )
+    }
+
+    /// Upstream `baseBlockG34wEstablishedTimings` (bytes 35-37 = af ef 00),
+    /// expected values from edid-decode.
+    #[test]
+    fn g34w_established_timings() {
+        let r = parse(&hex(G34W_BASE));
+        let established: Vec<&EdidMode> = r
+            .modes
+            .iter()
+            .filter(|m| matches!(m.source, ModeSource::EstablishedTiming { .. }))
+            .collect();
+        assert_eq!(established.len(), 13);
+        let expected = [
+            est((720, 400, 900, 449), 28_320, 35, 7, None), // IBM 720x400@70
+            est((640, 480, 800, 525), 25_175, 35, 5, Some(0x04)),
+            est((640, 480, 832, 520), 31_500, 35, 3, Some(0x05)),
+            est((640, 480, 840, 500), 31_500, 35, 2, Some(0x06)),
+            est((800, 600, 1024, 625), 36_000, 35, 1, Some(0x08)),
+            est((800, 600, 1056, 628), 40_000, 35, 0, Some(0x09)),
+            est((800, 600, 1040, 666), 50_000, 36, 7, Some(0x0A)),
+            est((800, 600, 1056, 625), 49_500, 36, 6, Some(0x0B)),
+            est((832, 624, 1152, 667), 57_284, 36, 5, None), // Apple 832x624@75
+            est((1024, 768, 1344, 806), 65_000, 36, 3, Some(0x10)),
+            est((1024, 768, 1328, 806), 75_000, 36, 2, Some(0x11)),
+            est((1024, 768, 1312, 800), 78_750, 36, 1, Some(0x12)),
+            est((1280, 1024, 1688, 1066), 135_000, 36, 0, Some(0x24)),
+        ];
+        for want in &expected {
+            assert!(established.contains(&want), "missing {want:?}");
+        }
+    }
+
+    /// Upstream `baseBlockEstablishedTimingDMT0x0FIsInterlaced`.
+    #[test]
+    fn established_dmt_0x0f_is_interlaced_at_86_96_hz() {
+        let r = parse(&with_checksum(base_block(
+            (1, 3),
+            (0x00, 0x10, 0x00),
+            &[],
+            &[],
+        )));
+        let m = r
+            .modes
+            .iter()
+            .find(|m| {
+                m.source
+                    == ModeSource::EstablishedTiming {
+                        byte: 36,
+                        bit: 4,
+                        dmt_id: Some(0x0F),
+                    }
+            })
+            .expect("DMT 0x0F");
+        assert_eq!(
+            (m.width, m.height, m.h_total, m.v_total),
+            (1024, 768, 1264, 817)
+        );
+        assert!(m.interlaced);
+        assert_eq!(m.pixel_clock_hz, 44_900_000);
+        assert!((m.refresh_hz() - 86.957532).abs() < 0.01);
+    }
+
+    /// Upstream `baseBlockG34wStandardTimings`, DMT part.
+    #[test]
+    fn g34w_standard_timings_in_dmt() {
+        let r = parse(&hex(G34W_BASE));
+        let expected = [
+            std_dmt(0, (1280, 720, 1650, 750), 74_250, 0x55),
+            std_dmt(1, (1280, 1024, 1688, 1066), 108_000, 0x23),
+            std_dmt(2, (1440, 900, 1904, 934), 106_500, 0x2F),
+            std_dmt(3, (1600, 900, 1800, 1000), 108_000, 0x53),
+            std_dmt(4, (1680, 1050, 2240, 1089), 146_250, 0x3A),
+            std_dmt(5, (1920, 1080, 2200, 1125), 148_500, 0x52),
+            std_dmt(6, (1152, 864, 1600, 900), 108_000, 0x15),
+        ];
+        for want in &expected {
+            assert!(r.modes.contains(want), "missing {want:?}");
+        }
+    }
+
+    /// Upstream `edidInfoNoDTDEstablishedAndStandardOnly`: established and
+    /// standard timings alone, no preferred mode.
+    #[test]
+    fn established_and_standard_only() {
+        let bytes = with_checksum(base_block((1, 3), (0x20, 0x00, 0x00), &[(0xD1, 0xC0)], &[]));
+        let info = crate::edid::parse(&bytes).unwrap();
+        assert!(info.preferred.is_none());
+        assert_eq!(info.modes.len(), 2);
+        assert_eq!(
+            info.modes[1],
+            std_dmt(0, (1920, 1080, 2200, 1125), 148_500, 0x52)
+        );
+    }
+
+    /// Upstream `baseBlockSyntheticEstablishedIIICVTAndFAStandardTimings`:
+    /// the 0xF7 and 0xFA parts.
+    #[test]
+    fn established_iii_and_fa_standard_timings() {
+        let f7 = descriptor(
+            0xF7,
+            &[
+                0x00, 0x01, 0x00, 0x82, 0x00, 0x00, 0x02, 0x00, 0, 0, 0, 0, 0, 0,
+            ],
+        );
+        let fa = descriptor(
+            0xFA,
+            &[
+                0x00, 0xD1, 0xC0, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,
+            ],
+        );
+        let r = parse(&with_checksum(base_block(
+            (1, 4),
+            (0, 0, 0),
+            &[],
+            &[f7, fa],
+        )));
+        let est3 = |dims, khz, id, byte: u16, bit| est(dims, khz, 1000 + byte, bit, Some(id));
+        assert!(r
+            .modes
+            .contains(&est3((1280, 768, 1440, 790), 68_250, 0x16, 7, 7)));
+        assert!(r
+            .modes
+            .contains(&est3((1280, 1024, 1688, 1066), 108_000, 0x23, 7, 1)));
+        assert!(r
+            .modes
+            .contains(&est3((1920, 1200, 2080, 1235), 154_000, 0x44, 10, 1)));
+        assert!(r
+            .modes
+            .contains(&std_dmt(8, (1920, 1080, 2200, 1125), 148_500, 0x52)));
+        assert_eq!(r.modes.len(), 4);
+    }
+
+    /// The Samsung fixture's standard timings are all in DMT; its CTA block
+    /// adds no mode yet (plan 07-03).
+    #[test]
+    fn samsung_standard_timings_and_no_cta_modes() {
+        let samsung: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/edid/samsung-ls34a650u.bin"
+        ));
+        let info = crate::edid::parse(samsung).unwrap();
+        let std: Vec<Option<u8>> = info
+            .modes
+            .iter()
+            .filter_map(|m| match m.source {
+                ModeSource::StandardTiming {
+                    derivation: Derivation::Dmt,
+                    dmt_id,
+                    ..
+                } => Some(dmt_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            std,
+            [0x15, 0x1C, 0x55, 0x23, 0x2F, 0x53, 0x3A]
+                .map(Some)
+                .to_vec()
+        );
+        assert!(info.undecoded_standard_timings.is_empty());
+        assert!(info.modes.iter().all(|m| match m.source {
+            ModeSource::DetailedTiming { block, .. } => block == 0,
+            ModeSource::CtaVic { .. } | ModeSource::CtaDetailedTiming { .. } => false,
+            _ => true,
+        }));
     }
 }

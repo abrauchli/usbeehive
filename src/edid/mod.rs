@@ -45,7 +45,9 @@
 //! ```
 
 mod base_block;
+mod established;
 mod mode;
+mod tables;
 mod walker;
 
 use serde::Serialize;
