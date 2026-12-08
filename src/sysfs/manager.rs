@@ -1,8 +1,11 @@
 //! Top-level snapshot: enumerate USB + Type-C + PD via [`Sysfs`], build
 //! [`DeviceSummary`] aggregates.
 
-use crate::battery::BatteryState;
+use std::time::Instant;
+
+use crate::battery::{BatteryHold, BatteryState};
 use crate::cable::CableInfo;
+use crate::diagnostic::Bottleneck;
 use crate::power::PowerDeliveryPort;
 use crate::summary::BuildContext;
 use crate::summary::DeviceSummary;
@@ -408,26 +411,57 @@ impl DeviceManager {
     }
 
     /// Re-read every backing directory and rebuild [`Snapshot::summaries`].
+    ///
+    /// Answers at once: a charger port running on battery gets its
+    /// `on_battery_with_charger` verdict on this very refresh. Long-running
+    /// callers that want the 5 s hold use [`Self::refresh_with_hold`].
     pub fn refresh(&mut self) {
-        let usb_devices = self.sysfs.usb_devices();
-        let typec_ports = self.sysfs.typec_ports();
-        let pd_ports = self.sysfs.pd_ports();
-        let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let battery = self.sysfs.power_supplies().battery_state();
-        let summaries = build_summaries_with(
-            &usb_devices,
-            &typec_ports,
-            &pd_ports,
-            &thunderbolt_routers,
-            battery.as_ref(),
-        );
-        self.snapshot = Snapshot {
-            usb_devices,
-            typec_ports,
-            pd_ports,
-            thunderbolt_routers,
-            summaries,
-        };
+        let raw = self.read_raw();
+        let summaries = raw.build(false);
+        self.snapshot = raw.into_snapshot(summaries);
+    }
+
+    /// [`Self::refresh`] with the on-battery hold (D-11): the
+    /// `on_battery_with_charger` charging verdict appears only once its
+    /// condition has held for the whole of `hold`.
+    ///
+    /// Reads sysfs once and builds the summaries as [`Self::refresh`] does.
+    /// The condition is "some summary's battery-aware `charging` is
+    /// [`crate::diagnostic::Bottleneck::OnBatteryWithCharger`]", one hold for
+    /// every port. It feeds `hold.observe(condition, now)`; while the hold
+    /// has not elapsed, the summaries are rebuilt from the same read with
+    /// the verdict held back
+    /// ([`BuildContext::with_on_battery_pending`]), so no second sysfs read
+    /// can race the first. Devices5's `charging_diag` is the same either
+    /// way.
+    ///
+    /// Returns the instant the caller should refresh again (the hold
+    /// deadline), or `None` when no wake is needed.
+    pub fn refresh_with_hold(&mut self, hold: &mut BatteryHold, now: Instant) -> Option<Instant> {
+        let raw = self.read_raw();
+        let mut summaries = raw.build(false);
+        let condition = summaries.iter().any(|s| {
+            s.charging
+                .as_ref()
+                .is_some_and(|c| c.bottleneck == Bottleneck::OnBatteryWithCharger)
+        });
+        let (elapsed, wake) = hold.observe(condition, now);
+        if condition && !elapsed {
+            summaries = raw.build(true);
+        }
+        self.snapshot = raw.into_snapshot(summaries);
+        wake
+    }
+
+    /// One read of every backing directory, before any summary is built.
+    fn read_raw(&self) -> RawRead {
+        RawRead {
+            usb_devices: self.sysfs.usb_devices(),
+            typec_ports: self.sysfs.typec_ports(),
+            pd_ports: self.sysfs.pd_ports(),
+            thunderbolt_routers: self.sysfs.thunderbolt_routers(),
+            battery: self.sysfs.power_supplies().battery_state(),
+        }
     }
 
     /// Latest snapshot.
@@ -466,6 +500,42 @@ impl DeviceManager {
     }
 }
 
+/// The raw lists of one sysfs read, kept so the summaries can be rebuilt
+/// from the same read.
+struct RawRead {
+    usb_devices: Vec<UsbDevice>,
+    typec_ports: Vec<TypeCPort>,
+    pd_ports: Vec<PowerDeliveryPort>,
+    thunderbolt_routers: Vec<ThunderboltRouter>,
+    battery: Option<BatteryState>,
+}
+
+impl RawRead {
+    /// The summaries of this read, with the on-battery verdict held back
+    /// when `on_battery_pending`.
+    fn build(&self, on_battery_pending: bool) -> Vec<DeviceSummary> {
+        build_summaries_with(
+            &self.usb_devices,
+            &self.typec_ports,
+            &self.pd_ports,
+            &self.thunderbolt_routers,
+            self.battery.as_ref(),
+            on_battery_pending,
+        )
+    }
+
+    /// The snapshot of this read with `summaries`.
+    fn into_snapshot(self, summaries: Vec<DeviceSummary>) -> Snapshot {
+        Snapshot {
+            usb_devices: self.usb_devices,
+            typec_ports: self.typec_ports,
+            pd_ports: self.pd_ports,
+            thunderbolt_routers: self.thunderbolt_routers,
+            summaries,
+        }
+    }
+}
+
 /// Build per-device summaries from the structured snapshot inputs. Public so
 /// callers using a non-sysfs backend can still get the aggregate view.
 ///
@@ -481,22 +551,26 @@ pub fn build_summaries(
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
 ) -> Vec<DeviceSummary> {
-    build_summaries_with(usb, ports, pd, tb, None)
+    build_summaries_with(usb, ports, pd, tb, None, false)
 }
 
 /// [`build_summaries`] with the system battery state, which every Type-C
-/// port summary carries.
+/// port summary carries, and the on-battery hold state
+/// ([`BuildContext::on_battery_pending`]).
 fn build_summaries_with(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
     pd: &[PowerDeliveryPort],
     tb: &[ThunderboltRouter],
     battery: Option<&BatteryState>,
+    on_battery_pending: bool,
 ) -> Vec<DeviceSummary> {
     // Pass 1: index the whole snapshot once. Pass 2: build every summary
     // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
-    let ctx = BuildContext::with_topology(&topo).with_battery(battery);
+    let ctx = BuildContext::with_topology(&topo)
+        .with_battery(battery)
+        .with_on_battery_pending(on_battery_pending);
     let mut out = Vec::with_capacity(usb.len() + ports.len());
     let usb4_link = topo.system_has_usb4_link();
 

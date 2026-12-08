@@ -4,10 +4,13 @@
 //! refresh yields the [`SnapshotDiff`] the daemon turns into signals. It
 //! also holds the Devices6 `Generation` counter, which belongs to the one
 //! snapshot both interfaces read (DBUS-V6-DESIGN-SPEC section 10), and the
-//! `since_generation` of every current verdict (spec 7.1).
+//! `since_generation` of every current verdict (spec 7.1), and the
+//! on-battery [`BatteryHold`] with the timer wake it asks for (D-11).
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
+use crate::battery::BatteryHold;
 use crate::sysfs::manager::{DeviceManager, Snapshot, SnapshotDiff};
 use crate::verdict::Family;
 
@@ -33,6 +36,13 @@ pub struct State {
     /// `verdict_since` as it was before the last refresh, so a cleared
     /// verdict can be published with its last `since_generation`.
     pub prior_since: BTreeMap<(String, Family), u32>,
+    /// The 5 s hold in front of the `on_battery_with_charger` charging
+    /// verdict (D-11), fed by every [`Self::refresh`].
+    pub battery_hold: BatteryHold,
+    /// The instant the last [`Self::refresh`] wants the next one, while the
+    /// on-battery hold runs; `None` otherwise. The hot-plug loop hands it to
+    /// `run_loop_with` as its timer wake.
+    pub battery_wake: Option<Instant>,
 }
 
 impl State {
@@ -46,17 +56,23 @@ impl State {
             verdict_since: BTreeMap::new(),
             prior: Snapshot::default(),
             prior_since: BTreeMap::new(),
+            battery_hold: BatteryHold::default(),
+            battery_wake: None,
         }
     }
 
-    /// Re-enumerate `/sys`, advance `previous`, `generation` and
+    /// Re-enumerate `/sys` through the on-battery hold
+    /// ([`DeviceManager::refresh_with_hold`], storing its wake in
+    /// `battery_wake`), advance `previous`, `generation` and
     /// `verdict_since`, and return the diff.
     ///
     /// The old `previous` moves to `prior` and the old `verdict_since` to
     /// `prior_since`, so the Devices6 signal planner sees both sides of the
     /// transition.
     pub fn refresh(&mut self) -> SnapshotDiff {
-        self.manager.refresh();
+        self.battery_wake = self
+            .manager
+            .refresh_with_hold(&mut self.battery_hold, Instant::now());
         let diff = self.manager.snapshot().diff(&self.previous);
         self.prior = std::mem::replace(&mut self.previous, self.manager.snapshot().clone());
         self.prior_since = self.verdict_since.clone();

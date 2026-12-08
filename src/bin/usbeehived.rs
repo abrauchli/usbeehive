@@ -45,8 +45,9 @@ use zbus::blocking::connection;
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
 /// udev subsystems the daemon watches. Feature phases append here
-/// (Phase 6 `net`, Phase 7 `drm`).
-const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec"];
+/// (Phase 6 `net`, Phase 7 `drm`). `power_supply` follows the battery and
+/// the AC supplies (D-12); a capacity tick alone signals nothing.
+const DAEMON_SUBSYSTEMS: &[&str] = &["usb", "typec", "power_supply"];
 
 /// Trailing debounce of the hot-plug loop (Phase 8 retunes it).
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -158,8 +159,11 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             debounce: DAEMON_DEBOUNCE,
             max_latency: DAEMON_MAX_LATENCY,
         };
-        // `Timer` refreshes like `Hotplug`; the daemon requests no timer
-        // wakes yet, so every call returns `Ok(None)`.
+        // `Timer` refreshes like `Hotplug`. The daemon asks for a timer wake
+        // at the on-battery hold deadline (`State::battery_wake`, D-11), so
+        // the held verdict appears on time without a uevent. A D-Bus
+        // `Refresh` call also updates the wake, but this loop picks it up
+        // only at its own next refresh.
         let result = run_loop_with(config, |reason| {
             let origin = match reason {
                 RefreshReason::Timer => emit::Origin::Timer,
@@ -171,21 +175,22 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
             // `refresh_and_send` keeps the sends in planning order across
             // this thread and both `Refresh` methods (WR-01). Devices5
             // signals first, then Devices6 (`plan_v6`).
-            block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
+            let wake = block_on(emit::refresh_and_send(&watcher_state, emitter, |state| {
                 let diff = state.refresh();
+                let wake = state.battery_wake;
                 if matches!(reason, RefreshReason::Initial) {
                     // Baseline-prime: don't fire signals for the devices
                     // that were already plugged in when we started (Devices6
                     // spec 8.2: the initial enumeration sets Generation to 1
                     // and emits nothing).
-                    return (Vec::new(), ());
+                    return (Vec::new(), wake);
                 }
                 let mut signals = emit::plan_v5(state.manager.devices(), &diff);
                 signals.extend(emit::plan_v6(state, &diff, origin));
-                (signals, ())
+                (signals, wake)
             }));
             let _ = io::stderr().flush();
-            Ok(None)
+            Ok(wake)
         });
         if let Err(e) = result {
             eprintln!("usbeehived: hot-plug loop exited: {e}");

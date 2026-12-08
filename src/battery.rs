@@ -17,8 +17,69 @@
 //! `wire_token` functions return the Devices6 tokens of
 //! DBUS-V6-DESIGN-SPEC tables 4.26 (status), 4.27 (charge behaviour) and
 //! 4.28 (charge type). Devices5 never publishes this state.
+//!
+//! [`BatteryHold`] is the 5 s hold ([`ON_BATTERY_HOLD`]) the daemon and
+//! `usbeehive --watch` put in front of the "Charger connected but running
+//! on battery" verdict, so a charger that is still negotiating or a short
+//! dip raises no warning. One-shot `usbeehive` answers at once.
+
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+/// How long "running on battery while a charger is connected" must hold
+/// before the daemon and `--watch` report it (D-11).
+pub const ON_BATTERY_HOLD: Duration = Duration::from_secs(5);
+
+/// Holds a condition back until it has been true for a whole hold period.
+///
+/// Pure: it never sleeps and never reads a clock. The caller passes `now`
+/// on every [`Self::observe`] and schedules a wake at the instant it
+/// returns. The daemon and `--watch` each own one; one-shot callers need
+/// none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatteryHold {
+    /// How long the condition must hold.
+    hold: Duration,
+    /// When the condition was first seen true in its current run; `None`
+    /// while it is false.
+    since: Option<Instant>,
+}
+
+impl Default for BatteryHold {
+    /// A hold of [`ON_BATTERY_HOLD`].
+    fn default() -> Self {
+        BatteryHold::new(ON_BATTERY_HOLD)
+    }
+}
+
+impl BatteryHold {
+    /// A hold of `hold`. A zero hold reports a true condition at once.
+    pub fn new(hold: Duration) -> Self {
+        BatteryHold { hold, since: None }
+    }
+
+    /// Feed the condition as seen at `now`. Returns whether the hold has
+    /// elapsed (report the condition) and the instant to look again.
+    ///
+    /// - A false condition resets the hold: `(false, None)`. The next true
+    ///   condition waits the full hold again.
+    /// - A true condition starts the hold on first sight. Before its
+    ///   deadline the result is `(false, Some(deadline))`; at or after it,
+    ///   `(true, None)`. A deadline that overflows [`Instant`] counts as
+    ///   elapsed, so a returned wake is always a real instant after `now`.
+    pub fn observe(&mut self, condition: bool, now: Instant) -> (bool, Option<Instant>) {
+        if !condition {
+            self.since = None;
+            return (false, None);
+        }
+        let since = *self.since.get_or_insert(now);
+        match since.checked_add(self.hold) {
+            Some(deadline) if now < deadline => (false, Some(deadline)),
+            _ => (true, None),
+        }
+    }
+}
 
 /// Kernel `power_supply` `status` of a battery (spec table 4.26).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -581,6 +642,32 @@ mod tests {
         assert_eq!(microwatts_to_mw(Some(-5_000_000)), None);
         assert_eq!(microwatts_to_mw(None), None);
         assert_eq!(microwatts_to_mw(Some(i64::MAX)), Some(u32::MAX));
+    }
+
+    #[test]
+    fn hold_reports_only_after_five_seconds() {
+        let s = Duration::from_secs;
+        let t0 = Instant::now();
+        let mut hold = BatteryHold::default();
+        assert_eq!(hold.observe(true, t0), (false, Some(t0 + s(5))));
+        assert_eq!(hold.observe(true, t0 + s(2)), (false, Some(t0 + s(5))));
+        assert_eq!(hold.observe(true, t0 + s(5)), (true, None));
+        assert_eq!(hold.observe(false, t0 + s(6)), (false, None));
+        // A fresh occurrence waits the whole hold again.
+        assert_eq!(hold.observe(true, t0 + s(7)), (false, Some(t0 + s(12))));
+        assert_eq!(hold.observe(true, t0 + s(13)), (true, None));
+    }
+
+    #[test]
+    fn zero_hold_reports_at_once() {
+        let mut hold = BatteryHold::new(Duration::ZERO);
+        assert_eq!(hold.observe(true, Instant::now()), (true, None));
+    }
+
+    #[test]
+    fn an_overflowing_deadline_counts_as_elapsed() {
+        let mut hold = BatteryHold::new(Duration::MAX);
+        assert_eq!(hold.observe(true, Instant::now()), (true, None));
     }
 
     #[test]

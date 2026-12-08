@@ -909,6 +909,103 @@ fn charge_power_falls_back_to_current_times_voltage() {
     assert_eq!(active_pdo(&s), None);
 }
 
+// --- the 5 s on-battery hold (CHG-03, D-11) -------------------------------
+
+/// The 140 W charger port with BAT0 discharging at 60 % and AC online: the
+/// `on_battery_with_charger` condition.
+fn write_on_battery_with_charger(root: &Path) {
+    write_epr_charger_epr_cable(root);
+    write_bat0(root, &[("status", "Discharging"), ("capacity", "60")]);
+    write_ac(root);
+}
+
+/// The port summary of the manager's latest snapshot.
+fn port_of(mgr: &DeviceManager) -> &usbeehive::summary::DeviceSummary {
+    mgr.devices()
+        .iter()
+        .find(|s| s.category == Category::TypeCPort)
+        .expect("typec_port summary")
+}
+
+fn charging_bottleneck(mgr: &DeviceManager) -> Bottleneck {
+    port_of(mgr).charging.as_ref().expect("charging").bottleneck
+}
+
+#[test]
+fn on_battery_verdict_waits_for_the_hold() {
+    use std::time::{Duration, Instant};
+    use usbeehive::battery::BatteryHold;
+
+    let s = Duration::from_secs;
+    let root = TempRoot::new("hold-mgr");
+    let r = root.path();
+    write_on_battery_with_charger(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let mut hold = BatteryHold::default();
+    let t0 = Instant::now();
+
+    assert_eq!(mgr.refresh_with_hold(&mut hold, t0), Some(t0 + s(5)));
+    assert_ne!(charging_bottleneck(&mgr), Bottleneck::OnBatteryWithCharger);
+    let legacy = format!("{:?}", port_of(&mgr).charging_diag);
+
+    assert_eq!(mgr.refresh_with_hold(&mut hold, t0 + s(5)), None);
+    assert_eq!(charging_bottleneck(&mgr), Bottleneck::OnBatteryWithCharger);
+    assert_eq!(
+        format!("{:?}", port_of(&mgr).charging_diag),
+        legacy,
+        "Devices5 value"
+    );
+
+    // The condition clears: no wake, no warning.
+    write_bat0(r, &[("status", "Charging")]);
+    assert_eq!(mgr.refresh_with_hold(&mut hold, t0 + s(6)), None);
+    assert_ne!(charging_bottleneck(&mgr), Bottleneck::OnBatteryWithCharger);
+    assert_eq!(
+        format!("{:?}", port_of(&mgr).charging_diag),
+        legacy,
+        "Devices5 value"
+    );
+
+    // It returns: the full hold again.
+    write_bat0(r, &[("status", "Discharging")]);
+    assert_eq!(
+        mgr.refresh_with_hold(&mut hold, t0 + s(7)),
+        Some(t0 + s(12))
+    );
+    assert_ne!(charging_bottleneck(&mgr), Bottleneck::OnBatteryWithCharger);
+    assert_eq!(
+        format!("{:?}", port_of(&mgr).charging_diag),
+        legacy,
+        "Devices5 value"
+    );
+}
+
+#[test]
+fn one_shot_refresh_never_holds() {
+    let root = TempRoot::new("hold-oneshot");
+    let r = root.path();
+    write_on_battery_with_charger(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    assert_eq!(charging_bottleneck(&mgr), Bottleneck::OnBatteryWithCharger);
+}
+
+#[test]
+fn no_condition_means_no_wake() {
+    use std::time::Instant;
+    use usbeehive::battery::BatteryHold;
+
+    let root = TempRoot::new("hold-none");
+    let r = root.path();
+    write_epr_charger_epr_cable(r);
+    write_bat0(r, &[("status", "Full"), ("capacity", "100")]);
+    write_ac(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let mut hold = BatteryHold::default();
+    assert_eq!(mgr.refresh_with_hold(&mut hold, Instant::now()), None);
+    assert_eq!(charging_bottleneck(&mgr), Bottleneck::BatteryFull);
+}
+
 #[cfg(feature = "dbus")]
 mod devices6 {
     use super::*;
@@ -1002,6 +1099,44 @@ mod devices6 {
             HashMap::<String, OwnedValue>::try_from(v["facts"].try_clone().unwrap()).unwrap();
         assert_eq!(uint(&facts["capacity_pct"]), 80);
         assert_eq!(uint(&facts["charge_end_threshold_pct"]), 80);
+    }
+
+    /// The Devices6 `charging` verdict code of `state`'s port entry.
+    fn charging_code(state: &State) -> String {
+        let e = usbeehive::dbus::v6::entries(state)
+            .into_iter()
+            .find(|e| e.category == "typec_port")
+            .expect("typec_port entry");
+        let list: Vec<OwnedValue> =
+            Vec::try_from(e.sections.get("verdicts").unwrap().try_clone().unwrap()).unwrap();
+        list.iter()
+            .map(|v| HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap()).unwrap())
+            .find(|v| string(&v["family"]) == "charging")
+            .map(|v| string(&v["code"]))
+            .expect("charging verdict")
+    }
+
+    #[test]
+    fn the_daemon_state_holds_the_on_battery_verdict() {
+        let root = TempRoot::new("hold-state");
+        write_on_battery_with_charger(root.path());
+        let mut state = State::new(DeviceManager::with_sysfs(Sysfs::with_root(root.path())));
+        state.refresh();
+        assert!(state.battery_wake.is_some(), "a wake at the hold deadline");
+        assert_ne!(charging_code(&state), "on_battery_with_charger");
+    }
+
+    #[test]
+    fn an_elapsed_hold_publishes_the_on_battery_verdict() {
+        use usbeehive::battery::BatteryHold;
+
+        let root = TempRoot::new("hold-state-zero");
+        write_on_battery_with_charger(root.path());
+        let mut state = State::new(DeviceManager::with_sysfs(Sysfs::with_root(root.path())));
+        state.battery_hold = BatteryHold::new(std::time::Duration::ZERO);
+        state.refresh();
+        assert_eq!(state.battery_wake, None);
+        assert_eq!(charging_code(&state), "on_battery_with_charger");
     }
 
     #[test]
