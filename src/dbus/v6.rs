@@ -463,12 +463,11 @@ mod tests {
     fn features_add_usb_ids_only_when_loaded() {
         let without = crate::DeviceManager::with_sysfs(crate::Sysfs::with_root("/nonexistent"));
         assert_eq!(runtime_features(without.names()), FEATURES);
-        let ids =
-            std::env::temp_dir().join(format!("usbeehive-features-{}.ids", std::process::id()));
+        let dir = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbeehive-features");
+        let ids = dir.path().join("usb.ids");
         std::fs::write(&ids, "05ac  Apple, Inc.\n").unwrap();
         let with = crate::DeviceManager::with_sysfs(crate::Sysfs::with_root("/nonexistent"))
             .with_usb_ids(&ids);
-        std::fs::remove_file(&ids).unwrap();
         let f = runtime_features(with.names());
         assert_eq!(f.last().map(String::as_str), Some("usb_ids"));
         assert_eq!(&f[..FEATURES.len()], FEATURES);

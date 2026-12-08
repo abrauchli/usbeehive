@@ -285,9 +285,8 @@ mod tests {
     fn load_ignores_non_regular_and_oversized_files() {
         assert!(load(std::path::Path::new("/")).is_none());
         assert!(load(std::path::Path::new("/nonexistent/f.json")).is_none());
-        let dir = std::env::temp_dir().join(format!("usbeehive-fp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("cable-fingerprints.json");
+        let dir = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbeehive-fp");
+        let p = dir.path().join("cable-fingerprints.json");
         std::fs::write(&p, r#"[{"vid":1,"pid":2,"name":"A"}]"#).unwrap();
         assert_eq!(load(&p).unwrap().rows().len(), 1);
         std::fs::File::create(&p)
@@ -295,6 +294,5 @@ mod tests {
             .set_len(MAX_FINGERPRINT_BYTES + 1)
             .unwrap();
         assert!(load(&p).is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

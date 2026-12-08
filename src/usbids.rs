@@ -354,29 +354,32 @@ mod tests {
         }
     }
 
+    // The file tests use the repo's `TmpDir`, which needs the `sysfs` module.
+    #[cfg(feature = "sysfs")]
     #[test]
     fn invalid_utf8_does_not_fail_the_load() {
-        let dir = std::env::temp_dir().join(format!("usbeehive-usbids-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("usb.ids");
+        let dir = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbeehive-usbids");
+        let p = dir.path().join("usb.ids");
         std::fs::write(&p, b"05ac  Apple\xff, Inc.\n0bda  Realtek\n").unwrap();
         let ids = load(&p).expect("loads");
         assert_eq!(ids.vendor(0x0BDA), Some("Realtek"));
         assert_eq!(ids.vendor(0x05AC), Some("Apple\u{FFFD}, Inc."));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn load_refuses_non_regular_and_oversized_files() {
+    fn load_refuses_non_regular_files() {
         assert!(load(Path::new("/")).is_none());
         assert!(load(Path::new("/nonexistent/usb.ids")).is_none());
-        let dir = std::env::temp_dir().join(format!("usbeehive-usbids-big-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("usb.ids");
+    }
+
+    #[cfg(feature = "sysfs")]
+    #[test]
+    fn load_refuses_oversized_files() {
+        let dir = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbeehive-usbids-big");
+        let p = dir.path().join("usb.ids");
         let f = std::fs::File::create(&p).unwrap();
         f.set_len(MAX_USB_IDS_BYTES + 1).unwrap();
         assert!(load(&p).is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn env_of(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
