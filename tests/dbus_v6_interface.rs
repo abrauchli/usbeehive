@@ -1184,3 +1184,50 @@ fn over_current_rise_raises_a_fault_warning_and_the_kernel_count() {
         );
     }
 }
+
+/// A phone on a Type-C port comes back with a new device number while its
+/// partner stays attached: a hedged `reenumerated` notice on both the USB
+/// entry and the port, and the port's `kernel.reenumeration_count`.
+#[test]
+fn reenumeration_under_the_partner_raises_a_notice_on_device_and_port() {
+    use usbeehive::verdict::Family;
+
+    let root = TempRoot::new("dbus6-fault-reenum");
+    write_phone_on_typec_port(root.path());
+    let state = make_state(root.path());
+    {
+        let mut guard = state.lock().unwrap();
+        guard.manager.enable_fault_tracking();
+        guard.refresh();
+    }
+    let iface = Devices6Iface {
+        state: state.clone(),
+    };
+    let port_kernel = || section(&entry_by_id(&iface, "typec:port0"), "kernel");
+    assert_eq!(uint(&port_kernel()["reenumeration_count"]), 0);
+    for id in ["usb:1-1", "typec:port0"] {
+        assert!(verdict_of_opt(&entry_by_id(&iface, id), "fault").is_none());
+    }
+
+    // Same device, same location, new device number. Never re-run
+    // `UsbDeviceFixture::write`: it recreates the driver symlink.
+    write_attr(&root.path().join("bus/usb/devices/1-1"), "devnum", "5");
+    let diff = state.lock().unwrap().refresh();
+    for id in ["usb:1-1", "typec:port0"] {
+        assert!(
+            diff.verdict_raised
+                .iter()
+                .any(|c| c.id == id && c.family == Family::Fault),
+            "{id}: {diff:?}"
+        );
+        let v = verdict_of(&entry_by_id(&iface, id), "fault").expect("fault verdict");
+        assert_eq!(string(&v["code"]), "reenumerated", "{id}");
+        assert_eq!(string(&v["severity"]), "notice", "{id}");
+        assert_eq!(string(&v["culprit"]), "unknown", "{id}");
+        assert_eq!(uint(&facts_of(&v)["reenumeration_count"]), 1, "{id}");
+    }
+    assert_eq!(uint(&port_kernel()["reenumeration_count"]), 1);
+    // The phone has no port object, so no over-current counter.
+    let phone_kernel = section(&entry_by_id(&iface, "usb:1-1"), "kernel");
+    assert!(!phone_kernel.contains_key("over_current_count"));
+}

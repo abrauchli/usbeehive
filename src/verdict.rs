@@ -448,21 +448,35 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
 /// cause, suggests no remedy and states no number (the count is a fact).
 fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
     let hint = s.fault.as_ref()?;
-    match hint.over_current_count {
-        Some(n) if n > 0 => Some(VerdictRef {
-            family: Family::Fault,
-            code: "over_current",
-            severity: Severity::Warning,
-            culprit: Culprit::Unknown,
-            summary: "The hub port reported an over-current condition during this session"
-                .to_string(),
-            detail: "Read from the kernel's over-current counter for this hub port since the \
-                     connection was first seen"
-                .to_string(),
-            facts: vec![("over_current_count".to_string(), FactValue::UInt(n))],
-        }),
-        _ => None,
-    }
+    // Over-current wins when both apply (D-11).
+    let (code, severity, summary, detail, fact) = match hint.over_current_count {
+        Some(n) if n > 0 => (
+            "over_current",
+            Severity::Warning,
+            "The hub port reported an over-current condition during this session",
+            "Read from the kernel's over-current counter for this hub port since the \
+             connection was first seen",
+            ("over_current_count", n),
+        ),
+        _ if hint.reenumeration_count > 0 => (
+            "reenumerated",
+            Severity::Notice,
+            "The connection was re-established during this session",
+            "The device enumerated again at the same location while the Type-C partner \
+             stayed attached",
+            ("reenumeration_count", hint.reenumeration_count),
+        ),
+        _ => return None,
+    };
+    Some(VerdictRef {
+        family: Family::Fault,
+        code,
+        severity,
+        culprit: Culprit::Unknown,
+        summary: summary.to_string(),
+        detail: detail.to_string(),
+        facts: vec![(fact.0.to_string(), FactValue::UInt(fact.1))],
+    })
 }
 
 /// `charging` producer (spec 7.2): from [`DeviceSummary::charging_diag`].
@@ -1098,6 +1112,60 @@ mod tests {
             reenumeration_count: 0,
         }));
         assert!(fault_verdict(&quiet).is_none());
+    }
+
+    fn hint(over_current: Option<u32>, reenumerations: u32) -> Option<crate::fault::FaultHint> {
+        Some(crate::fault::FaultHint {
+            over_current_count: over_current,
+            reenumeration_count: reenumerations,
+        })
+    }
+
+    #[test]
+    fn fault_reenumerated_is_a_notice_with_an_unknown_culprit() {
+        let v = fault_verdict(&usb_with_fault(hint(None, 1))).expect("fault verdict");
+        assert_eq!(v.code, "reenumerated");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(v.culprit, Culprit::Unknown);
+        assert_eq!(v.fact("reenumeration_count"), Some(&FactValue::UInt(1)));
+        assert!(v.fact("over_current_count").is_none());
+        // A readable counter that did not rise leaves the notice in place.
+        let v = fault_verdict(&usb_with_fault(hint(Some(0), 1))).unwrap();
+        assert_eq!(v.code, "reenumerated");
+    }
+
+    #[test]
+    fn fault_over_current_wins_over_a_reenumeration() {
+        let v = fault_verdict(&usb_with_fault(hint(Some(1), 3))).unwrap();
+        assert_eq!(v.code, "over_current");
+        assert_eq!(v.severity, Severity::Warning);
+        assert!(v.fact("reenumeration_count").is_none());
+    }
+
+    #[test]
+    fn fault_wording_is_hedged_remedy_free_and_states_no_number() {
+        for (h, code, phrase) in [
+            (
+                hint(Some(2), 0),
+                "over_current",
+                "reported an over-current condition",
+            ),
+            (
+                hint(None, 1),
+                "reenumerated",
+                "re-established during this session",
+            ),
+        ] {
+            let v = fault_verdict(&usb_with_fault(h)).unwrap();
+            assert_eq!(v.code, code);
+            assert!(v.summary.contains(phrase), "{}", v.summary);
+            for text in [&v.summary, &v.detail] {
+                assert!(!text.is_empty());
+                assert_remedy_free(text);
+                assert!(!text.to_lowercase().contains("dropped"), "{text}");
+                assert!(!text.bytes().any(|b| b.is_ascii_digit()), "{text}");
+            }
+        }
     }
 
     #[test]
