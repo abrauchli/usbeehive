@@ -34,6 +34,13 @@ pub struct BuildContext<'a> {
     /// back. `false`, the default, answers at once, as one-shot `usbeehive`
     /// does (D-11).
     pub on_battery_pending: bool,
+    /// (Type-C port number, UCSI voltage in mV) pairs whose UCSI voltage a
+    /// charging battery proved wrong on the previous refresh. While the
+    /// port reads the same voltage, it stays distrusted for active-PDO
+    /// inference even after the battery's charge power drops below that
+    /// PDO's power, so the contract does not flip back and forth. Empty,
+    /// the default, judges each refresh on its own.
+    pub ucsi_distrusted: &'a [(i32, u32)],
 }
 
 impl<'a> BuildContext<'a> {
@@ -54,6 +61,13 @@ impl<'a> BuildContext<'a> {
     /// This context with the on-battery hold pending (`true`) or elapsed.
     pub fn with_on_battery_pending(mut self, pending: bool) -> Self {
         self.on_battery_pending = pending;
+        self
+    }
+
+    /// This context with `distrusted` as the UCSI readings proven wrong on
+    /// the previous refresh ([`Self::ucsi_distrusted`]).
+    pub fn with_ucsi_distrusted(mut self, distrusted: &'a [(i32, u32)]) -> Self {
+        self.ucsi_distrusted = distrusted;
         self
     }
 }

@@ -34,6 +34,8 @@ mod typec;
 mod usb;
 
 pub use context::BuildContext;
+#[cfg(feature = "sysfs")]
+pub(crate) use typec::distrusted_ucsi_reading;
 pub use usb::classify_usb;
 
 /// High-level grouping a [`DeviceSummary`] belongs to.

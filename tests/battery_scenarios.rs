@@ -855,6 +855,51 @@ fn lenovo_battery_charging_below_the_contract_keeps_the_15w_inference() {
 }
 
 #[test]
+fn a_distrusted_ucsi_reading_stays_distrusted_while_it_reads_the_same() {
+    // The battery tapers through the 15 W the 5 V reading implies: the
+    // contract must not flip back to 15 W, and no change is reported.
+    let root = TempRoot::new("lenovo-latch");
+    let r = root.path();
+    lenovo_ucsi_65w_pps(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let port = |mgr: &DeviceManager| {
+        mgr.devices()
+            .iter()
+            .find(|s| s.category == Category::TypeCPort)
+            .unwrap()
+            .clone()
+    };
+    mgr.refresh();
+    assert_eq!(active_pdo(&port(&mgr)), None, "29 W proves 5 V wrong");
+    let before = mgr.snapshot().clone();
+
+    for power_now in ["16000000", "14000000", "9000000"] {
+        write_bat0(r, &[("power_now", power_now)]);
+        mgr.refresh();
+        let s = port(&mgr);
+        assert_eq!(active_pdo(&s), None, "{power_now}: still distrusted");
+        assert_eq!(s.power.contract_mw, 0);
+        assert_eq!(s.charging.as_ref().unwrap().bottleneck, Bottleneck::Fine);
+        assert!(
+            mgr.snapshot().diff(&before).is_empty(),
+            "{power_now}: no change"
+        );
+    }
+    // A full battery reads no charge power; the reading is still the same.
+    write_bat0(r, &[("status", "Full")]);
+    mgr.refresh();
+    assert_eq!(active_pdo(&port(&mgr)), None, "full: still distrusted");
+
+    // Unplug and replug at 9 W: a new reading, judged on its own.
+    write_ucsi_source_psy(r, "USBC000:00", 2, &[("online", "0")]);
+    mgr.refresh();
+    write_bat0(r, &[("status", "Charging")]);
+    write_ucsi_source_psy(r, "USBC000:00", 2, &[("online", "1")]);
+    mgr.refresh();
+    assert_eq!(active_pdo(&port(&mgr)), Some(0), "fresh 9 W reading");
+}
+
+#[test]
 fn lenovo_without_a_battery_is_unchanged() {
     let root = TempRoot::new("lenovo-nobat");
     let r = root.path();

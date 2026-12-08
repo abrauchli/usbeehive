@@ -367,11 +367,20 @@ impl DeviceSummary {
                             // voltage is wrong (seen on a Lenovo reading 5 V
                             // while its battery took 29 W from a 65 W
                             // charger). The active PDO is then unknown.
+                            //
+                            // A reading proven wrong stays wrong while it
+                            // reads the same (`ctx.ucsi_distrusted`, filled
+                            // from the previous refresh): otherwise a battery
+                            // tapering through the PDO's power near full
+                            // would flip the contract, and every change
+                            // signal with it, on each refresh.
                             let inferred_mw = pd_port.source_capabilities[i].power_mw;
-                            if ctx
+                            let proven_wrong = ctx
                                 .battery
                                 .and_then(|b| b.charge_power_mw)
-                                .is_some_and(|charge_mw| charge_mw > inferred_mw)
+                                .is_some_and(|charge_mw| charge_mw > inferred_mw);
+                            if proven_wrong
+                                || ctx.ucsi_distrusted.contains(&(port.port_number, live_mv))
                             {
                                 for p in pd_port.source_capabilities.iter_mut() {
                                     p.is_active = false;
@@ -544,6 +553,27 @@ impl DeviceSummary {
 
         s
     }
+}
+
+/// The (port number, UCSI voltage in mV) of a Type-C summary whose UCSI
+/// voltage reading was distrusted: the reading points at a source PDO, yet
+/// the summary carries no active PDO, because the battery charged faster
+/// than that PDO can supply. `None` for any other summary.
+///
+/// The manager feeds these back through
+/// [`BuildContext::ucsi_distrusted`] on its next refresh.
+#[cfg_attr(not(feature = "sysfs"), allow(dead_code))]
+pub(crate) fn distrusted_ucsi_reading(s: &DeviceSummary) -> Option<(i32, u32)> {
+    let port = s.typec_port.as_ref()?;
+    let psy = port.power_supply.as_ref().filter(|p| p.online)?;
+    let uv = psy.voltage_now_uv.filter(|&uv| uv > 0)?;
+    let pd = s.power_delivery.as_ref()?;
+    if pd.active_source_pdo_index.is_some() {
+        return None;
+    }
+    let live_mv = (uv / 1000) as u32;
+    pd.clone().infer_active_source_pdo(live_mv)?;
+    Some((port.port_number, live_mv))
 }
 
 #[cfg(test)]
