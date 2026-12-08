@@ -188,7 +188,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - **Thunderbolt / USB4 links (LINK-01).** Every non-host router and
   XDomain peer is its own entry (CLI tree, list and JSON; Devices6) with
   lanes, lane speed, aggregate rate, route, depth and a class label ("USB4
-  40 Gbps (Thunderbolt 4 class)"; never a bare "Thunderbolt 4/5"). A router
+  40 Gbps (Thunderbolt 4 class)" for a USB4 router, "Thunderbolt 3 (40
+  Gbps) class" for a Thunderbolt 3 one; never a bare "Thunderbolt 4/5"). A router
   attached through a Type-C port joins that port (`usb4_port<N>/connector`,
   "Thunderbolt route" line). The router's `key` file is never read and
   `--capture-sysfs` keeps the `usb4_port<N>` connector links. The daemon now
