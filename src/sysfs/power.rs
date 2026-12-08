@@ -150,17 +150,34 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
         .collect()
 }
 
+/// The charger's power rating in mW: its highest fixed PDO, or, without a
+/// fixed PDO, its highest PDO of any type.
+///
+/// The fixed PDOs carry the source's rated power. An APDO rated at its
+/// maximum voltage (see [`parse_pdos`]) can read above it when the charger
+/// leaves `pps_power_limited` at 0 (a 60 W charger's 3.3-21 V × 3 A APDO
+/// reads 63 W), and the cable comparison in
+/// [`crate::ChargingDiagnostic::evaluate`] rates a cable at 20 V: compared
+/// with that APDO figure, every 3 A cable on a 60 W charger would read as
+/// the bottleneck. The per-PDO figure stays in the profile list.
+fn charger_rating_mw(source_capabilities: &[PowerDataObject]) -> u32 {
+    let highest = |fixed_only: bool| {
+        source_capabilities
+            .iter()
+            .filter(|p| !fixed_only || p.r#type == PdoType::FixedSupply)
+            .map(|p| p.power_mw)
+            .max()
+    };
+    highest(true).or_else(|| highest(false)).unwrap_or(0)
+}
+
 fn from_sysfs(path: &Path, name: &str) -> Option<PowerDeliveryPort> {
     let source_capabilities = parse_pdos(&path.join("source-capabilities"));
     let sink_capabilities = parse_pdos(&path.join("sink-capabilities"));
     if source_capabilities.is_empty() && sink_capabilities.is_empty() {
         return None;
     }
-    let max_source_power_mw = source_capabilities
-        .iter()
-        .map(|p| p.power_mw)
-        .max()
-        .unwrap_or(0);
+    let max_source_power_mw = charger_rating_mw(&source_capabilities);
     // `parent_port_number` is the fixture convention for port linkage —
     // real kernels publish no `parent_port*` attribute on `pdN` nodes
     // (linkage flows through the partner's `usb_power_delivery` symlink
@@ -395,11 +412,75 @@ mod tests {
         );
     }
 
+    /// A 60 W charger: fixed 5/9/15/20 V at 3 A and a 3.3-21 V × 3 A APDO,
+    /// with `pps_power_limited` as given (or absent when `None`).
+    fn charger_60w(label: &str, limited: Option<&str>) -> PdDir {
+        let d = PdDir::new(label);
+        for (i, v) in ["5000mV", "9000mV", "15000mV", "20000mV"]
+            .iter()
+            .enumerate()
+        {
+            d.pdo(
+                &format!("{}:fixed_supply", i + 1),
+                &[("voltage", v), ("maximum_current", "3000mA")],
+            );
+        }
+        let mut pps = vec![
+            ("minimum_voltage", "3300mV"),
+            ("maximum_voltage", "21000mV"),
+            ("maximum_current", "3000mA"),
+        ];
+        if let Some(l) = limited {
+            pps.push(("pps_power_limited", l));
+        }
+        d.pdo("5:programmable_supply", &pps);
+        d
+    }
+
+    #[test]
+    fn charger_rating_is_the_highest_fixed_pdo_whatever_the_pps_flag() {
+        // CR-01: an unlimited 21 V x 3 A APDO reads 63 W, yet the charger
+        // is a 60 W charger; rating it at 63 W made every 3 A cable the
+        // bottleneck.
+        for (label, limited) in [
+            ("60-absent", None),
+            ("60-zero", Some("0")),
+            ("60-one", Some("1")),
+        ] {
+            let d = charger_60w(label, limited);
+            let port = from_sysfs(&d.0, "pd0").expect("source caps present");
+            assert_eq!(port.max_source_power_mw, 60_000, "{label}");
+        }
+        // The profile list keeps the per-PDO figure.
+        let d = charger_60w("60-list", None);
+        let port = from_sysfs(&d.0, "pd0").unwrap();
+        assert_eq!(port.source_capabilities[4].power_mw, 63_000);
+    }
+
+    #[test]
+    fn charger_rating_without_fixed_pdos_is_the_highest_pdo() {
+        let d = PdDir::new("rating-nofixed");
+        d.pdo(
+            "1:programmable_supply",
+            &[
+                ("minimum_voltage", "3300mV"),
+                ("maximum_voltage", "11000mV"),
+                ("maximum_current", "3000mA"),
+            ],
+        );
+        let port = from_sysfs(&d.0, "pd0").unwrap();
+        assert_eq!(port.max_source_power_mw, 33_000);
+    }
+
     #[test]
     fn lenovo_max_source_power_is_65w() {
-        let d = lenovo_caps("port", Some("1"));
-        let port = from_sysfs(&d.0, "pd2").expect("source caps present");
-        assert_eq!(port.max_source_power_mw, 65_000);
-        assert_eq!(port.source_capabilities.len(), 6);
+        // 65 W with the flag set, and also without it (the APDO alone
+        // reads 68.25 W then).
+        for (label, limited) in [("port", Some("1")), ("port-unlimited", None)] {
+            let d = lenovo_caps(label, limited);
+            let port = from_sysfs(&d.0, "pd2").expect("source caps present");
+            assert_eq!(port.max_source_power_mw, 65_000, "{label}");
+            assert_eq!(port.source_capabilities.len(), 6, "{label}");
+        }
     }
 }

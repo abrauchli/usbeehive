@@ -61,8 +61,9 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   signals for the transitions it consumed; Devices6 `Refresh` sends both
   interfaces' signals (WIRE-04).
 - A PPS source PDO without `maximum_power` reports its power from its
-  maximum voltage, capped when power limited (`power_mw` / `powerMW`, the
-  PDO line and `charger_max` can change); on a UCSI port whose charging
+  maximum voltage, capped when power limited (`power_mw` / `powerMW` and
+  the PDO line can change; `charger_max` stays the highest fixed PDO, and
+  is the highest PDO only without a fixed one); on a UCSI port whose charging
   battery takes more power than the PDO the live voltage points at, no PDO
   is active, `contract_mw` is 0, `pd_contract` is absent and the charging
   verdict no longer claims that contract (CHG-02).
@@ -332,7 +333,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   minimum voltage, so a 3.3-21 V × 3.25 A profile read 11W. It is now rated
   from its maximum voltage (68W); when the APDO's `pps_power_limited` is
   set, the figure is capped at the charger's highest fixed PDO (65W on a
-  65 W charger). An explicit `maximum_power` is used unchanged.
+  65 W charger). An explicit `maximum_power` is used unchanged. The
+  charger itself (`charger_max`, and the figure a cable is compared with)
+  is still rated at its highest fixed PDO, so an APDO whose 21 V figure
+  tops it (63W on a 60 W charger that leaves `pps_power_limited` at 0)
+  never makes a 3 A cable read as the bottleneck.
 
 - **No false 15 W contract on a charging laptop.** Some UCSI firmware
   reports 5 V on the charger port while a PD contract at a higher voltage
