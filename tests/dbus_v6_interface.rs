@@ -728,7 +728,8 @@ fn fixed_pdo(voltage_mv: u32, current_ma: u32) -> PdoFixture {
 
 /// The golden `epr_charger_epr_cable` setup (a 140 W EPR charger on the
 /// sink port0 of a laptop, through a 240 W EPR cable), with the UCSI
-/// supply online at a 28 V / 5 A operating point so one PDO is active.
+/// supply online at a 28 V / 5 A operating point so one PDO is active. Its
+/// Cable VDO keeps the reserved latency 0 the golden no longer carries.
 fn write_epr_charger_epr_cable(r: &Path) {
     let controller = "USBC000:00";
     write_typec_port_under_ucsi(
@@ -1032,8 +1033,9 @@ fn reserved_bits_are_a_trust_warning() {
 
 #[test]
 fn emarked_epr_cable_publishes_its_claims() {
-    // Golden `epr_charger_epr_cable`: its Cable VDO leaves the latency field
-    // at the reserved 0 and the plug field at a reserved value.
+    // The `epr_charger_epr_cable` layout, but its Cable VDO here leaves the
+    // latency field at the reserved 0 (the golden now sets a 1 m latency)
+    // and the plug field at a reserved value.
     let root = TempRoot::new("dbus6-cable");
     let iface = iface_over(&root, write_epr_charger_epr_cable);
     let port = entry_by_id(&iface, "typec:port0");
@@ -1287,8 +1289,9 @@ fn cable_trust_states_and_flags() {
     assert!(summary.contains("PD contract"), "{summary}");
     assert!(!summary.contains("delivered"), "{summary}");
 
-    // Golden `usb_cable_limit_gen1_cable`: the link runs at the cable's
-    // 5 Gbps rating, which proves it; its reserved-latency flag stays, in
+    // The `usb_cable_limit_gen1_cable` layout: the link runs at the cable's
+    // 5 Gbps rating, which proves it. Its Cable VDO here keeps the reserved
+    // latency 0 (the golden now sets a 1 m latency), and that flag stays, in
     // the flags and in the verdict (notice, culprit cable, one warning).
     let root = TempRoot::new("dbus6-trust-proven-link");
     let iface = iface_over(&root, write_cable_limit);
@@ -1698,7 +1701,8 @@ const BOS_GEN2X1: &[u8] = &[
 ];
 
 /// The golden `usb_cable_limit_gen1_cable` setup: a 10 Gbps SSD `1-1` on a
-/// 10 Gbps root hub, linked at 5 Gbps through a Gen 1 e-marked cable.
+/// 10 Gbps root hub, linked at 5 Gbps through a Gen 1 e-marked cable. Its
+/// Cable VDO keeps the reserved latency 0 the golden no longer carries.
 fn write_cable_limit(r: &Path) {
     root_hub(r, 1, 10_000, " 3.20", 0x0003);
     write_cable_port(r);

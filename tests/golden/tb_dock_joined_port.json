@@ -73,13 +73,7 @@
     "trust": {
       "cableMaxMbps": 40000,
       "code": "proven",
-      "flags": [
-        {
-          "code": "reserved_latency",
-          "kind": "decode",
-          "severity": "warning"
-        }
-      ],
+      "flags": [],
       "provenSpeedMbps": 40000,
       "state": "proven"
     },

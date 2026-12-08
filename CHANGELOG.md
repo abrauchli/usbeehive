@@ -165,9 +165,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `properties` array drops `cable.trust.*`, `cable.decode_warning` (and
   `cable_vendor` for a chip maker's VID), like the text views. Devices5 and
   SnapshotJson keep those keys.
-- Cable goldens: a PD 3.x Cable VDO whose latency field is the reserved 0
-  now raises a `reserved_latency` decode warning, so such cables read
-  "warned" (LINK-04).
+- A PD 3.x Cable VDO whose latency field is the reserved 0 raises a
+  `reserved_latency` decode warning, so such a cable reads "warned"
+  (LINK-04). The synthetic cable goldens now use a realistic 1 m latency;
+  `zero_vid_cable` and `reserved_values_cable` are the two goldens that pin
+  the reserved value.
 - Devices6 `DevicesChanged` is one event per group: entries that changed in
   one refresh fold under their topmost changed ancestor, and a USB 3 dock's
   two bus trees (SuperSpeed hub and USB 2 companion) and the Type-C port it
@@ -809,6 +811,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - Design spec 12(c): the `reconnected` example now reads `notable` false,
   and 8.2 lists `reconnected` with `changed` as never notable, matching
   `src/dbus/emit.rs`.
+- Golden fixtures: every synthetic PD 3.x Cable VDO sets latency 1 (about
+  1 m) except `zero_vid_cable` and `reserved_values_cable`, so 20 cable and
+  battery goldens no longer read "warned" for a reserved latency no real
+  cable carries (15 now read clean, four stay proven without the flag,
+  `active_usb4_cable` stays warned for its termination).
 
 ## [0.12.1] - 2026-09-17
 

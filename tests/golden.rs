@@ -555,7 +555,7 @@ fn epr_charger_epr_cable() {
     let r = root.path();
     cable_port(r);
     epr_charger(r);
-    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    let vdo = 2 | (2 << 5) | (3 << 9) | LATENCY_1M | (1 << 17);
     cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     render_scenario("epr_charger_epr_cable", r, false);
 }
@@ -568,7 +568,7 @@ fn battery_full() {
     let r = root.path();
     cable_port(r);
     epr_charger(r);
-    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    let vdo = 2 | (2 << 5) | (3 << 9) | LATENCY_1M | (1 << 17);
     cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     write_power_supply(
         r,
@@ -609,7 +609,7 @@ fn ucsi_sink_limit(root: &Path) {
             ("current_now", "250000"),
         ],
     );
-    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    let vdo = 2 | (2 << 5) | (3 << 9) | LATENCY_1M | (1 << 17);
     cable(root, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
 }
 
@@ -618,7 +618,7 @@ fn ucsi_sink_limit(root: &Path) {
 fn epr_charger_epr_cable_layout(root: &Path) {
     cable_port(root);
     epr_charger(root);
-    let vdo = 2 | (2 << 5) | (3 << 9) | (1 << 17);
+    let vdo = 2 | (2 << 5) | (3 << 9) | LATENCY_1M | (1 << 17);
     cable(root, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
 }
 
@@ -754,7 +754,7 @@ fn epr_charger_spr_cable() {
     let r = root.path();
     cable_port(r);
     epr_charger(r);
-    let vdo = 2 | (2 << 5) | (3 << 9);
+    let vdo = 2 | (2 << 5) | (3 << 9) | LATENCY_1M;
     cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     render_scenario("epr_charger_spr_cable", r, false);
 }
@@ -766,7 +766,7 @@ fn active_usb4_cable() {
     let root = TempRoot::new("golden-active_usb4_cable");
     let r = root.path();
     cable_port(r);
-    let vdo = 3 | (1 << 3) | (1 << 4) | (2 << 5);
+    let vdo = 3 | (1 << 3) | (1 << 4) | (2 << 5) | LATENCY_1M;
     cable(r, "active", ACTIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     render_scenario("active_usb4_cable", r, false);
 }
@@ -799,6 +799,8 @@ fn pd20_cable_unknown_rev() {
 }
 
 /// An e-marker programmed with reserved speed 5 and reserved current 3.
+/// One of the two goldens that pin the reserved latency 0 (D-19): every other
+/// synthetic PD 3.x cable sets `LATENCY_1M`.
 #[test]
 fn reserved_values_cable() {
     let root = TempRoot::new("golden-reserved_values_cable");
@@ -821,14 +823,15 @@ fn passive_vdo_bit3() {
     let root = TempRoot::new("golden-passive_vdo_bit3");
     let r = root.path();
     cable_port(r);
-    let vdo = 2 | (1 << 3) | (1 << 5);
+    let vdo = 2 | (1 << 3) | (1 << 5) | LATENCY_1M;
     cable(r, "passive", PASSIVE_CABLE | APPLE_VID, vdo, Some("3.1"));
     render_scenario("passive_vdo_bit3", r, false);
 }
 
 /// A blank e-marker: vendor ID 0 on a Cable VDO that leaves the latency field
 /// at the reserved 0, so nothing corroborates the cable and the zero VID is a
-/// warning (`zero_vid_clean_cable` is the well-formed case).
+/// warning (`zero_vid_clean_cable` is the well-formed case). One of the two
+/// goldens that pin the reserved latency 0 (D-19), with `reserved_values_cable`.
 #[test]
 fn zero_vid_cable() {
     let root = TempRoot::new("golden-zero_vid_cable");
@@ -957,7 +960,7 @@ fn kernel_active_passive_vdo() {
         r,
         "active",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (2 << 5),
+        2 | (2 << 5) | LATENCY_1M,
         Some("3.0"),
     );
     render_scenario("kernel_active_passive_vdo", r, false);
@@ -1944,7 +1947,7 @@ fn tb_dock_joined_port() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        3 | (1 << 5),
+        3 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     write_thunderbolt_router(r, "0-0", 4, &[]);
@@ -1983,7 +1986,7 @@ fn tb3_cable_20g_link() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (1 << 5),
+        2 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     write_plug_altmode(r, "port0", 0, 0x8087, 3 << 16);
@@ -2090,7 +2093,7 @@ fn usb_cable_limit_gen1_cable() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        1 | (1 << 5),
+        1 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     render_scenario("usb_cable_limit_gen1_cable", r, false);
@@ -2122,7 +2125,7 @@ fn usb_host_limit_usb2_capability() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (1 << 5),
+        2 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     render_scenario("usb_host_limit_usb2_capability", r, false);
@@ -2145,7 +2148,7 @@ fn gen2x2_over_gen2_cable() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (1 << 5),
+        2 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     render_scenario("gen2x2_over_gen2_cable", r, false);
@@ -2191,7 +2194,7 @@ fn usb_device_limit() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (1 << 5),
+        2 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     render_scenario("usb_device_limit", r, false);
@@ -2232,7 +2235,7 @@ fn usb_hub_limit() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (1 << 5),
+        2 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     render_scenario("usb_hub_limit", r, false);
@@ -2252,7 +2255,7 @@ fn usb_degraded_link() {
         r,
         "passive",
         PASSIVE_CABLE | APPLE_VID,
-        2 | (1 << 5),
+        2 | (1 << 5) | LATENCY_1M,
         Some("3.1"),
     );
     render_scenario("usb_degraded_link", r, false);
@@ -2301,6 +2304,12 @@ fn cable_contradicts_active() {
     let r = root.path();
     root_hub(r, 1, 10_000, " 3.20", 0x0003);
     usb_link_partner(r, "1-1", 1, 5000, Some(BOS_LAN_SUPERSPEED));
-    cable(r, "passive", PASSIVE_CABLE | APPLE_VID, 1 << 5, Some("3.1"));
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        (1 << 5) | LATENCY_1M,
+        Some("3.1"),
+    );
     render_scenario("cable_contradicts_active", r, false);
 }

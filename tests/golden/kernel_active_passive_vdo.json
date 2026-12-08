@@ -64,15 +64,9 @@
     "status": "Connected",
     "subtitle": "",
     "trust": {
-      "code": "warned",
-      "flags": [
-        {
-          "code": "reserved_latency",
-          "kind": "decode",
-          "severity": "warning"
-        }
-      ],
-      "state": "warned"
+      "code": "clean",
+      "flags": [],
+      "state": "clean"
     },
     "typec": {
       "connected": true,
