@@ -77,9 +77,11 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `not_charging` and `on_battery_with_charger`, with the facts
   `battery_status`, `capacity_pct`, `charge_end_threshold_pct`,
   `charge_behaviour`, `charge_type`, `charger_max_mw` and `requested_mw`.
-  In `usbeehived` and `--watch`, `on_battery_with_charger` appears only
-  after the condition has held for 5 s; one-shot `usbeehive` reports it at
-  once (CHG-02, CHG-03).
+  The battery codes speak only for a port that sinks, never for one that
+  powers a dual-role partner (a phone that also publishes source
+  capabilities). In `usbeehived` and `--watch`, `on_battery_with_charger`
+  appears only after the condition has held for 5 s; one-shot `usbeehive`
+  reports it at once (CHG-02, CHG-03).
 - New `--json` and model (CLI SnapshotJson) fields on Type-C summaries:
   `battery` (the system battery, with `charge_power_mw` while it charges)
   and `charging` (the battery-aware charging diagnostic), each omitted when

@@ -687,6 +687,62 @@ fn discharging_on_a_charger_is_on_battery_with_charger_at_once() {
     assert_eq!(v.fact("charger_max_mw"), Some(&FactValue::UInt(140_000)));
 }
 
+/// CR-02: a laptop on battery powering a dual-role phone. Port0 is the
+/// source (`[source] sink`), and the phone's PD node still publishes a
+/// 5 V × 1.5 A source capability, so the port status reads charging. The
+/// laptop is not on a charger: no `on_battery_with_charger` warning.
+#[test]
+fn source_role_port_on_battery_is_not_on_battery_with_charger() {
+    let root = TempRoot::new("chg-source-role");
+    let r = root.path();
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(
+        r,
+        "port0",
+        "device",
+        &[("id_header", 0), ("cert_stat", 0), ("product", 0)],
+    );
+    write_pd_port(r, "pd0", 0, &[fixed_pdo(5000, 1500)]);
+    write_bat0(r, &[("status", "Discharging"), ("capacity", "61")]);
+    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "0")]);
+
+    let s = port_summary(r);
+    let charging = s.charging.as_ref().expect("charging");
+    assert_ne!(
+        charging.bottleneck,
+        Bottleneck::OnBatteryWithCharger,
+        "{charging:?}"
+    );
+    assert!(!charging.is_warning, "{charging:?}");
+    let v = s
+        .verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Charging)
+        .expect("charging verdict");
+    assert_ne!(v.code, "on_battery_with_charger");
+    assert_ne!(v.severity, Severity::Warning);
+
+    // The same port as the sink, on the same battery, still warns.
+    write_typec_port(r, "port0", &[("power_role", "source [sink]")]);
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::OnBatteryWithCharger,
+            "on_battery_with_charger".into()
+        )
+    );
+}
+
 #[test]
 fn cable_limit_wins_over_a_full_battery() {
     let root = TempRoot::new("chg-cable-full");

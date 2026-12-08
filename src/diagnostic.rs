@@ -93,8 +93,9 @@ pub struct ChargingInputs<'a> {
     pub requested_ma: u32,
     /// The system battery state, `None` without a system battery.
     pub battery: Option<&'a BatteryState>,
-    /// `true` when this port itself has a charger (the summary status is
-    /// charging). The battery rules only speak for a charger port.
+    /// `true` when this port itself has a charger: the summary status is
+    /// charging and the port's power role is not `source`. The battery
+    /// rules only speak for a charger port.
     pub port_has_charger: bool,
     /// `true` while the daemon or `--watch` on-battery hold has not yet
     /// elapsed: `on_battery_with_charger` is held back meanwhile. One-shot
