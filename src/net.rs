@@ -79,10 +79,14 @@ pub struct NetAdapter {
     /// Transmit errors (`statistics/tx_errors`), saturating at `u32::MAX`.
     pub tx_errors: Option<u32>,
     /// The adapter's best **supported** link mode in Mbps. Only the NET-02
-    /// `ethtool` probe fills it; `None` otherwise.
+    /// `ethtool` probe fills it; `None` otherwise. A `DeviceManager` keeps
+    /// the last probed value while the same adapter stays present, so one
+    /// failed probe does not clear it.
     pub adapter_max_mbps: Option<u32>,
     /// The adapter's best **advertised** link mode in Mbps. Only the NET-02
-    /// `ethtool` probe fills it; `None` otherwise.
+    /// `ethtool` probe fills it; `None` otherwise. A `DeviceManager` keeps
+    /// the last probed value while the same adapter stays present, so one
+    /// failed probe does not clear it.
     pub advertised_max_mbps: Option<u32>,
 }
 

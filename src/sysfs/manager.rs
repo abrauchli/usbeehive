@@ -447,7 +447,8 @@ impl DeviceManager {
         let typec_ports = self.sysfs.typec_ports();
         let pd_ports = self.sysfs.pd_ports();
         let thunderbolt_routers = self.sysfs.thunderbolt_routers();
-        let net_adapters = self.sysfs.usb_net_adapters();
+        let mut net_adapters = self.sysfs.usb_net_adapters();
+        carry_link_maxima(&mut net_adapters, &self.snapshot.net_adapters);
         let summaries = build_summaries_with_net(
             &usb_devices,
             &typec_ports,
@@ -498,6 +499,33 @@ impl DeviceManager {
     /// The sysfs handle this manager was constructed with.
     pub fn sysfs(&self) -> &Sysfs {
         &self.sysfs
+    }
+}
+
+/// Keep the last known `ethtool` maxima of every adapter in `current` that
+/// has none this round, taken from the same adapter (same `ifname` on the
+/// same `usb_bus_port`) in `previous`.
+///
+/// The probe answers `None` both for a permanent cause (no ethtool family,
+/// `EOPNOTSUPP`) and a transient one (a timeout on a busy host, `EBUSY`
+/// mid-resume, a rename race). Treating one failed round as "no maximum"
+/// would clear `below_adapter_maximum` and raise it again on the next good
+/// probe, each time a `VerdictChanged` signal and a Devices6 generation.
+/// An adapter that was never probed successfully has nothing to carry, and
+/// one that leaves the snapshot, or comes back under another name or
+/// port, starts fresh.
+fn carry_link_maxima(current: &mut [NetAdapter], previous: &[NetAdapter]) {
+    for a in current
+        .iter_mut()
+        .filter(|a| a.adapter_max_mbps.is_none() && a.advertised_max_mbps.is_none())
+    {
+        if let Some(p) = previous
+            .iter()
+            .find(|p| p.ifname == a.ifname && p.usb_bus_port == a.usb_bus_port)
+        {
+            a.adapter_max_mbps = p.adapter_max_mbps;
+            a.advertised_max_mbps = p.advertised_max_mbps;
+        }
     }
 }
 
@@ -1111,6 +1139,101 @@ mod tests {
         assert!(diff.state_changed.is_empty());
         assert_eq!(diff.verdict_updated.len(), 1);
         assert!(diff.has_generation_events());
+    }
+
+    fn probed_adapter(ifname: &str, bus_port: &str, max: Option<u32>) -> NetAdapter {
+        NetAdapter {
+            ifname: ifname.into(),
+            usb_bus_port: bus_port.into(),
+            speed_mbps: Some(1000),
+            carrier: Some(true),
+            adapter_max_mbps: max,
+            advertised_max_mbps: max,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn link_maxima_carry_over_a_failed_probe_of_the_same_adapter() {
+        let previous = [
+            probed_adapter("enx0", "2-1", Some(2500)),
+            probed_adapter("enx1", "2-2", Some(5000)),
+        ];
+        let mut current = [
+            // Probe failed this round: keeps 2500.
+            probed_adapter("enx0", "2-1", None),
+            // Same name on another port: a different adapter.
+            probed_adapter("enx1", "2-3", None),
+            // Never seen before.
+            probed_adapter("enx2", "2-4", None),
+        ];
+        carry_link_maxima(&mut current, &previous);
+        assert_eq!(current[0].adapter_max_mbps, Some(2500));
+        assert_eq!(current[0].advertised_max_mbps, Some(2500));
+        assert_eq!(current[1].adapter_max_mbps, None);
+        assert_eq!(current[2].adapter_max_mbps, None);
+
+        // A fresh probe result wins over the previous one.
+        let mut current = [probed_adapter("enx0", "2-1", Some(1000))];
+        carry_link_maxima(&mut current, &previous);
+        assert_eq!(current[0].adapter_max_mbps, Some(1000));
+    }
+
+    #[test]
+    fn a_failed_probe_does_not_flap_below_adapter_maximum() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        let tmp = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbee-mgr-net");
+        let root = tmp.path();
+        let usb = root.join("bus/usb/devices/2-1");
+        let iface = usb.join("2-1:1.0");
+        fs::create_dir_all(&iface).unwrap();
+        for (k, v) in [
+            ("idVendor", "0bda"),
+            ("idProduct", "8156"),
+            ("speed", "5000"),
+        ] {
+            fs::write(usb.join(k), v).unwrap();
+        }
+        symlink(root.join("bus/usb"), iface.join("subsystem")).unwrap();
+        let net = root.join("class/net/enx0");
+        fs::create_dir_all(&net).unwrap();
+        for (k, v) in [("type", "1"), ("speed", "1000"), ("carrier", "1")] {
+            fs::write(net.join(k), v).unwrap();
+        }
+        symlink(&iface, net.join("device")).unwrap();
+
+        let verdict = |mgr: &DeviceManager| {
+            mgr.devices()
+                .iter()
+                .find(|s| s.id() == "usb:2-1")
+                .expect("usb:2-1")
+                .verdicts()
+                .into_iter()
+                .find(|v| v.family == Family::Network)
+                .map(|v| v.code)
+        };
+
+        let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+        mgr.refresh();
+        assert_eq!(mgr.snapshot().net_adapters.len(), 1);
+        assert_eq!(verdict(&mgr), None, "a fixture root is never probed");
+
+        // As if the last refresh's probe read a 2.5 Gbps adapter.
+        mgr.snapshot.net_adapters[0].adapter_max_mbps = Some(2500);
+        mgr.snapshot.net_adapters[0].advertised_max_mbps = Some(2500);
+        // This refresh's probe gives nothing (a fixture root, like a
+        // timed-out probe on `/sys`): the maxima and the verdict stay.
+        mgr.refresh();
+        assert_eq!(mgr.snapshot().net_adapters[0].adapter_max_mbps, Some(2500));
+        assert_eq!(verdict(&mgr), Some("below_adapter_maximum"));
+        mgr.refresh();
+        assert_eq!(verdict(&mgr), Some("below_adapter_maximum"));
+
+        // The adapter leaves: nothing is remembered for its return.
+        fs::remove_dir_all(&net).unwrap();
+        mgr.refresh();
+        assert!(mgr.snapshot().net_adapters.is_empty());
     }
 
     #[test]
