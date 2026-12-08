@@ -40,6 +40,13 @@ Type-C ports report the DisplayPort lane count from the bracketed pin assignment
 - **D-15:** CLI text shows monitor name, connector, top mode, live mode (when read) and lane count on the Type-C port line, with `output.rs` labels one per property. Goldens regenerate only for new fixture scenarios plus intended diffs.
 - **D-16:** Devices6 `display` section per spec rows 1089-1099 (`display.connector`, `connector_type`, `pnp_id`, `edid_version`, `max_*`, `live_*`, `live_mode_status`); product name from the EDID monitor-name descriptor in `identity.product` (untrusted text).
 
+### Amendments after research (inferred, 2026-12-07; supersede the numbered decision they name)
+- **D-05a (supersedes D-05):** top mode = highest pixel count among modes with the monitor's native picture size (the base-block preferred timing's aspect/native area); modes the monitor only accepts in YCbCr 4:2:0 and pure scaled TV formats are excluded. Rationale: on this host's 3440x1440 monitor, plain max-pixels picks 3840x2160, a scaled TV mode. Research 07-RESEARCH.md has the rule.
+- **D-13a (amends D-13):** `fine` is published at `info` like the spec 7.2 table and the charging `fine` (not suppressed). `--sysfs-root` replay and no-feature builds give `unknown_mode`; the live status for a replayed tree is the new token `not_live` (spec table 4.35 addition) and is checked BEFORE the `drm` feature so goldens are identical with and without the feature.
+- **D-10a (amends D-10):** the join first follows the kernel's `typec_connector` symlink in the connector directory (and `drm_connector` in the port directory); the unambiguous heuristic applies only when no link exists.
+- **D-12a (amends D-12):** use `libc::_IOWR` (raise the libc floor as research says), drop DRM master right after opening, never call GETCONNECTOR with a zero mode count. CI and the AGENTS.md release gate add `cargo test --features drm` (and clippy with it).
+- **D-02a:** a lane count needs the DP altmode active AND configuration not `[USB]`; the bracketed pin alone is not enough.
+
 ### Claude's Discretion
 Internal struct names, test layout, error type of the parsers, exact bandwidth formula constants.
 
