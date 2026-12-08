@@ -1105,6 +1105,7 @@ fn features_lists_exactly_the_populated_sections_and_families() {
             "verdict:data_rate",
             "verdict:hub_power",
             "display",
+            "verdict:display",
         ]
     );
     // Every section an entry carries is listed.
@@ -1208,6 +1209,26 @@ fn display_entry_has_identity_and_display_sections() {
     }
     // No Type-C join on HDMI: no topology section.
     assert!(!e.sections.contains_key("topology"), "{:?}", e.sections);
+}
+
+/// D-13a: a replayed tree never reads the live mode, so the display
+/// verdict is `unknown_mode` with the top mode as facts.
+#[test]
+fn display_entry_carries_an_unknown_mode_verdict_when_replayed() {
+    let root = TempRoot::new("dbus6-display-verdict");
+    let iface = iface_over(&root, write_hub_and_hdmi_monitor);
+    let e = entry_by_id(&iface, "drm:card1-HDMI-A-1");
+    let v = verdict_of(&e, "display").expect("display verdict");
+    assert_eq!(string(&v["code"]), "unknown_mode");
+    assert_eq!(string(&v["severity"]), "info");
+    assert_eq!(string(&v["culprit"]), "unknown");
+    let facts = dict(&v["facts"]);
+    assert_eq!(uint(&facts["max_width_px"]), 3440);
+    assert_eq!(uint(&facts["max_height_px"]), 1440);
+    assert!((double(&facts["max_refresh_hz"]) - 99.98).abs() < 0.01);
+    assert!(!facts.contains_key("live_width_px"), "{facts:?}");
+    assert!(string(&v["detail"]).contains("captured tree"));
+    assert_eq!(uint(&v["since_generation"]), 1);
 }
 
 /// D-08: Devices5 lists, serializes and counts no display entry.

@@ -40,7 +40,8 @@ pub enum Family {
     CableTrust,
     /// USB network adapter throughput. No producer yet: Phase 6 adds it.
     Network,
-    /// External monitor mode. No producer yet: Phase 7 adds it.
+    /// External monitor mode: the live KMS mode against the monitor's EDID
+    /// top mode, on `display` entries. Never names the cable.
     Display,
     /// Mid-session fault hints, raised only. No producer yet: Phase 8 adds
     /// it.
@@ -387,7 +388,8 @@ impl Verdict for ChargingDiagnostic {
 /// Every verdict producer, one per produced family. Each feature phase
 /// appends one line here (and one arm to [`Family`] if the family is new);
 /// the snapshot diff needs no change.
-const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[charging, data_rate, hub_power];
+const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] =
+    &[charging, data_rate, hub_power, display];
 
 /// Build the envelope for a typed family value; `None` when it publishes no
 /// verdict.
@@ -527,6 +529,156 @@ fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
             ("budget_ma".to_string(), FactValue::UInt(budget)),
             ("committed_ma".to_string(), FactValue::UInt(committed)),
         ],
+    })
+}
+
+/// Usable bandwidth of two DisplayPort HBR3 lanes, bits per second: 2 lanes
+/// x 8.1 Gbit/s x 0.8 (8b/10b coding).
+///
+/// `adapter_limit` compares the top mode's pixel clock at 24 bits per pixel
+/// (8 bits per color, RGB, uncompressed) against it. The rule is specific to
+/// Linux: pin assignment D (2 lanes, USB 3 alongside) is the partner's or
+/// adapter's choice, and the kernel reports it. Upstream WhatCable's
+/// `adapterLimit` means a DP-to-HDMI converter instead and is never derived
+/// from lanes.
+const TWO_LANE_HBR3_BPS: f64 = 2.0 * 8.1e9 * 0.8;
+
+/// `3440×1440 at 100 Hz`: the mode in words, refresh rounded to whole hertz
+/// (the facts keep the exact value).
+fn mode_words(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
+    format!("{width_px}×{height_px} at {refresh_hz:.0} Hz")
+}
+
+/// `display` producer (spec 7.2, DISP-03): the live mode against the
+/// monitor's EDID top mode ([`crate::display::DisplayInfo`]).
+///
+/// - `fine` (`info`, culprit `none`): the live mode has at least the top
+///   mode's pixels and its refresh within 1 Hz.
+/// - `adapter_limit` (`notice`, culprit `adapter`): below the top mode on a
+///   Type-C port whose DisplayPort runs on 2 lanes, and the top mode needs
+///   more than 2 HBR3 lanes carry ([`TWO_LANE_HBR3_BPS`]).
+/// - `below_monitor_maximum` (`notice`, culprit `unknown`): below the top
+///   mode for any other reason.
+/// - `unknown_mode` (`info`, culprit `unknown`): the live mode was not read
+///   (no `drm` feature, no access, no pipe driving the monitor, a replayed
+///   tree) or the EDID declares no usable mode.
+///
+/// The cable is never named: link rate and DSC are not readable without
+/// root, so nothing here can prove it. The daemon refreshes the live mode on
+/// hotplug and `Refresh` only; a resolution change alone sends no uevent.
+fn display(s: &DeviceSummary) -> Option<VerdictRef> {
+    use crate::display::LiveMode;
+
+    let d = s.display.as_ref()?;
+    let top = d.top_mode.as_ref();
+    let mut facts = Vec::new();
+    let push_top = |facts: &mut Vec<(String, FactValue)>| {
+        if let Some(t) = top {
+            facts.push(("max_width_px".to_string(), FactValue::UInt(t.width_px)));
+            facts.push(("max_height_px".to_string(), FactValue::UInt(t.height_px)));
+            facts.push(("max_refresh_hz".to_string(), FactValue::Float(t.refresh_hz)));
+        }
+    };
+
+    let (code, severity, culprit, summary, detail) = match (d.live, top) {
+        (
+            LiveMode::Read {
+                width_px,
+                height_px,
+                refresh_hz,
+            },
+            Some(t),
+        ) => {
+            let live_words = mode_words(width_px, height_px, refresh_hz);
+            let at_top = u64::from(width_px) * u64::from(height_px)
+                >= u64::from(t.width_px) * u64::from(t.height_px)
+                && refresh_hz >= t.refresh_hz - 1.0;
+            if !at_top {
+                push_top(&mut facts);
+            }
+            facts.push(("live_width_px".to_string(), FactValue::UInt(width_px)));
+            facts.push(("live_height_px".to_string(), FactValue::UInt(height_px)));
+            facts.push(("live_refresh_hz".to_string(), FactValue::Float(refresh_hz)));
+            if at_top {
+                (
+                    "fine",
+                    Severity::Info,
+                    Culprit::None,
+                    format!("Running at the monitor's top mode, {live_words}"),
+                    String::new(),
+                )
+            } else {
+                if let Some(lanes) = d.dp_lanes {
+                    facts.push(("dp_lanes".to_string(), FactValue::UInt(lanes)));
+                }
+                let summary = format!(
+                    "Running {live_words}; the monitor reports up to {}",
+                    mode_words(t.width_px, t.height_px, t.refresh_hz)
+                );
+                if d.dp_lanes == Some(2) && t.pixel_clock_hz as f64 * 24.0 > TWO_LANE_HBR3_BPS {
+                    (
+                        "adapter_limit",
+                        Severity::Notice,
+                        Culprit::Adapter,
+                        summary,
+                        "DisplayPort runs on 2 lanes here (pin assignment D, sharing the \
+                         connector with USB data); uncompressed at 8 bits per color the \
+                         monitor's top mode needs more than 2 lanes carry, so the adapter's \
+                         lane choice may be the limit"
+                            .to_string(),
+                    )
+                } else {
+                    (
+                        "below_monitor_maximum",
+                        Severity::Notice,
+                        Culprit::Unknown,
+                        summary,
+                        "The selected mode, this computer's graphics, an adapter or the link \
+                         may hold it there; the link rate and compression are not readable \
+                         without root"
+                            .to_string(),
+                    )
+                }
+            }
+        }
+        (live, top) => {
+            push_top(&mut facts);
+            let summary = match top {
+                Some(t) => format!(
+                    "The monitor reports up to {}; the live mode is unknown",
+                    mode_words(t.width_px, t.height_px, t.refresh_hz)
+                ),
+                None => "Display connected; its top mode is unknown".to_string(),
+            };
+            let detail = match (top, live) {
+                (None, _) => "The monitor's EDID declares no usable mode",
+                (_, LiveMode::FeatureDisabled) => {
+                    "The live mode was not read (built without the drm feature)"
+                }
+                (_, LiveMode::NotPermitted) => {
+                    "The live mode could not be read: no access to the display device"
+                }
+                (_, LiveMode::NotDriven) => "No display pipe drives this monitor (off or asleep)",
+                (_, LiveMode::NotLive) => "Read from a captured tree; the live mode was not read",
+                (_, LiveMode::Unknown | LiveMode::Read { .. }) => "The live mode was not read",
+            };
+            (
+                "unknown_mode",
+                Severity::Info,
+                Culprit::Unknown,
+                summary,
+                detail.to_string(),
+            )
+        }
+    };
+    Some(VerdictRef {
+        family: Family::Display,
+        code,
+        severity,
+        culprit,
+        summary,
+        detail,
+        facts,
     })
 }
 
@@ -1015,6 +1167,196 @@ mod tests {
         assert!(hub(0xa0, &[]).verdicts().is_empty());
         // bmAttributes unread: power source unknown.
         assert!(hub(0, &[100]).verdicts().is_empty());
+    }
+
+    // ---- display --------------------------------------------------------
+
+    use crate::display::{DisplayMode, DrmConnector, LiveMode};
+
+    /// The Samsung LS34A650U's top mode: 3440×1440 at 99.98 Hz, 543.5 MHz.
+    const SAMSUNG_TOP: DisplayMode = DisplayMode {
+        width_px: 3440,
+        height_px: 1440,
+        refresh_hz: 99.98,
+        pixel_clock_hz: 543_500_000,
+    };
+
+    /// A display entry with the given top mode, live mode and DP lanes.
+    fn display_summary(
+        top: Option<DisplayMode>,
+        live: LiveMode,
+        dp_lanes: Option<u32>,
+    ) -> DeviceSummary {
+        let c = DrmConnector {
+            name: "card0-DP-1".into(),
+            connector_type: "DP".into(),
+            connector: "DP-1".into(),
+            connector_id: Some(98),
+            enabled: Some(true),
+            edid: None,
+            typec_link: None,
+            live,
+        };
+        let mut s = crate::display::summaries(&[c], &[]).remove(0);
+        let d = s.display.as_mut().unwrap();
+        d.top_mode = top;
+        d.dp_lanes = dp_lanes;
+        s
+    }
+
+    fn read(width_px: u32, height_px: u32, refresh_hz: f64) -> LiveMode {
+        LiveMode::Read {
+            width_px,
+            height_px,
+            refresh_hz,
+        }
+    }
+
+    fn display_verdict(s: &DeviceSummary) -> VerdictRef {
+        let v = s.verdicts();
+        assert_eq!(v.len(), 1, "one display verdict expected: {v:?}");
+        assert_eq!(v[0].family, Family::Display);
+        v[0].clone()
+    }
+
+    fn fact_keys(v: &VerdictRef) -> Vec<&str> {
+        v.facts.iter().map(|(k, _)| k.as_str()).collect()
+    }
+
+    #[test]
+    fn display_fine_at_the_top_mode() {
+        let s = display_summary(Some(SAMSUNG_TOP), read(3440, 1440, 99.98), Some(2));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "fine");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::None);
+        assert_eq!(
+            fact_keys(&v),
+            ["live_width_px", "live_height_px", "live_refresh_hz"]
+        );
+        assert_eq!(v.fact("live_width_px"), Some(&FactValue::UInt(3440)));
+        assert_eq!(v.fact("live_refresh_hz"), Some(&FactValue::Float(99.98)));
+        assert_eq!(
+            v.summary,
+            "Running at the monitor's top mode, 3440×1440 at 100 Hz"
+        );
+        // Within 1 Hz of the top refresh is still the top mode.
+        let s = display_summary(Some(SAMSUNG_TOP), read(3440, 1440, 99.0), None);
+        assert_eq!(display_verdict(&s).code, "fine");
+    }
+
+    #[test]
+    fn display_adapter_limit_on_two_lanes() {
+        // 543.5 MHz x 24 bit = 13.04 Gbit/s > 12.96 Gbit/s on 2 HBR3 lanes.
+        let s = display_summary(Some(SAMSUNG_TOP), read(2560, 1440, 59.95), Some(2));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "adapter_limit");
+        assert_eq!(v.severity, Severity::Notice);
+        assert_eq!(v.culprit, Culprit::Adapter);
+        assert_eq!(
+            fact_keys(&v),
+            [
+                "max_width_px",
+                "max_height_px",
+                "max_refresh_hz",
+                "live_width_px",
+                "live_height_px",
+                "live_refresh_hz",
+                "dp_lanes"
+            ]
+        );
+        assert_eq!(v.fact("dp_lanes"), Some(&FactValue::UInt(2)));
+        assert_eq!(v.fact("max_width_px"), Some(&FactValue::UInt(3440)));
+        assert_eq!(v.fact("live_width_px"), Some(&FactValue::UInt(2560)));
+        assert_eq!(
+            v.summary,
+            "Running 2560×1440 at 60 Hz; the monitor reports up to 3440×1440 at 100 Hz"
+        );
+    }
+
+    #[test]
+    fn display_below_monitor_maximum_otherwise() {
+        for lanes in [Some(4), None] {
+            let s = display_summary(Some(SAMSUNG_TOP), read(2560, 1440, 59.95), lanes);
+            let v = display_verdict(&s);
+            assert_eq!(v.code, "below_monitor_maximum");
+            assert_eq!(v.severity, Severity::Notice);
+            assert_eq!(v.culprit, Culprit::Unknown);
+            assert_eq!(v.fact("dp_lanes"), lanes.map(FactValue::UInt).as_ref());
+        }
+        // A top mode 2 HBR3 lanes carry: 3440x1440 at 59.97 Hz, 319.75 MHz.
+        let top = DisplayMode {
+            refresh_hz: 59.97,
+            pixel_clock_hz: 319_750_000,
+            ..SAMSUNG_TOP
+        };
+        let s = display_summary(Some(top), read(2560, 1440, 59.95), Some(2));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "below_monitor_maximum");
+        assert_eq!(v.fact("dp_lanes"), Some(&FactValue::UInt(2)));
+    }
+
+    #[test]
+    fn display_unknown_mode_when_the_live_mode_was_not_read() {
+        for (live, needle) in [
+            (LiveMode::FeatureDisabled, "drm feature"),
+            (LiveMode::NotPermitted, "no access"),
+            (LiveMode::NotDriven, "off or asleep"),
+            (LiveMode::NotLive, "captured tree"),
+            (LiveMode::Unknown, "not read"),
+        ] {
+            let s = display_summary(Some(SAMSUNG_TOP), live, Some(2));
+            let v = display_verdict(&s);
+            assert_eq!(v.code, "unknown_mode");
+            assert_eq!(v.severity, Severity::Info);
+            assert_eq!(v.culprit, Culprit::Unknown);
+            assert_eq!(
+                fact_keys(&v),
+                ["max_width_px", "max_height_px", "max_refresh_hz"]
+            );
+            assert!(v.detail.contains(needle), "{live:?}: {}", v.detail);
+        }
+        // No top mode: unknown_mode without facts, even with a live mode.
+        for live in [read(1920, 1080, 60.0), LiveMode::NotLive] {
+            let s = display_summary(None, live, None);
+            let v = display_verdict(&s);
+            assert_eq!(v.code, "unknown_mode");
+            assert!(v.facts.is_empty());
+            assert_eq!(v.detail, "The monitor's EDID declares no usable mode");
+        }
+    }
+
+    #[test]
+    fn no_display_verdict_names_the_cable() {
+        let lives = [
+            read(3440, 1440, 99.98),
+            read(2560, 1440, 59.95),
+            LiveMode::NotPermitted,
+            LiveMode::NotDriven,
+            LiveMode::FeatureDisabled,
+            LiveMode::NotLive,
+            LiveMode::Unknown,
+        ];
+        for top in [Some(SAMSUNG_TOP), None] {
+            for live in lives {
+                for lanes in [None, Some(2), Some(4)] {
+                    let v = display_verdict(&display_summary(top, live, lanes));
+                    for text in [&v.summary, &v.detail] {
+                        assert!(!text.to_lowercase().contains("cable"), "{text}");
+                        assert_remedy_free(text);
+                    }
+                    assert_ne!(v.culprit, Culprit::Cable);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn non_display_entries_carry_no_display_verdict() {
+        assert!(usb_summary()
+            .verdicts()
+            .iter()
+            .all(|v| v.family != Family::Display));
     }
 
     #[test]

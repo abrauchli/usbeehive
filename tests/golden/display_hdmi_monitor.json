@@ -79,6 +79,13 @@
         "heightPx": 1440,
         "refreshHz": 99.98160412067696,
         "widthPx": 3440
+      },
+      "verdict": {
+        "code": "unknown_mode",
+        "culprit": "unknown",
+        "detail": "Read from a captured tree; the live mode was not read",
+        "severity": "info",
+        "summary": "The monitor reports up to 3440×1440 at 100 Hz; the live mode is unknown"
       }
     },
     "headline": "LS34A650U",

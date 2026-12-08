@@ -9,7 +9,7 @@ use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
-use usbeehive::{DeviceManager, LinkSpeed};
+use usbeehive::{DeviceManager, Family, LinkSpeed, Severity, VerdictRef};
 
 /// Escape a device-supplied string for the terminal.
 ///
@@ -291,6 +291,7 @@ fn print_text_iter<W: Write>(
                 writeln!(w, "    {DIM}{}{RESET}", term(&diag.detail))?;
             }
         }
+        write_display_verdict(w, dev)?;
         if let Some(pd) = &dev.power_delivery {
             if !pd.source_capabilities.is_empty() {
                 writeln!(w, "  {BOLD}Charger profiles:{RESET}")?;
@@ -399,8 +400,35 @@ fn print_displays<W: Write>(w: &mut W, displays: &[&DeviceSummary], gap: bool) -
         for (key, value) in &dev.properties {
             write_property(w, key, value)?;
         }
+        write_display_verdict(w, dev)?;
     }
     Ok(())
+}
+
+/// The entry's `display` verdict (DISP-03): `✓` for `fine`, `⚠` for a
+/// notice, a dim `•` for `unknown_mode`, then the detail dimmed.
+fn write_display_verdict<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
+    let Some(v) = display_verdict(dev) else {
+        return Ok(());
+    };
+    match (v.code, v.severity) {
+        ("fine", _) => writeln!(w, "  {GREEN}✓ {}{RESET}", term(&v.summary))?,
+        (_, Severity::Notice | Severity::Warning) => {
+            writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&v.summary))?
+        }
+        _ => writeln!(w, "  {DIM}• {RESET}{}", term(&v.summary))?,
+    }
+    if !v.detail.is_empty() {
+        writeln!(w, "    {DIM}{}{RESET}", term(&v.detail))?;
+    }
+    Ok(())
+}
+
+/// The `display` family verdict of an entry, if it carries one.
+fn display_verdict(dev: &DeviceSummary) -> Option<VerdictRef> {
+    dev.verdicts()
+        .into_iter()
+        .find(|v| v.family == Family::Display)
 }
 
 fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
@@ -773,7 +801,20 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     }
 
     if let Some(d) = &dev.display {
-        obj.insert("display".into(), display_json(d));
+        let mut display = display_json(d);
+        if let (Some(v), Value::Object(o)) = (display_verdict(dev), &mut display) {
+            o.insert(
+                "verdict".into(),
+                json!({
+                    "code": v.code,
+                    "severity": v.severity.wire_token(),
+                    "culprit": v.culprit.wire_token(),
+                    "summary": v.summary,
+                    "detail": v.detail,
+                }),
+            );
+        }
+        obj.insert("display".into(), display);
     }
 
     if let Some(d) = &dev.charging_diag {

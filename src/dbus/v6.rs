@@ -143,6 +143,7 @@ pub const FEATURES: &[&str] = &[
     "verdict:data_rate",
     "verdict:hub_power",
     "display",
+    "verdict:display",
 ];
 
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
@@ -453,6 +454,7 @@ mod tests {
                 "verdict:data_rate",
                 "verdict:hub_power",
                 "display",
+                "verdict:display",
             ]
         );
         assert_eq!(SECTION_BUILDERS.len(), 9, "one builder per a{{sv}} section");
