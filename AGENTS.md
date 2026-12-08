@@ -328,6 +328,14 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 Published to crates.io (`usbeehive`) and tagged on GitHub. `version` in
 `Cargo.toml` follows SemVer; tags are `vX.Y.Z`.
 
+**Dependencies first.** Before the gate, run `cargo update --dry-run --verbose`
+and remind the maintainer what it would update and which packages stay behind
+(the MSRV-aware resolver holds back versions whose `rust-version` exceeds 1.85,
+e.g. zbus 5.19 needs 1.87; raising the MSRV is the maintainer's call). Update
+on approval, then run the gate below against the new `Cargo.lock`. A yanked
+package in the lock (`cargo publish --dry-run` warns about it) is always
+updated.
+
 **Pre-release gate — ALWAYS run and pass these before committing the version
 bump.** The CI `lint` job runs the first two and will fail the push otherwise
 (`cargo publish` itself does *not* check formatting, so a release can ship
