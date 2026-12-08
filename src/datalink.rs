@@ -346,8 +346,8 @@ pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
 /// when the partner enumerated no USB device or its rate is unknown.
 ///
 /// - active: the device's `speed` (already aggregate, D-06);
-/// - host: [`host_ceiling_mbps`], capped at 480 Mbps by a USB 2-only
-///   `usb_capability`;
+/// - host: the faster root hub of the controller (both halves), capped at
+///   480 Mbps by a USB 2-only `usb_capability`;
 /// - cable: the e-marker speed for the lanes in use
 ///   ([`cable_ceiling_mbps`]);
 /// - device: the BOS maximum;
@@ -517,7 +517,7 @@ impl DataLinkVerdict {
         }
     }
 
-    /// One line of verdict prose: "Data link 5 Gbps: <finding>".
+    /// One line of verdict prose: "Data link 5 Gbps: " and [`Self::finding`].
     pub fn summary(&self) -> String {
         if self.code == DataLinkCode::BlockedBySecurity && self.ceilings.active == 0 {
             return format!("Data link blocked: {}", self.finding());
