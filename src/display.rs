@@ -142,6 +142,12 @@ pub struct DisplayInfo {
     pub monitor_name: Option<String>,
     /// The monitor's top mode ([`EdidInfo::top_mode`]).
     pub top_mode: Option<DisplayMode>,
+    /// One tile's picture, `(width, height)`, when the EDID declares a tiled
+    /// display of more than one tile ([`EdidInfo::tile_size`]). A live mode
+    /// of this size counts as the top mode: a tiled monitor may be driven one
+    /// tile per connector. Serialized only when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile_size_px: Option<(u32, u32)>,
     /// Live mode outcome.
     pub live: LiveMode,
     /// Id of the Type-C port the monitor hangs off (`typec:port0`), when
@@ -219,6 +225,7 @@ fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort
         edid_version: edid.and_then(|e| e.edid_version.clone()),
         monitor_name: edid.and_then(|e| e.monitor_name.clone()),
         top_mode: edid.and_then(EdidInfo::top_mode).map(DisplayMode::from),
+        tile_size_px: edid.and_then(|e| e.tile_size),
         live: c.live,
         typec_port_id: port.map(|p| format!("typec:{}", p.port_name)),
         dp_lanes: partner.and_then(|partner| partner.altmodes.iter().find_map(|a| a.dp_lanes())),
@@ -458,6 +465,22 @@ mod tests {
         assert!((top.refresh_hz - 99.98).abs() < 0.01);
         assert_eq!(d.live, LiveMode::NotLive);
         assert_eq!(d.typec_port_id, None);
+    }
+
+    #[test]
+    fn studio_display_carries_its_5k_top_and_tile_size() {
+        let bytes = crate::edid::test_vectors::hex(crate::edid::test_vectors::STUDIO_DISPLAY);
+        let s = &summaries(&[connector("card1-DP-1", Some(&bytes))], &[])[0];
+        let d = s.display.as_ref().unwrap();
+        let top = d.top_mode.unwrap();
+        assert_eq!((top.width_px, top.height_px), (5120, 2880));
+        assert_eq!(d.tile_size_px, Some((2560, 2880)));
+        // Untiled monitors carry none, and it never serializes as null.
+        let s = &summaries(&[connector("card1-HDMI-A-1", Some(SAMSUNG))], &[])[0];
+        let d = s.display.as_ref().unwrap();
+        assert_eq!(d.tile_size_px, None);
+        let json = serde_json::to_string(d).unwrap();
+        assert!(!json.contains("tile_size_px"), "{json}");
     }
 
     #[test]

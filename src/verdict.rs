@@ -844,7 +844,10 @@ fn mode_words(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
 /// monitor's EDID top mode ([`crate::display::DisplayInfo`]).
 ///
 /// - `fine` (`info`, culprit `none`): the live mode has at least the top
-///   mode's pixels and its refresh within 1 Hz.
+///   mode's pixels and its refresh within 1 Hz; or, on a tiled display
+///   ([`crate::display::DisplayInfo::tile_size_px`]), exactly one declared
+///   tile at that refresh, since such a monitor may be driven one tile per
+///   connector (D-26).
 /// - `adapter_limit` (`notice`): below the top mode on a Type-C port the
 ///   kernel's `typec_connector` link joins ([`crate::display::DisplayJoin`];
 ///   a heuristic join never raises it), whose DisplayPort runs on 2 lanes,
@@ -890,8 +893,12 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
             let live_words = mode_words(width_px, height_px, refresh_hz);
             let top_pixels = u64::from(width_px) * u64::from(height_px)
                 >= u64::from(t.width_px) * u64::from(t.height_px);
-            let at_top = top_pixels && refresh_hz >= t.refresh_hz - 1.0;
-            if !at_top {
+            let top_refresh = refresh_hz >= t.refresh_hz - 1.0;
+            let at_top = top_pixels && top_refresh;
+            // D-26 tile guard: a tiled monitor driven one tile per connector
+            // runs exactly the declared tile on each.
+            let one_tile = !at_top && top_refresh && d.tile_size_px == Some((width_px, height_px));
+            if !at_top && !one_tile {
                 push_top(&mut facts);
             }
             facts.push(("live_width_px".to_string(), FactValue::UInt(width_px)));
@@ -903,6 +910,14 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
                     Severity::Info,
                     Culprit::None,
                     format!("Running at the monitor's top mode, {live_words}"),
+                    String::new(),
+                )
+            } else if one_tile {
+                (
+                    "fine",
+                    Severity::Info,
+                    Culprit::None,
+                    format!("Running one tile of the monitor's tiled picture, {live_words}"),
                     String::new(),
                 )
             } else {
@@ -2027,6 +2042,64 @@ mod tests {
         // Within 1 Hz of the top refresh is still the top mode.
         let s = display_summary(Some(SAMSUNG_TOP), read(3440, 1440, 99.0), None);
         assert_eq!(display_verdict(&s).code, "fine");
+    }
+
+    /// Apple Studio Display: top 5120x2880 at 60 Hz, a 2x1 tiled display.
+    const STUDIO_TOP: DisplayMode = DisplayMode {
+        width_px: 5120,
+        height_px: 2880,
+        refresh_hz: 60.0,
+        pixel_clock_hz: 964_800_000,
+    };
+
+    fn studio_summary(live: LiveMode, tile: Option<(u32, u32)>) -> DeviceSummary {
+        let mut s = display_summary(Some(STUDIO_TOP), live, None);
+        s.display.as_mut().unwrap().tile_size_px = tile;
+        s
+    }
+
+    #[test]
+    fn display_fine_when_the_live_mode_is_one_declared_tile() {
+        let s = studio_summary(read(2560, 2880, 59.99), Some((2560, 2880)));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "fine");
+        assert_eq!(v.severity, Severity::Info);
+        assert_eq!(v.culprit, Culprit::None);
+        assert_eq!(
+            fact_keys(&v),
+            ["live_width_px", "live_height_px", "live_refresh_hz"]
+        );
+        assert_eq!(
+            v.summary,
+            "Running one tile of the monitor's tiled picture, 2560×2880 at 60 Hz"
+        );
+        // A tile at a refresh more than 1 Hz short is still below.
+        let s = studio_summary(read(2560, 2880, 30.0), Some((2560, 2880)));
+        assert_eq!(display_verdict(&s).code, "below_monitor_maximum");
+    }
+
+    #[test]
+    fn display_tiled_monitor_below_and_at_the_whole_picture() {
+        let s = studio_summary(read(1920, 1080, 60.0), Some((2560, 2880)));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "below_monitor_maximum");
+        assert_eq!(
+            v.summary,
+            "Running 1920×1080 at 60 Hz; the monitor reports up to 5120×2880 at 60 Hz"
+        );
+        let s = studio_summary(read(5120, 2880, 60.0), Some((2560, 2880)));
+        let v = display_verdict(&s);
+        assert_eq!(v.code, "fine");
+        assert_eq!(
+            v.summary,
+            "Running at the monitor's top mode, 5120×2880 at 60 Hz"
+        );
+    }
+
+    #[test]
+    fn display_tile_guard_needs_a_declared_tile() {
+        let s = studio_summary(read(2560, 2880, 60.0), None);
+        assert_eq!(display_verdict(&s).code, "below_monitor_maximum");
     }
 
     #[test]
