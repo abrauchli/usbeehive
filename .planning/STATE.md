@@ -2,13 +2,13 @@
 gsd_state_version: "1.0"
 milestone: v0.13
 milestone_name: WhatCable sync
-current_phase: 03
-current_phase_name: Model refactor and Devices6 skeleton
-status: phase-3-verified-human-uat-pending
-stopped_at: Phase 3 verified (human_needed: hardware UAT)
+current_phase: 04
+current_phase_name: Battery-aware charging
+status: executing
+stopped_at: Completed 04-01-PLAN.md
 last_updated: "2026-12-07T23:36:55.533Z"
 last_activity: 2026-12-07
-last_activity_desc: "Completed 03-10 (live-bus smoke script, Phase 3 docs and Devices5 deprecation note, unknown for unmapped Devices6 tokens, release gate green)"
+last_activity_desc: "Completed 04-01 (power-supply reader by type/scope, BatteryState on Type-C summaries, Devices6 battery section, battery capture)"
 state_head: db74e4f74231156869be984f788c5f7c9b1641d4
 progress:
   total_phases: 9
@@ -28,9 +28,12 @@ See: .planning/PROJECT.md (updated 2026-12-07)
 
 ## Current Position
 
-Phase: 03 (Model refactor and Devices6 skeleton) — EXECUTING
-Plan: 10 of 10
-Status: All 10 plans executed — ready for verification
+Phase: 04 (Battery-aware charging) — EXECUTING
+Plan: 2 of 4 (04-01 complete)
+Status: 04-01 executed; hardware UAT pending (user's UCSI laptop)
+Last activity: 2026-12-08 — Completed 04-01 (CHG-01 reader, Devices6 `battery` section, `battery` in FEATURES, capture of batteries and AC supplies; suites 466 / 269 / 532; no golden change)
+
+Previous: Phase 03 (Model refactor and Devices6 skeleton) — all 10 plans executed
 Last activity: 2026-12-07 — Completed 03-10 (scripts/dbus-smoke.sh proves Devices5 + Devices6 on a live private bus; unmapped Devices6 enum values publish `unknown`; CHANGELOG/README/AGENTS.md/dbus docs for Phase 3, Devices5 deprecated in docs only; nine-command release gate green; suites 432 / 256 / 491)
 
 Progress: [██████████] 100%
@@ -68,6 +71,7 @@ Progress: [██████████] 100%
 | Phase 03 P08 | 8min | 3 tasks | 10 files |
 | Phase 03 P09 | 20min | 3 tasks | 9 files |
 | Phase 03 P10 | 6min | 3 tasks | 10 files |
+| Phase 04 P01 | 7min | 3 tasks | 16 files |
 
 ## Accumulated Context
 

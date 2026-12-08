@@ -48,7 +48,7 @@ Items marked *(inferred)* are decisions made unattended from the spec and resear
 
 ### Battery-aware charging (CHG)
 
-- [ ] **CHG-01**: `sysfs/battery.rs` reads `/sys/class/power_supply` batteries and AC supplies by `type`/`scope` (never name globs, ignore `scope=Device`): status, capacity, `charge_control_end_threshold`, `charge_behaviour`, `charge_types`, `online`
+- [x] **CHG-01**: `sysfs/battery.rs` reads `/sys/class/power_supply` batteries and AC supplies by `type`/`scope` (never name globs, ignore `scope=Device`): status, capacity, `charge_control_end_threshold`, `charge_behaviour`, `charge_types`, `online`
 - [ ] **CHG-02**: Charging verdicts: battery full / not charging; charge limit reached (capacity at or above end threshold and Not charging); charger connected but running on battery; charging on hold; vendor limits without a numeric threshold are hedged, `Unknown` status is never a fault; replaces the old "often a battery charge limit" hedge
 - [ ] **CHG-03**: A 5 s hold filter before an "on battery" verdict applies only in the daemon and `--watch`; one-shot CLI never waits; `power_supply` is added to watch subscriptions with a coarse fingerprint that excludes `capacity`
 - [ ] **CHG-04**: Wording never claims UCSI figures are "delivered"
@@ -141,7 +141,7 @@ Coverage: 50/50 v1 requirements mapped, each to exactly one phase (see `.plannin
 | MODEL-04 | Phase 3 | Complete |
 | MODEL-05 | Phase 3 | Complete |
 | MODEL-06 | Phase 3 | Complete |
-| CHG-01 | Phase 4 | Pending |
+| CHG-01 | Phase 4 | Complete |
 | CHG-02 | Phase 4 | Pending |
 | CHG-03 | Phase 4 | Pending |
 | CHG-04 | Phase 4 | Pending |
