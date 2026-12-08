@@ -168,14 +168,25 @@ fn at_limit(battery: &BatteryState) -> bool {
 }
 
 /// `true` when the capacity sits in the hold band below a limiting end
-/// threshold: from the usable start threshold up, or without one from the
-/// end threshold minus [`AT_LIMIT_TOLERANCE_PCT`] up (D-14, D-29).
+/// threshold (D-14, D-29).
+///
+/// Not charging, the band runs from the usable start threshold up, or
+/// without one from the end threshold minus [`AT_LIMIT_TOLERANCE_PCT`] up.
+/// Discharging, it never reaches below those five points, nor below a
+/// usable start threshold: firmware that paused charging runs the system
+/// from AC and reads `Not charging`, so a battery discharging further down
+/// on a charger port is the on-battery warning, not a pause (D-19 keeps
+/// only the firmware that discharges on AC right at the limit).
 fn in_hold_band(battery: &BatteryState) -> bool {
     let (Some(capacity), Some(end)) = (battery.capacity_pct, end_limit(battery)) else {
         return false;
     };
-    let low = usable_start_threshold(battery)
-        .unwrap_or_else(|| end.saturating_sub(AT_LIMIT_TOLERANCE_PCT));
+    let hedged = end.saturating_sub(AT_LIMIT_TOLERANCE_PCT);
+    let start = usable_start_threshold(battery);
+    let low = match battery.status {
+        BatteryStatus::NotCharging => start.unwrap_or(hedged),
+        _ => start.map_or(hedged, |start| start.max(hedged)),
+    };
     capacity < end && capacity >= low
 }
 
@@ -983,6 +994,26 @@ mod tests {
         assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
         // A low start threshold widens the band past the five points.
         let d = with_battery(&bat_band(BatteryStatus::NotCharging, 60, 50, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+    }
+
+    #[test]
+    fn a_wide_band_does_not_hide_discharging_on_a_charger() {
+        // WR-01: a 40/80 longevity setting widens the band only for a paused
+        // charge. Discharging at 60 % on a charger is on battery.
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 60, 40, 80));
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+        assert!(d.is_warning);
+        let d = with_battery(&bat_band(BatteryStatus::NotCharging, 60, 40, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+        // Right under the limit the hedged D-19 band still holds.
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 76, 40, 80));
+        assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
+        // A start threshold inside the five points narrows the discharging
+        // band: below it, firmware would already charge again.
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 77, 78, 80));
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+        let d = with_battery(&bat_band(BatteryStatus::Discharging, 78, 78, 80));
         assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
     }
 

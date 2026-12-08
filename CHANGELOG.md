@@ -216,7 +216,9 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   capacity at or above the end threshold: between the start and end
   thresholds, or within 5 points below the end threshold when no start
   threshold is known (hedged), the code is `charge_paused` and the CLI
-  reads "Charging paused".
+  reads "Charging paused". A battery that discharges on a charger port
+  counts as paused only within those 5 points (and not below the start
+  threshold); further down it stays `on_battery_with_charger`.
 - New Devices6 section `sources` (`a{sv}`, `section.key` to a spec 4.21
   token: `emarker_claim`, `charger_claim`, `measured`, `negotiated`,
   `database`, `kernel`, `descriptor`) on every entry with a labeled fact,

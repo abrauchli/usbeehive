@@ -420,7 +420,7 @@ defined in 7.2.
 | `Fine` | `fine` | Charging at the charger's maximum |
 | (new, CHG-02) | `battery_full` | Battery full; the charger holds it there |
 | (new, CHG-02) | `charge_limit_reached` | Capacity at or above the numeric end threshold and not charging |
-| (new, F2) | `charge_paused` | Capacity below the numeric end threshold and at or above the start threshold (or the end threshold minus 5 points when no usable start threshold is known, hedged), not charging on a charger port |
+| (new, F2) | `charge_paused` | Capacity below the numeric end threshold and at or above the start threshold (or the end threshold minus 5 points when no usable start threshold is known, hedged), not charging on a charger port. Discharging, only within the 5 points below the end threshold and not below a usable start threshold; further down it is `on_battery_with_charger` |
 | (new, CHG-02) | `firmware_charge_limit` | A vendor or firmware limit without a numeric threshold (hedged) |
 | (new, CHG-02) | `charging_on_hold` | `charge_behaviour` inhibits or reverses charging |
 | (new, CHG-02) | `not_charging` | On AC, not charging, no limit or hold explains it (hedged) |
