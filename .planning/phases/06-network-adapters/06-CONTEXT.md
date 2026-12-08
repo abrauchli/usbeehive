@@ -39,6 +39,12 @@ USB Ethernet adapters show speed, duplex, carrier, operstate and error counters 
 - **D-15:** Fixtures: new `tests/fixture_builder.rs` helper writes `class/net/<if>` trees linked to a USB interface dir; scenarios cover 2.5G-on-480, 1G-on-5G (no verdict), down interface (-1), wireless, PCIe NIC, and a hub-limited case. Real USB-Ethernet behavior is pending human UAT.
 - **D-16:** README and CHANGELOG `[Unreleased]` get small additive entries (feature, wire keys, staleness note); AGENTS.md Key files table gains `src/net.rs`, `src/sysfs/net.rs`.
 
+### Research resolutions (inferred, orchestrator, 2026-12-07)
+- **D-17:** Per 06-RESEARCH.md: adapter lives on `DeviceSummary.network: Option<NetAdapter>` (skip_serializing_if none, goldens of other scenarios stay byte-identical); `BuildContext` carries a `&[NetAdapter]` slice; add `build_summaries_with_net` rather than changing `build_summaries`.
+- **D-18:** ethtool transport is `rustix` with `net` feature (already in Cargo.lock), hand-encoded genetlink, no `unsafe`, no `NLM_F_ACK`, mask attribute types with 0x3fff. Feature `ethtool = ["dep:rustix", "sysfs"]`. Probe gated on a live flag on `Sysfs` (true only for `Sysfs::linux()`).
+- **D-19:** `below_adapter_maximum` fires only when the link is below the advertised maximum (narrowing D-11); `usb_link_limits` includes `adapter_max_mbps` fact when known.
+- **D-20:** Devices6 fingerprint includes `net.carrier` and `net.speed_mbps` (Devices5 untouched). Capturing `class/net` is deferred (MAC-bearing `enx` names); README notes it. Phase gate adds `cargo test --features ethtool`.
+
 ### Claude's Discretion
 - Exact summary and detail wording, internal type names, mode-bit table layout, and whether `adapter_max_mbps` is stored on `NetAdapter` or beside it.
 - Whether the timer wake lives in the daemon closure or `WatchConfig`.
