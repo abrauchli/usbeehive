@@ -9,7 +9,8 @@
 //! any other value outside a table is that table's `unknown` row (spec
 //! section 4).
 //! Flags known to be `false` are published (spec section 3, rule 5).
-//! `dp_lanes` and `dp_pin_assignment` are Phase 7.
+//! `dp_lanes` and `dp_pin_assignment` come from the entered, configured
+//! DisplayPort altmode only (absent when none is entered).
 
 use super::{dict_list, put, SectionMap};
 use crate::bos::{AltModeState, BillboardCapability};
@@ -27,6 +28,7 @@ const SVID_TB: u16 = 0x8087;
 /// Type-C port entries: `port_number`, `data_role`, `power_role`,
 /// `port_type`, `power_op_mode`, `orientation`, `pd_revision`, and with a
 /// partner `dp_active`, `dp_advertised`, `tb_active`, `tb_advertised`,
+/// `dp_pin_assignment` and `dp_lanes` (entered DisplayPort mode only),
 /// `usb4_active`, `altmodes`, `partner_ufp_type`, `partner_dfp_type`. USB
 /// device and hub entries with a Billboard capability: `billboard_altmodes`,
 /// `billboard_state`, `billboard_failures`. Anything else has no section.
@@ -83,6 +85,19 @@ fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, ctx: &BuildContext
         let advertised = modes.clone().next().is_some();
         put(map, active_key, modes.any(|a| a.active));
         put(map, advertised_key, advertised);
+    }
+    // DisplayPort pin and lanes (spec rows typec.dp_pin_assignment,
+    // typec.dp_lanes): only for an entered DP mode whose configuration is
+    // not USB. The token is table 4.40; unmapped pins are `unknown`.
+    let entered = partner
+        .altmodes
+        .iter()
+        .find_map(|a| a.dp_entered_pin().map(|pin| (a, pin)));
+    if let Some((dp, pin)) = entered {
+        put(map, "dp_pin_assignment", crate::typec::dp_pin_token(pin));
+        if let Some(lanes) = dp.dp_lanes() {
+            put(map, "dp_lanes", lanes);
+        }
     }
     // USB4 is no altmode: the same system-wide signal Devices5
     // `transport.usb4` uses. Unknown without a topology.
@@ -391,6 +406,57 @@ mod tests {
             get(&map, "partner_dfp_type"),
             Some(&Value::from("power_brick"))
         );
+    }
+
+    /// `typec` section of a port whose partner has one DP altmode.
+    fn dp_section(active: bool, pin: &str, configuration: &str) -> SectionMap {
+        let partner = TypeCPartner {
+            altmodes: vec![TypeCAltMode {
+                svid: SVID_DP,
+                mode: 1,
+                active,
+                dp_pin_assignment: Some(pin.into()),
+                dp_configuration: Some(configuration.into()),
+                dp_hpd: Some(true),
+            }],
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_typec_port(&port(Some(partner)), None, None, None);
+        typec(&s, &BuildContext::default()).unwrap().1
+    }
+
+    #[test]
+    fn dp_lanes_and_pin_for_entered_mode() {
+        let map = dp_section(true, "C", "source");
+        assert_eq!(get(&map, "dp_lanes"), Some(&Value::U32(4)));
+        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Value::from("c")));
+        let map = dp_section(true, "D", "source");
+        assert_eq!(get(&map, "dp_lanes"), Some(&Value::U32(2)));
+        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Value::from("d")));
+    }
+
+    #[test]
+    fn dp_pin_without_lane_count_or_unmapped() {
+        let map = dp_section(true, "A", "source");
+        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Value::from("a")));
+        assert!(!map.contains_key("dp_lanes"), "{map:?}");
+        let map = dp_section(true, "Z", "sink");
+        assert_eq!(
+            get(&map, "dp_pin_assignment"),
+            Some(&Value::from("unknown"))
+        );
+        assert!(!map.contains_key("dp_lanes"), "{map:?}");
+    }
+
+    #[test]
+    fn dp_keys_absent_when_advertised_or_usb_configured() {
+        for map in [
+            dp_section(false, "C", "source"),
+            dp_section(true, "C", "USB"),
+        ] {
+            assert!(!map.contains_key("dp_lanes"), "{map:?}");
+            assert!(!map.contains_key("dp_pin_assignment"), "{map:?}");
+        }
     }
 
     #[test]

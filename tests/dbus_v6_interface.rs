@@ -1113,3 +1113,47 @@ fn features_lists_exactly_the_populated_sections_and_families() {
         }
     }
 }
+
+// --- DisplayPort lanes (LINK-09) -------------------------------------------
+
+/// `port0` with a partner whose DisplayPort altmode is entered, pin D
+/// bracketed, and the given `displayport/configuration`.
+fn write_dp_partner(root: &Path, configuration: &str) {
+    write_typec_port(
+        root,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+        ],
+    );
+    write_typec_partner(root, "port0", "device", &[]);
+    write_partner_altmode(root, "port0", 0, 0xFF01, 1, true);
+    write_partner_dp(root, "port0", 0, "C [D]", configuration, Some("1"));
+}
+
+fn write_dp_partner_source(root: &Path) {
+    write_dp_partner(root, "USB [source] sink");
+}
+
+fn write_dp_partner_usb(root: &Path) {
+    write_dp_partner(root, "[USB] source sink");
+}
+
+#[test]
+fn dp_lanes_on_entered_pin_d() {
+    let root = TempRoot::new("dbus6-dp-lanes");
+    let iface = iface_over(&root, write_dp_partner_source);
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert_eq!(uint(&typec["dp_lanes"]), 2);
+    assert_eq!(string(&typec["dp_pin_assignment"]), "d");
+}
+
+#[test]
+fn dp_lanes_absent_when_configuration_is_usb() {
+    let root = TempRoot::new("dbus6-dp-usb");
+    let iface = iface_over(&root, write_dp_partner_usb);
+    let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
+    assert!(!typec.contains_key("dp_lanes"), "{typec:?}");
+    assert!(!typec.contains_key("dp_pin_assignment"), "{typec:?}");
+}
