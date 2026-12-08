@@ -1125,7 +1125,8 @@ fn xid_claims() {
 
 /// A passive PD 3.x cable from an unknown vendor (VID 0x1234, PID 0x5678)
 /// that a row of the user's fingerprints file names (LINK-08): the CLI shows
-/// "Cable fingerprint: Example Fingerprinted Cable" and the trust grade is
+/// "Cable matches fingerprint: Example Fingerprinted Cable (by the
+/// e-marker's own claims)" and the trust grade is
 /// untouched (still `vid_unknown`, D-23).
 #[test]
 fn cable_fingerprint_match() {

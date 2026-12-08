@@ -93,9 +93,10 @@ no USB-IF data. If you have a list of known cables, save it as
 `vid` and `pid` are the e-marker's ID Header VID and Product VDO PID,
 `xid` (optional) its `cert_stat` XID, as numbers or `"0x"` hex strings;
 `name` is at most 128 characters. Rows that do not fit are skipped and a
-file over 4 MiB is ignored. A matching cable shows "Cable fingerprint:
-NAME" and Devices6 `cable.fingerprint_name`. A match is never a trust
-signal: the VID, PID and XID are the cable's own claims.
+file over 4 MiB is ignored. A matching cable shows "Cable matches
+fingerprint: NAME (by the e-marker's own claims)" and Devices6
+`cable.fingerprint_name`. A match is never a trust signal: the VID, PID and
+XID are the cable's own claims.
 
 ## Install
 

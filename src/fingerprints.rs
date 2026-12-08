@@ -93,6 +93,11 @@ pub fn parse(text: &str) -> Fingerprints {
             Value::Number(n) => n.as_u64()?,
             Value::String(s) => {
                 let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
+                // `from_str_radix` also accepts a leading `+`; the grammar is
+                // "0x" and hex digits only.
+                if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
                 u64::from_str_radix(hex, 16).ok()?
             }
             _ => return None,
@@ -248,6 +253,16 @@ mod tests {
         );
         assert_eq!(f.rows().len(), 2);
         assert_eq!(f.lookup(1, 2, Some(16)), Some("Hex"));
+        // A sign or any non-hex character is no hex number (IN-04).
+        let f = parse(
+            r#"[{"vid":"0x+ff","pid":1,"name":"plus"},
+                {"vid":"0x-1","pid":1,"name":"minus"},
+                {"vid":"0x","pid":1,"name":"empty"},
+                {"vid":"0x1 ","pid":1,"name":"space"},
+                {"vid":"0xff","pid":"0X0a","name":"ok"}]"#,
+        );
+        assert_eq!(f.rows().len(), 1);
+        assert_eq!(f.lookup(0xff, 0x0a, None), Some("ok"));
         assert_eq!(
             f.lookup(1, 2, None),
             None,

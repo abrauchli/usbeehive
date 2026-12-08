@@ -237,7 +237,8 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   `{vid, pid, xid?, name}` at `$USBEEHIVE_CABLE_FINGERPRINTS`, else
   `$XDG_DATA_HOME/usbeehive/cable-fingerprints.json`, else
   `~/.local/share/usbeehive/cable-fingerprints.json`, names a matching cable
-  ("Cable fingerprint: NAME", Devices6 `cable.fingerprint_name`). Bad rows
+  ("Cable matches fingerprint: NAME (by the e-marker's own claims)", Devices6
+  `cable.fingerprint_name`). Bad rows
   are skipped, files over 4 MiB ignored, and a match never changes the
   trust grade. Nothing from USB-IF is bundled. Library: `fingerprints`,
   `DeviceManager::with_fingerprints` (with the `cli` or `dbus` feature).

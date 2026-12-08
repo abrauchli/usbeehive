@@ -418,8 +418,8 @@ fn graded_elsewhere(dev: &DeviceSummary, key: &str) -> bool {
 
 /// The graded cable trust under a Type-C port (D-15): "e-marker chip by X"
 /// when the VID is a chip maker's (D-16), "Cable claimed XID 0x…" when the
-/// e-marker declares one (D-22), "Cable fingerprint: …" for a match in the
-/// user's fingerprints file (D-23), then "Cable trust: {state}" and
+/// e-marker declares one (D-22), "Cable matches fingerprint: …" for a match
+/// in the user's fingerprints file (D-23), then "Cable trust: {state}" and
 /// one indented line per flag. Warnings, a warned state and an EPR
 /// contradiction are yellow, a proven state green; notes use the normal
 /// style.
@@ -446,7 +446,11 @@ fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io:
         .as_ref()
         .and_then(|c| c.fingerprint_name.as_deref())
     {
-        writeln!(w, "  {DIM}• {RESET}Cable fingerprint: {}", term(name))?;
+        writeln!(
+            w,
+            "  {DIM}• {RESET}Cable matches fingerprint: {} (by the e-marker's own claims)",
+            term(name)
+        )?;
     }
     // LINK-05: a green "proven"; a warned state, an EPR contradiction or a
     // proven cable that still carries a warning is yellow (no red tier). The
