@@ -110,7 +110,10 @@ pub fn parse(text: &str) -> Fingerprints {
             Some(x) => Some(number(x, u64::from(u32::MAX))? as u32).filter(|&x| x != 0),
         };
         let name = o.get("name")?.as_str()?.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+        if name.is_empty()
+            || name.chars().count() > MAX_NAME_CHARS
+            || !crate::usbids::name_is_publishable(name)
+        {
             return None;
         }
         Some(Fingerprint {
@@ -260,6 +263,21 @@ mod tests {
         for doc in ["{}", "\"x\"", "not json", "", "[", "null"] {
             assert!(parse(doc).rows().is_empty(), "{doc}");
         }
+    }
+
+    #[cfg(any(feature = "cli", feature = "dbus"))]
+    #[test]
+    fn names_with_control_or_bidi_characters_are_skipped() {
+        // JSON escapes decode to the characters themselves (WR-03).
+        let f = parse(
+            r#"[{"vid":1,"pid":1,"name":"Evil\u0000Cable"},
+                {"vid":1,"pid":2,"name":"Esc\u001b[31m"},
+                {"vid":1,"pid":3,"name":"Flip\u202egnp"},
+                {"vid":1,"pid":4,"name":"Line\nbreak"},
+                {"vid":1,"pid":5,"name":"Fine Cable"}]"#,
+        );
+        assert_eq!(f.rows().len(), 1);
+        assert_eq!(f.lookup(1, 5, None), Some("Fine Cable"));
     }
 
     #[cfg(any(feature = "cli", feature = "dbus"))]

@@ -71,7 +71,9 @@ impl UsbIds {
 /// (tab-led), `#` comments and blank lines are skipped; parsing stops at the
 /// first class section (a line starting `C `). CRLF line ends are tolerated.
 /// A duplicate vendor ID keeps its first name. Never fails: a malformed line
-/// is skipped.
+/// is skipped, and so is a name with a control or bidirectional override
+/// character (the first name of a duplicate ID then stays unset, so a later
+/// clean line for it is used).
 ///
 /// ```
 /// let ids = usbeehive::usbids::parse("05ac  Apple, Inc.\n\t12a8  iPhone\n");
@@ -91,6 +93,16 @@ pub fn parse(text: &str) -> UsbIds {
     UsbIds { vendors }
 }
 
+/// `true` when a name read from a file may be published: no control
+/// character (a NUL breaks a D-Bus string, ANSI and C1 controls reach
+/// terminals) and no bidirectional override or isolate (U+202A-U+202E,
+/// U+2066-U+2069). The data files are not trusted input.
+pub(crate) fn name_is_publishable(name: &str) -> bool {
+    !name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+}
+
 /// `Some((vid, name))` for a `hhhh  name` line.
 fn vendor_line(line: &str) -> Option<(u16, &str)> {
     let hex = line.get(..4)?;
@@ -98,7 +110,8 @@ fn vendor_line(line: &str) -> Option<(u16, &str)> {
         return None;
     }
     let name = line.get(4..)?.strip_prefix("  ")?.trim();
-    if name.is_empty() || name.chars().count() > MAX_VENDOR_NAME_CHARS {
+    if name.is_empty() || name.chars().count() > MAX_VENDOR_NAME_CHARS || !name_is_publishable(name)
+    {
         return None;
     }
     Some((u16::from_str_radix(hex, 16).ok()?, name))
@@ -294,6 +307,31 @@ mod tests {
         assert_eq!(ids.vendor(0xFFFF), None);
         assert_eq!(ids.vendor(0x12A8), None);
         assert_eq!(ids.len(), 2);
+    }
+
+    #[test]
+    fn names_with_control_or_bidi_characters_are_skipped() {
+        // NUL (breaks a D-Bus string), tab, ESC, C1, DEL and the bidi
+        // overrides and isolates never reach a consumer (WR-03).
+        for bad in [
+            "Evil\0Corp",
+            "Tab\tbed",
+            "Esc\u{1b}[31mred",
+            "C1\u{85}x",
+            "Del\u{7f}",
+            "Flip\u{202e}gnp",
+            "Iso\u{2066}x",
+            "Iso\u{2069}x",
+        ] {
+            let ids = parse(&format!("05ac  {bad}\n0bda  Realtek\n"));
+            assert_eq!(ids.vendor(0x05AC), None, "{bad:?}");
+            assert_eq!(ids.vendor(0x0BDA), Some("Realtek"), "{bad:?}");
+        }
+        // A skipped line does not claim the ID: a later clean one is used.
+        let ids = parse("05ac  Bad\0Name\n05ac  Apple, Inc.\n");
+        assert_eq!(ids.vendor(0x05AC), Some("Apple, Inc."));
+        // Non-ASCII letters are fine.
+        assert_eq!(parse("05ac  Zürich\n").vendor(0x05AC), Some("Zürich"));
     }
 
     #[test]
