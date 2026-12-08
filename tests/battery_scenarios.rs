@@ -1510,6 +1510,48 @@ mod devices6 {
         assert!(battery_section(&port_entry(root.path())).is_none());
     }
 
+    fn power_section(e: &Entry) -> HashMap<String, OwnedValue> {
+        e.sections
+            .get("power")
+            .map(|v| HashMap::try_from(v.try_clone().unwrap()).unwrap())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn distrusted_ucsi_contract_is_not_published() {
+        // The battery charges at 29 W, more than the 15 W the 5 V UCSI
+        // reading allows: the summary distrusts it, so Devices6 must not
+        // publish it as the operating point (F1).
+        let root = TempRoot::new("bat-dbus6-distrusted");
+        lenovo_ucsi_65w_pps(root.path());
+        let p = power_section(&port_entry(root.path()));
+        for key in ["requested_mw", "contract_mv", "requested_ma"] {
+            assert!(!p.contains_key(key), "{key} published: {p:?}");
+        }
+        assert!(!boolean(&p["contract_trusted"]));
+        assert_eq!(uint(&p["charger_max_mw"]), 65_000);
+        let pdos: Vec<OwnedValue> = Vec::try_from(p["pdos"].try_clone().unwrap()).unwrap();
+        assert!(!pdos.is_empty());
+
+        // A port without a UCSI supply has no reading to grade.
+        let root = TempRoot::new("bat-dbus6-no-ucsi");
+        write_laptop_at_limit(root.path());
+        let p = power_section(&port_entry(root.path()));
+        assert!(!p.contains_key("contract_trusted"), "{p:?}");
+    }
+
+    #[test]
+    fn trusted_ucsi_contract_is_published_and_marked_trusted() {
+        // 9 W into the battery fits the 15 W the 5 V reading implies.
+        let root = TempRoot::new("bat-dbus6-trusted");
+        lenovo_with_bat0(root.path(), "Charging", "9000000");
+        let p = power_section(&port_entry(root.path()));
+        assert!(boolean(&p["contract_trusted"]));
+        assert_eq!(uint(&p["requested_mw"]), 15_000);
+        assert_eq!(uint(&p["contract_mv"]), 5000);
+        assert_eq!(uint(&p["requested_ma"]), 3000);
+    }
+
     #[test]
     fn charge_limit_reached_is_the_devices6_charging_verdict() {
         let root = TempRoot::new("chg-dbus6");

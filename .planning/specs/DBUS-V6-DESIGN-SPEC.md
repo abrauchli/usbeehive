@@ -1015,14 +1015,15 @@ section 3; enum columns point at the table in section 4.
 | `topology.typec_port_id` | `s` | entry `id` (`typec:`) this USB device is correlated to | 1 | Phase 3 (MODEL-01) | existing | `usb_device` (reverse direction, new) | No Type-C join |
 | `topology.tb_route` | `s` | Thunderbolt route string, e.g. `0-301` | 1 | Phase 5 (LINK-01) | Thunderbolt link | new | Not a Thunderbolt entry |
 | `topology.tb_depth` | `u` | routers between host and this router, from the route string | 1 | Phase 5 (LINK-01) | Thunderbolt link | new | Not a Thunderbolt entry |
-| `power.requested_mw` | `u` | mW, the sink's requested operating power (UCSI RDO, never measured) | 1 | Phase 3 (WIRE-04) | existing | `power.power_in_mw` | Not sinking, or no operating point (Devices5 sent `0`) |
+| `power.requested_mw` | `u` | mW, the sink's requested operating power (UCSI RDO, never measured) | 1 | Phase 3 (WIRE-04) | existing | `power.power_in_mw` | Not sinking, or no operating point (Devices5 sent `0`), or the summary distrusts the UCSI reading (`contract_trusted` false) |
 | `power.sourcing_mw` | `u` | mW we source through the port | 1 | Phase 3 (WIRE-04) | existing | `power.power_out_mw` | Not sourcing, or UCSI does not report it (Devices5 sent `0`) |
 | `power.contract_mw` | `u` | mW the active PDO allows | 1 | Phase 3 (WIRE-04) | existing | `power.contract_mw` | No active PDO inferred (Devices5 sent `0`) |
 | `power.role` | `s` | enum 4.5 | 1 | Phase 3 (WIRE-04) | existing | `power.power_role` | USB device, hub, Thunderbolt and display entries (Devices5 sent `Unknown`) |
 | `power.source` | `s` | enum 4.14 | 1 | Phase 3 (WIRE-04) | existing | `power.source` | Config descriptor not read |
 | `power.declared_max_ma` | `u` | mA, declared `bMaxPower`, never measured | 1 | Phase 3 (WIRE-04) | existing | `usb_max_power_ma` | `bMaxPower` is zero or unread |
-| `power.contract_mv` | `u` | mV of the live contract (UCSI `voltage_now`) | 1 | Phase 3 (WIRE-04) | existing | `pd_contract` (voltage half) | UCSI supply offline or no `voltage_now` |
-| `power.requested_ma` | `u` | mA, RDO operating current (UCSI `current_now`) | 1 | Phase 3 (WIRE-04) | existing | `pd_contract` (current half) | UCSI supply offline or no `current_now` |
+| `power.contract_mv` | `u` | mV of the live contract (UCSI `voltage_now`) | 1 | Phase 3 (WIRE-04) | existing | `pd_contract` (voltage half) | UCSI supply offline or no `voltage_now`, or the summary distrusts the reading (`contract_trusted` false) |
+| `power.requested_ma` | `u` | mA, RDO operating current (UCSI `current_now`) | 1 | Phase 3 (WIRE-04) | existing | `pd_contract` (current half) | UCSI supply offline or no `current_now`, or the summary distrusts the reading (`contract_trusted` false) |
+| `power.contract_trusted` | `b` | true when the UCSI operating point is trusted, false when the summary distrusts it (a charging battery draws more than the reading allows; then `contract_mv`, `requested_ma`, `requested_mw` are omitted) | 1 | Phase 9 (F1) | contract trust | new | No UCSI reading |
 | `power.charger_max_mw` | `u` | mW, highest source PDO the charger advertises | 1 | Phase 3 (WIRE-04) | existing | `charger_max` | No source PDOs |
 | `power.pdos` | `aa{sv}` | list of PDOs, kernel order | 1 | Phase 3 (WIRE-04) | existing | `pdo_list` | No companion PD port, or no source capabilities |
 | `power.pdos[].index` | `u` | kernel 1-based PDO index | 1 | Phase 3 (WIRE-04) | existing | `pdo_list[].index` | Never (always present in an element) |

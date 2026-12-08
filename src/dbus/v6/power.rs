@@ -14,8 +14,15 @@ use crate::summary::{BuildContext, DeviceSummary, PowerRole};
 /// Build the `power` section of `s`.
 ///
 /// Type-C port entries: `role`, `requested_mw`, `sourcing_mw`,
-/// `contract_mw`, `contract_mv`, `requested_ma`, `charger_max_mw`, `pdos`.
-/// USB device and hub entries: `source`, `declared_max_ma`.
+/// `contract_mw`, `contract_mv`, `requested_ma`, `contract_trusted`,
+/// `charger_max_mw`, `pdos`. USB device and hub entries: `source`,
+/// `declared_max_ma`.
+///
+/// `requested_mw`, `contract_mv` and `requested_ma` come from the UCSI
+/// reading, and `contract_trusted` is published whenever that reading would
+/// give one of them. A reading the summary distrusts (a charging battery
+/// draws more than it allows) publishes `contract_trusted` false and leaves
+/// the three keys out, so "omitted as untrusted" differs from "not known".
 pub(super) fn power(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -27,6 +34,9 @@ pub(super) fn power(
             put(&mut map, "role", role);
         }
         let psy = port.power_supply.as_ref();
+        // The same rule the `charging` verdict applies to its facts (D-11).
+        let trusted = crate::summary::distrusted_ucsi_reading(s).is_none();
+        let mut has_reading = false;
         // The sink's RDO operating power: only the UCSI reading, never the
         // PDO estimate the summary falls back to for display.
         if s.power.power_role == PowerRole::Sink && s.power.power_in_mw > 0 {
@@ -35,7 +45,10 @@ pub(super) fn power(
                 .and_then(|mw| u32::try_from(mw).ok())
                 .filter(|&mw| mw > 0)
             {
-                put(&mut map, "requested_mw", mw);
+                has_reading = true;
+                if trusted {
+                    put(&mut map, "requested_mw", mw);
+                }
             }
         }
         if s.power.power_out_mw > 0 {
@@ -48,11 +61,20 @@ pub(super) fn power(
         // (the Devices5 `pd_contract` rule).
         if let Some(psy) = psy.filter(|p| p.online) {
             if let Some(mv) = micro_to_milli(psy.voltage_now_uv) {
-                put(&mut map, "contract_mv", mv);
+                has_reading = true;
+                if trusted {
+                    put(&mut map, "contract_mv", mv);
+                }
             }
             if let Some(ma) = micro_to_milli(psy.current_now_ua) {
-                put(&mut map, "requested_ma", ma);
+                has_reading = true;
+                if trusted {
+                    put(&mut map, "requested_ma", ma);
+                }
             }
+        }
+        if has_reading {
+            put(&mut map, "contract_trusted", trusted);
         }
         if let Some(pd) = s
             .power_delivery
@@ -219,6 +241,7 @@ mod tests {
         assert_eq!(get(&map, "requested_mw"), Some(&Value::U32(60_000)));
         assert_eq!(get(&map, "requested_ma"), Some(&Value::U32(3000)));
         assert_eq!(get(&map, "contract_mv"), Some(&Value::U32(20_000)));
+        assert_eq!(get(&map, "contract_trusted"), Some(&Value::Bool(true)));
         assert_eq!(get(&map, "contract_mw"), Some(&Value::U32(100_000)));
         assert_eq!(get(&map, "charger_max_mw"), Some(&Value::U32(100_000)));
         assert!(!map.contains_key("sourcing_mw"));

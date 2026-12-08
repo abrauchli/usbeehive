@@ -198,6 +198,10 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
 - New JSON field `usb_device.over_current_count` (the hub port's lifetime
   `over_current_count`) in SnapshotJson and the model JSON, absent without a
   readable port counter. Devices5 is unchanged: no new key, no new signal.
+- New Devices6 key `power.contract_trusted` (`b`): `true` when the UCSI
+  operating point is trusted, `false` when the summary distrusts it (then
+  `requested_mw`, `contract_mv` and `requested_ma` are omitted), absent
+  without a UCSI reading.
 
 ### Added
 
@@ -765,6 +769,13 @@ What a Devices5, Devices6, `--json` or SnapshotJson consumer sees change.
   winnow 0.7.15 beside 1.0.3). CI's `msrv` job now builds
   `--locked --all-features` on 1.85 and its `docs` job runs rustdoc with
   all features, so the daemon and `src/dbus/` are covered.
+
+- **Devices6 `power` no longer publishes a UCSI contract the summary
+  distrusts.** `requested_mw`, `contract_mv` and `requested_ma` came
+  straight from the UCSI reading even when a charging battery proved it
+  wrong (for example a Lenovo 65 W PPS charger whose 5 V reading a battery
+  charging at 29 W disproves). They are now left out in that case, the rule
+  the `charging` verdict already applied; `charger_max_mw` and `pdos` stay.
 
 ### Security
 
