@@ -43,6 +43,9 @@ usbeehive/
 │   ├── trust.rs                        # graded cable trust report  ← always
 │   ├── emarker_silicon.rs              # e-marker chip-maker VIDs   ← always
 │   ├── fault.rs                        # FaultTracker, FaultHint, over-current notes ← always
+│   ├── sources.rs                      # fact sources (Source, LABELED_KEYS) ← always
+│   ├── report.rs                       # --report Markdown + issue URL ← always
+│   ├── text.rs                         # escaping of device strings ← always
 │   ├── summary/                        # DeviceSummary              ← always
 │   │   ├── mod.rs                      # DeviceSummary, DeviceClass, PowerRole
 │   │   ├── usb.rs / typec.rs           # from_usb_device_in / from_typec_port_in
@@ -69,7 +72,7 @@ usbeehive/
 │   │   ├── state.rs                    # State shared by both interfaces
 │   │   ├── v5.rs                       # org.usbeehive.Devices5 (deprecated, frozen)
 │   │   ├── v6.rs                       # org.usbeehive.Devices6, SECTION_BUILDERS, FEATURES
-│   │   ├── v6/                         # one file per Devices6 section (network.rs, battery.rs, …)
+│   │   ├── v6/                         # one file per Devices6 section (network.rs, battery.rs, sources.rs, …)
 │   │   ├── emit.rs                     # pure signal planning + send
 │   │   └── group.rs                    # pure event grouping and reconnected pairing
 │   └── bin/usbeehived.rs               # D-Bus daemon  ← gated on `dbus`
@@ -88,7 +91,8 @@ usbeehive/
 ├── scripts/dbus-smoke.sh               # live daemon on a private bus (dbus-run-session + gdbus)
 ├── examples/{decode_cable_vdo,cable_info,list_devices,snapshot_diff,print_changes,dbus_client}.rs
 ├── CHANGELOG.md / README.md / AGENTS.md / THIRD_PARTY_NOTICES.md
-└── .github/workflows/{ci,release}.yml
+├── .github/workflows/{ci,release}.yml
+└── .github/ISSUE_TEMPLATE/cable-report.yml # issue form for --report output
 ```
 
 ## Features
@@ -292,6 +296,9 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/fingerprints.rs` | Optional user-fetched cable fingerprints file: path order, tolerant JSON parse, lookup |
 | `src/summary/thunderbolt.rs` | `tb:<route>` entries for Thunderbolt / USB4 routers and XDomain peers |
 | `src/fault.rs` | `FaultTracker`: per-location over-current counts, `OVER_CURRENT_*` and Type-C partner uevent notes (`FaultNote`), re-enumerations under a Type-C partner, `FaultHint` |
+| `src/sources.rs` | Fact sources: `Source` (spec 4.21 tokens and CLI tags), `LABELED_KEYS`, `sources_for` (one summary's labeled facts) |
+| `src/report.rs` | `usbeehive --report`: `cable_report` builds a `Report` (Markdown plus a pre-filled issue URL capped at `MAX_URL_LEN`) |
+| `src/text.rs` | `escape_controls`: C0/C1 controls and bidi marks in device strings as `\u{HEX}`, for the CLI text views and the cable report |
 | `src/resume.rs` | `ResumeDetector` + `sample`: suspend from the CLOCK_BOOTTIME / CLOCK_MONOTONIC gap (`SUSPEND_GAP`, `RESUME_SETTLE`) |
 | `src/sysfs/reader.rs` | `Sysfs` handle + `read_attr` / `read_int` / `read_hex` / `read_bracketed` / `resolve_link` |
 | `src/sysfs/manager.rs` | `DeviceManager` (`refresh`, `refresh_with_hold`) + `Snapshot` + `SnapshotDiff` fingerprints |
@@ -299,7 +306,7 @@ The Phase 3 seams make each feature phase mostly additive (D-03, D-23):
 | `src/watch.rs` | `Watcher` + `run_loop` / `run_loop_with` (`WatchConfig`, `Debounce`) |
 | `src/dbus/mod.rs` | D-Bus module docs (both interfaces), `BUS_NAME`, `OBJECT_PATH` |
 | `src/dbus/v5.rs` | `org.usbeehive.Devices5` (deprecated, frozen) + `DeviceEntry` / `PdoEntry` / `DiagnosticEntry` wire types, `DEVICES5_PROPERTY_KEYS` |
-| `src/dbus/v6.rs` + `src/dbus/v6/` | `org.usbeehive.Devices6`: `Entry`, `SECTION_BUILDERS`, `FEATURES`, one file per section (`v6/battery.rs`: the `battery` section) |
+| `src/dbus/v6.rs` + `src/dbus/v6/` | `org.usbeehive.Devices6`: `Entry`, `SECTION_BUILDERS`, `FEATURES`, one file per section (`v6/battery.rs`: the `battery` section; `v6/sources.rs`: the `sources` section) |
 | `src/dbus/emit.rs` | Pure signal planning (`plan_v5`, `plan_v6`) and `send` |
 | `src/dbus/group.rs` | Pure grouping under the topmost changed ancestor, `reconnected` pairing by location key |
 | `src/dbus/state.rs` | `State` shared by both interfaces (`Generation`, verdict `since`, `resumed`; enables fault tracking, samples the suspend clocks on every refresh) |

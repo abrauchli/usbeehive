@@ -224,13 +224,13 @@ Library-only consumers can drop the binary deps:
 
 ```toml
 # Pure decoders, no IO, no libudev:
-usbeehive = { version = "0.5", default-features = false }
+usbeehive = { version = "0.13", default-features = false }
 
 # Add /sys enumeration:
-usbeehive = { version = "0.5", default-features = false, features = ["sysfs"] }
+usbeehive = { version = "0.13", default-features = false, features = ["sysfs"] }
 
 # Add hotplug too:
-usbeehive = { version = "0.5", default-features = false, features = ["watch"] }
+usbeehive = { version = "0.13", default-features = false, features = ["watch"] }
 ```
 
 ### Decode a Cable VDO
@@ -307,19 +307,25 @@ Each entry is a typed core plus named sections,
 sections)`. Sections are dictionaries keyed by section name: `identity`,
 `link`, `topology` (including hub depth), `power` (including the PDO list),
 `typec`, `cable`, `trust`, `network`, `kernel`, `battery` (Type-C entries, while a
-system battery exists) and `verdicts`. Enum values are
-lower_snake_case tokens (`unknown` when the daemon cannot map a value),
+system battery exists), `display` (monitor entries), `verdicts` and
+`sources`; `Features` also names the capability `ethtool` in builds with
+the `ethtool` feature (then `network.adapter_max_mbps` can appear). Enum
+values are lower_snake_case tokens (`unknown` when the daemon cannot map a value),
 an absent key means unknown, and a flag known to be false is sent as
 `false`. Every verdict (`data_rate`, `charging`, `data_link`,
 `cable_trust`, `hub_power`, `network` with `usb_link_limits` and
-`below_adapter_maximum`, `fault`) uses one
+`below_adapter_maximum`, `display`, `fault`) uses one
 envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
 `facts`, `since_generation`. The `charging` family knows the battery:
-`battery_full`, `charge_limit_reached`, `firmware_charge_limit`,
-`charging_on_hold`, `not_charging` and `on_battery_with_charger`; the
-daemon (like `usbeehive --watch`) reports `on_battery_with_charger` only
-after it has lasted 5 s. Clients ignore keys, sections and tokens they
-do not know.
+`battery_full`, `charge_limit_reached`, `charge_paused`,
+`firmware_charge_limit`, `charging_on_hold`, `not_charging` and
+`on_battery_with_charger`; the daemon (like `usbeehive --watch`) reports
+`on_battery_with_charger` only after it has lasted 5 s. The `sources`
+section says, per published fact, where its value came from
+(`emarker_claim`, `charger_claim`, `negotiated`, `measured`, `database`,
+…); the CLI shows the same as a short tag after the value, for example
+`[charger claim]`. Clients ignore keys, sections and tokens they do not
+know.
 
 External monitors are `display` entries (`drm:card1-HDMI-A-1`) with a
 `display` section and a `display` verdict; Devices5 never shows them.
