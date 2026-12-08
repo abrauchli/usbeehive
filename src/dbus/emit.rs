@@ -20,17 +20,23 @@
 //! `CapabilityRestored`, `DataRateDegraded`, `DataRateRestored`.
 //!
 //! [`plan_v6`] plans the Devices6 signals of the same refresh
-//! (DBUS-V6-DESIGN-SPEC 8.1, 8.2, Phase 3 skeleton): `DevicesChanged`
-//! `removed`, then `added`, then `changed`, one event per id, then one
-//! `VerdictChanged` per raised, updated or cleared verdict in snapshot
-//! order. The daemon sends the Devices5 plan first, then the Devices6 plan.
+//! (DBUS-V6-DESIGN-SPEC 8.1, 8.2): `DevicesChanged` `removed`, then
+//! `added`, then `changed`, then one `VerdictChanged` per raised, updated
+//! or cleared verdict in snapshot order. Each `DevicesChanged` carries one
+//! group: the changed entries of one kind that share a topmost changed
+//! ancestor, so a dock plugged in is one event, not one per device. The
+//! root is that ancestor (a hub, the SuperSpeed half of a USB 3 dock, or
+//! the Type-C port the dock's partner enumerated on); the members are the
+//! root first, then the others in snapshot order. Unrelated entries form
+//! separate groups. The daemon sends the Devices5 plan first, then the
+//! Devices6 plan.
 
 use std::collections::BTreeMap;
 
 use zbus::object_server::SignalEmitter;
 
 use super::v6::{ov, verdict_map, Devices6Iface, SectionMap};
-use super::{DevicesIface, State};
+use super::{group, DevicesIface, State};
 use crate::summary::DeviceSummary;
 use crate::sysfs::manager::SnapshotDiff;
 use crate::verdict::Family;
@@ -104,9 +110,10 @@ pub enum Signal {
         generation: u32,
         /// `added`, `removed` or `changed` (spec 4.45).
         kind: String,
-        /// The group root; in the Phase 3 skeleton the one member's id.
+        /// The group root: the topmost changed ancestor of every member.
         root_id: String,
-        /// `(id, headline)` of every member, root first.
+        /// `(id, headline)` of every member: the root first, then the
+        /// others in snapshot order.
         members: Vec<(String, String)>,
         /// `notable` (`b`) and `reason` (`s`, spec 4.46).
         detail: SectionMap,
@@ -183,37 +190,44 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
     let find = |list: &'_ [DeviceSummary], id: &str| -> Option<usize> {
         list.iter().position(|s| s.id() == id)
     };
+    let prior_parents = group::entry_parents(view.prior);
+    let current_parents = group::entry_parents(view.current);
     let mut signals = Vec::new();
-    let mut event =
-        |kind: &str, id: &str, summary: Option<&DeviceSummary>, notable: bool, reason: &str| {
-            let headline = summary.map_or_else(|| id.to_string(), |s| s.headline.clone());
-            let mut detail = SectionMap::new();
-            if let Some(v) = ov(notable) {
-                detail.insert("notable".into(), v);
-            }
-            if let Some(v) = ov(reason) {
-                detail.insert("reason".into(), v);
-            }
-            signals.push(Signal::DevicesChanged {
-                generation: view.generation,
-                kind: kind.into(),
-                root_id: id.into(),
-                members: vec![(id.into(), headline)],
-                detail,
-            });
-        };
+    let mut event = |kind: &str, g: &group::Group, list: &[DeviceSummary], reason: &str| {
+        let summary_of = |id: &str| find(list, id).map(|i| &list[i]);
+        let members = g
+            .members
+            .iter()
+            .map(|id| {
+                let headline = summary_of(id).map_or_else(|| id.clone(), |s| s.headline.clone());
+                (id.clone(), headline)
+            })
+            .collect();
+        let notable = kind != "changed" && is_notable(summary_of(&g.root));
+        let mut detail = SectionMap::new();
+        if let Some(v) = ov(notable) {
+            detail.insert("notable".into(), v);
+        }
+        if let Some(v) = ov(reason) {
+            detail.insert("reason".into(), v);
+        }
+        signals.push(Signal::DevicesChanged {
+            generation: view.generation,
+            kind: kind.into(),
+            root_id: g.root.clone(),
+            members,
+            detail,
+        });
+    };
 
-    for id in &diff.removed {
-        let s = find(view.prior, id).map(|i| &view.prior[i]);
-        event("removed", id, s, is_notable(s), origin.membership_reason());
+    for g in group::group_ids(&diff.removed, view.prior, &prior_parents) {
+        event("removed", &g, view.prior, origin.membership_reason());
     }
-    for id in &diff.added {
-        let s = find(view.current, id).map(|i| &view.current[i]);
-        event("added", id, s, is_notable(s), origin.membership_reason());
+    for g in group::group_ids(&diff.added, view.current, &current_parents) {
+        event("added", &g, view.current, origin.membership_reason());
     }
-    for id in &diff.state_changed {
-        let s = find(view.current, id).map(|i| &view.current[i]);
-        event("changed", id, s, false, origin.change_reason());
+    for g in group::group_ids(&diff.state_changed, view.current, &current_parents) {
+        event("changed", &g, view.current, origin.change_reason());
     }
 
     // Verdict transitions, re-ordered into snapshot order, then family

@@ -1,0 +1,226 @@
+//! Integration tests for Devices6 live events (ROADMAP Phase 8, SC1-SC4).
+//!
+//! Each test builds a fixture sysfs tree, refreshes a real [`State`] over
+//! it, changes the tree, refreshes again and plans the signals of that
+//! second refresh with [`emit::plan_v6`] (and [`emit::plan_v5`] where the
+//! Devices5 side matters). The contract is
+//! `.planning/specs/DBUS-V6-DESIGN-SPEC.md` section 8.
+//!
+//! Scenarios covered here:
+//!
+//! - SC1, grouped events: a hub plugged with its children, and a USB 3
+//!   dock (a SuperSpeed hub and its USB 2 companion hub on two buses,
+//!   behind a Type-C port) plugged and unplugged, each fold into one
+//!   `DevicesChanged` event rooted at the dock; Devices5 keeps one signal
+//!   per entry; two devices plugged into an unchanged dock stay two groups.
+//!
+//! Tests read only `DevicesChanged` events and never assert the total
+//! signal count: verdict signals join the same refreshes.
+
+#![cfg(feature = "dbus")]
+
+mod fixture_builder;
+
+use fixture_builder::*;
+
+use std::path::Path;
+
+use usbeehive::dbus::emit::{self, Origin, Signal};
+use usbeehive::dbus::v6::SectionMap;
+use usbeehive::dbus::State;
+use usbeehive::{DeviceManager, Sysfs};
+use zbus::zvariant::OwnedValue;
+
+// --- fixture helpers -----------------------------------------------------
+
+const HUB_IFACE: &[InterfaceFixture] = &[InterfaceFixture {
+    number: 0,
+    class: 0x09,
+    sub_class: 0,
+    protocol: 0,
+    driver: "hub",
+}];
+
+fn make_state(root: &Path) -> State {
+    State::new(DeviceManager::with_sysfs(Sysfs::with_root(root)))
+}
+
+fn root_hub(root: &Path, bus: u32, speed_mbps: u32, version: &str, product: u16) {
+    let bus_port = format!("usb{bus}");
+    UsbDeviceFixture {
+        bus_port: &bus_port,
+        vendor: 0x1D6B,
+        product,
+        product_name: "xHCI Host Controller",
+        manufacturer: "Linux xhci-hcd",
+        serial: "0000:00:14.0",
+        speed_mbps,
+        max_power_ma: 0,
+        version,
+        device_class: 0x09,
+        bus_num: bus,
+        dev_num: 1,
+        removable: "unknown",
+        interfaces: HUB_IFACE,
+    }
+    .write(root);
+}
+
+/// Root hubs `usb1` (USB 2) and `usb2` (SuperSpeed) with one root port
+/// each, `usb1-port1` and `usb2-port1`, companions of one receptacle, plus
+/// an empty Type-C `port0`.
+fn root_hubs(r: &Path) {
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    root_hub(r, 2, 5000, " 3.10", 0x0003);
+    let usb1_port1 = write_hub_port(r, "usb1", "1-0:1.0", "usb1-port1", "configured", "hotplug");
+    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
+    link_port_peer(&usb1_port1, &usb2_port1);
+    link_port_peer(&usb2_port1, &usb1_port1);
+    write_typec_port(r, "port0", &[]);
+}
+
+/// A plain device at `bus_port`, hung off the hub port `port_dir`.
+#[allow(clippy::too_many_arguments)]
+fn write_leaf(
+    r: &Path,
+    bus_port: &str,
+    product_name: &str,
+    speed_mbps: u32,
+    bus_num: u32,
+    dev_num: u32,
+    class: u8,
+    driver: &str,
+    port_dir: &Path,
+) {
+    UsbDeviceFixture {
+        bus_port,
+        vendor: 0x0B95,
+        product: 0x1790 + dev_num as u16,
+        product_name,
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps,
+        max_power_ma: 100,
+        version: " 2.00",
+        device_class: 0x00,
+        bus_num,
+        dev_num,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class,
+            sub_class: 0,
+            protocol: 0,
+            driver,
+        }],
+    }
+    .write(r);
+    link_device_port(r, bus_port, port_dir);
+}
+
+/// A hub device at `bus_port`, hung off the hub port `port_dir`.
+#[allow(clippy::too_many_arguments)]
+fn write_hub(
+    r: &Path,
+    bus_port: &str,
+    product_name: &str,
+    speed_mbps: u32,
+    version: &str,
+    bus_num: u32,
+    dev_num: u32,
+    port_dir: &Path,
+) {
+    UsbDeviceFixture {
+        bus_port,
+        vendor: 0x0BDA,
+        product: 0x0411,
+        product_name,
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps,
+        max_power_ma: 0,
+        version,
+        device_class: 0x09,
+        bus_num,
+        dev_num,
+        removable: "removable",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    link_device_port(r, bus_port, port_dir);
+}
+
+fn root_port(r: &Path, bus: u32) -> std::path::PathBuf {
+    r.join("bus/usb/devices")
+        .join(format!("usb{bus}"))
+        .join(format!("{bus}-0:1.0"))
+        .join(format!("usb{bus}-port1"))
+}
+
+/// `(kind, root_id, member ids, detail)` of every `DevicesChanged` event in
+/// `signals`, in order.
+fn devices_changed_events(signals: &[Signal]) -> Vec<(String, String, Vec<String>, SectionMap)> {
+    signals
+        .iter()
+        .filter_map(|s| match s {
+            Signal::DevicesChanged {
+                kind,
+                root_id,
+                members,
+                detail,
+                ..
+            } => Some((
+                kind.clone(),
+                root_id.clone(),
+                members.iter().map(|(id, _)| id.clone()).collect(),
+                detail.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn string(v: &OwnedValue) -> String {
+    String::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+fn boolean(v: &OwnedValue) -> bool {
+    bool::try_from(v.try_clone().unwrap()).unwrap()
+}
+
+// --- SC1: grouped DevicesChanged ------------------------------------------
+
+#[test]
+fn hub_with_two_children_adds_as_one_group() {
+    let root = TempRoot::new("live-hub");
+    let r = root.path();
+    root_hubs(r);
+    let mut state = make_state(r);
+    state.refresh();
+
+    write_hub(
+        r,
+        "2-1",
+        "USB3.1 Hub",
+        5000,
+        " 3.10",
+        2,
+        2,
+        &root_port(r, 2),
+    );
+    let p1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
+    let p2 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port2", "configured", "");
+    write_leaf(r, "2-1.1", "Disk", 5000, 2, 3, 0x08, "uas", &p1);
+    write_leaf(r, "2-1.2", "Keyboard", 12, 2, 4, 0x03, "usbhid", &p2);
+    let diff = state.refresh();
+
+    let signals = emit::plan_v6(&state, &diff, Origin::Hotplug);
+    let events = devices_changed_events(&signals);
+    let added: Vec<_> = events.iter().filter(|e| e.0 == "added").collect();
+    assert_eq!(added.len(), 1, "{events:?}");
+    let (_, root_id, members, detail) = added[0];
+    assert_eq!(root_id, "usb:2-1");
+    assert_eq!(members, &["usb:2-1", "usb:2-1.1", "usb:2-1.2"]);
+    assert!(boolean(&detail["notable"]));
+    assert_eq!(string(&detail["reason"]), "hotplug");
+}

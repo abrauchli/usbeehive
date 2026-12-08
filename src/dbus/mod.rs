@@ -33,6 +33,7 @@
 //! | `v6.rs` | Devices6: [`Devices6Iface`], [`v6::Entry`], the section registry (`SECTION_BUILDERS`), [`v6::FEATURES`] |
 //! | `v6/<section>.rs` | One Devices6 section builder each: `identity`, `link`, `topology`, `power`, `typec`, `cable`, `trust`, `kernel`, `verdicts` |
 //! | `emit.rs` | [`emit`]: pure signal planning for both interfaces ([`emit::plan_v5`], [`emit::plan_v6`]) and [`emit::send`] |
+//! | `group.rs` | Pure grouping of changed entries under their topmost changed ancestor, for Devices6 `DevicesChanged` |
 //!
 //! The state is held behind an `Arc<Mutex<…>>` so the daemon's background
 //! hot-plug thread (running [`crate::watch::run_loop_with`]) can refresh the
@@ -199,6 +200,7 @@
 //! an interface bump.
 
 pub mod emit;
+mod group;
 mod state;
 mod v5;
 pub mod v6;
