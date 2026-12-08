@@ -122,6 +122,12 @@ pub struct CableInfo {
     pub vendor_id: u16,
     /// Friendly vendor name (or hex fallback) for `vendor_id`.
     pub vendor_name: String,
+    /// The e-marker chip maker when `vendor_id` is one's own VID
+    /// ([`crate::emarker_silicon::chip_vendor`]): the cable was never
+    /// reprogrammed, so the VID names the silicon, not the cable brand. A
+    /// presentation hint, never a trust signal. Not serialized.
+    #[serde(skip)]
+    pub emarker_chip_vendor: Option<&'static str>,
 
     /// Trust signals derived from the cable's e-marker. See [`CableTrust`].
     pub trust: CableTrust,
@@ -169,6 +175,7 @@ impl CableInfo {
         };
         info.vendor_id = id.vendor_id;
         info.vendor_name = vendor::lookup(id.vendor_id);
+        info.emarker_chip_vendor = crate::emarker_silicon::chip_vendor(id.vendor_id);
         info.trust.zero_vid = id.vendor_id == 0;
         info.trust.vid_unknown = id.vendor_id != 0 && vendor::is_hex_fallback(&info.vendor_name);
         let Some(&first) = id.vdos.first() else {
@@ -291,6 +298,20 @@ mod tests {
         assert!(info.is_active);
         assert!(info.conformance_warnings.is_empty());
         assert_eq!(info.latency_max_ns, Some(30));
+    }
+
+    #[test]
+    fn chip_maker_vid_names_the_emarker_silicon() {
+        let mut c = cable(
+            "passive",
+            "3.1",
+            vec![PASSIVE_HDR | 0x315C, 0, 0, 2 | (1 << 5)],
+        );
+        c.identity.as_mut().unwrap().vendor_id = 0x315C;
+        let info = CableInfo::from_typec_cable(&c);
+        assert_eq!(info.emarker_chip_vendor, Some("CPS"));
+        let apple = CableInfo::from_typec_cable(&cable("passive", "3.1", vec![PASSIVE_HDR]));
+        assert_eq!(apple.emarker_chip_vendor, None);
     }
 
     #[test]

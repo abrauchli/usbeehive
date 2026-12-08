@@ -1209,6 +1209,20 @@ fn cable_trust_states_and_flags() {
         )
     );
     assert!(boolean(&section(&port, "cable")["epr_capable"]));
+
+    // Golden `emarker_silicon_cps`: the chip maker's factory VID names the
+    // silicon, not the cable, and is never an unknown vendor.
+    let root = TempRoot::new("dbus6-trust-cps");
+    let iface = iface_over(&root, |r| {
+        write_cable_port(r);
+        write_cable(r, PASSIVE_CABLE | 0x315C, CLEAN_GEN1_VDO, "3.1");
+    });
+    let port = entry_by_id(&iface, "typec:port0");
+    let cable = section(&port, "cable");
+    assert_eq!(string(&cable["emarker_chip_vendor"]), "CPS");
+    assert!(!cable.contains_key("vendor"));
+    assert_eq!(string(&section(&port, "trust")["state"]), "clean");
+    assert!(trust_flags(&port).is_empty());
 }
 
 #[test]

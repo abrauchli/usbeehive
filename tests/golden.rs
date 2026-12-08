@@ -121,6 +121,7 @@ const SCENARIOS: &[&str] = &[
     "cable_not_read",
     "epr_with_20v_max",
     "zero_vid_clean_cable",
+    "emarker_silicon_cps",
 ];
 
 /// Every view file suffix a golden may carry.
@@ -605,6 +606,19 @@ fn zero_vid_clean_cable() {
     let vdo = 1 | (1 << 5) | LATENCY_1M | PLUG_TYPE_C;
     cable(r, "passive", PASSIVE_CABLE, vdo, Some("3.1"));
     render_scenario("zero_vid_clean_cable", r, false);
+}
+
+/// A passive PD 3.x Gen 2 cable whose e-marker still carries its chip maker's
+/// factory VID 0x315C (CPS) and a well-formed Cable VDO: it reads "e-marker
+/// chip by CPS", never an unknown vendor (LINK-06).
+#[test]
+fn emarker_silicon_cps() {
+    let root = TempRoot::new("golden-emarker_silicon_cps");
+    let r = root.path();
+    cable_port(r);
+    let vdo = 2 | (1 << 5) | LATENCY_1M | PLUG_TYPE_C;
+    cable(r, "passive", PASSIVE_CABLE | 0x315C, vdo, Some("3.1"));
+    render_scenario("emarker_silicon_cps", r, false);
 }
 
 /// A UCSI PPM reports the cable as active while its e-marker header says

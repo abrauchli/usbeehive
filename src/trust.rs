@@ -361,8 +361,13 @@ fn flags(
             FlagSeverity::Warning
         };
         out.push(TrustFlag::trust(FlagCode::ZeroVid, severity));
-    } else if vid != 0xFFFF && vendor_name(vid).is_none() {
+    } else if vid != 0xFFFF
+        && vendor_name(vid).is_none()
+        && crate::emarker_silicon::chip_vendor(vid).is_none()
+    {
         // 0xFFFF is the spec's "opted out of USB-IF registration": no flag.
+        // An e-marker chip maker's VID counts as known (research A6), but
+        // the silicon hit is no trust signal of its own.
         out.push(TrustFlag::trust(
             FlagCode::VidUnknown,
             FlagSeverity::Warning,
@@ -603,6 +608,19 @@ mod tests {
         assert_eq!(codes(&r), [("vid_unknown", "warning", "trust")]);
         assert_eq!(r.state, TrustState::Warned);
         let r = graded(Some(vec![PASSIVE_HDR | APPLE, 0, 0, CLEAN_VDO]), None);
+        assert!(r.flags.is_empty());
+    }
+
+    #[test]
+    fn a_chip_maker_vid_is_never_unknown() {
+        // No built-in name for 0x315C, but it is CPS's e-marker silicon.
+        assert!(builtin_vendor_name(0x315C).is_none());
+        let r = graded(Some(vec![PASSIVE_HDR | 0x315C, 0, 0, CLEAN_VDO]), None);
+        assert!(r.flags.is_empty(), "{:?}", r.flags);
+        assert_eq!(r.state, TrustState::Clean);
+        // Even with a lookup that knows nothing.
+        let (p, c) = port(Some(vec![PASSIVE_HDR | 0x2E99, 0, 0, CLEAN_VDO]), None);
+        let r = grade(&p, &c, None, |_| None);
         assert!(r.flags.is_empty());
     }
 

@@ -7,7 +7,9 @@
 //! token (tables 4.9-4.11). `emarker_read` is `true` or absent, never
 //! `false`: UCSI may hide cable nodes, so "not visible" is not "missing".
 //! `epr_capable`, `plug_type` and `latency_max_ns` (LINK-04) come from the
-//! Cable VDO; `vendor_source` and `fingerprint_name` are not published yet.
+//! Cable VDO; `emarker_chip_vendor` (LINK-06) replaces `vendor` when the VID
+//! is an e-marker chip maker's. `vendor_source` and `fingerprint_name` are
+//! not published yet.
 
 use super::{put, SectionMap};
 use crate::cable::CableInfo;
@@ -32,8 +34,8 @@ pub(super) fn cable_identity(s: &DeviceSummary) -> Option<&TypeCIdentity> {
 ///
 /// Keys: `speed`, `speed_mbps`, `current`, `max_current_ma`,
 /// `max_power_mw`, `max_vbus_mv`, `epr_capable`, `plug_type`,
-/// `latency_max_ns`, `type`, `vendor`, `vendor_id`, `product_id`,
-/// `emarker_read`, `vpd`.
+/// `latency_max_ns`, `type`, `vendor` or `emarker_chip_vendor`,
+/// `vendor_id`, `product_id`, `emarker_read`, `vpd`.
 pub(super) fn cable(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -77,7 +79,14 @@ pub(super) fn cable(
     } else if c.is_passive {
         put(&mut map, "type", "passive");
     }
-    if c.vendor_id != 0 && !c.vendor_name.is_empty() && !vendor::is_hex_fallback(&c.vendor_name) {
+    // An e-marker chip maker's VID names the silicon, not the cable brand
+    // (D-16): `emarker_chip_vendor` instead of `vendor`.
+    if let Some(chip) = c.emarker_chip_vendor {
+        put(&mut map, "emarker_chip_vendor", chip);
+    } else if c.vendor_id != 0
+        && !c.vendor_name.is_empty()
+        && !vendor::is_hex_fallback(&c.vendor_name)
+    {
         put(&mut map, "vendor", c.vendor_name.clone());
     }
 
@@ -275,6 +284,21 @@ mod tests {
         for key in ["epr_capable", "plug_type", "latency_max_ns"] {
             assert!(!map.contains_key(key), "{key} must be absent on a VPD");
         }
+    }
+
+    #[test]
+    fn chip_maker_vid_publishes_the_chip_vendor_not_a_vendor() {
+        // VIA Labs is in the built-in table, but 0x2109 is VIA's e-marker
+        // silicon VID: the chip maker, never the cable brand.
+        for (vid, chip) in [(0x315C_u32, "CPS"), (0x2109, "VIA")] {
+            let s = with_cable("passive", Some(vec![PASSIVE_HDR | vid, 0, 0, 2 | (1 << 5)]));
+            let (_, map) = cable(&s, &BuildContext::default()).unwrap();
+            assert_eq!(get(&map, "emarker_chip_vendor"), Some(&Value::from(chip)));
+            assert!(!map.contains_key("vendor"));
+        }
+        let s = with_cable("passive", Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, 2]));
+        let (_, map) = cable(&s, &BuildContext::default()).unwrap();
+        assert!(!map.contains_key("emarker_chip_vendor"));
     }
 
     #[test]

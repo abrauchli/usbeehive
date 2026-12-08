@@ -264,7 +264,7 @@ fn print_text_iter<W: Write>(
             }
         }
         if let Some(r) = &dev.trust {
-            write_trust(w, r)?;
+            write_trust(w, r, dev.cable.as_ref())?;
         }
         write_tb_route(w, dev)?;
         if shows_data_link(dev, devices) {
@@ -383,7 +383,7 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
         }
     }
     if let Some(r) = &dev.trust {
-        write_trust(w, r)?;
+        write_trust(w, r, dev.cable.as_ref())?;
     }
     write_tb_route(w, dev)?;
     if let Some(v) = &dev.data_link {
@@ -394,15 +394,33 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
 
 /// `true` when the Devices5 property `key` of `dev` is shown by the graded
 /// trust lines instead (the legacy `cable.trust.*` and `cable.decode_warning`
-/// keys stay in `properties` for Devices5).
+/// keys, and `cable_vendor` when the VID is an e-marker chip maker's; they
+/// all stay in `properties` for Devices5).
 fn graded_elsewhere(dev: &DeviceSummary, key: &str) -> bool {
-    dev.trust.is_some() && (key.starts_with("cable.trust.") || key == "cable.decode_warning")
+    if dev.trust.is_none() {
+        return false;
+    }
+    let chip = dev
+        .cable
+        .as_ref()
+        .is_some_and(|c| c.emarker_chip_vendor.is_some());
+    key.starts_with("cable.trust.")
+        || key == "cable.decode_warning"
+        || (chip && key == "cable_vendor")
 }
 
-/// The graded cable trust under a Type-C port (D-15): "Cable trust: {state}"
-/// and one indented line per flag. Warnings, and a warned state, are yellow;
+/// The graded cable trust under a Type-C port (D-15): "e-marker chip by X"
+/// when the VID is a chip maker's (D-16), then "Cable trust: {state}" and
+/// one indented line per flag. Warnings, and a warned state, are yellow;
 /// notes use the normal style.
-fn write_trust<W: Write>(w: &mut W, r: &TrustReport) -> io::Result<()> {
+fn write_trust<W: Write>(
+    w: &mut W,
+    r: &TrustReport,
+    cable: Option<&usbeehive::CableInfo>,
+) -> io::Result<()> {
+    if let Some(chip) = cable.and_then(|c| c.emarker_chip_vendor) {
+        writeln!(w, "  {DIM}• {RESET}e-marker chip by {chip}")?;
+    }
     let yellow = r.warnings() > 0;
     let (color, reset) = if yellow { (YELLOW, RESET) } else { ("", "") };
     writeln!(
@@ -844,12 +862,15 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         }),
     );
     // Properties: array of [key, value] tuples — mirrors the D-Bus a(ss)
-    // wire shape so jq users can use the same key vocabulary.
+    // wire shape so jq users can use the same key vocabulary. The legacy
+    // cable trust keys give way to the graded `trust` object, as in the text
+    // views (Devices5 still carries them).
     obj.insert(
         "properties".into(),
         Value::Array(
             dev.properties
                 .iter()
+                .filter(|(k, _)| !graded_elsewhere(dev, k))
                 .map(|(k, v)| {
                     Value::Array(vec![Value::String(k.clone()), Value::String(v.clone())])
                 })
@@ -979,6 +1000,11 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
             "vendorId": hex_vidpid(c.vendor_id),
             "vendorName": c.vendor_name,
         });
+        if let Some(chip) = c.emarker_chip_vendor {
+            cab.as_object_mut()
+                .unwrap()
+                .insert("emarkerChipVendor".into(), Value::String(chip.into()));
+        }
         if let Some(s) = c.speed {
             cab.as_object_mut()
                 .unwrap()

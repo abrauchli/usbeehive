@@ -55,10 +55,6 @@
       [
         "cable_type",
         "passive"
-      ],
-      [
-        "cable.trust.zero_vid",
-        "true"
       ]
     ],
     "status": "Connected",
