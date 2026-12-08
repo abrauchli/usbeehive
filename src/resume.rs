@@ -75,24 +75,27 @@ impl ResumeDetector {
 
 /// Read `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)` now.
 ///
-/// A failed read yields `Duration::ZERO` for that clock, which can only ever
-/// read as "no suspend".
+/// `None` when either read fails or returns an out-of-range value. Callers
+/// skip [`ResumeDetector::observe`] then, so the next good sample compares
+/// with the last good one: a failed read never fakes a gap (a zero
+/// BOOTTIME followed by a real one would read as a suspend as long as the
+/// uptime).
 #[allow(unsafe_code)]
-pub fn sample() -> (Duration, Duration) {
-    fn read(clock: libc::clockid_t) -> Duration {
-        let mut ts = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
+pub fn sample() -> Option<(Duration, Duration)> {
+    fn read(clock: libc::clockid_t) -> Option<Duration> {
+        // SAFETY: `timespec` is plain old data, so all-zero bytes are a
+        // valid value; built this way because some libc targets add
+        // private padding fields a struct literal cannot name.
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
         // SAFETY: `ts` is a valid, writable local `timespec` and `clock` is
         // one of the two clock ids below, both known to the kernel.
         let r = unsafe { libc::clock_gettime(clock, &mut ts) };
         if r != 0 || ts.tv_sec < 0 || !(0..1_000_000_000).contains(&ts.tv_nsec) {
-            return Duration::ZERO;
+            return None;
         }
-        Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+        Some(Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
     }
-    (read(libc::CLOCK_BOOTTIME), read(libc::CLOCK_MONOTONIC))
+    Some((read(libc::CLOCK_BOOTTIME)?, read(libc::CLOCK_MONOTONIC)?))
 }
 
 #[cfg(test)]
@@ -150,7 +153,7 @@ mod tests {
 
     #[test]
     fn sample_reads_both_clocks() {
-        let (boot, mono) = sample();
+        let (boot, mono) = sample().expect("both clocks readable");
         assert!(boot > Duration::ZERO);
         assert!(mono > Duration::ZERO);
     }

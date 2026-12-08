@@ -39,8 +39,8 @@ pub struct State {
     /// (LIVE-02, D-13). [`crate::dbus::emit::plan_v6`] then reports every
     /// Devices6 `DevicesChanged` with `reason` `resume` and `notable`
     /// false. [`Self::refresh_at`] (and so every [`Self::refresh`]) sets it
-    /// from the clocks; tests may also set it directly. `false` from
-    /// [`Self::new`].
+    /// from the clocks, `false` when they cannot be read; tests may also set
+    /// it directly. `false` from [`Self::new`].
     pub resumed: bool,
     /// Suspend detection over the clock samples of successive refreshes.
     resume: ResumeDetector,
@@ -86,9 +86,20 @@ impl State {
     /// Samples `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` ([`crate::resume::sample`])
     /// and refreshes through [`Self::refresh_at`], so every refresher (the
     /// hot-plug loop, its timer, both `Refresh` methods) feeds suspend and
-    /// resume detection (D-13).
+    /// resume detection (D-13). When the clocks cannot be read, the refresh
+    /// counts as not resumed and the detector keeps its last good sample.
     pub fn refresh(&mut self) -> SnapshotDiff {
-        self.refresh_at(crate::resume::sample())
+        self.refresh_sampled(crate::resume::sample())
+    }
+
+    /// [`Self::refresh_at`] with `clocks`, or, when the sample failed
+    /// (`None`), a refresh that skips the [`ResumeDetector`] and is not
+    /// resumed.
+    fn refresh_sampled(&mut self, clocks: Option<(Duration, Duration)>) -> SnapshotDiff {
+        match clocks {
+            Some(clocks) => self.refresh_at(clocks),
+            None => self.refresh_resumed(false),
+        }
     }
 
     /// [`Self::refresh`] at the given clock sample: `clocks` is
@@ -103,7 +114,13 @@ impl State {
     /// Only [`Self::refresh`] feeds it real clocks; tests pass synthetic
     /// ones.
     pub fn refresh_at(&mut self, clocks: (Duration, Duration)) -> SnapshotDiff {
-        self.resumed = self.resume.observe(clocks.0, clocks.1);
+        let resumed = self.resume.observe(clocks.0, clocks.1);
+        self.refresh_resumed(resumed)
+    }
+
+    /// Refresh with [`Self::resumed`] set to `resumed`.
+    fn refresh_resumed(&mut self, resumed: bool) -> SnapshotDiff {
+        self.resumed = resumed;
         self.manager.refresh_with_resume(self.resumed);
         let diff = self.manager.snapshot().diff(&self.previous);
         self.prior = std::mem::replace(&mut self.previous, self.manager.snapshot().clone());
@@ -237,6 +254,26 @@ mod tests {
             state.refresh_at(at(boot, mono));
             assert_eq!(state.resumed, resumed, "at ({boot}, {mono})");
         }
+    }
+
+    /// IN-02: a failed clock read used to yield a zero BOOTTIME, and the
+    /// next good sample then read the whole uptime as a suspend.
+    #[test]
+    fn a_failed_clock_sample_never_reads_as_resume() {
+        let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
+        let at =
+            |boot: f64, mono: f64| (Duration::from_secs_f64(boot), Duration::from_secs_f64(mono));
+        let mut state = State::new(DeviceManager::with_sysfs(sysfs));
+        state.refresh_at(at(1000.0, 1000.0));
+        state.refresh_sampled(None);
+        assert!(!state.resumed);
+        state.refresh_at(at(1001.5, 1001.5));
+        assert!(!state.resumed);
+        // A suspend across the failed sample is still seen at the next good
+        // one, measured from the last good one.
+        state.refresh_sampled(None);
+        state.refresh_at(at(1063.0, 1003.0));
+        assert!(state.resumed);
     }
 
     #[test]
