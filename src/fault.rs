@@ -44,8 +44,10 @@
 //! # Re-enumeration rules
 //!
 //! - Counted per Type-C partner connection, only for USB devices in the
-//!   partner's tree (the device's tree top, `bus_port` up to the first `.`,
-//!   equals the partner's `usb_name`). USB-A devices never count.
+//!   partner's trees: the partner's `usb_name` and everything below it,
+//!   plus the same for its companion twin on the other bus (the kernel links
+//!   only one half of a USB 3 partner, and a partner may sit behind an
+//!   internal hub, `2-2.1`). USB-A devices never count.
 //! - One count when a device already seen comes back with a new
 //!   `(bus_num, dev_num)` and the same `vid:pid`; a different `vid:pid` is a
 //!   user swapping devices, not a fault. A device absent for a refresh keeps
@@ -156,9 +158,12 @@ fn is_bus_port(s: &str) -> bool {
     }
 }
 
-/// Tree top of a location: `bus_port` up to the first `.`.
-fn tree_top(bus_port: &str) -> &str {
-    bus_port.split('.').next().unwrap_or(bus_port)
+/// `bus_port` is `top` or a device below it (`2-1.4` is below `2-1`, `2-10`
+/// and `2-1` are not below each other).
+fn in_tree(bus_port: &str, top: &str) -> bool {
+    bus_port
+        .strip_prefix(top)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 /// Over-current bookkeeping for one location: one connection, created when
@@ -212,12 +217,43 @@ impl OcState {
 /// Re-enumeration bookkeeping for one Type-C partner connection.
 #[derive(Debug, Default)]
 struct Session {
-    /// The partner's `usb_name`: the tree top of the devices it carries.
+    /// The partner's `usb_name`: the USB device the kernel linked to it.
     usb_name: String,
+    /// The tops of the trees the partner carries: `usb_name` and its
+    /// companion twin on the other bus (a USB 3 partner is a USB 2 and a
+    /// SuperSpeed device, and the kernel links either one as `usb_name`).
+    /// Kept for the whole connection, so a twin absent for an observation
+    /// still covers its tree.
+    tops: BTreeSet<String>,
     /// `bus_port` to `(bus_num, dev_num, vendor_id, product_id)` last seen.
     seen: BTreeMap<String, (u32, u32, u16, u16)>,
     /// Re-enumerations counted per `bus_port`.
     counts: BTreeMap<String, u32>,
+}
+
+impl Session {
+    /// `bus_port` sits in one of the partner's trees.
+    fn covers(&self, bus_port: &str) -> bool {
+        self.tops.iter().any(|top| in_tree(bus_port, top))
+    }
+}
+
+/// The companion twins of the device at `usb_name`: the present devices on
+/// the other bus whose hub port is peer-linked with its own
+/// (`port_peer_id` / `port_id`, in either direction).
+fn twins<'a>(usb_name: &str, present: &BTreeMap<&'a str, &UsbDevice>) -> Vec<&'a str> {
+    let Some(dev) = present.get(usb_name) else {
+        return Vec::new();
+    };
+    present
+        .iter()
+        .filter(|(loc, d)| {
+            **loc != usb_name
+                && ((!dev.port_peer_id.is_empty() && d.port_id == dev.port_peer_id)
+                    || (!dev.port_id.is_empty() && d.port_peer_id == dev.port_id))
+        })
+        .map(|(loc, _)| *loc)
+        .collect()
 }
 
 /// Per-location fault bookkeeping between refreshes.
@@ -391,15 +427,16 @@ impl FaultTracker {
                 *session = Session::default();
             }
             session.usb_name = (*usb_name).to_string();
+            if !usb_name.is_empty() {
+                session.tops.insert((*usb_name).to_string());
+                for twin in twins(usb_name, present) {
+                    session.tops.insert(twin.to_string());
+                }
+            }
         }
 
         for (loc, dev) in present {
-            let top = tree_top(loc);
-            let Some(session) = self
-                .sessions
-                .values_mut()
-                .find(|s| !s.usb_name.is_empty() && s.usb_name == top)
-            else {
+            let Some(session) = self.sessions.values_mut().find(|s| s.covers(loc)) else {
                 continue;
             };
             let now = (dev.bus_num, dev.dev_num, dev.vendor_id, dev.product_id);
@@ -450,11 +487,10 @@ impl FaultTracker {
             }
             _ => dev.over_current_count.map(|_| 0),
         };
-        let top = tree_top(&dev.bus_port);
         let reenumeration_count = self
             .sessions
             .values()
-            .find(|session| !session.usb_name.is_empty() && session.usb_name == top)
+            .find(|session| session.covers(&dev.bus_port))
             .and_then(|session| session.counts.get(&dev.bus_port).copied())
             .unwrap_or(0);
         Some(FaultHint {
@@ -1036,7 +1072,8 @@ mod tests {
     fn a_device_outside_the_partner_tree_never_counts() {
         let mut t = FaultTracker::default();
         let p = || Some(port0(Some("2-1")));
-        // `1-1` is a USB-A port (or the dock's USB 2 half): not the partner's tree.
+        // `1-1` is a USB-A port (not peer-linked to the partner's device):
+        // not the partner's tree.
         obs(&mut t, p(), &[at("1-1", 3, 0x0bda)], false, "1-1");
         assert_eq!(
             obs(&mut t, p(), &[at("1-1", 4, 0x0bda)], false, "1-1"),
@@ -1049,6 +1086,71 @@ mod tests {
             obs(&mut t, None, &[at("2-1", 4, 0x0bda)], false, "2-1").0,
             Some(0)
         );
+    }
+
+    /// [`at`] on hub port `port_id`, peer-linked with `peer`.
+    fn at_port(bus_port: &str, dev_num: u32, vid: u16, port_id: &str, peer: &str) -> UsbDevice {
+        UsbDevice {
+            port_id: port_id.into(),
+            port_peer_id: peer.into(),
+            ..at(bus_port, dev_num, vid)
+        }
+    }
+
+    /// WR-03 (1): the kernel links a USB 3 partner to one half, often the
+    /// USB 2 hub; the SuperSpeed tree, found through the companion link,
+    /// counts too.
+    #[test]
+    fn both_halves_of_a_usb3_partner_count() {
+        let p = || Some(port0(Some("1-1")));
+        let dock = |lan: u32, receiver: u32| {
+            [
+                at_port("1-1", 2, 0x2109, "usb1-port1", "usb2-port1"),
+                at_port("2-1", 2, 0x2109, "usb2-port1", "usb1-port1"),
+                at_port("2-1.1", lan, 0x0bda, "2-1-port1", ""),
+                at_port("1-1.2", receiver, 0x046d, "1-1-port2", ""),
+            ]
+        };
+        let mut t = FaultTracker::default();
+        obs(&mut t, p(), &dock(3, 3), false, "2-1.1");
+        obs(&mut t, p(), &dock(3, 3), false, "2-1.1");
+        assert_eq!(obs(&mut t, p(), &dock(4, 3), false, "2-1.1").0, Some(1));
+        assert_eq!(obs(&mut t, p(), &dock(4, 4), false, "1-1.2").0, Some(1));
+        // The SuperSpeed hub was the one the kernel linked: the same.
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        obs(&mut t, p(), &dock(3, 3), false, "1-1.2");
+        assert_eq!(obs(&mut t, p(), &dock(3, 4), false, "1-1.2").0, Some(1));
+    }
+
+    /// WR-03 (2): a partner behind an internal hub (`usb_name` `1-3.2`)
+    /// used to match no location at all.
+    #[test]
+    fn a_partner_behind_an_internal_hub_counts_its_own_tree_only() {
+        let p = || Some(port0(Some("1-3.2")));
+        let tree = |child: u32, webcam: u32| {
+            [
+                at("1-3", 2, 0x8087),
+                at("1-3.1", webcam, 0x04f2),
+                at("1-3.2", 4, 0x2109),
+                at("1-3.2.1", child, 0x0bda),
+            ]
+        };
+        let mut t = FaultTracker::default();
+        obs(&mut t, p(), &tree(5, 3), false, "1-3.2.1");
+        obs(&mut t, p(), &tree(5, 3), false, "1-3.2.1");
+        assert_eq!(obs(&mut t, p(), &tree(6, 3), false, "1-3.2.1").0, Some(1));
+        // The internal hub's webcam is not the partner's.
+        assert_eq!(obs(&mut t, p(), &tree(6, 7), false, "1-3.1").0, Some(0));
+    }
+
+    #[test]
+    fn in_tree_needs_a_whole_chain_segment() {
+        assert!(in_tree("2-1", "2-1"));
+        assert!(in_tree("2-1.4.2", "2-1"));
+        assert!(!in_tree("2-10", "2-1"));
+        assert!(!in_tree("2-1", "2-1.4"));
+        assert!(!in_tree("12-1", "2-1"));
     }
 
     #[test]
