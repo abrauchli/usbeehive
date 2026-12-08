@@ -2,14 +2,16 @@
 //!
 //! A fault hint is evidence that a connection misbehaved *during this
 //! session*, which a single snapshot cannot show: a hub port's lifetime
-//! over-current counter rose since the device was first seen. [`FaultTracker`]
-//! keeps the per-location baselines between refreshes and turns them into one
-//! [`FaultHint`] per entry.
+//! over-current counter rose since the device was first seen, or a device
+//! behind an attached Type-C partner came back with a new device number.
+//! [`FaultTracker`] keeps the bookkeeping between refreshes and turns it into
+//! one [`FaultHint`] per entry.
 //!
-//! The module is pure: it reads only the [`DeviceSummary`] slices it is
-//! handed and does no I/O. The tracker runs only where `DeviceManager` fault
-//! tracking is enabled (the daemon), so the one-shot CLI never shows a hint.
-//! How a hint is worded lives in the `fault` verdict producer, not here.
+//! The module is pure: it reads only the [`DeviceSummary`] slices and the
+//! [`OverCurrentNote`]s it is handed and does no I/O. The tracker runs only
+//! where `DeviceManager` fault tracking is enabled (the daemon), so the
+//! one-shot CLI never shows a hint. How a hint is worded lives in the `fault`
+//! verdict producer, not here.
 //!
 //! # Over-current rules
 //!
@@ -20,25 +22,123 @@
 //! - The first observation only primes baselines and raises nothing.
 //! - A rising counter adds its rise; a falling one (a wrap or a hub reset)
 //!   rebases and keeps what was already counted, so it never raises.
+//! - An `OVER_CURRENT_*` uevent ([`OverCurrentNote`]) moves through the same
+//!   baseline as the sysfs counter, so the two together count each event
+//!   once (the effective count is the max of both, never the sum). A note
+//!   for a location with no baseline counts one event.
 //! - A different `vid:pid` at a location starts a new connection there.
 //! - A location is forgotten once its parent hub entry leaves the snapshot;
 //!   root-port locations (parent `usbN`, which has no entry) keep their state.
+//!
+//! # Re-enumeration rules
+//!
+//! - Counted per Type-C partner connection, only for USB devices in the
+//!   partner's tree (the device's tree top, `bus_port` up to the first `.`,
+//!   equals the partner's `usb_name`). USB-A devices never count.
+//! - One count when a device already seen comes back with a new
+//!   `(bus_num, dev_num)` and the same `vid:pid`; a different `vid:pid` is a
+//!   user swapping devices, not a fault. A device absent for a refresh keeps
+//!   its record, so its return still counts.
+//! - A partner detach or (re)attach starts a new connection: counts reset.
+//!
+//! # Resume
+//!
+//! An observation inside the resume window (`resumed`) counts nothing: it
+//! rebases every counter baseline, drops pending notes and forgets the
+//! records of absent devices, but keeps every count already made, so a raised
+//! hint never disappears because of a rebase.
 
 use std::collections::BTreeMap;
 
 use crate::summary::DeviceSummary;
+use crate::usb::UsbDevice;
 
 /// Fault evidence for one entry, counted since its connection was first seen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FaultHint {
     /// Over-current events reported by the hub port since the connection was
     /// first seen (0 included). `None` when the port has no readable
-    /// over-current counter and nothing was counted at its location.
+    /// over-current counter and nothing was counted at its location. Always
+    /// `None` on a Type-C port entry.
     pub over_current_count: Option<u32>,
     /// Re-enumerations since the connection was first seen: the same device
     /// came back with a new device number while its Type-C partner stayed
-    /// attached.
+    /// attached. On a Type-C port entry, the sum over its partner's tree.
     pub reenumeration_count: u32,
+}
+
+/// The most distinct locations [`FaultTracker::note`] queues between two
+/// observations. Notes for a queued location still coalesce; a note for a
+/// new location beyond the cap is dropped.
+pub const MAX_PENDING_NOTES: usize = 256;
+
+/// One `OVER_CURRENT_PORT` / `OVER_CURRENT_COUNT` uevent, mapped to the
+/// location of the device on that port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverCurrentNote {
+    /// Location (`bus_port`) of the device on the port that reported
+    /// over-current, e.g. `"1-2"` for port `usb1-port2`.
+    pub bus_port: String,
+    /// The port's lifetime over-current counter at the time of the event (the
+    /// same figure as the sysfs `over_current_count`), not a delta.
+    pub count: u32,
+}
+
+impl OverCurrentNote {
+    /// Parse the two uevent properties: `port` is `OVER_CURRENT_PORT`, a
+    /// kobject path whose basename is the port (`usb1-port2`), `count` is
+    /// `OVER_CURRENT_COUNT`, 1 to 10 ASCII digits within `u32`. Anything
+    /// else (signs, whitespace, overflow, a malformed port name) is `None`.
+    pub fn from_uevent(port: &str, count: &str) -> Option<Self> {
+        let bus_port = port_name_to_bus_port(port)?;
+        if count.len() > 10 || !is_digits(count) {
+            return None;
+        }
+        let count = count.parse().ok()?;
+        Some(OverCurrentNote { bus_port, count })
+    }
+}
+
+/// Map a hub-port name (or a path ending in one) to the location of the
+/// device plugged into it.
+///
+/// The kernel names ports `"%s-port%d"` after the hub's device name:
+/// `usb1-port2` is root port 2 of bus 1 (device `1-2`), `1-1-port3` is port 3
+/// of hub `1-1` (device `1-1.3`), `1-1.2-port3` gives `1-1.2.3`. The port
+/// number must be 1 to 10 ASCII digits and non-zero; anything else is `None`.
+pub fn port_name_to_bus_port(path_or_name: &str) -> Option<String> {
+    let name = path_or_name.rsplit('/').next()?;
+    let (hub, port) = name.rsplit_once("-port")?;
+    if port.len() > 10 || !is_digits(port) {
+        return None;
+    }
+    let port: u32 = port.parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    if let Some(bus) = hub.strip_prefix("usb") {
+        return is_digits(bus).then(|| format!("{bus}-{port}"));
+    }
+    is_bus_port(hub).then(|| format!("{hub}.{port}"))
+}
+
+/// One or more ASCII digits.
+fn is_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A non-root USB device name: `<digits>-<digits>` with optional
+/// `.<digits>` groups.
+fn is_bus_port(s: &str) -> bool {
+    match s.split_once('-') {
+        Some((bus, chain)) => is_digits(bus) && chain.split('.').all(is_digits),
+        None => false,
+    }
+}
+
+/// Tree top of a location: `bus_port` up to the first `.`.
+fn tree_top(bus_port: &str) -> &str {
+    bus_port.split('.').next().unwrap_or(bus_port)
 }
 
 /// Over-current bookkeeping for one location.
@@ -66,41 +166,90 @@ impl OcState {
     }
 }
 
+/// Re-enumeration bookkeeping for one Type-C partner connection.
+#[derive(Debug, Default)]
+struct Session {
+    /// The partner's `usb_name`: the tree top of the devices it carries.
+    usb_name: String,
+    /// `bus_port` to `(bus_num, dev_num, vendor_id, product_id)` last seen.
+    seen: BTreeMap<String, (u32, u32, u16, u16)>,
+    /// Re-enumerations counted per `bus_port`.
+    counts: BTreeMap<String, u32>,
+}
+
 /// Per-location fault bookkeeping between refreshes.
 ///
-/// Feed it every refreshed snapshot with [`FaultTracker::observe`], then read
-/// hints with [`FaultTracker::hint`] or fill them in with
-/// [`FaultTracker::apply`].
+/// Feed it every refreshed snapshot with [`FaultTracker::observe`] (queue
+/// uevent notes with [`FaultTracker::note`] before), then read hints with
+/// [`FaultTracker::hint`] or fill them in with [`FaultTracker::apply`]. See
+/// the [module docs](self) for the counting rules.
 #[derive(Debug, Default)]
 pub struct FaultTracker {
     /// `false` until the first [`FaultTracker::observe`] returned.
     primed: bool,
     /// Over-current state by location (`bus_port`).
     over_current: BTreeMap<String, OcState>,
+    /// Pending uevent notes: location to the highest count seen.
+    notes: BTreeMap<String, u32>,
+    /// Re-enumeration sessions by Type-C `port_name`.
+    sessions: BTreeMap<String, Session>,
 }
 
 impl FaultTracker {
+    /// Queue one over-current uevent for the next [`FaultTracker::observe`].
+    ///
+    /// Notes coalesce per location to the highest count; at most
+    /// [`MAX_PENDING_NOTES`] distinct locations are queued.
+    pub fn note(&mut self, note: OverCurrentNote) {
+        if let Some(c) = self.notes.get_mut(&note.bus_port) {
+            *c = (*c).max(note.count);
+        } else if self.notes.len() < MAX_PENDING_NOTES {
+            self.notes.insert(note.bus_port, note.count);
+        }
+    }
+
     /// Fold one refreshed snapshot into the tracker.
     ///
     /// `resumed` is `true` for a refresh inside the resume window: like the
-    /// first observation it only rebases baselines and counts nothing, but
-    /// it keeps every count already made.
+    /// first observation it only rebases and counts nothing (pending notes
+    /// are dropped unapplied), but it keeps every count already made.
     pub fn observe(&mut self, summaries: &[DeviceSummary], resumed: bool) {
         let rebase_only = !self.primed || resumed;
-        let present: BTreeMap<&str, &crate::usb::UsbDevice> = summaries
+        let present: BTreeMap<&str, &UsbDevice> = summaries
             .iter()
+            .filter(|s| s.typec_port.is_none())
             .filter_map(|s| s.usb_device.as_ref())
             .map(|d| (d.bus_port.as_str(), d))
             .collect();
 
+        self.observe_over_current(&present, rebase_only);
+        self.observe_sessions(summaries, &present, rebase_only, resumed);
+        self.primed = true;
+    }
+
+    fn observe_over_current(&mut self, present: &BTreeMap<&str, &UsbDevice>, rebase_only: bool) {
         // (a) A different device at a known location is a new connection.
-        for (loc, dev) in &present {
+        for (loc, dev) in present {
             if let Some(st) = self.over_current.get_mut(*loc) {
                 let now = (dev.vendor_id, dev.product_id);
                 if st.vid_pid.is_some_and(|v| v != now) {
                     *st = OcState::default();
                 }
                 st.vid_pid = Some(now);
+            }
+        }
+
+        // Uevent notes move through the same baseline as the counter, so a
+        // note and the sysfs reading of the same event count it once. With
+        // no baseline, a note counts one event.
+        let notes = std::mem::take(&mut self.notes);
+        if !rebase_only {
+            for (loc, count) in notes {
+                let st = self.over_current.entry(loc).or_default();
+                if st.baseline.is_none() {
+                    st.baseline = Some(count.saturating_sub(1));
+                }
+                st.reading(count);
             }
         }
 
@@ -111,7 +260,7 @@ impl FaultTracker {
                 st.baseline = present.get(loc.as_str()).and_then(|d| d.over_current_count);
             }
         }
-        for (loc, dev) in &present {
+        for (loc, dev) in present {
             let Some(count) = dev.over_current_count else {
                 continue;
             };
@@ -126,18 +275,88 @@ impl FaultTracker {
 
         // (d) Forget locations whose parent hub entry is gone.
         self.over_current
-            .retain(|loc, _| parent_hub_present(loc, &present));
-
-        self.primed = true;
+            .retain(|loc, _| parent_hub_present(loc, present));
     }
 
-    /// The fault hint for one entry, or `None` for an entry that carries no
-    /// fault bookkeeping.
-    pub fn hint(&self, s: &DeviceSummary) -> Option<FaultHint> {
-        let dev = s.usb_device.as_ref()?;
-        if s.typec_port.is_some() {
-            return None;
+    fn observe_sessions(
+        &mut self,
+        summaries: &[DeviceSummary],
+        present: &BTreeMap<&str, &UsbDevice>,
+        rebase_only: bool,
+        resumed: bool,
+    ) {
+        // Type-C ports with a partner, by port name, with the partner's
+        // `usb_name`. A port without one (or gone) ends its session.
+        let partners: BTreeMap<&str, &str> = summaries
+            .iter()
+            .filter_map(|s| s.typec_port.as_ref())
+            .filter_map(|p| {
+                p.partner
+                    .as_ref()
+                    .map(|partner| (p.port_name.as_str(), partner.usb_name.as_str()))
+            })
+            .collect();
+        self.sessions
+            .retain(|name, _| partners.contains_key(name.as_str()));
+        for (name, usb_name) in &partners {
+            let session = self.sessions.entry((*name).to_string()).or_default();
+            if !session.usb_name.is_empty() && session.usb_name != *usb_name {
+                // A different partner tree on the same port: a new connection.
+                *session = Session::default();
+            }
+            session.usb_name = (*usb_name).to_string();
         }
+
+        for (loc, dev) in present {
+            let top = tree_top(loc);
+            let Some(session) = self
+                .sessions
+                .values_mut()
+                .find(|s| !s.usb_name.is_empty() && s.usb_name == top)
+            else {
+                continue;
+            };
+            let now = (dev.bus_num, dev.dev_num, dev.vendor_id, dev.product_id);
+            let prev = session.seen.insert((*loc).to_string(), now);
+            let renumbered = prev.is_some_and(|p| (p.0, p.1) != (now.0, now.1));
+            let same_device = prev.is_some_and(|p| (p.2, p.3) == (now.2, now.3));
+            if renumbered && same_device && !rebase_only {
+                let c = session.counts.entry((*loc).to_string()).or_default();
+                *c = c.saturating_add(1);
+            }
+        }
+
+        if resumed {
+            // A device that returns after the resume window primes afresh.
+            for session in self.sessions.values_mut() {
+                session
+                    .seen
+                    .retain(|loc, _| present.contains_key(loc.as_str()));
+            }
+        }
+    }
+
+    /// The fault hint for one entry: `Some` for every USB entry and for a
+    /// Type-C port entry with a partner, `None` for every other entry.
+    pub fn hint(&self, s: &DeviceSummary) -> Option<FaultHint> {
+        if let Some(port) = &s.typec_port {
+            port.partner.as_ref()?;
+            let reenumeration_count = self
+                .sessions
+                .get(&port.port_name)
+                .map(|session| {
+                    session
+                        .counts
+                        .values()
+                        .fold(0u32, |a, c| a.saturating_add(*c))
+                })
+                .unwrap_or(0);
+            return Some(FaultHint {
+                over_current_count: None,
+                reenumeration_count,
+            });
+        }
+        let dev = s.usb_device.as_ref()?;
         let st = self.over_current.get(&dev.bus_port);
         let over_current_count = match st {
             Some(st) if dev.over_current_count.is_some() || st.accumulated > 0 => {
@@ -145,15 +364,30 @@ impl FaultTracker {
             }
             _ => dev.over_current_count.map(|_| 0),
         };
+        let top = tree_top(&dev.bus_port);
+        let reenumeration_count = self
+            .sessions
+            .values()
+            .find(|session| !session.usb_name.is_empty() && session.usb_name == top)
+            .and_then(|session| session.counts.get(&dev.bus_port).copied())
+            .unwrap_or(0);
         Some(FaultHint {
             over_current_count,
-            reenumeration_count: 0,
+            reenumeration_count,
         })
+    }
+
+    /// Set [`DeviceSummary::fault`] on every summary from
+    /// [`FaultTracker::hint`].
+    pub fn apply(&self, summaries: &mut [DeviceSummary]) {
+        for s in summaries.iter_mut() {
+            s.fault = self.hint(s);
+        }
     }
 }
 
 /// `true` when `loc` hangs off a root port, or its parent hub is present.
-fn parent_hub_present(loc: &str, present: &BTreeMap<&str, &crate::usb::UsbDevice>) -> bool {
+fn parent_hub_present(loc: &str, present: &BTreeMap<&str, &UsbDevice>) -> bool {
     match loc.rsplit_once('.') {
         Some((parent, _)) => present.contains_key(parent),
         // `B-P` hangs off root hub `usbB`, which has no summary entry.
@@ -164,7 +398,6 @@ fn parent_hub_present(loc: &str, present: &BTreeMap<&str, &crate::usb::UsbDevice
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usb::UsbDevice;
 
     fn dev(bus_port: &str, vid: u16, pid: u16, oc: Option<u32>) -> UsbDevice {
         UsbDevice {
@@ -371,5 +604,355 @@ mod tests {
                 reenumeration_count: 0
             })
         );
+    }
+
+    // ---- Port names and uevent notes ------------------------------------
+
+    #[test]
+    fn port_names_map_to_the_device_location() {
+        let ok = |s: &str| port_name_to_bus_port(s);
+        assert_eq!(ok("usb1-port2").as_deref(), Some("1-2"));
+        assert_eq!(ok("1-1-port3").as_deref(), Some("1-1.3"));
+        assert_eq!(ok("1-1.2-port3").as_deref(), Some("1-1.2.3"));
+        assert_eq!(
+            ok("/devices/pci0000:00/0000:00:14.0/usb1/1-0:1.0/usb1-port2").as_deref(),
+            Some("1-2")
+        );
+        assert_eq!(ok("usb12-port10").as_deref(), Some("12-10"));
+        for bad in [
+            "usb-port1",
+            "usb1-port",
+            "usb1-port0x1",
+            "1-1-port+3",
+            "foo-port1",
+            "1--1-port2",
+            "",
+            "usb1-port0",
+            "usb1-port 1",
+            "usb1-port12345678901",
+            "1-1.-port2",
+            "1.1-port2",
+            "-1-port2",
+            "/devices/usb1/",
+        ] {
+            assert_eq!(ok(bad), None, "{bad:?} must not map");
+        }
+    }
+
+    #[test]
+    fn uevent_counts_are_strict_u32_digits() {
+        for bad in ["+3", " 3", "-1", "4294967296", "", "3 ", "0x3"] {
+            assert_eq!(
+                OverCurrentNote::from_uevent("usb1-port1", bad),
+                None,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            OverCurrentNote::from_uevent("/devices/x/usb1/1-0:1.0/usb1-port1", "3"),
+            Some(OverCurrentNote {
+                bus_port: "1-1".into(),
+                count: 3
+            })
+        );
+        assert_eq!(OverCurrentNote::from_uevent("bogus", "3"), None);
+    }
+
+    fn note(bus_port: &str, count: u32) -> OverCurrentNote {
+        OverCurrentNote {
+            bus_port: bus_port.into(),
+            count,
+        }
+    }
+
+    #[test]
+    fn a_note_for_an_unseen_location_counts_one_event() {
+        let mut t = FaultTracker::default();
+        let h = hub("1-1");
+        step(&mut t, std::slice::from_ref(&h), false, "1-1");
+        t.note(note("1-1.3", 7));
+        // The device is back on the port, without a readable counter.
+        assert_eq!(
+            step(&mut t, &[h, dev("1-1.3", 1, 1, None)], false, "1-1.3"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_note_and_the_sysfs_counter_count_once() {
+        let mut t = FaultTracker::default();
+        step(&mut t, &[dev("1-1", 1, 1, Some(2))], false, "1-1");
+        t.note(note("1-1", 3));
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(3))], false, "1-1"),
+            Some(1)
+        );
+        // Coalesced to the highest count per location.
+        t.note(note("1-1", 5));
+        t.note(note("1-1", 4));
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(5))], false, "1-1"),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn notes_are_dropped_on_the_first_and_on_a_resumed_observe() {
+        let mut t = FaultTracker::default();
+        t.note(note("1-1", 4));
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(4))], false, "1-1"),
+            Some(0)
+        );
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(4))], false, "1-1"),
+            Some(0)
+        );
+        t.note(note("1-1", 6));
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(6))], true, "1-1"),
+            Some(0)
+        );
+        assert_eq!(
+            step(&mut t, &[dev("1-1", 1, 1, Some(6))], false, "1-1"),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn the_note_queue_is_capped_per_location() {
+        let mut t = FaultTracker::default();
+        // Prime `1-1` at 0 so the coalesced note's full rise shows.
+        step(&mut t, &[dev("1-1", 1, 1, Some(0))], false, "1-1");
+        for port in 1..=MAX_PENDING_NOTES {
+            t.note(note(&format!("1-{port}"), 1));
+        }
+        let over = format!("1-{}", MAX_PENDING_NOTES + 1);
+        t.note(note(&over, 1));
+        // A queued location still coalesces past the cap.
+        t.note(note("1-1", 2));
+        let devs = [dev("1-1", 1, 1, None), dev(&over, 1, 1, None)];
+        t.observe(&summaries(&devs), false);
+        assert_eq!(oc_of(&t, &devs, "1-1"), Some(2));
+        assert_eq!(oc_of(&t, &devs, &over), None);
+    }
+
+    // ---- Re-enumerations under an attached Type-C partner -------------------
+
+    use crate::typec::{TypeCPartner, TypeCPort};
+
+    fn port0(usb_name: Option<&str>) -> TypeCPort {
+        TypeCPort {
+            port_name: "port0".into(),
+            port_number: 0,
+            partner: usb_name.map(|u| TypeCPartner {
+                usb_name: u.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn at(bus_port: &str, dev_num: u32, vid: u16) -> UsbDevice {
+        UsbDevice {
+            dev_num,
+            ..dev(bus_port, vid, 1, None)
+        }
+    }
+
+    fn snap(port: Option<TypeCPort>, devs: &[UsbDevice]) -> Vec<DeviceSummary> {
+        port.iter()
+            .map(|p| DeviceSummary::from_typec_port(p, None, None, None))
+            .chain(devs.iter().map(DeviceSummary::from_usb_device))
+            .collect()
+    }
+
+    fn reenum(t: &FaultTracker, snap: &[DeviceSummary], id: &str) -> Option<u32> {
+        snap.iter()
+            .find(|s| s.id() == id)
+            .and_then(|s| t.hint(s))
+            .map(|h| h.reenumeration_count)
+    }
+
+    /// Observe and return `(usb:<bus_port>, typec:port0)` re-enumeration counts.
+    fn obs(
+        t: &mut FaultTracker,
+        port: Option<TypeCPort>,
+        devs: &[UsbDevice],
+        resumed: bool,
+        bus_port: &str,
+    ) -> (Option<u32>, Option<u32>) {
+        let s = snap(port, devs);
+        t.observe(&s, resumed);
+        (
+            reenum(t, &s, &format!("usb:{bus_port}")),
+            reenum(t, &s, "typec:port0"),
+        )
+    }
+
+    #[test]
+    fn a_new_device_number_under_an_attached_partner_counts_once() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        let dock = |n| [at("2-1", 2, 0x2109), at("2-1.1", n, 0x0bda)];
+        assert_eq!(
+            obs(&mut t, p(), &dock(3), false, "2-1.1"),
+            (Some(0), Some(0))
+        );
+        assert_eq!(
+            obs(&mut t, p(), &dock(3), false, "2-1.1"),
+            (Some(0), Some(0))
+        );
+        assert_eq!(
+            obs(&mut t, p(), &dock(4), false, "2-1.1"),
+            (Some(1), Some(1))
+        );
+        assert_eq!(reenum(&t, &snap(p(), &dock(4)), "usb:2-1"), Some(0));
+    }
+
+    #[test]
+    fn a_different_device_at_the_location_is_not_a_reenumeration() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        obs(&mut t, p(), &[at("2-1.1", 3, 0x0bda)], false, "2-1.1");
+        assert_eq!(
+            obs(&mut t, p(), &[at("2-1.1", 4, 0x0781)], false, "2-1.1"),
+            (Some(0), Some(0))
+        );
+    }
+
+    #[test]
+    fn a_device_outside_the_partner_tree_never_counts() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        // `1-1` is a USB-A port (or the dock's USB 2 half): not the partner's tree.
+        obs(&mut t, p(), &[at("1-1", 3, 0x0bda)], false, "1-1");
+        assert_eq!(
+            obs(&mut t, p(), &[at("1-1", 4, 0x0bda)], false, "1-1"),
+            (Some(0), Some(0))
+        );
+        // No Type-C port at all.
+        let mut t = FaultTracker::default();
+        obs(&mut t, None, &[at("2-1", 3, 0x0bda)], false, "2-1");
+        assert_eq!(
+            obs(&mut t, None, &[at("2-1", 4, 0x0bda)], false, "2-1").0,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_partner_detach_and_reattach_resets_the_counts() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        obs(&mut t, p(), &[at("2-1", 3, 0x2109)], false, "2-1");
+        assert_eq!(
+            obs(&mut t, p(), &[at("2-1", 4, 0x2109)], false, "2-1"),
+            (Some(1), Some(1))
+        );
+        // Detached: the port has no partner and the dock is gone.
+        assert_eq!(
+            obs(&mut t, Some(port0(None)), &[], false, "2-1"),
+            (None, None)
+        );
+        // Re-attached with a new device number: a fresh connection.
+        assert_eq!(
+            obs(&mut t, p(), &[at("2-1", 5, 0x2109)], false, "2-1"),
+            (Some(0), Some(0))
+        );
+    }
+
+    #[test]
+    fn a_device_absent_for_one_observe_counts_on_return() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        let hub = at("2-1", 2, 0x2109);
+        obs(
+            &mut t,
+            p(),
+            &[hub.clone(), at("2-1.1", 3, 0x0bda)],
+            false,
+            "2-1.1",
+        );
+        obs(&mut t, p(), std::slice::from_ref(&hub), false, "2-1.1");
+        assert_eq!(
+            obs(&mut t, p(), &[hub, at("2-1.1", 4, 0x0bda)], false, "2-1.1"),
+            (Some(1), Some(1))
+        );
+    }
+
+    #[test]
+    fn a_resumed_observe_counts_nothing_and_keeps_earlier_counts() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        let hub = at("2-1", 2, 0x2109);
+        obs(
+            &mut t,
+            p(),
+            &[hub.clone(), at("2-1.1", 3, 0x0bda)],
+            false,
+            "2-1.1",
+        );
+        assert_eq!(
+            obs(
+                &mut t,
+                p(),
+                &[hub.clone(), at("2-1.1", 4, 0x0bda)],
+                false,
+                "2-1.1"
+            ),
+            (Some(1), Some(1))
+        );
+        // Resume: a new device number counts nothing, the earlier count stays.
+        assert_eq!(
+            obs(
+                &mut t,
+                p(),
+                &[hub.clone(), at("2-1.1", 5, 0x0bda)],
+                true,
+                "2-1.1"
+            ),
+            (Some(1), Some(1))
+        );
+        // Resume while the device is away drops its record, so its return
+        // after the window primes afresh.
+        obs(&mut t, p(), std::slice::from_ref(&hub), true, "2-1.1");
+        assert_eq!(
+            obs(&mut t, p(), &[hub, at("2-1.1", 6, 0x0bda)], false, "2-1.1"),
+            (Some(1), Some(1))
+        );
+    }
+
+    #[test]
+    fn apply_fills_usb_entries_and_type_c_ports_with_a_partner() {
+        let mut t = FaultTracker::default();
+        let mut s = snap(Some(port0(Some("2-1"))), &[at("2-1", 2, 0x2109)]);
+        s.push(DeviceSummary::from_typec_port(
+            &TypeCPort {
+                port_name: "port1".into(),
+                port_number: 1,
+                ..Default::default()
+            },
+            None,
+            None,
+            None,
+        ));
+        t.observe(&s, false);
+        t.apply(&mut s);
+        let fault = |id: &str| s.iter().find(|x| x.id() == id).unwrap().fault;
+        assert_eq!(
+            fault("usb:2-1"),
+            Some(FaultHint {
+                over_current_count: None,
+                reenumeration_count: 0
+            })
+        );
+        assert_eq!(
+            fault("typec:port0"),
+            Some(FaultHint {
+                over_current_count: None,
+                reenumeration_count: 0
+            })
+        );
+        assert_eq!(fault("typec:port1"), None);
     }
 }

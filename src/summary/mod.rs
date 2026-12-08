@@ -238,6 +238,14 @@ pub struct DeviceSummary {
     pub power_delivery: Option<PowerDeliveryPort>,
     /// Decoded cable info attached to `typec_port`.
     pub cable: Option<CableInfo>,
+
+    /// Mid-session fault hint (LIVE-02): over-current events and
+    /// re-enumerations since the connection was first seen. Filled by
+    /// `DeviceManager` only when fault tracking is enabled (the daemon);
+    /// `None` in the one-shot CLI. Never serialized, so CLI JSON,
+    /// `SnapshotJson` and the goldens do not change.
+    #[serde(skip)]
+    pub fault: Option<crate::fault::FaultHint>,
 }
 
 impl DeviceSummary {
