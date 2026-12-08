@@ -1114,6 +1114,42 @@ fn a_pps_charger_topping_out_below_9v_keeps_the_vsafe5v_reading() {
     assert_eq!(active_pdo(&s), Some(0), "a 5.9 V APDO is not a higher PDO");
 }
 
+/// A weak 5 V charger without USB PD: the UCSI supply's 5 V × 0.1 A is the
+/// Type-C default-power placeholder, not a PD contract.
+#[test]
+fn a_non_pd_port_publishes_no_pd_contract() {
+    let root = TempRoot::new("lenovo-non-pd");
+    let r = root.path();
+    lenovo_ucsi_5v_default_power_discharging(r);
+    let s = port_summary(r);
+    assert!(
+        !s.properties.iter().any(|(k, _)| k == "pd_contract"),
+        "{:?}",
+        s.properties
+    );
+    assert_eq!(s.power.power_in_mw, 0);
+    assert_eq!(s.power.contract_mw, 0);
+    assert_eq!(s.status, usbeehive::summary::Status::Charging);
+}
+
+#[test]
+fn a_typec_1_5a_or_3_0a_port_reports_its_current_level() {
+    for (mode, mw) in [("1.5A", 7_500), ("3.0A", 15_000)] {
+        let root = TempRoot::new("lenovo-typec-current");
+        let r = root.path();
+        lenovo_ucsi_5v_default_power_discharging(r);
+        write_attr(&r.join("class/typec/port1"), "power_operation_mode", mode);
+        let s = port_summary(r);
+        assert_eq!(s.power.power_in_mw, mw, "{mode}");
+        assert_eq!(s.power.contract_mw, 0, "{mode}");
+        assert!(
+            !s.properties.iter().any(|(k, _)| k == "pd_contract"),
+            "{mode}: {:?}",
+            s.properties
+        );
+    }
+}
+
 #[test]
 fn lenovo_battery_charging_below_the_contract_keeps_the_27w_inference() {
     // 9 W into the battery fits a 27 W contract: nothing is impossible.
@@ -1797,6 +1833,33 @@ mod devices6 {
         ] {
             assert!(!src.contains_key(key), "{key} labeled: {src:?}");
         }
+    }
+
+    #[test]
+    fn a_non_pd_reading_publishes_no_contract() {
+        // No USB PD, no contract: not even an untrusted mark.
+        let root = TempRoot::new("bat-dbus6-non-pd");
+        lenovo_ucsi_5v_default_power_discharging(root.path());
+        let port = port_entry(root.path());
+        let p = power_section(&port);
+        for key in [
+            "requested_mw",
+            "contract_mv",
+            "requested_ma",
+            "contract_trusted",
+            "contract_mw",
+        ] {
+            assert!(!p.contains_key(key), "{key} published: {p:?}");
+        }
+        let typec: HashMap<String, OwnedValue> =
+            HashMap::try_from(port.sections["typec"].try_clone().unwrap()).unwrap();
+        assert_eq!(string(&typec["power_op_mode"]), "default");
+        assert_two_way(&port);
+        let src = sources_section(&port);
+        assert!(
+            !src.keys().any(|k| k.starts_with("power.")),
+            "power keys labeled: {src:?}"
+        );
     }
 
     #[test]

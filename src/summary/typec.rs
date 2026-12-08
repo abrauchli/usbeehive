@@ -215,6 +215,10 @@ impl DeviceSummary {
 
         let data = port.current_data_role();
         let power_role_str = port.current_power_role();
+        // A port without USB PD (`power_operation_mode` default, 1.5A or
+        // 3.0A) has no contract: its UCSI supply reads the Type-C current
+        // level, or a 100 mA placeholder at default power, never an RDO.
+        let typec_current = port.typec_current();
         if !data.is_empty() {
             s.properties.push(("data_role".into(), data));
         }
@@ -234,9 +238,9 @@ impl DeviceSummary {
                 .push(("usb_device".into(), format!("usb:{}", d.bus_port)));
         }
 
-        // Live PD contract — only when actually online.
+        // Live PD contract — only when actually online, and only with PD.
         if let Some(psy) = &s.typec_port.as_ref().unwrap().power_supply {
-            if psy.online {
+            if psy.online && typec_current.is_none() {
                 if let Some(c) = power_contract_string(psy) {
                     s.properties.push(("pd_contract".into(), c));
                 }
@@ -528,11 +532,12 @@ impl DeviceSummary {
         // 5V @ 3A into the port, where the only evidence is the online PSY.
         // That PSY reads non-zero only while the partner is actively sourcing
         // (i.e. we are the sink), so attribute it by the power role.
-        // A distrusted UCSI voltage makes this product unknown as well.
+        // A distrusted UCSI voltage makes this product unknown as well, and
+        // a port without USB PD has no RDO to read.
         let requested_mw = port
             .power_supply
             .as_ref()
-            .filter(|_| !ucsi_reading_distrusted)
+            .filter(|_| !ucsi_reading_distrusted && typec_current.is_none())
             .and_then(|psy| psy.negotiated_power_mw())
             .filter(|&mw| mw > 0)
             .map(|mw| mw as u32);
@@ -544,6 +549,7 @@ impl DeviceSummary {
         let requested_ma = port
             .power_supply
             .as_ref()
+            .filter(|_| typec_current.is_none())
             .and_then(|psy| psy.current_now_ua)
             .filter(|&ua| ua > 0)
             .map(|ua| (ua / 1000) as u32)
@@ -614,6 +620,18 @@ impl DeviceSummary {
                 requested_mw.unwrap_or(0),
                 requested_ma,
             );
+        }
+
+        // A port without USB PD sinking from an online UCSI supply: the
+        // Type-C current level is the only inbound figure (none at USB
+        // default power). The port still counts as a charger port for the
+        // battery rules.
+        if let Some(level) = typec_current {
+            let online = port.power_supply.as_ref().is_some_and(|p| p.online);
+            if online && !power_role_str.eq_ignore_ascii_case("source") && sink_power_mw == 0 {
+                sink_power_mw = level.power_mw().unwrap_or(0);
+                s.status = Status::Charging;
+            }
         }
 
         if power_role_str.eq_ignore_ascii_case("source") && sink_power_mw == 0 {
@@ -689,6 +707,21 @@ pub(crate) fn cable_identity(s: &DeviceSummary) -> Option<&crate::typec::TypeCId
         .filter(|id| !id.vdos.is_empty())
 }
 
+/// Whether the UCSI contract reading of a Type-C summary may be published:
+/// the single publish gate for the Devices6 `power` contract keys, their
+/// `sources` labels and the `charging` verdict's request facts.
+///
+/// `None` when the port runs without USB PD ([`TypeCPort::typec_current`]):
+/// there is no contract, so nothing contract-shaped is published, not even
+/// an untrusted mark. Otherwise `Some(true)` for a trusted reading and
+/// `Some(false)` for one [`distrusted_ucsi_reading`] rejects.
+pub(crate) fn ucsi_contract_trust(s: &DeviceSummary) -> Option<bool> {
+    if s.typec_port.as_ref()?.typec_current().is_some() {
+        return None;
+    }
+    Some(distrusted_ucsi_reading(s).is_none())
+}
+
 /// The (port number, UCSI voltage in mV) of a Type-C summary whose UCSI
 /// voltage reading was distrusted: the reading points at a source PDO, yet
 /// the summary carries no active PDO, because the battery charged faster
@@ -696,10 +729,9 @@ pub(crate) fn cable_identity(s: &DeviceSummary) -> Option<&crate::typec::TypeCId
 /// reading (5 V while the charger offers 9 V or more to a battery-powered
 /// sink). `None` for any other summary.
 ///
-/// The manager feeds these back through
-/// [`BuildContext::ucsi_distrusted`] on its next refresh, and the
-/// `charging` verdict leaves the distrusted request figures out of its
-/// facts.
+/// The latch feed only: the manager feeds these back through
+/// [`BuildContext::ucsi_distrusted`] on its next refresh. Publishing
+/// decisions go through [`ucsi_contract_trust`].
 pub(crate) fn distrusted_ucsi_reading(s: &DeviceSummary) -> Option<(i32, u32)> {
     let port = s.typec_port.as_ref()?;
     let psy = port.power_supply.as_ref().filter(|p| p.online)?;
@@ -744,6 +776,46 @@ mod tests {
             .inspect(|(_, v)| assert_eq!(v, "true"))
             .map(|(k, _)| k.clone())
             .collect()
+    }
+
+    /// A sinking port in `power_operation_mode` `mode` whose UCSI supply
+    /// reads 5 V × 0.1 A, without a PD node.
+    fn non_pd_port(mode: &str) -> DeviceSummary {
+        use crate::typec::TypeCPartner;
+        let port = TypeCPort {
+            port_number: 1,
+            power_role: "source [sink]".into(),
+            power_op_mode: mode.into(),
+            partner: Some(TypeCPartner::default()),
+            power_supply: Some(TypeCPowerSupply {
+                online: true,
+                voltage_now_uv: Some(5_000_000),
+                current_now_ua: Some(100_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        DeviceSummary::from_typec_port(&port, None, None, None)
+    }
+
+    #[test]
+    fn a_non_pd_port_has_no_contract_and_states_its_current_level() {
+        for (mode, mw) in [("default", 0), ("1.5A", 7_500), ("3.0A", 15_000)] {
+            let s = non_pd_port(mode);
+            assert!(
+                !s.properties.iter().any(|(k, _)| k == "pd_contract"),
+                "{mode}"
+            );
+            assert_eq!(s.power.power_in_mw, mw, "{mode}");
+            assert_eq!(s.power.contract_mw, 0, "{mode}");
+            assert_eq!(s.status, Status::Charging, "{mode}");
+            assert_eq!(ucsi_contract_trust(&s), None, "{mode}");
+        }
+        // With USB PD the same reading is a contract, and trusted.
+        let s = non_pd_port("usb_power_delivery");
+        assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
+        assert_eq!(s.power.power_in_mw, 500);
+        assert_eq!(ucsi_contract_trust(&s), Some(true));
     }
 
     #[test]

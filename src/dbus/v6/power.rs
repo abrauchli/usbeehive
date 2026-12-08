@@ -24,7 +24,11 @@ use crate::summary::{BuildContext, DeviceSummary, PowerRole};
 /// draws more than it allows, or an unconfirmed vSafe5V reading: 5 V while
 /// the charger offers 9 V or more to a battery-powered sink) publishes
 /// `contract_trusted` false and leaves the three keys out, so "omitted as
-/// untrusted" differs from "not known".
+/// untrusted" differs from "not known". A port without USB PD
+/// (`typec.power_op_mode` default, `typec_1_5a` or `typec_3_0a`) has no
+/// contract: it publishes neither the three keys nor `contract_trusted`.
+/// All of it goes through the one gate,
+/// `crate::summary::ucsi_contract_trust`.
 pub(super) fn power(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -37,7 +41,9 @@ pub(super) fn power(
         }
         let psy = port.power_supply.as_ref();
         // The same rule the `charging` verdict applies to its facts (D-11).
-        let trusted = crate::summary::distrusted_ucsi_reading(s).is_none();
+        // `None`: no PD contract at all.
+        let trust = crate::summary::ucsi_contract_trust(s);
+        let trusted = trust == Some(true);
         let mut has_reading = false;
         // The sink's RDO operating power: only the UCSI reading, never the
         // PDO estimate the summary falls back to for display.
@@ -75,7 +81,7 @@ pub(super) fn power(
                 }
             }
         }
-        if has_reading {
+        if let Some(trusted) = trust.filter(|_| has_reading) {
             put(&mut map, "contract_trusted", trusted);
         }
         if let Some(pd) = s

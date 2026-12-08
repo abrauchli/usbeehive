@@ -267,6 +267,46 @@ impl TypeCPort {
     pub fn current_power_role(&self) -> String {
         bracketed(&self.power_role)
     }
+
+    /// The Type-C current level of a port that runs without USB PD, from
+    /// `power_operation_mode`: `default`, `1.5A` or `3.0A`. `None` for
+    /// `usb_power_delivery`, an empty value or any other string, which
+    /// keeps the PD handling.
+    pub fn typec_current(&self) -> Option<TypeCCurrent> {
+        match self.power_op_mode.as_str() {
+            "default" => Some(TypeCCurrent::Default),
+            "1.5A" => Some(TypeCCurrent::Current1_5A),
+            "3.0A" => Some(TypeCCurrent::Current3_0A),
+            _ => None,
+        }
+    }
+}
+
+/// The current a Type-C source advertises through its Rp pull-up when no
+/// USB PD contract exists (`power_operation_mode` other than
+/// `usb_power_delivery`). There is no contract to grade then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeCCurrent {
+    /// USB default power: 500 mA (USB 2.0), 900 mA (USB 3.x) or a BC 1.2
+    /// charger, which the port cannot tell apart.
+    Default,
+    /// Type-C current at 1.5 A (7.5 W at 5 V).
+    Current1_5A,
+    /// Type-C current at 3.0 A (15 W at 5 V).
+    Current3_0A,
+}
+
+impl TypeCCurrent {
+    /// The power in mW the level allows at 5 V. `None` for
+    /// [`TypeCCurrent::Default`]: UCSI cannot tell a USB 2.0 or 3.x port
+    /// from a BC 1.2 charger, and its supply reports a 100 mA placeholder.
+    pub fn power_mw(self) -> Option<u32> {
+        match self {
+            TypeCCurrent::Default => None,
+            TypeCCurrent::Current1_5A => Some(7_500),
+            TypeCCurrent::Current3_0A => Some(15_000),
+        }
+    }
 }
 
 /// Extract the value inside `[...]` from a sysfs choice list. Falls back to
@@ -283,6 +323,29 @@ pub fn bracketed(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typec_current_maps_the_non_pd_power_operation_modes() {
+        let port = |mode: &str| TypeCPort {
+            power_op_mode: mode.into(),
+            ..Default::default()
+        };
+        assert_eq!(port("default").typec_current(), Some(TypeCCurrent::Default));
+        assert_eq!(
+            port("1.5A").typec_current(),
+            Some(TypeCCurrent::Current1_5A)
+        );
+        assert_eq!(
+            port("3.0A").typec_current(),
+            Some(TypeCCurrent::Current3_0A)
+        );
+        for other in ["usb_power_delivery", "", "3.0a", "unknown"] {
+            assert_eq!(port(other).typec_current(), None, "{other:?}");
+        }
+        assert_eq!(TypeCCurrent::Default.power_mw(), None);
+        assert_eq!(TypeCCurrent::Current1_5A.power_mw(), Some(7_500));
+        assert_eq!(TypeCCurrent::Current3_0A.power_mw(), Some(15_000));
+    }
 
     #[test]
     fn bracketed_extracts_active_role() {

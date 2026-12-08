@@ -1,0 +1,8 @@
+⟨bold⟩⟨cyan⟩USB-C Port 1⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Charging in: USB default power ⟨dim⟩[charger claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: default
+  ⟨dim⟩• ⟨/⟩PD revision: 2.0
+  ⟨green⟩✓ Charge limit reached⟨/⟩
+    ⟨dim⟩The battery is at 81% with a charge limit of 80%; charging pauses at the limit⟨/⟩

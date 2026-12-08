@@ -1,0 +1,114 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Charging",
+    "headline": "USB-C Port 1",
+    "subtitle": "Device connected",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "default"
+      ],
+      [
+        "pd_revision",
+        "2.0"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Sink"
+    },
+    "charging_diag": null,
+    "charging": {
+      "bottleneck": "ChargeLimitReached",
+      "summary": "Charge limit reached",
+      "detail": "The battery is at 81% with a charge limit of 80%; charging pauses at the limit",
+      "is_warning": false
+    },
+    "data_rate": null,
+    "battery": {
+      "name": "BAT0",
+      "status": "discharging",
+      "capacity_pct": 81,
+      "charge_start_threshold_pct": 75,
+      "charge_end_threshold_pct": 80,
+      "charge_behaviour": "auto",
+      "charge_type": null,
+      "ac_online": true
+    },
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port1",
+      "port_name": "port1",
+      "port_number": 1,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "",
+      "power_op_mode": "default",
+      "orientation": "",
+      "pd_revision": "2.0",
+      "usb_typec_rev": "1.0",
+      "power_supply": {
+        "sysfs_path": "<ROOT>/class/power_supply/ucsi-source-psy-USBC000:002",
+        "name": "ucsi-source-psy-USBC000:002",
+        "online": true,
+        "voltage_now_uv": 5000000,
+        "current_now_ua": 100000,
+        "current_max_ua": 100000,
+        "voltage_min_uv": 5000000,
+        "voltage_max_uv": 5000000,
+        "charge_type": "",
+        "usb_type": "",
+        "raw_attributes": {
+          "current_max": "100000",
+          "current_now": "100000",
+          "online": "1",
+          "type": "USB",
+          "voltage_max": "5000000",
+          "voltage_min": "5000000",
+          "voltage_now": "5000000"
+        }
+      },
+      "partner": {
+        "type": "",
+        "pd_name": "",
+        "usb_name": "",
+        "identity": null,
+        "altmodes": [],
+        "raw_attributes": {
+          "accessory_mode": "none",
+          "supports_usb_power_delivery": "no",
+          "usb_power_delivery_revision": "0.0"
+        }
+      },
+      "cable": null,
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "power_operation_mode": "default",
+        "power_role": "source [sink]",
+        "usb_capability": "usb2 [usb3]",
+        "usb_power_delivery_revision": "2.0",
+        "usb_typec_revision": "1.0",
+        "vconn_source": "no"
+      }
+    },
+    "power_delivery": null,
+    "cable": null
+  }
+]

@@ -540,12 +540,14 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
         .and_then(|p| p.source_capabilities.iter().find(|o| o.is_active))
         .map_or(0, |o| o.current_ma);
     // A UCSI reading the summary distrusted (a charging battery proved it
-    // wrong) gives no request figures either, as in `from_typec_port_in`.
+    // wrong, or an unconfirmed vSafe5V reading) gives no request figures
+    // either, as in `from_typec_port_in`; nor does a port without USB PD,
+    // which has no contract.
     let psy = s
         .typec_port
         .as_ref()
         .and_then(|p| p.power_supply.as_ref())
-        .filter(|_| crate::summary::distrusted_ucsi_reading(s).is_none());
+        .filter(|_| crate::summary::ucsi_contract_trust(s) == Some(true));
     let requested_mw = psy
         .and_then(|p| p.negotiated_power_mw())
         .and_then(|mw| u32::try_from(mw).ok())

@@ -21,7 +21,7 @@ use crate::display::LiveMode;
 use crate::net::duplex_token;
 use crate::pd::{cable_current_ma, cable_speed_mbps};
 use crate::power::micro_to_milli;
-use crate::summary::{cable_identity, distrusted_ucsi_reading, DeviceSummary, PowerRole};
+use crate::summary::{cable_identity, ucsi_contract_trust, DeviceSummary, PowerRole};
 use crate::usbids::VendorSource;
 use crate::vendor;
 
@@ -248,7 +248,7 @@ fn link(s: &DeviceSummary, m: &mut Map) {
 fn power(s: &DeviceSummary, m: &mut Map) {
     if let Some(port) = &s.typec_port {
         let psy = port.power_supply.as_ref();
-        let trusted = distrusted_ucsi_reading(s).is_none();
+        let trusted = ucsi_contract_trust(s) == Some(true);
         if trusted
             && s.power.power_role == PowerRole::Sink
             && s.power.power_in_mw > 0

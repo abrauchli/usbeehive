@@ -1,0 +1,68 @@
+[
+  {
+    "category": "typec",
+    "charging": {
+      "detail": "The battery is at 81% with a charge limit of 80%; charging pauses at the limit",
+      "isWarning": false,
+      "summary": "Charge limit reached"
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 1",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Sink"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "default"
+      ],
+      [
+        "pd_revision",
+        "2.0"
+      ]
+    ],
+    "sources": {
+      "battery.capacity_pct": "measured",
+      "battery.charge_end_threshold_pct": "kernel",
+      "battery.charge_start_threshold_pct": "kernel"
+    },
+    "status": "Charging",
+    "subtitle": "Device connected",
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 1,
+      "portType": "",
+      "powerOpMode": "default",
+      "powerRole": "sink",
+      "powerSupply": {
+        "chargeType": "",
+        "currentMaxUA": 100000,
+        "currentNowUA": 100000,
+        "name": "ucsi-source-psy-USBC000:002",
+        "negotiatedPowerMW": 500,
+        "online": true,
+        "usbType": "",
+        "voltageMaxUV": 5000000,
+        "voltageMinUV": 5000000,
+        "voltageNowUV": 5000000
+      }
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  }
+]

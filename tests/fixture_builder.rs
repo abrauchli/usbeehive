@@ -789,6 +789,65 @@ pub fn lenovo_ucsi_65w_pps_not_charging(root: &Path) {
     );
 }
 
+/// The user's Lenovo (UCSI, kernel 7.0) on a weak 5 V charger without USB
+/// PD: `port1` under UCSI controller `USBC000:00` in `power_operation_mode`
+/// `default`, a partner that does not support PD (no PD link), and the
+/// UCSI supply online at 5 V with the 100 mA placeholder current. The ACPI
+/// `AC` adapter reads offline, and `BAT0` discharges at 7.539 W at 81 %,
+/// above its 75-80 % thresholds, charge behaviour `auto`.
+///
+/// Values reproduced from a real capture, not copied from it.
+pub fn lenovo_ucsi_5v_default_power_discharging(root: &Path) {
+    let controller = "USBC000:00";
+    write_typec_port_under_ucsi(
+        root,
+        controller,
+        "port1",
+        &[
+            ("data_role", "host [device]"),
+            ("power_role", "source [sink]"),
+            ("power_operation_mode", "default"),
+            ("usb_power_delivery_revision", "2.0"),
+            ("usb_typec_revision", "1.0"),
+            ("vconn_source", "no"),
+            ("usb_capability", "usb2 [usb3]"),
+        ],
+    );
+    let partner = root.join("class/typec/port1-partner");
+    write_attr(&partner, "supports_usb_power_delivery", "no");
+    write_attr(&partner, "usb_power_delivery_revision", "0.0");
+    write_attr(&partner, "accessory_mode", "none");
+
+    write_ucsi_source_psy(
+        root,
+        controller,
+        2,
+        &[
+            ("type", "USB"),
+            ("online", "1"),
+            ("voltage_now", "5000000"),
+            ("voltage_min", "5000000"),
+            ("voltage_max", "5000000"),
+            ("current_now", "100000"),
+            ("current_max", "100000"),
+        ],
+    );
+    write_power_supply(root, "AC", &[("type", "Mains"), ("online", "0")]);
+    write_power_supply(
+        root,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "81"),
+            ("power_now", "7539000"),
+            ("charge_control_start_threshold", "75"),
+            ("charge_control_end_threshold", "80"),
+            ("charge_behaviour", "[auto] inhibit-charge force-discharge"),
+        ],
+    );
+}
+
 /// Helper: write a DRM connector `<root>/class/drm/<name>/` with `status`,
 /// `enabled` (`disabled`, as on a monitor no CRTC drives), an optional
 /// `connector_id` and the EDID bytes (an empty `edid` file when `None`, as

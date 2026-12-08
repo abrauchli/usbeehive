@@ -127,6 +127,7 @@ const SCENARIOS: &[&str] = &[
     "hid_battery_only",
     "lenovo_ucsi_65w_pps",
     "lenovo_ucsi_65w_pps_not_charging",
+    "lenovo_ucsi_5v_default_power_discharging",
     "tb_dock_gen3_40g",
     "tb_xdomain_peer",
     "tb_chain_two_routers",
@@ -833,6 +834,18 @@ fn lenovo_ucsi_65w_pps_not_charging() {
     let r = root.path();
     fixture_builder::lenovo_ucsi_65w_pps_not_charging(r);
     render_scenario("lenovo_ucsi_65w_pps_not_charging", r, false);
+}
+
+/// The user's Lenovo on a weak 5 V charger without USB PD
+/// (`power_operation_mode` default, UCSI reading 5 V × 0.1 A), the ACPI AC
+/// adapter offline, and `BAT0` discharging at 7.5 W at 81 %, above its 80 %
+/// limit. Pins that no PD contract is shown for a port without PD.
+#[test]
+fn lenovo_ucsi_5v_default_power_discharging() {
+    let root = TempRoot::new("golden-lenovo_ucsi_5v_default_power_discharging");
+    let r = root.path();
+    fixture_builder::lenovo_ucsi_5v_default_power_discharging(r);
+    render_scenario("lenovo_ucsi_5v_default_power_discharging", r, false);
 }
 
 /// The same 140 W charger with a 50 V 5 A cable that lacks the EPR bit, so it

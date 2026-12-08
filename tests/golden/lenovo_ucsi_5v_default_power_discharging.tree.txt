@@ -1,0 +1,6 @@
+⟨bold⟩⟨cyan⟩USB-C Port 1⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Charging in: USB default power ⟨dim⟩[charger claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: default
+  ⟨dim⟩• ⟨/⟩PD revision: 2.0

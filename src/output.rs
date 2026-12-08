@@ -8,11 +8,12 @@ use usbeehive::datalink::{DataLinkCode, DataLinkVerdict};
 use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
 use usbeehive::sources::{sources_for, Source};
-use usbeehive::summary::{Category, DeviceSummary, PowerSummary};
+use usbeehive::summary::{Category, DeviceSummary, PowerSummary, Status};
 use usbeehive::text::escape_controls as term;
 use usbeehive::thunderbolt::ThunderboltRouter;
 use usbeehive::topology::Topology;
 use usbeehive::trust::{FlagSeverity, TrustReport, TrustState};
+use usbeehive::typec::TypeCCurrent;
 use usbeehive::usb::{tree_roots, UsbDevice};
 use usbeehive::usbclass;
 use usbeehive::usbids::VendorSource;
@@ -335,7 +336,7 @@ fn print_text_iter<W: Write>(
                 tag("identity.driver")
             )?;
         }
-        write_power_lines(w, &dev.power, &sources)?;
+        write_power_lines(w, &dev.power, &sources, sinking_typec_level(dev))?;
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
@@ -531,7 +532,7 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
         writeln!(w, "  {}", term(&dev.subtitle))?;
     }
     let sources = sources_for(dev);
-    write_power_lines(w, &dev.power, &sources)?;
+    write_power_lines(w, &dev.power, &sources, sinking_typec_level(dev))?;
     for (key, value) in &dev.properties {
         if !graded_elsewhere(dev, key) {
             write_property(w, key, value, property_source(&sources, key))?;
@@ -814,35 +815,62 @@ fn write_tb_lines<W: Write>(w: &mut W, r: &ThunderboltRouter) -> io::Result<()> 
 /// The "Charging in" and "Sourcing out" lines. "Charging in" is labeled
 /// with the UCSI request's source when it is published, else as the
 /// charger's claim: the summary then estimates it from the charger's PDOs.
+///
+/// `level` is the Type-C current level of a sinking port without USB PD
+/// (`None` otherwise). At USB default power there is no figure, so the line
+/// reads "Charging in: USB default power"; 1.5 A and 3.0 A give their
+/// figure through the normal line.
 fn write_power_lines<W: Write>(
     w: &mut W,
     power: &PowerSummary,
     sources: &BTreeMap<&'static str, Source>,
+    level: Option<TypeCCurrent>,
 ) -> io::Result<()> {
+    let tag = source_tag(Some(
+        sources
+            .get("power.requested_mw")
+            .copied()
+            .unwrap_or(Source::ChargerClaim),
+    ));
     if power.power_in_mw > 0 {
-        let w_in = power.power_in_mw / 1000;
-        let contract = power.contract_mw / 1000;
-        let tag = source_tag(Some(
-            sources
-                .get("power.requested_mw")
-                .copied()
-                .unwrap_or(Source::ChargerClaim),
-        ));
-        if contract > w_in {
+        let w_in = watts_label(power.power_in_mw);
+        if power.contract_mw > power.power_in_mw {
+            let contract = watts_label(power.contract_mw);
             writeln!(
                 w,
-                "  {DIM}• {RESET}Charging in: up to {w_in}W ({contract}W contract){tag}"
+                "  {DIM}• {RESET}Charging in: up to {w_in} ({contract} contract){tag}"
             )?;
         } else {
-            writeln!(w, "  {DIM}• {RESET}Charging in: up to {w_in}W{tag}")?;
+            writeln!(w, "  {DIM}• {RESET}Charging in: up to {w_in}{tag}")?;
         }
+    } else if level == Some(TypeCCurrent::Default) {
+        writeln!(w, "  {DIM}• {RESET}Charging in: USB default power{tag}")?;
     }
     if power.power_out_mw > 0 {
-        let w_out = power.power_out_mw / 1000;
+        let w_out = watts_label(power.power_out_mw);
         let tag = source_tag(sources.get("power.sourcing_mw").copied());
-        writeln!(w, "  {DIM}• {RESET}Sourcing out: up to {w_out}W{tag}")?;
+        writeln!(w, "  {DIM}• {RESET}Sourcing out: up to {w_out}{tag}")?;
     }
     Ok(())
+}
+
+/// The Type-C current level of a port without USB PD while it sinks
+/// (status `Charging`); `None` for any other entry.
+fn sinking_typec_level(dev: &DeviceSummary) -> Option<TypeCCurrent> {
+    dev.typec_port
+        .as_ref()
+        .and_then(|p| p.typec_current())
+        .filter(|_| dev.status == Status::Charging)
+}
+
+/// A power figure in mW as watts: whole watts as an integer (`65W`), any
+/// other value with one decimal (`7.5W`, `0.5W`), so no figure reads `0W`.
+fn watts_label(mw: u32) -> String {
+    if mw % 1000 == 0 {
+        format!("{}W", mw / 1000)
+    } else {
+        format!("{:.1}W", f64::from(mw) / 1000.0)
+    }
 }
 
 /// The dim tree hint of a USB device that carries a network interface:
@@ -1432,6 +1460,14 @@ mod tests {
     use super::*;
     use usbeehive::summary::Status;
     use usbeehive::usb::UsbDevice;
+
+    #[test]
+    fn watts_label_prints_whole_watts_bare_and_others_with_one_decimal() {
+        assert_eq!(watts_label(500), "0.5W");
+        assert_eq!(watts_label(7_500), "7.5W");
+        assert_eq!(watts_label(15_000), "15W");
+        assert_eq!(watts_label(65_000), "65W");
+    }
 
     #[test]
     fn empty_text_says_no_devices() {

@@ -35,7 +35,7 @@ mod typec;
 mod usb;
 
 pub use context::BuildContext;
-pub(crate) use typec::{cable_identity, distrusted_ucsi_reading};
+pub(crate) use typec::{cable_identity, distrusted_ucsi_reading, ucsi_contract_trust};
 pub use usb::classify_usb;
 
 /// High-level grouping a [`DeviceSummary`] belongs to.
