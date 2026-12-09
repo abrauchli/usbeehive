@@ -35,7 +35,10 @@ mod typec;
 mod usb;
 
 pub use context::BuildContext;
-pub(crate) use typec::{cable_identity, distrusted_ucsi_reading, ucsi_contract_trust};
+pub(crate) use typec::{cable_identity, ucsi_contract_trust};
+// Only the sysfs snapshot builder filters distrusted UCSI readings.
+#[cfg(feature = "sysfs")]
+pub(crate) use typec::distrusted_ucsi_reading;
 pub use usb::classify_usb;
 
 /// High-level grouping a [`DeviceSummary`] belongs to.
