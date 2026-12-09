@@ -24,6 +24,7 @@ use serde::Serialize;
 use crate::bos::{hub_version_label, rate_str, DataRateAssessment, DataRateVerdict};
 use crate::diagnostic::{Bottleneck, ChargingDiagnostic};
 use crate::summary::DeviceSummary;
+use crate::usb::UsbDevice;
 
 /// Verdict family (spec table 4.41). Families are added by later phases,
 /// never renamed; [`Family::ALL`] fixes the publication order.
@@ -462,6 +463,10 @@ pub(crate) fn known_uint(facts: &mut Vec<(String, FactValue)>, key: &str, value:
 }
 
 /// `data_rate` producer (spec 7.2): from [`DeviceSummary::data_rate`].
+///
+/// `below_capability` and `degraded` verdicts on a USB entry also carry
+/// `bandwidth_sensitive` from [`UsbDevice::bandwidth_sensitive`] when the
+/// device's interface classes are known (true or false, absent otherwise).
 fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     let a = s.data_rate.as_ref()?;
     let mut facts = Vec::new();
@@ -473,6 +478,18 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     }
     if a.companion_missing {
         facts.push(("companion_missing".to_string(), FactValue::Bool(true)));
+    }
+    if matches!(
+        a.verdict,
+        DataRateVerdict::BelowCapability | DataRateVerdict::Degraded
+    ) {
+        if let Some(b) = s
+            .usb_device
+            .as_ref()
+            .and_then(UsbDevice::bandwidth_sensitive)
+        {
+            facts.push(("bandwidth_sensitive".to_string(), FactValue::Bool(b)));
+        }
     }
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
 }

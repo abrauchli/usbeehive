@@ -293,6 +293,45 @@ impl UsbDevice {
                 .sum(),
         )
     }
+
+    /// Whether a data rate below the device's capability costs it any
+    /// function, judged from its interface classes.
+    ///
+    /// The classes come from the active configuration's interfaces already
+    /// read from sysfs ([`Self::interfaces`]); nothing new is read.
+    ///
+    /// - `Some(false)`: every interface is audio (`0x01`) or HID (`0x03`).
+    ///   Such a device loses no function at the lower rate (a USB 3 audio
+    ///   interface runs the same at 480 Mb/s).
+    /// - `Some(true)`: at least one interface has another class (video,
+    ///   mass storage, CDC / network, vendor-specific, hub, ...), so the
+    ///   lower rate may cost throughput.
+    /// - `None`: the classes cannot be determined, either because no
+    ///   interface was read or because every read interface is audio / HID
+    ///   while fewer were read than [`Self::num_interfaces`] declares (an
+    ///   unread interface could be any class).
+    pub fn bandwidth_sensitive(&self) -> Option<bool> {
+        /// `bInterfaceClass` of USB audio.
+        const CLASS_AUDIO: u8 = 0x01;
+        /// `bInterfaceClass` of HID.
+        const CLASS_HID: u8 = 0x03;
+
+        if self.interfaces.is_empty() {
+            return None;
+        }
+        if self
+            .interfaces
+            .iter()
+            .any(|i| !matches!(i.class_code, CLASS_AUDIO | CLASS_HID))
+        {
+            return Some(true);
+        }
+        let declared = usize::try_from(self.num_interfaces).unwrap_or(usize::MAX);
+        if declared > self.interfaces.len() {
+            return None;
+        }
+        Some(false)
+    }
 }
 
 impl UsbDevice {

@@ -355,10 +355,13 @@ fn adapter_behind_the_hub_publishes_a_below_capability_data_rate_verdict() {
     let v = verdict_of(&adapter, "data_rate").expect("data_rate verdict");
     assert_eq!(string(&v["code"]), "below_capability");
     assert_eq!(string(&v["severity"]), "info");
-    // Facts asserted by key: 03-07 adds hub facts next to these.
+    // Facts asserted by key: hub facts sit next to these.
     let facts = dict(&v["facts"]);
     assert_eq!(uint(&facts["negotiated_mbps"]), 480);
     assert_eq!(uint(&facts["capable_mbps"]), 5000);
+    // The AX88179A's one interface is vendor-specific (0xFF): the slower
+    // link costs it throughput, published as a D-Bus bool.
+    assert!(boolean(&facts["bandwidth_sensitive"]));
     assert_eq!(uint(&v["since_generation"]), 1);
 }
 
