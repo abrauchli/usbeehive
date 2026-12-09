@@ -1081,7 +1081,7 @@ impl DeviceSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usb::UsbDevice;
+    use crate::usb::{UsbDevice, UsbInterface};
 
     const REMEDY_WORDS: [&str; 5] = ["move ", "try ", "use a", "replace", "plug "];
 
@@ -1232,6 +1232,93 @@ mod tests {
         let v = &s.verdicts()[0];
         assert_eq!(v.facts.len(), 2);
         assert!(v.fact("functional_floor_mbps").is_none());
+    }
+
+    /// A USB summary whose device has one interface per class in `classes`
+    /// (all of them read: `bNumInterfaces` equals the count).
+    fn summary_with_classes(classes: &[u8], verdict: DataRateVerdict) -> DeviceSummary {
+        let interfaces = classes
+            .iter()
+            .enumerate()
+            .map(|(n, &class_code)| UsbInterface {
+                number: n as u32,
+                class_code,
+                ..Default::default()
+            })
+            .collect();
+        let mut s = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            interfaces,
+            num_interfaces: classes.len() as u32,
+            ..Default::default()
+        });
+        s.data_rate = Some(assessment(verdict, 0));
+        s
+    }
+
+    /// The `data_rate` verdict of `classes` under `verdict`, after checking
+    /// that its code, severity and culprit match the interface-less summary
+    /// (the fact is additive).
+    fn data_rate_verdict_with_classes(classes: &[u8], verdict: DataRateVerdict) -> VerdictRef {
+        let mut bare = usb_summary();
+        bare.data_rate = Some(assessment(verdict, 0));
+        let bare = bare.verdicts().remove(0);
+        let v = summary_with_classes(classes, verdict).verdicts().remove(0);
+        assert_eq!(v.family, Family::DataRate);
+        assert_eq!(v.code, bare.code);
+        assert_eq!(v.severity, bare.severity);
+        assert_eq!(v.culprit, bare.culprit);
+        v
+    }
+
+    const LOWER_RATE_VERDICTS: [DataRateVerdict; 2] =
+        [DataRateVerdict::BelowCapability, DataRateVerdict::Degraded];
+
+    #[test]
+    fn bandwidth_sensitive_false_for_audio_only() {
+        for verdict in LOWER_RATE_VERDICTS {
+            let v = data_rate_verdict_with_classes(&[0x01, 0x01], verdict);
+            assert_eq!(v.fact("bandwidth_sensitive"), Some(&FactValue::Bool(false)));
+        }
+    }
+
+    #[test]
+    fn bandwidth_sensitive_false_for_hid_only() {
+        for verdict in LOWER_RATE_VERDICTS {
+            let v = data_rate_verdict_with_classes(&[0x03], verdict);
+            assert_eq!(v.fact("bandwidth_sensitive"), Some(&FactValue::Bool(false)));
+        }
+    }
+
+    #[test]
+    fn bandwidth_sensitive_false_for_audio_and_hid() {
+        for verdict in LOWER_RATE_VERDICTS {
+            let v = data_rate_verdict_with_classes(&[0x01, 0x01, 0x03], verdict);
+            assert_eq!(v.fact("bandwidth_sensitive"), Some(&FactValue::Bool(false)));
+        }
+    }
+
+    #[test]
+    fn bandwidth_sensitive_true_for_audio_and_video() {
+        for verdict in LOWER_RATE_VERDICTS {
+            let v = data_rate_verdict_with_classes(&[0x01, 0x0E], verdict);
+            assert_eq!(v.fact("bandwidth_sensitive"), Some(&FactValue::Bool(true)));
+        }
+    }
+
+    #[test]
+    fn bandwidth_sensitive_absent_when_classes_unknown() {
+        for verdict in LOWER_RATE_VERDICTS {
+            let v = data_rate_verdict_with_classes(&[], verdict);
+            assert!(v.fact("bandwidth_sensitive").is_none());
+        }
+    }
+
+    #[test]
+    fn bandwidth_sensitive_never_on_at_capability() {
+        let v = data_rate_verdict_with_classes(&[0x01, 0x01], DataRateVerdict::AtCapability);
+        assert_eq!(v.code, "at_capability");
+        assert!(v.fact("bandwidth_sensitive").is_none());
     }
 
     #[test]

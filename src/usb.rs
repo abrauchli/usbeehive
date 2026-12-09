@@ -500,6 +500,52 @@ pub fn tree_roots(devs: &[UsbDevice]) -> Vec<&UsbDevice> {
 mod tests {
     use super::*;
 
+    /// A device with one read interface per class in `classes` and
+    /// `bNumInterfaces` = `declared`.
+    fn with_classes(classes: &[u8], declared: u32) -> UsbDevice {
+        UsbDevice {
+            interfaces: classes
+                .iter()
+                .enumerate()
+                .map(|(n, &class_code)| UsbInterface {
+                    number: n as u32,
+                    class_code,
+                    ..Default::default()
+                })
+                .collect(),
+            num_interfaces: declared,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn bandwidth_sensitive_true_for_other_classes() {
+        // Mass storage, CDC network (control + data), vendor-specific.
+        assert_eq!(with_classes(&[0x08], 1).bandwidth_sensitive(), Some(true));
+        assert_eq!(
+            with_classes(&[0x02, 0x0A], 2).bandwidth_sensitive(),
+            Some(true)
+        );
+        assert_eq!(with_classes(&[0xFF], 1).bandwidth_sensitive(), Some(true));
+    }
+
+    #[test]
+    fn bandwidth_sensitive_none_without_interfaces() {
+        assert_eq!(with_classes(&[], 0).bandwidth_sensitive(), None);
+        assert_eq!(with_classes(&[], 2).bandwidth_sensitive(), None);
+    }
+
+    #[test]
+    fn bandwidth_sensitive_partial_read() {
+        // One audio interface read out of two declared: the unread one could
+        // be any class, so `false` cannot be claimed.
+        assert_eq!(with_classes(&[0x01], 2).bandwidth_sensitive(), None);
+        // A read video interface proves sensitivity regardless.
+        assert_eq!(with_classes(&[0x0E], 2).bandwidth_sensitive(), Some(true));
+        // `bNumInterfaces` unread (0): the read interfaces decide.
+        assert_eq!(with_classes(&[0x03], 0).bandwidth_sensitive(), Some(false));
+    }
+
     #[test]
     fn speed_label_thresholds() {
         assert_eq!(speed_label(0), "Unknown speed");
