@@ -6,10 +6,10 @@ current_phase: 4
 current_phase_name: Battery-aware charging
 status: verifying
 stopped_at: Phase 9 complete, ready to verify Phase 4
-last_updated: "2026-12-09T21:29:56.563Z"
+last_updated: "2026-12-09T21:38:11.374Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 9 complete, transitioned to Phase 4
-state_head: 496d4779ff8fd7b54756e8b219ca1ec0b27f41b0
+state_head: eed285284b3a1ea84dd96285731f91e4a26fca24
 progress:
   total_phases: 9
   completed_phases: 4
@@ -210,6 +210,7 @@ Recent decisions affecting current work:
 | 261208-0j6 | Distrust UCSI vSafe5V PD contract; no PD contract without PD; discharging-with-charger verdict | 2026-12-08 | b14b891 | [261208-0j6-distrust-ucsi-vsafe5v-pd-contract-when-b](./quick/261208-0j6-distrust-ucsi-vsafe5v-pd-contract-when-b/) |
 | 261208-c6n | Gate CLI colors (tty, NO_COLOR, CLICOLOR_FORCE, --color) and hide PD revision without USB PD | 2026-12-08 | f1f891c | [261208-c6n-fix-cli-color-gating-color-no-color-clic](./quick/261208-c6n-fix-cli-color-gating-color-no-color-clic/) |
 | 261209-l94 | Add optional bandwidth_sensitive fact to data_rate verdicts on Devices6 | 2026-12-09 | 496d477 | [261209-l94-add-optional-boolean-fact-bandwidth-sens](./quick/261209-l94-add-optional-boolean-fact-bandwidth-sens/) |
+| fast | Bump Devices6 SchemaVersion to 2 for the bandwidth_sensitive fact | 2026-12-09 | eed2852 | — |
 
 ## Deferred Items
 
