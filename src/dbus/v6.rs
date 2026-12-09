@@ -198,7 +198,7 @@ pub fn runtime_features(names: &crate::usbids::NameDb) -> Vec<String> {
 }
 
 /// Additive-revision counter of this interface (spec 2.3 `SchemaVersion`).
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Spec table 4.1.
 fn category_token(c: Category) -> &'static str {

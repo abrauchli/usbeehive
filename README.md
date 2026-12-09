@@ -352,7 +352,7 @@ External monitors are `display` entries (`drm:card1-HDMI-A-1`) with a
 | `SnapshotJson` | method `() → s` | Full structured snapshot, same shape as `usbeehive --json` (diagnostic, not part of the contract). |
 | `Version` | property `s` | Crate version. |
 | `DeviceCount` | property `u` | Number of entries. |
-| `SchemaVersion` | property `u` | Additive revision of the interface (1). |
+| `SchemaVersion` | property `u` | Additive revision of the interface (2 since 0.13.1, which added the `bandwidth_sensitive` fact). |
 | `Generation` | property `u` | `0` before the first enumeration, `1` after it, then one more per refresh that sends a Devices6 signal. |
 | `Features` | property `as` | Sections, verdict families and entry kinds this daemon populates (`identity`, …, `verdict:data_rate`, `verdict:fault`, `thunderbolt`), plus `usb_ids` / `cable_fingerprints` when it loaded those files. |
 | `DevicesChanged` | signal `(ussa(ss)a{sv})` | `(generation, kind, root_id, members, detail)`; `kind` is `added`, `removed`, `changed` or `reconnected`; `detail` holds `notable`, `reason` (`hotplug`, `state_change`, `refresh`, `resume`) and, for `reconnected` only, `previous_ids`. |

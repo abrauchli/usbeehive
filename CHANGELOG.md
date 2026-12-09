@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `UsbDevice::bandwidth_sensitive()`: the same rule as a library method,
   computed from the interfaces already read from sysfs.
 
+### Changed
+
+- Devices6 `SchemaVersion` is `2` (was `1`): the `bandwidth_sensitive`
+  fact is the interface's first additive revision.
+
 ## [0.13.0] - 2026-12-08
 
 ### Wire and JSON-visible changes

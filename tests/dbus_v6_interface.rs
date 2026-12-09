@@ -313,7 +313,7 @@ fn generation_schema_version_and_device_count() {
     state.lock().unwrap().refresh();
     assert_eq!(iface.current_generation(), 1);
 
-    assert_eq!(usbeehive::dbus::v6::SCHEMA_VERSION, 1);
+    assert_eq!(usbeehive::dbus::v6::SCHEMA_VERSION, 2);
     let count = state.lock().unwrap().manager.devices().len();
     assert_eq!(iface.entries().len(), count);
 }
