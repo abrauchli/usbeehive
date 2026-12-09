@@ -615,7 +615,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "usbeehive"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "async-lock",
  "clap",
