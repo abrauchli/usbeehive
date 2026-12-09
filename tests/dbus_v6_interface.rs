@@ -19,8 +19,8 @@ use usbeehive::dbus::v6::{Devices6Error, Entry};
 use usbeehive::dbus::{Devices6Iface, State};
 use usbeehive::{DeviceManager, Sysfs};
 use zbus::object_server::Interface;
-use zbus::zvariant::{OwnedValue, Type};
 use zbus::DBusError;
+use zbus::{OwnedVariant, Type};
 
 // --- fixture: a SuperSpeed LAN adapter behind a USB 2.0 hub --------------
 // Same shape as the `usb_behind_hub` golden scenario in `tests/golden.rs`.
@@ -161,11 +161,11 @@ fn hub_fixture_iface(root: &TempRoot) -> Devices6Iface {
 }
 
 /// Unpack an `a{sv}` section value.
-fn dict(v: &OwnedValue) -> HashMap<String, OwnedValue> {
+fn dict(v: &OwnedVariant) -> HashMap<String, OwnedVariant> {
     HashMap::try_from(v.try_clone().unwrap()).unwrap()
 }
 
-fn section(e: &Entry, name: &str) -> HashMap<String, OwnedValue> {
+fn section(e: &Entry, name: &str) -> HashMap<String, OwnedVariant> {
     dict(
         e.sections
             .get(name)
@@ -173,7 +173,7 @@ fn section(e: &Entry, name: &str) -> HashMap<String, OwnedValue> {
     )
 }
 
-fn string(v: &OwnedValue) -> String {
+fn string(v: &OwnedVariant) -> String {
     String::try_from(v.try_clone().unwrap()).unwrap()
 }
 
@@ -327,19 +327,19 @@ const BOS_LAN_SS_FLOOR: &[u8] = &[
 ];
 
 /// The `verdicts` list of an entry, each element unpacked.
-fn verdicts(e: &Entry) -> Vec<HashMap<String, OwnedValue>> {
+fn verdicts(e: &Entry) -> Vec<HashMap<String, OwnedVariant>> {
     let list = e.sections.get("verdicts").expect("no verdicts section");
-    let list: Vec<OwnedValue> = Vec::try_from(list.try_clone().unwrap()).unwrap();
+    let list: Vec<OwnedVariant> = Vec::try_from(list.try_clone().unwrap()).unwrap();
     list.iter().map(dict).collect()
 }
 
-fn verdict_of(e: &Entry, family: &str) -> Option<HashMap<String, OwnedValue>> {
+fn verdict_of(e: &Entry, family: &str) -> Option<HashMap<String, OwnedVariant>> {
     verdicts(e)
         .into_iter()
         .find(|v| string(&v["family"]) == family)
 }
 
-fn uint(v: &OwnedValue) -> u32 {
+fn uint(v: &OwnedVariant) -> u32 {
     u32::try_from(v.try_clone().unwrap()).unwrap()
 }
 
@@ -487,12 +487,12 @@ fn plan_v6_over_a_real_refresh_updates_the_verdict_at_the_new_generation() {
         .all(|s| matches!(s, Signal::VerdictChanged { .. })));
 }
 
-fn verdict_of_opt(e: &Entry, family: &str) -> Option<HashMap<String, OwnedValue>> {
+fn verdict_of_opt(e: &Entry, family: &str) -> Option<HashMap<String, OwnedVariant>> {
     e.sections.get("verdicts")?;
     verdict_of(e, family)
 }
 
-fn boolean(v: &OwnedValue) -> bool {
+fn boolean(v: &OwnedVariant) -> bool {
     bool::try_from(v.try_clone().unwrap()).unwrap()
 }
 
@@ -804,8 +804,8 @@ fn iface_over(root: &TempRoot, write: fn(&Path)) -> Devices6Iface {
     Devices6Iface { state }
 }
 
-fn dict_items(v: &OwnedValue) -> Vec<HashMap<String, OwnedValue>> {
-    let list: Vec<OwnedValue> = Vec::try_from(v.try_clone().unwrap()).unwrap();
+fn dict_items(v: &OwnedVariant) -> Vec<HashMap<String, OwnedVariant>> {
+    let list: Vec<OwnedVariant> = Vec::try_from(v.try_clone().unwrap()).unwrap();
     list.iter().map(dict).collect()
 }
 
@@ -1528,7 +1528,7 @@ fn write_hub_and_hdmi_monitor(root: &Path) {
     );
 }
 
-fn double(v: &OwnedValue) -> f64 {
+fn double(v: &OwnedVariant) -> f64 {
     f64::try_from(v.try_clone().unwrap()).unwrap()
 }
 
@@ -2140,7 +2140,7 @@ fn fingerprint_match_names_the_cable_and_changes_no_trust() {
 // --- mid-session fault hints (LIVE-02) -----------------------------------
 
 /// `facts` of a verdict, unpacked.
-fn facts_of(v: &HashMap<String, OwnedValue>) -> HashMap<String, OwnedValue> {
+fn facts_of(v: &HashMap<String, OwnedVariant>) -> HashMap<String, OwnedVariant> {
     dict(&v["facts"])
 }
 

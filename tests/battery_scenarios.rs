@@ -1791,7 +1791,7 @@ mod devices6 {
 
     use usbeehive::dbus::v6::Entry;
     use usbeehive::dbus::State;
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     fn port_entry(root: &Path) -> Entry {
         let mut state = State::new(DeviceManager::with_sysfs(Sysfs::with_root(root)));
@@ -1802,21 +1802,21 @@ mod devices6 {
             .expect("typec_port entry")
     }
 
-    fn battery_section(e: &Entry) -> Option<HashMap<String, OwnedValue>> {
+    fn battery_section(e: &Entry) -> Option<HashMap<String, OwnedVariant>> {
         e.sections
             .get("battery")
             .map(|v| HashMap::try_from(v.try_clone().unwrap()).unwrap())
     }
 
-    fn string(v: &OwnedValue) -> String {
+    fn string(v: &OwnedVariant) -> String {
         String::try_from(v.try_clone().unwrap()).unwrap()
     }
 
-    fn uint(v: &OwnedValue) -> u32 {
+    fn uint(v: &OwnedVariant) -> u32 {
         u32::try_from(v.try_clone().unwrap()).unwrap()
     }
 
-    fn boolean(v: &OwnedValue) -> bool {
+    fn boolean(v: &OwnedVariant) -> bool {
         bool::try_from(v.try_clone().unwrap()).unwrap()
     }
 
@@ -1852,7 +1852,7 @@ mod devices6 {
         assert!(battery_section(&port_entry(root.path())).is_none());
     }
 
-    fn power_section(e: &Entry) -> HashMap<String, OwnedValue> {
+    fn power_section(e: &Entry) -> HashMap<String, OwnedVariant> {
         e.sections
             .get("power")
             .map(|v| HashMap::try_from(v.try_clone().unwrap()).unwrap())
@@ -1872,7 +1872,7 @@ mod devices6 {
         }
         assert!(!boolean(&p["contract_trusted"]));
         assert_eq!(uint(&p["charger_max_mw"]), 65_000);
-        let pdos: Vec<OwnedValue> = Vec::try_from(p["pdos"].try_clone().unwrap()).unwrap();
+        let pdos: Vec<OwnedVariant> = Vec::try_from(p["pdos"].try_clone().unwrap()).unwrap();
         assert!(!pdos.is_empty());
 
         // A port without a UCSI supply has no reading to grade.
@@ -1921,7 +1921,7 @@ mod devices6 {
         ] {
             assert!(!p.contains_key(key), "{key} published: {p:?}");
         }
-        let typec: HashMap<String, OwnedValue> =
+        let typec: HashMap<String, OwnedVariant> =
             HashMap::try_from(port.sections["typec"].try_clone().unwrap()).unwrap();
         assert_eq!(string(&typec["power_op_mode"]), "default");
         assert!(
@@ -1955,7 +1955,7 @@ mod devices6 {
         assert_eq!(partner.identity, None);
         assert!(!s.typec_port.as_ref().unwrap().uses_usb_pd());
         let port = port_entry(r);
-        let typec: HashMap<String, OwnedValue> =
+        let typec: HashMap<String, OwnedVariant> =
             HashMap::try_from(port.sections["typec"].try_clone().unwrap()).unwrap();
         assert_eq!(string(&typec["power_op_mode"]), "default");
         assert!(
@@ -1977,7 +1977,7 @@ mod devices6 {
     }
 
     fn sources_section(e: &Entry) -> HashMap<String, String> {
-        let map: HashMap<String, OwnedValue> = e
+        let map: HashMap<String, OwnedVariant> = e
             .sections
             .get("sources")
             .map(|v| HashMap::try_from(v.try_clone().unwrap()).unwrap())
@@ -1992,7 +1992,7 @@ mod devices6 {
         for key in usbeehive::sources::LABELED_KEYS {
             let (sec, k) = key.split_once('.').unwrap();
             let published = e.sections.get(sec).is_some_and(|v| {
-                HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap())
+                HashMap::<String, OwnedVariant>::try_from(v.try_clone().unwrap())
                     .unwrap()
                     .contains_key(k)
             });
@@ -2053,7 +2053,7 @@ mod devices6 {
         );
         write_ac(r);
         let e = port_entry(r);
-        let list: Vec<OwnedValue> = Vec::try_from(
+        let list: Vec<OwnedVariant> = Vec::try_from(
             e.sections
                 .get("verdicts")
                 .expect("verdicts")
@@ -2063,14 +2063,14 @@ mod devices6 {
         .unwrap();
         let v = list
             .iter()
-            .map(|v| HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap()).unwrap())
+            .map(|v| HashMap::<String, OwnedVariant>::try_from(v.try_clone().unwrap()).unwrap())
             .find(|v| string(&v["family"]) == "charging")
             .expect("charging verdict");
         assert_eq!(string(&v["code"]), "charge_limit_reached");
         assert_eq!(string(&v["severity"]), "info");
         assert_eq!(string(&v["culprit"]), "battery");
         let facts =
-            HashMap::<String, OwnedValue>::try_from(v["facts"].try_clone().unwrap()).unwrap();
+            HashMap::<String, OwnedVariant>::try_from(v["facts"].try_clone().unwrap()).unwrap();
         assert_eq!(uint(&facts["capacity_pct"]), 80);
         assert_eq!(uint(&facts["charge_end_threshold_pct"]), 80);
     }
@@ -2081,7 +2081,7 @@ mod devices6 {
         let r = root.path();
         write_thinkpad_charge_paused(r);
         let e = port_entry(r);
-        let list: Vec<OwnedValue> = Vec::try_from(
+        let list: Vec<OwnedVariant> = Vec::try_from(
             e.sections
                 .get("verdicts")
                 .expect("verdicts")
@@ -2091,14 +2091,14 @@ mod devices6 {
         .unwrap();
         let v = list
             .iter()
-            .map(|v| HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap()).unwrap())
+            .map(|v| HashMap::<String, OwnedVariant>::try_from(v.try_clone().unwrap()).unwrap())
             .find(|v| string(&v["family"]) == "charging")
             .expect("charging verdict");
         assert_eq!(string(&v["code"]), "charge_paused");
         assert_eq!(string(&v["severity"]), "info");
         assert_eq!(string(&v["culprit"]), "battery");
         let facts =
-            HashMap::<String, OwnedValue>::try_from(v["facts"].try_clone().unwrap()).unwrap();
+            HashMap::<String, OwnedVariant>::try_from(v["facts"].try_clone().unwrap()).unwrap();
         assert_eq!(uint(&facts["capacity_pct"]), 78);
         assert_eq!(uint(&facts["charge_start_threshold_pct"]), 75);
         assert_eq!(uint(&facts["charge_end_threshold_pct"]), 80);
@@ -2112,10 +2112,10 @@ mod devices6 {
             .into_iter()
             .find(|e| e.category == "typec_port")
             .expect("typec_port entry");
-        let list: Vec<OwnedValue> =
+        let list: Vec<OwnedVariant> =
             Vec::try_from(e.sections.get("verdicts").unwrap().try_clone().unwrap()).unwrap();
         list.iter()
-            .map(|v| HashMap::<String, OwnedValue>::try_from(v.try_clone().unwrap()).unwrap())
+            .map(|v| HashMap::<String, OwnedVariant>::try_from(v.try_clone().unwrap()).unwrap())
             .find(|v| string(&v["family"]) == "charging")
             .map(|v| string(&v["code"]))
             .expect("charging verdict")

@@ -56,7 +56,7 @@ mod tests {
     use crate::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
     use crate::typec::TypeCPort;
     use crate::usb::UsbDevice;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     fn port_with(battery: Option<BatteryState>) -> DeviceSummary {
         let mut s = DeviceSummary::from_typec_port(&TypeCPort::default(), None, None, None);
@@ -64,7 +64,7 @@ mod tests {
         s
     }
 
-    fn value(map: &SectionMap, key: &str) -> Value<'static> {
+    fn value(map: &SectionMap, key: &str) -> Variant<'static> {
         map[key].try_clone().unwrap().into()
     }
 
@@ -84,20 +84,20 @@ mod tests {
         }));
         let (name, map) = battery(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "battery");
-        assert_eq!(value(&map, "name"), Value::from("BAT0"));
-        assert_eq!(value(&map, "status"), Value::from("not_charging"));
-        assert_eq!(value(&map, "capacity_pct"), Value::from(80u32));
+        assert_eq!(value(&map, "name"), Variant::from("BAT0"));
+        assert_eq!(value(&map, "status"), Variant::from("not_charging"));
+        assert_eq!(value(&map, "capacity_pct"), Variant::from(80u32));
         assert_eq!(
             value(&map, "charge_start_threshold_pct"),
-            Value::from(75u32)
+            Variant::from(75u32)
         );
-        assert_eq!(value(&map, "charge_end_threshold_pct"), Value::from(0u32));
+        assert_eq!(value(&map, "charge_end_threshold_pct"), Variant::from(0u32));
         assert_eq!(
             value(&map, "charge_behaviour"),
-            Value::from("inhibit_charge_awake")
+            Variant::from("inhibit_charge_awake")
         );
-        assert_eq!(value(&map, "charge_type"), Value::from("long_life"));
-        assert_eq!(value(&map, "ac_online"), Value::from(false));
+        assert_eq!(value(&map, "charge_type"), Variant::from("long_life"));
+        assert_eq!(value(&map, "ac_online"), Variant::from(false));
         assert!(!map.contains_key("charge_power_mw"));
     }
 
@@ -109,7 +109,7 @@ mod tests {
         }));
         let (_, map) = battery(&s, &BuildContext::default()).unwrap();
         assert_eq!(map.keys().collect::<Vec<_>>(), vec!["name", "status"]);
-        assert_eq!(value(&map, "status"), Value::from("unknown"));
+        assert_eq!(value(&map, "status"), Variant::from("unknown"));
     }
 
     #[test]

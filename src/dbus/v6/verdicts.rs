@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use zbus::zvariant::{Array, Dict, OwnedValue, Type, Value};
+use zbus::{Array, Dict, OwnedVariant, Type, Variant};
 
 use super::{append_or_report, ov, SectionMap};
 use crate::summary::DeviceSummary;
@@ -18,7 +18,7 @@ use crate::verdict::{FactValue, Family, VerdictRef};
 /// began.
 pub fn verdict_map(v: &VerdictRef, since_generation: u32) -> SectionMap {
     let mut map = SectionMap::new();
-    let mut put = |key: &str, value: Option<OwnedValue>| {
+    let mut put = |key: &str, value: Option<OwnedVariant>| {
         if let Some(value) = value {
             map.insert(key.to_string(), value);
         }
@@ -37,13 +37,13 @@ pub fn verdict_map(v: &VerdictRef, since_generation: u32) -> SectionMap {
         .iter()
         .filter_map(|(k, f)| fact_value(f).map(|f| (k.clone(), f)))
         .collect();
-    put("facts", ov(Value::Dict(Dict::from(facts))));
+    put("facts", ov(Variant::Dict(Dict::from(facts))));
     put("since_generation", ov(since_generation));
     map
 }
 
 /// A fact as its spec type: `s`, `b`, `u`, `i` or `d`.
-fn fact_value(f: &FactValue) -> Option<OwnedValue> {
+fn fact_value(f: &FactValue) -> Option<OwnedVariant> {
     match f {
         FactValue::Str(s) => ov(s.clone()),
         FactValue::Bool(b) => ov(*b),
@@ -62,7 +62,7 @@ pub(super) fn verdicts_section(
     s: &DeviceSummary,
     since: &BTreeMap<(String, Family), u32>,
     generation: u32,
-) -> Option<OwnedValue> {
+) -> Option<OwnedVariant> {
     let verdicts = s.verdicts();
     if verdicts.is_empty() {
         return None;
@@ -74,11 +74,11 @@ pub(super) fn verdicts_section(
             .get(&(id.clone(), v.family))
             .copied()
             .unwrap_or(generation);
-        if let Some(dict) = ov(Value::Dict(Dict::from(verdict_map(v, since)))) {
+        if let Some(dict) = ov(Variant::Dict(Dict::from(verdict_map(v, since)))) {
             append_or_report(&mut list, dict.into(), "verdicts");
         }
     }
-    ov(Value::Array(list))
+    ov(Variant::Array(list))
 }
 
 #[cfg(test)]
@@ -134,16 +134,16 @@ mod tests {
         assert_eq!(s(&map, "severity"), "info");
         assert_eq!(s(&map, "culprit"), "unknown");
         assert_eq!(s(&map, "detail"), "Linked at 480 Mbps");
-        assert_eq!(*map["since_generation"], Value::U32(7));
+        assert_eq!(*map["since_generation"], Variant::U32(7));
 
         assert_eq!(map["facts"].value_signature().to_string(), "a{sv}");
-        let facts: HashMap<String, OwnedValue> =
+        let facts: HashMap<String, OwnedVariant> =
             HashMap::try_from(map["facts"].try_clone().unwrap()).unwrap();
-        assert_eq!(*facts["negotiated_mbps"], Value::U32(480));
-        assert_eq!(*facts["limiting_hub_id"], Value::from("usb:2-1"));
-        assert_eq!(*facts["companion_missing"], Value::Bool(true));
-        assert_eq!(*facts["delta"], Value::I32(-3));
-        assert_eq!(*facts["ratio"], Value::F64(0.5));
+        assert_eq!(*facts["negotiated_mbps"], Variant::U32(480));
+        assert_eq!(*facts["limiting_hub_id"], Variant::from("usb:2-1"));
+        assert_eq!(*facts["companion_missing"], Variant::Bool(true));
+        assert_eq!(*facts["delta"], Variant::I32(-3));
+        assert_eq!(*facts["ratio"], Variant::F64(0.5));
     }
 
     fn summary_with_two_verdicts() -> DeviceSummary {
@@ -183,12 +183,12 @@ mod tests {
         let mut since = BTreeMap::new();
         since.insert(("usb:1-1".to_string(), Family::DataRate), 3);
         let section = verdicts_section(&s, &since, 9).expect("two verdicts");
-        let list: Vec<OwnedValue> = Vec::try_from(section).unwrap();
-        let maps: Vec<HashMap<String, OwnedValue>> = list
+        let list: Vec<OwnedVariant> = Vec::try_from(section).unwrap();
+        let maps: Vec<HashMap<String, OwnedVariant>> = list
             .into_iter()
             .map(|v| HashMap::try_from(v).unwrap())
             .collect();
-        let family = |m: &HashMap<String, OwnedValue>| {
+        let family = |m: &HashMap<String, OwnedVariant>| {
             String::try_from(m["family"].try_clone().unwrap()).unwrap()
         };
         assert_eq!(
@@ -196,8 +196,8 @@ mod tests {
             ["charging", "data_rate"]
         );
         // Missing from `since`: the current generation.
-        assert_eq!(*maps[0]["since_generation"], Value::U32(9));
-        assert_eq!(*maps[1]["since_generation"], Value::U32(3));
+        assert_eq!(*maps[0]["since_generation"], Variant::U32(9));
+        assert_eq!(*maps[1]["since_generation"], Variant::U32(3));
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
     fn empty_detail_is_absent_and_facts_are_always_present() {
         let map = verdict_map(&verdict("", Vec::new()), 1);
         assert!(!map.contains_key("detail"));
-        let facts: HashMap<String, OwnedValue> =
+        let facts: HashMap<String, OwnedVariant> =
             HashMap::try_from(map["facts"].try_clone().unwrap()).unwrap();
         assert!(facts.is_empty());
     }

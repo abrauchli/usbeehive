@@ -225,7 +225,7 @@ fn mode_property(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
 /// nothing about the tiles (D-26, WR-02).
 pub(crate) fn tile_count(top: &DisplayMode, tile: (u32, u32)) -> Option<u32> {
     let (w, h) = tile;
-    if w == 0 || h == 0 || top.width_px % w != 0 || top.height_px % h != 0 {
+    if w == 0 || h == 0 || !top.width_px.is_multiple_of(w) || !top.height_px.is_multiple_of(h) {
         return None;
     }
     (top.width_px / w)

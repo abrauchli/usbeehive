@@ -138,9 +138,9 @@ pub(super) fn cable_current_token(c: CableCurrent) -> &'static str {
 mod tests {
     use super::*;
     use crate::typec::{TypeCCable, TypeCIdentity, TypeCPort};
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
@@ -178,21 +178,21 @@ mod tests {
         let s = with_cable("passive", Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, vdo]));
         let (name, map) = cable(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "cable");
-        assert_eq!(get(&map, "speed"), Some(&Value::from("usb3_2_gen2")));
-        assert_eq!(get(&map, "speed_mbps"), Some(&Value::U32(10_000)));
-        assert_eq!(get(&map, "current"), Some(&Value::from("five_amp")));
-        assert_eq!(get(&map, "max_current_ma"), Some(&Value::U32(5000)));
-        assert_eq!(get(&map, "max_power_mw"), Some(&Value::U32(240_000)));
-        assert_eq!(get(&map, "max_vbus_mv"), Some(&Value::U32(50_000)));
-        assert_eq!(get(&map, "epr_capable"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "plug_type"), Some(&Value::from("type_c")));
-        assert_eq!(get(&map, "latency_max_ns"), Some(&Value::U32(20)));
-        assert_eq!(get(&map, "type"), Some(&Value::from("passive")));
-        assert_eq!(get(&map, "vendor"), Some(&Value::from("Apple")));
-        assert_eq!(get(&map, "vendor_id"), Some(&Value::U32(0x05AC)));
-        assert_eq!(get(&map, "product_id"), Some(&Value::U32(0x1234)));
-        assert_eq!(get(&map, "emarker_read"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "vpd"), Some(&Value::Bool(false)));
+        assert_eq!(get(&map, "speed"), Some(&Variant::from("usb3_2_gen2")));
+        assert_eq!(get(&map, "speed_mbps"), Some(&Variant::U32(10_000)));
+        assert_eq!(get(&map, "current"), Some(&Variant::from("five_amp")));
+        assert_eq!(get(&map, "max_current_ma"), Some(&Variant::U32(5000)));
+        assert_eq!(get(&map, "max_power_mw"), Some(&Variant::U32(240_000)));
+        assert_eq!(get(&map, "max_vbus_mv"), Some(&Variant::U32(50_000)));
+        assert_eq!(get(&map, "epr_capable"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "plug_type"), Some(&Variant::from("type_c")));
+        assert_eq!(get(&map, "latency_max_ns"), Some(&Variant::U32(20)));
+        assert_eq!(get(&map, "type"), Some(&Variant::from("passive")));
+        assert_eq!(get(&map, "vendor"), Some(&Variant::from("Apple")));
+        assert_eq!(get(&map, "vendor_id"), Some(&Variant::U32(0x05AC)));
+        assert_eq!(get(&map, "product_id"), Some(&Variant::U32(0x1234)));
+        assert_eq!(get(&map, "emarker_read"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "vpd"), Some(&Variant::Bool(false)));
     }
 
     #[test]
@@ -202,8 +202,8 @@ mod tests {
             Some(vec![VPD_HDR | APPLE_VID, 0, 0, 0x1234_5679]),
         );
         let (_, map) = cable(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "vpd"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "emarker_read"), Some(&Value::Bool(true)));
+        assert_eq!(get(&map, "vpd"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "emarker_read"), Some(&Variant::Bool(true)));
         for key in [
             "speed",
             "speed_mbps",
@@ -219,7 +219,7 @@ mod tests {
     fn cable_without_identity_publishes_only_the_kernel_type() {
         let s = with_cable("active", None);
         let (_, map) = cable(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "type"), Some(&Value::from("active")));
+        assert_eq!(get(&map, "type"), Some(&Variant::from("active")));
         assert_eq!(map.len(), 1, "{map:?}");
         assert!(!map.contains_key("emarker_read"), "never a known false");
 
@@ -235,8 +235,8 @@ mod tests {
             Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, 5 | (3 << 5)]),
         );
         let (_, map) = cable(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "speed"), Some(&Value::from("reserved")));
-        assert_eq!(get(&map, "current"), Some(&Value::from("reserved")));
+        assert_eq!(get(&map, "speed"), Some(&Variant::from("reserved")));
+        assert_eq!(get(&map, "current"), Some(&Variant::from("reserved")));
         for key in ["speed_mbps", "max_current_ma", "max_power_mw"] {
             assert!(!map.contains_key(key), "{key} must be absent");
         }
@@ -248,8 +248,8 @@ mod tests {
         let vdo = 2 | (1 << 5) | (8 << 13) | (3 << 18);
         let s = with_cable("passive", Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, vdo]));
         let (_, map) = cable(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "plug_type"), Some(&Value::from("captive")));
-        assert_eq!(get(&map, "epr_capable"), Some(&Value::Bool(false)));
+        assert_eq!(get(&map, "plug_type"), Some(&Variant::from("captive")));
+        assert_eq!(get(&map, "epr_capable"), Some(&Variant::Bool(false)));
         assert!(!map.contains_key("latency_max_ns"));
         assert_eq!(plug_token(CablePlug::Reserved), "reserved");
 
@@ -271,7 +271,7 @@ mod tests {
         for (vid, chip) in [(0x315C_u32, "CPS"), (0x2109, "VIA")] {
             let s = with_cable("passive", Some(vec![PASSIVE_HDR | vid, 0, 0, 2 | (1 << 5)]));
             let (_, map) = cable(&s, &BuildContext::default()).unwrap();
-            assert_eq!(get(&map, "emarker_chip_vendor"), Some(&Value::from(chip)));
+            assert_eq!(get(&map, "emarker_chip_vendor"), Some(&Variant::from(chip)));
             assert!(!map.contains_key("vendor"));
         }
         let s = with_cable("passive", Some(vec![PASSIVE_HDR | APPLE_VID, 0, 0, 2]));

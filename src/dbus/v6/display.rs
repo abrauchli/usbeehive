@@ -56,7 +56,7 @@ mod tests {
     use super::*;
     use crate::display::{summaries, DrmConnector};
     use crate::edid::test_vectors::SAMSUNG;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     fn summary(live: LiveMode, edid: bool) -> DeviceSummary {
         let c = DrmConnector {
@@ -76,27 +76,27 @@ mod tests {
         display(s, &BuildContext::default()).unwrap().1
     }
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
     fn u(map: &SectionMap, key: &str) -> u32 {
         match get(map, key) {
-            Some(Value::U32(v)) => *v,
+            Some(Variant::U32(v)) => *v,
             other => panic!("{key}: {other:?}"),
         }
     }
 
     fn d(map: &SectionMap, key: &str) -> f64 {
         match get(map, key) {
-            Some(Value::F64(v)) => *v,
+            Some(Variant::F64(v)) => *v,
             other => panic!("{key}: {other:?}"),
         }
     }
 
     fn s<'a>(map: &'a SectionMap, key: &str) -> &'a str {
         match get(map, key) {
-            Some(Value::Str(v)) => v.as_str(),
+            Some(Variant::Str(v)) => v.as_str(),
             other => panic!("{key}: {other:?}"),
         }
     }

@@ -167,9 +167,9 @@ mod tests {
     use crate::topology::Topology;
     use crate::typec::{TypeCPartner, TypeCPort};
     use crate::usb::UsbDevice;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
@@ -229,26 +229,32 @@ mod tests {
         let hub = DeviceSummary::from_usb_device_in(&usb[1], &ctx);
         let (name, map) = topology(&hub, &ctx).unwrap();
         assert_eq!(name, "topology");
-        assert_eq!(get(&map, "hub_depth_raw"), Some(&Value::U32(0)));
-        assert_eq!(get(&map, "hub_depth_external"), Some(&Value::U32(0)));
+        assert_eq!(get(&map, "hub_depth_raw"), Some(&Variant::U32(0)));
+        assert_eq!(get(&map, "hub_depth_external"), Some(&Variant::U32(0)));
         assert!(!map.contains_key("parent_id"), "parent is the root hub");
-        assert_eq!(get(&map, "port_id"), Some(&Value::from("usb1-port1")));
-        assert_eq!(get(&map, "peer_port_id"), Some(&Value::from("usb2-port1")));
+        assert_eq!(get(&map, "port_id"), Some(&Variant::from("usb1-port1")));
+        assert_eq!(
+            get(&map, "peer_port_id"),
+            Some(&Variant::from("usb2-port1"))
+        );
         assert_eq!(
             get(&map, "peer_port_state"),
-            Some(&Value::from("not_attached"))
+            Some(&Variant::from("not_attached"))
         );
-        assert_eq!(get(&map, "connect_type"), Some(&Value::from("hotplug")));
-        assert_eq!(get(&map, "hub_ports_total"), Some(&Value::U32(4)));
-        assert_eq!(get(&map, "hub_ports_used"), Some(&Value::U32(1)));
-        assert_eq!(get(&map, "hub_power_budget_ma"), Some(&Value::U32(500)));
-        assert_eq!(get(&map, "hub_power_committed_ma"), Some(&Value::U32(100)));
+        assert_eq!(get(&map, "connect_type"), Some(&Variant::from("hotplug")));
+        assert_eq!(get(&map, "hub_ports_total"), Some(&Variant::U32(4)));
+        assert_eq!(get(&map, "hub_ports_used"), Some(&Variant::U32(1)));
+        assert_eq!(get(&map, "hub_power_budget_ma"), Some(&Variant::U32(500)));
+        assert_eq!(
+            get(&map, "hub_power_committed_ma"),
+            Some(&Variant::U32(100))
+        );
 
         let leaf = DeviceSummary::from_usb_device_in(&usb[2], &ctx);
         let (_, map) = topology(&leaf, &ctx).unwrap();
-        assert_eq!(get(&map, "hub_depth_raw"), Some(&Value::U32(1)));
-        assert_eq!(get(&map, "hub_depth_external"), Some(&Value::U32(1)));
-        assert_eq!(get(&map, "parent_id"), Some(&Value::from("usb:1-1")));
+        assert_eq!(get(&map, "hub_depth_raw"), Some(&Variant::U32(1)));
+        assert_eq!(get(&map, "hub_depth_external"), Some(&Variant::U32(1)));
+        assert_eq!(get(&map, "parent_id"), Some(&Variant::from("usb:1-1")));
         for key in [
             "hub_ports_total",
             "hub_ports_used",
@@ -273,12 +279,12 @@ mod tests {
         let (_, map) = topology(&phone, &ctx).unwrap();
         assert_eq!(
             get(&map, "typec_port_id"),
-            Some(&Value::from("typec:port0"))
+            Some(&Variant::from("typec:port0"))
         );
 
         let port = DeviceSummary::from_typec_port(&ports[0], None, None, None);
         let (_, map) = topology(&port, &ctx).unwrap();
-        assert_eq!(get(&map, "usb_device_id"), Some(&Value::from("usb:1-2")));
+        assert_eq!(get(&map, "usb_device_id"), Some(&Variant::from("usb:1-2")));
         assert_eq!(map.len(), 1, "{map:?}");
     }
 
@@ -307,7 +313,7 @@ mod tests {
         let ctx = BuildContext::with_topology(&topo);
         let port = DeviceSummary::from_typec_port_in(&ports[0], None, None, None, &ctx);
         let (_, map) = topology(&port, &ctx).unwrap();
-        assert_eq!(get(&map, "via"), Some(&Value::from("tb:0-1")));
+        assert_eq!(get(&map, "via"), Some(&Variant::from("tb:0-1")));
 
         // Without the usb4_port link: no key.
         let topo = Topology::build(&usb, &ports, &[], &tb[1..]);
@@ -331,7 +337,7 @@ mod tests {
         ] {
             assert!(!map.contains_key(key), "{key} must be absent");
         }
-        assert_eq!(get(&map, "port_id"), Some(&Value::from("1-1-port2")));
+        assert_eq!(get(&map, "port_id"), Some(&Variant::from("1-1-port2")));
 
         let port = DeviceSummary::from_typec_port(&ports[0], None, None, None);
         let (_, map) = topology(&port, &ctx).unwrap();

@@ -52,7 +52,7 @@ use usbeehive::dbus::State;
 use usbeehive::fault::{OverCurrentNote, PartnerNote};
 use usbeehive::sysfs::manager::SnapshotDiff;
 use usbeehive::{DeviceManager, Family, Sysfs};
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 // --- fixture helpers -----------------------------------------------------
 
@@ -328,7 +328,7 @@ fn devices_changed_events(signals: &[Signal]) -> Vec<(String, String, Vec<String
         .collect()
 }
 
-fn string(v: &OwnedValue) -> String {
+fn string(v: &OwnedVariant) -> String {
     String::try_from(v.try_clone().unwrap()).unwrap()
 }
 
@@ -357,11 +357,11 @@ fn baseline_with_dock(r: &Path) -> State {
     state
 }
 
-fn boolean(v: &OwnedValue) -> bool {
+fn boolean(v: &OwnedVariant) -> bool {
     bool::try_from(v.try_clone().unwrap()).unwrap()
 }
 
-fn uint(v: &OwnedValue) -> u32 {
+fn uint(v: &OwnedVariant) -> u32 {
     u32::try_from(v.try_clone().unwrap()).unwrap()
 }
 
@@ -373,7 +373,7 @@ struct FaultChange {
     code: String,
     severity: String,
     summary: String,
-    facts: std::collections::HashMap<String, OwnedValue>,
+    facts: std::collections::HashMap<String, OwnedVariant>,
 }
 
 /// Every `VerdictChanged` of family `fault` in `signals`, in order.

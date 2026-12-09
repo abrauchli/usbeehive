@@ -164,7 +164,7 @@ pub(crate) fn mode_from_timing(
 /// 0xFA descriptor's six), labelled from `start_index` (upstream
 /// `appendStandardTimings`).
 fn append_standard_timings(pairs: &[u8], start_index: u8, edid_minor: u8, out: &mut BaseBlock) {
-    for (i, pair) in pairs.chunks_exact(2).enumerate() {
+    for (i, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
         let index = start_index.saturating_add(u8::try_from(i).unwrap_or(u8::MAX));
         match standard_timing(
             pair[0],

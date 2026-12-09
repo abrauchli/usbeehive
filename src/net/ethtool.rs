@@ -322,7 +322,9 @@ fn attrs(buf: &[u8]) -> Option<Vec<(u16, &[u8])>> {
 /// `words`, counting only bits below `size`.
 fn max_mbps(words: &[u8], size: u32) -> Option<u32> {
     words
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .flat_map(|(i, w)| {
             let word = u32::from_ne_bytes([w[0], w[1], w[2], w[3]]);

@@ -956,7 +956,7 @@ mod tests {
     // --- Devices6 ---------------------------------------------------------
 
     use crate::verdict::{VerdictChange, VerdictRef};
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     fn change(id: &str, family: Family, v: &VerdictRef) -> VerdictChange {
         VerdictChange {
@@ -1104,7 +1104,7 @@ mod tests {
     #[test]
     fn v6_reason_follows_the_origin() {
         let f = fixture();
-        let reasons = |origin| -> Vec<(String, Value<'static>)> {
+        let reasons = |origin| -> Vec<(String, Variant<'static>)> {
             plan(&f, origin)
                 .into_iter()
                 .filter_map(|s| match s {
@@ -1115,7 +1115,7 @@ mod tests {
                 })
                 .collect()
         };
-        let r = |k: &str, v: &str| (k.to_string(), Value::from(v.to_string()));
+        let r = |k: &str, v: &str| (k.to_string(), Variant::from(v.to_string()));
         assert_eq!(
             reasons(Origin::Timer),
             [
@@ -1145,7 +1145,7 @@ mod tests {
         let Signal::DevicesChanged { detail, .. } = added else {
             unreachable!()
         };
-        assert_eq!(*detail["notable"], Value::Bool(false));
+        assert_eq!(*detail["notable"], Variant::Bool(false));
     }
 
     #[test]

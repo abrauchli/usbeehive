@@ -800,7 +800,7 @@ pub(crate) fn hub_version_label(mbps: u32) -> &'static str {
 
 /// Render an Mbps figure the way the CLI and the D-Bus prose do.
 pub(crate) fn rate_str(mbps: u32) -> String {
-    if mbps >= 1_000 && mbps % 1_000 == 0 {
+    if mbps >= 1_000 && mbps.is_multiple_of(1_000) {
         format!("{} Gbps", mbps / 1_000)
     } else if mbps >= 1_000 {
         format!("{:.1} Gbps", mbps as f64 / 1_000.0)

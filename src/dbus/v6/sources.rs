@@ -30,7 +30,7 @@ mod tests {
     use super::*;
     use crate::cable::CableInfo;
     use crate::typec::TypeCPort;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     #[test]
     fn a_bare_port_has_no_sources_section() {
@@ -47,7 +47,7 @@ mod tests {
         });
         let (name, map) = sources(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "sources");
-        let v: Value<'static> = map["cable.max_power_mw"].try_clone().unwrap().into();
-        assert_eq!(v, Value::from("emarker_claim"));
+        let v: Variant<'static> = map["cable.max_power_mw"].try_clone().unwrap().into();
+        assert_eq!(v, Variant::from("emarker_claim"));
     }
 }

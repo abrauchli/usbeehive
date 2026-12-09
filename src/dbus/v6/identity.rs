@@ -5,7 +5,7 @@
 //! (tables 4.3, 4.4, 4.23). A key whose value is unknown is left out, never
 //! sent as `""`, `0` or a sentinel (spec section 3, rule 4).
 
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::{ov, SectionMap};
 use crate::summary::{BuildContext, Category, DeviceClass, DeviceSummary};
@@ -25,7 +25,7 @@ pub(super) fn identity(
     _ctx: &BuildContext<'_>,
 ) -> Option<(&'static str, SectionMap)> {
     let mut map = SectionMap::new();
-    let mut put = |key: &str, value: Value<'static>| {
+    let mut put = |key: &str, value: Variant<'static>| {
         if let Some(v) = ov(value) {
             map.insert(key.to_string(), v);
         }
@@ -178,7 +178,7 @@ mod tests {
     use crate::typec::{TypeCPartner, TypeCPort};
     use crate::usb::{UsbDevice, UsbInterface};
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
@@ -210,12 +210,12 @@ mod tests {
         let s = DeviceSummary::from_usb_device(&dev);
         let (name, map) = identity(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "identity");
-        assert_eq!(get(&map, "vendor_id"), Some(&Value::U32(0x1234)));
-        assert_eq!(get(&map, "product"), Some(&Value::from("Widget")));
-        assert_eq!(get(&map, "driver"), Some(&Value::from("usbhid")));
+        assert_eq!(get(&map, "vendor_id"), Some(&Variant::U32(0x1234)));
+        assert_eq!(get(&map, "product"), Some(&Variant::from("Widget")));
+        assert_eq!(get(&map, "driver"), Some(&Variant::from("usbhid")));
         assert_eq!(
             get(&map, "drivers"),
-            Some(&Value::from(vec![
+            Some(&Variant::from(vec![
                 "usbhid".to_string(),
                 "snd-usb-audio".to_string()
             ]))
@@ -260,17 +260,20 @@ mod tests {
         };
         let s = DeviceSummary::from_usb_device(&dev);
         let (_, map) = identity(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "vendor"), Some(&Value::from("Acme")));
-        assert_eq!(get(&map, "vendor_source"), Some(&Value::from("descriptor")));
+        assert_eq!(get(&map, "vendor"), Some(&Variant::from("Acme")));
+        assert_eq!(
+            get(&map, "vendor_source"),
+            Some(&Variant::from("descriptor"))
+        );
 
         // No iManufacturer, no usb.ids: the built-in table.
         dev.manufacturer.clear();
         let s = DeviceSummary::from_usb_device(&dev);
         let (_, map) = identity(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "vendor"), Some(&Value::from("Apple")));
+        assert_eq!(get(&map, "vendor"), Some(&Variant::from("Apple")));
         assert_eq!(
             get(&map, "vendor_source"),
-            Some(&Value::from("builtin_table"))
+            Some(&Variant::from("builtin_table"))
         );
 
         // usb.ids attached: its name; Devices5 `vendor` keeps the table's.
@@ -283,8 +286,8 @@ mod tests {
         let s = DeviceSummary::from_usb_device_in(&dev, &ctx);
         assert_eq!(s.vendor, "Apple");
         let (_, map) = identity(&s, &ctx).unwrap();
-        assert_eq!(get(&map, "vendor"), Some(&Value::from("Apple, Inc.")));
-        assert_eq!(get(&map, "vendor_source"), Some(&Value::from("usb_ids")));
+        assert_eq!(get(&map, "vendor"), Some(&Variant::from("Apple, Inc.")));
+        assert_eq!(get(&map, "vendor_source"), Some(&Variant::from("usb_ids")));
 
         // Unknown everywhere: neither key.
         dev.vendor_id = 0xDEAD;
@@ -301,7 +304,7 @@ mod tests {
         };
         let s = DeviceSummary::from_thunderbolt_router_in(&r, &BuildContext::default());
         let (_, map) = identity(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "vendor_source"), Some(&Value::from("kernel")));
+        assert_eq!(get(&map, "vendor_source"), Some(&Variant::from("kernel")));
         assert_eq!(vendor_source_token(VendorSource::UsbIds), "usb_ids");
     }
 

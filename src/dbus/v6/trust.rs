@@ -85,7 +85,7 @@ mod tests {
     use crate::cable::CableInfo;
     use crate::typec::{TypeCCable, TypeCIdentity, TypeCPort};
     use std::collections::HashMap;
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     const PASSIVE_HDR: u32 = 3 << 27;
     const APPLE_VID: u32 = 0x05AC;
@@ -119,10 +119,10 @@ mod tests {
     /// `(code, severity, kind)` of every flag, in order.
     fn flags(s: &DeviceSummary) -> Vec<(String, String, String)> {
         let (_, map) = trust(s, &BuildContext::default()).unwrap();
-        let list: Vec<OwnedValue> = Vec::try_from(map["flags"].try_clone().unwrap()).unwrap();
+        let list: Vec<OwnedVariant> = Vec::try_from(map["flags"].try_clone().unwrap()).unwrap();
         list.into_iter()
             .map(|v| {
-                let d = HashMap::<String, OwnedValue>::try_from(v).unwrap();
+                let d = HashMap::<String, OwnedVariant>::try_from(v).unwrap();
                 let s = |k: &str| String::try_from(d[k].try_clone().unwrap()).unwrap();
                 (s("code"), s("severity"), s("kind"))
             })

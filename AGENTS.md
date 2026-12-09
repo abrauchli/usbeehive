@@ -113,17 +113,22 @@ usbeehive/
 
 ## Code conventions
 
-- Rust 2021 edition, MSRV 1.85 (driven by transitive `clap_lex` requiring
-  edition 2024). Crate-level `#![warn(missing_docs)]`,
+- Rust 2021 edition, MSRV 1.89 (driven by zbus 6, which the `dbus`
+  feature needs). Crate-level `#![warn(missing_docs)]`,
   `#![deny(unsafe_code)]` (re-allowed locally only in `watch`, for
   `libc::poll` / `libc::signal`, in `resume::sample`, for
   `libc::clock_gettime`, and in `sysfs::kms`, for the DRM ioctls; every
   `unsafe` block carries a SAFETY comment).
   `Cargo.toml` sets `resolver = "3"`, so lock updates prefer dependency
-  versions whose `rust-version` fits 1.85. Check every `Cargo.lock` change
-  with `cargo +1.85 build --locked --all-features`: the daemon's zbus /
-  zvariant family is what drifts past the MSRV, and a default-feature build
-  does not compile it.
+  versions whose `rust-version` fits 1.89. Check every `Cargo.lock` change
+  with `cargo +1.89 build --locked --all-features`: the daemon's zbus
+  family is what drifts past the MSRV, and a default-feature build does not
+  compile it.
+- zbus 6 has no blocking API. Sync code drives it with `zbus::block_on`;
+  zruntime's helper thread serves a connection while no thread is inside
+  `block_on`, which is what lets `usbeehived`'s main thread park on its quit
+  channel. D-Bus wire types are `zbus::{Variant, OwnedVariant, Array, Dict,
+  Type}`; the deprecated `zbus::zvariant` aliases go away in zbus 7.
 - All sysfs reads go through `crate::sysfs::reader` — never read `/sys/`
   directly with raw `std::fs` from outside that module.
 - Handle missing sysfs paths gracefully — return `None` / empty
@@ -330,8 +335,8 @@ Published to crates.io (`usbeehive`) and tagged on GitHub. `version` in
 
 **Dependencies first.** Before the gate, run `cargo update --dry-run --verbose`
 and remind the maintainer what it would update and which packages stay behind
-(the MSRV-aware resolver holds back versions whose `rust-version` exceeds 1.85,
-e.g. zbus 5.19 needs 1.87; raising the MSRV is the maintainer's call). Update
+(the MSRV-aware resolver holds back versions whose `rust-version` exceeds 1.89;
+raising the MSRV is the maintainer's call). Update
 on approval, then run the gate below against the new `Cargo.lock`. A yanked
 package in the lock (`cargo publish --dry-run` warns about it) is always
 updated.
@@ -353,13 +358,13 @@ cargo test --features drm                          # KMS live-mode code (CI: tes
 cargo clippy --all-targets --features drm -- -D warnings  # lint the drm code with its tests (CI: lint)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps     # rustdoc gate (CI: docs)
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features  # rustdoc incl. src/dbus/ (CI: docs)
-cargo +1.85 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
+cargo +1.89 build --locked --all-features          # MSRV incl. the daemon's zbus family (CI: msrv)
 ```
 
 The two `cargo doc` lines were added after v0.12.0 shipped with a red `docs`
 job: a public doc comment linked to a private const, which neither clippy nor
 the test suite catches. CI's `docs` job now runs both rustdoc lines and the
-`msrv` job builds `--locked --all-features` on 1.85, so the daemon is covered
+`msrv` job builds `--locked --all-features` on 1.89, so the daemon is covered
 there. CI's clippy still runs default features only: the all-features clippy
 line above is the only lint of `src/dbus/` and `usbeehived`.
 

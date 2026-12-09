@@ -15,14 +15,17 @@
 //! same data on its own.
 
 use usbeehive::dbus::{DeviceEntry, DiagnosticEntry, BUS_NAME, OBJECT_PATH};
-use zbus::blocking::Connection;
-use zbus::blocking::Proxy;
+use zbus::{block_on, Connection, Proxy};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let conn = Connection::session()?;
-    let proxy = Proxy::new(&conn, BUS_NAME, OBJECT_PATH, "org.usbeehive.Devices5")?;
+    block_on(run())
+}
 
-    let entries: Vec<DeviceEntry> = proxy.call("ListDevices", &())?;
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let conn = Connection::session().await?;
+    let proxy = Proxy::new(&conn, BUS_NAME, OBJECT_PATH, "org.usbeehive.Devices5").await?;
+
+    let entries: Vec<DeviceEntry> = proxy.call("ListDevices", &()).await?;
     println!("== {} device(s) ==", entries.len());
     for e in &entries {
         println!(
@@ -69,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let diag: DiagnosticEntry = proxy.call("Diagnose", &0i32)?;
+    let diag: DiagnosticEntry = proxy.call("Diagnose", &0i32).await?;
     if diag.present {
         println!(
             "Diagnose(0): {} ({}) warning={}",

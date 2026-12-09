@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **zbus 6 (breaking for the `dbus` feature).** The `dbus` module and
+  `usbeehived` move from zbus 5.13 to 6.6. The interface types implement
+  zbus 6's traits and the wire types derive zbus 6's `Type`, so a library
+  user of the `dbus` feature needs zbus 6 too. zbus 6 dropped its blocking
+  API: the daemon and the `dbus_client` example drive the async one through
+  `zbus::block_on`. The D-Bus interfaces themselves are unchanged.
+- **MSRV is Rust 1.89** (was 1.85), the minimum zbus 6 needs.
+- Dependencies refreshed (`serde` 1.0.230, `uuid` 1.29.3); zbus 6 drops
+  `zvariant`, `zbus_names`, `async-io` and their runtime crates from the
+  tree in favor of its built-in `zruntime`.
+
 ## [0.13.1] - 2026-12-09
 
 ### Added

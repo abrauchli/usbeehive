@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{Array, Dict, OwnedValue, Type, Value};
+use zbus::{Array, Dict, OwnedVariant, Type, Variant};
 
 use super::{emit, State};
 use crate::summary::{BuildContext, Category, DeviceSummary, Status};
@@ -46,7 +46,7 @@ pub use verdicts::verdict_map;
 
 /// The section map of one entry, and the `a{sv}` of every non-list
 /// section.
-pub type SectionMap = BTreeMap<String, OwnedValue>;
+pub type SectionMap = BTreeMap<String, OwnedVariant>;
 
 /// One Devices6 entry, signature `(ssssssa{sv})` (spec 2.1). The core never
 /// gains a field.
@@ -69,18 +69,18 @@ pub struct Entry {
     pub sections: SectionMap,
 }
 
-/// Convert `v` to an [`OwnedValue`], or `None` when it cannot be owned.
+/// Convert `v` to an [`OwnedVariant`], or `None` when it cannot be owned.
 ///
-/// [`Value::try_into_owned`] can only fail for a file descriptor the
+/// [`Variant::try_into_owned`] can only fail for a file descriptor the
 /// process cannot duplicate; the daemon never builds one, but a failure
 /// drops the key or section (absence means unknown) instead of panicking.
-pub(crate) fn ov<'a>(v: impl Into<Value<'a>>) -> Option<OwnedValue> {
+pub(crate) fn ov<'a>(v: impl Into<Variant<'a>>) -> Option<OwnedVariant> {
     v.into().try_into_owned().ok()
 }
 
 /// Insert `value` under `key` in a section map; a value that cannot be
 /// owned leaves the key out (absence means unknown).
-pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Value<'a>>) {
+pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Variant<'a>>) {
     if let Some(v) = ov(value) {
         map.insert(key.to_string(), v);
     }
@@ -88,18 +88,18 @@ pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Value<'a
 
 /// An `aa{sv}` list of `items`, in order. An empty list is a real value
 /// (spec `trust.flags`: "read, nothing to flag").
-pub(crate) fn dict_list(items: Vec<SectionMap>) -> Option<OwnedValue> {
+pub(crate) fn dict_list(items: Vec<SectionMap>) -> Option<OwnedVariant> {
     let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
     for item in items {
-        append_or_report(&mut list, Value::Dict(Dict::from(item)), "dict_list");
+        append_or_report(&mut list, Variant::Dict(Dict::from(item)), "dict_list");
     }
-    ov(Value::Array(list))
+    ov(Variant::Array(list))
 }
 
 /// Append `element` to `list`. The element signature matches by
 /// construction, so a mismatch is a bug: it panics in debug builds and is
 /// logged (the element dropped) in release builds, never silently lost.
-pub(crate) fn append_or_report<'a>(list: &mut Array<'a>, element: Value<'a>, context: &str) {
+pub(crate) fn append_or_report<'a>(list: &mut Array<'a>, element: Variant<'a>, context: &str) {
     if let Err(e) = list.append(element) {
         if cfg!(debug_assertions) {
             panic!("{context}: element does not match the array signature: {e}");
@@ -224,15 +224,15 @@ fn status_token(s: Status) -> &'static str {
 
 /// Insert `value` under `name`, or leave the section out when it could not
 /// be converted.
-fn insert_section(sections: &mut SectionMap, name: &str, value: Option<OwnedValue>) {
+fn insert_section(sections: &mut SectionMap, name: &str, value: Option<OwnedVariant>) {
     if let Some(v) = value {
         sections.insert(name.to_string(), v);
     }
 }
 
 /// The `a{sv}` value of a section map.
-fn dict_value(map: SectionMap) -> Option<OwnedValue> {
-    ov(Value::Dict(Dict::from(map)))
+fn dict_value(map: SectionMap) -> Option<OwnedVariant> {
+    ov(Variant::Dict(Dict::from(map)))
 }
 
 /// Build one entry from `s`, running `builders` in order.
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn append_or_report_appends_matching_elements() {
         let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
-        append_or_report(&mut list, Value::Dict(Dict::from(SectionMap::new())), "t");
+        append_or_report(&mut list, Variant::Dict(Dict::from(SectionMap::new())), "t");
         assert_eq!(list.len(), 1);
     }
 
@@ -452,7 +452,7 @@ mod tests {
     #[should_panic(expected = "does not match the array signature")]
     fn append_or_report_is_loud_on_a_signature_mismatch() {
         let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
-        append_or_report(&mut list, Value::U32(7), "t");
+        append_or_report(&mut list, Variant::U32(7), "t");
     }
 
     fn usb(bus_port: &str) -> DeviceSummary {
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn an_unconvertible_section_is_dropped_alone() {
         let mut sections = SectionMap::new();
-        insert_section(&mut sections, "identity", ov(Value::from("x")));
+        insert_section(&mut sections, "identity", ov(Variant::from("x")));
         insert_section(&mut sections, "link", None);
         assert_eq!(sections.keys().collect::<Vec<_>>(), vec!["identity"]);
     }

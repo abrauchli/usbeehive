@@ -39,8 +39,7 @@ use usbeehive::dbus::{emit, Devices6Iface, DevicesIface, State, BUS_NAME, OBJECT
 use usbeehive::watch::{run_loop_with, RefreshReason, WatchConfig};
 use usbeehive::DeviceManager;
 
-use zbus::block_on;
-use zbus::blocking::connection;
+use zbus::{block_on, connection};
 
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
@@ -126,11 +125,16 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     // Build the session-bus connection and register both interfaces on the
     // one path: `serve_at` only replaces an interface of the same name.
-    let connection = connection::Builder::session()?
-        .name(BUS_NAME)?
-        .serve_at(OBJECT_PATH, iface)?
-        .serve_at(OBJECT_PATH, iface6)?
-        .build()?;
+    // zbus 6 has no blocking API: the builder is async. Once built, the
+    // connection is served by zruntime's helper thread while no thread is
+    // inside `block_on`, so main() may block on the quit channel below.
+    let connection = block_on(
+        connection::Builder::session()
+            .name(BUS_NAME)
+            .serve_at(OBJECT_PATH, iface)
+            .serve_at(OBJECT_PATH, iface6)
+            .build(),
+    )?;
 
     eprintln!(
         "usbeehived: registered {} (org.usbeehive.Devices5, org.usbeehive.Devices6) at {} on the session bus",
@@ -151,7 +155,7 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         // The emitter is bound to the connection and the object path, so the
         // Devices5 interface's emitter also sends the Devices6 signals.
         let object_server = watcher_conn.object_server();
-        let iface_ref = match object_server.interface::<_, DevicesIface>(OBJECT_PATH) {
+        let iface_ref = match block_on(object_server.interface::<_, DevicesIface>(OBJECT_PATH)) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("usbeehived: cannot resolve interface for signals: {e}");

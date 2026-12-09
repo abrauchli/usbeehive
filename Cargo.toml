@@ -6,9 +6,8 @@ license = "MIT"
 authors = ["Andreas Brauchli"]
 description = "Tells you what each USB cable / device on Linux can actually do. Rust port of WhatCable; previously published as `whatcable`."
 repository = "https://github.com/abrauchli/usbeehive"
-homepage = "https://github.com/abrauchli/usbeehive"
 readme = "README.md"
-rust-version = "1.85"
+rust-version = "1.89"
 resolver = "3"
 keywords = ["usb", "usb-c", "power-delivery", "sysfs", "cli"]
 categories = ["command-line-utilities", "hardware-support", "os::linux-apis"]
@@ -38,8 +37,8 @@ serde_json = { version = "1", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 udev = { version = "0.9", optional = true }
 libc = { version = "0.2.172", optional = true }
-zbus = { version = "5", optional = true }
-# Orders signal emission across refreshers (already in zbus's tree).
+zbus = { version = "6", optional = true }
+# Orders signal emission across refreshers (an async mutex held across sends).
 async-lock = { version = "3", optional = true }
 # Safe netlink socket for the `ethtool` link-mode probe (already in zbus's tree).
 rustix = { version = "1", default-features = false, features = ["std", "net"], optional = true }

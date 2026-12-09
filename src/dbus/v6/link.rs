@@ -150,9 +150,9 @@ mod tests {
     use super::*;
     use crate::typec::TypeCPort;
     use crate::usb::{UsbDevice, USB_QUIRK_NO_BOS};
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
@@ -179,11 +179,11 @@ mod tests {
         let s = usb(480, Some(BOS_SUPERSPEED), 0);
         let (name, map) = link(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "link");
-        assert_eq!(get(&map, "speed_mbps"), Some(&Value::U32(480)));
-        assert_eq!(get(&map, "usb_version"), Some(&Value::from("3.2")));
-        assert_eq!(get(&map, "capable_speed_mbps"), Some(&Value::U32(5000)));
-        assert_eq!(get(&map, "functional_floor_mbps"), Some(&Value::U32(480)));
-        assert_eq!(get(&map, "bos_suppressed"), Some(&Value::Bool(false)));
+        assert_eq!(get(&map, "speed_mbps"), Some(&Variant::U32(480)));
+        assert_eq!(get(&map, "usb_version"), Some(&Variant::from("3.2")));
+        assert_eq!(get(&map, "capable_speed_mbps"), Some(&Variant::U32(5000)));
+        assert_eq!(get(&map, "functional_floor_mbps"), Some(&Variant::U32(480)));
+        assert_eq!(get(&map, "bos_suppressed"), Some(&Variant::Bool(false)));
         // No SuperSpeedPlus capability: no generation, no lane counts.
         for key in ["capable_gen", "capable_rx_lanes", "capable_tx_lanes"] {
             assert!(!map.contains_key(key), "{key} must be absent");
@@ -195,11 +195,11 @@ mod tests {
         let plain = usb(480, None, 0);
         let (_, map) = link(&plain, &BuildContext::default()).unwrap();
         assert!(!map.contains_key("capable_speed_mbps"));
-        assert_eq!(get(&map, "bos_suppressed"), Some(&Value::Bool(false)));
+        assert_eq!(get(&map, "bos_suppressed"), Some(&Variant::Bool(false)));
 
         let quirked = usb(480, None, USB_QUIRK_NO_BOS);
         let (_, map) = link(&quirked, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "bos_suppressed"), Some(&Value::Bool(true)));
+        assert_eq!(get(&map, "bos_suppressed"), Some(&Variant::Bool(true)));
     }
 
     #[test]
@@ -236,14 +236,14 @@ mod tests {
             &BuildContext::default(),
         )
         .unwrap();
-        assert_eq!(get(&map, "rx_lanes"), Some(&Value::U32(2)));
-        assert_eq!(get(&map, "tx_lanes"), Some(&Value::U32(2)));
-        assert_eq!(get(&map, "rx_lane_speed_mbps"), Some(&Value::U32(20_000)));
-        assert_eq!(get(&map, "tx_lane_speed_mbps"), Some(&Value::U32(20_000)));
-        assert_eq!(get(&map, "tb_generation"), Some(&Value::U32(3)));
-        assert_eq!(get(&map, "tb_class"), Some(&Value::from("gen3_class")));
-        assert_eq!(get(&map, "xdomain"), Some(&Value::Bool(false)));
-        assert_eq!(get(&map, "speed_mbps"), Some(&Value::U32(40_000)));
+        assert_eq!(get(&map, "rx_lanes"), Some(&Variant::U32(2)));
+        assert_eq!(get(&map, "tx_lanes"), Some(&Variant::U32(2)));
+        assert_eq!(get(&map, "rx_lane_speed_mbps"), Some(&Variant::U32(20_000)));
+        assert_eq!(get(&map, "tx_lane_speed_mbps"), Some(&Variant::U32(20_000)));
+        assert_eq!(get(&map, "tb_generation"), Some(&Variant::U32(3)));
+        assert_eq!(get(&map, "tb_class"), Some(&Variant::from("gen3_class")));
+        assert_eq!(get(&map, "xdomain"), Some(&Variant::Bool(false)));
+        assert_eq!(get(&map, "speed_mbps"), Some(&Variant::U32(40_000)));
         // USB-only keys stay off a router.
         assert!(!map.contains_key("bos_suppressed"));
     }
@@ -260,10 +260,10 @@ mod tests {
         ] {
             assert!(!map.contains_key(key), "{key} must be absent");
         }
-        assert_eq!(get(&map, "tb_generation"), Some(&Value::U32(3)));
+        assert_eq!(get(&map, "tb_generation"), Some(&Variant::U32(3)));
 
         let (_, map) = link(&tb(2, None, None, false), &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "tb_class"), Some(&Value::from("legacy")));
+        assert_eq!(get(&map, "tb_class"), Some(&Variant::from("legacy")));
 
         // XDomain: classed by speed only, no generation key.
         let (_, map) = link(
@@ -271,9 +271,9 @@ mod tests {
             &BuildContext::default(),
         )
         .unwrap();
-        assert_eq!(get(&map, "xdomain"), Some(&Value::Bool(true)));
+        assert_eq!(get(&map, "xdomain"), Some(&Variant::Bool(true)));
         assert!(!map.contains_key("tb_generation"));
-        assert_eq!(get(&map, "tb_class"), Some(&Value::from("gen3_class")));
+        assert_eq!(get(&map, "tb_class"), Some(&Variant::from("gen3_class")));
     }
 
     #[test]
@@ -291,8 +291,8 @@ mod tests {
         let mut s = usb(5000, None, 0);
         s.data_link = v.clone();
         let (_, map) = link(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "host_max_mbps"), Some(&Value::U32(10_000)));
-        assert_eq!(get(&map, "cable_max_mbps"), Some(&Value::U32(5000)));
+        assert_eq!(get(&map, "host_max_mbps"), Some(&Variant::U32(10_000)));
+        assert_eq!(get(&map, "cable_max_mbps"), Some(&Variant::U32(5000)));
 
         // Unknown ceilings are absent.
         let mut bare = usb(5000, None, 0);

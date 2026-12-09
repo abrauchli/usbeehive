@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::Type;
+use zbus::Type;
 
 use super::{emit, State};
 use crate::diagnostic::ChargingDiagnostic;

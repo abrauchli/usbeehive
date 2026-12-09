@@ -98,9 +98,9 @@ mod tests {
     use crate::fault::FaultHint;
     use crate::typec::{TypeCPartner, TypeCPort};
     use crate::usb::{quirk_names, UsbDevice, USB_QUIRK_NO_BOS, USB_QUIRK_NO_LPM};
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
-    fn quirks_of(quirks: u32) -> Value<'static> {
+    fn quirks_of(quirks: u32) -> Variant<'static> {
         let s = DeviceSummary::from_usb_device(&UsbDevice {
             bus_port: "1-1".into(),
             quirks,
@@ -111,8 +111,8 @@ mod tests {
         map["quirks"].try_clone().unwrap().into()
     }
 
-    fn strings(v: &[&str]) -> Value<'static> {
-        Value::from(v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    fn strings(v: &[&str]) -> Variant<'static> {
+        Variant::from(v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
     }
 
     #[test]

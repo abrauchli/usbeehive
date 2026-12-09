@@ -165,17 +165,17 @@ mod tests {
     use crate::power::PowerDeliveryPort;
     use crate::typec::{TypeCPartner, TypeCPort, TypeCPowerSupply};
     use crate::usb::UsbDevice;
-    use zbus::zvariant::{OwnedValue, Value};
+    use zbus::{OwnedVariant, Variant};
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
     fn pdos(map: &SectionMap) -> Vec<SectionMap> {
-        let list: Vec<OwnedValue> = Vec::try_from(map["pdos"].try_clone().unwrap()).unwrap();
+        let list: Vec<OwnedVariant> = Vec::try_from(map["pdos"].try_clone().unwrap()).unwrap();
         list.into_iter()
             .map(|v| {
-                std::collections::HashMap::<String, OwnedValue>::try_from(v)
+                std::collections::HashMap::<String, OwnedVariant>::try_from(v)
                     .unwrap()
                     .into_iter()
                     .collect()
@@ -236,13 +236,13 @@ mod tests {
         let s = charging_port();
         let (name, map) = power(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "power");
-        assert_eq!(get(&map, "role"), Some(&Value::from("sink")));
-        assert_eq!(get(&map, "requested_mw"), Some(&Value::U32(60_000)));
-        assert_eq!(get(&map, "requested_ma"), Some(&Value::U32(3000)));
-        assert_eq!(get(&map, "contract_mv"), Some(&Value::U32(20_000)));
-        assert_eq!(get(&map, "contract_trusted"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "contract_mw"), Some(&Value::U32(100_000)));
-        assert_eq!(get(&map, "charger_max_mw"), Some(&Value::U32(100_000)));
+        assert_eq!(get(&map, "role"), Some(&Variant::from("sink")));
+        assert_eq!(get(&map, "requested_mw"), Some(&Variant::U32(60_000)));
+        assert_eq!(get(&map, "requested_ma"), Some(&Variant::U32(3000)));
+        assert_eq!(get(&map, "contract_mv"), Some(&Variant::U32(20_000)));
+        assert_eq!(get(&map, "contract_trusted"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "contract_mw"), Some(&Variant::U32(100_000)));
+        assert_eq!(get(&map, "charger_max_mw"), Some(&Variant::U32(100_000)));
         assert!(!map.contains_key("sourcing_mw"));
         assert!(!map.contains_key("source"), "a USB-only key");
 
@@ -250,15 +250,15 @@ mod tests {
         assert_eq!(list.len(), 4);
         let active: Vec<u32> = list
             .iter()
-            .filter(|p| get(p, "active") == Some(&Value::Bool(true)))
+            .filter(|p| get(p, "active") == Some(&Variant::Bool(true)))
             .map(|p| u32::try_from(p["index"].try_clone().unwrap()).unwrap())
             .collect();
         assert_eq!(active, vec![3], "exactly the 20 V PDO is active");
-        assert_eq!(get(&list[0], "kind"), Some(&Value::from("fixed")));
-        assert_eq!(get(&list[0], "voltage_mv"), Some(&Value::U32(5000)));
+        assert_eq!(get(&list[0], "kind"), Some(&Variant::from("fixed")));
+        assert_eq!(get(&list[0], "voltage_mv"), Some(&Variant::U32(5000)));
         assert!(!list[0].contains_key("max_voltage_mv"));
-        assert_eq!(get(&list[3], "kind"), Some(&Value::from("pps")));
-        assert_eq!(get(&list[3], "max_voltage_mv"), Some(&Value::U32(21_000)));
+        assert_eq!(get(&list[3], "kind"), Some(&Variant::from("pps")));
+        assert_eq!(get(&list[3], "max_voltage_mv"), Some(&Variant::U32(21_000)));
     }
 
     #[test]
@@ -281,7 +281,7 @@ mod tests {
         };
         let s = DeviceSummary::from_typec_port(&attached, None, None, None);
         let (_, map) = power(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "role"), Some(&Value::from("dual_role")));
+        assert_eq!(get(&map, "role"), Some(&Variant::from("dual_role")));
         assert_eq!(map.len(), 1, "{map:?}");
     }
 
@@ -294,8 +294,8 @@ mod tests {
             ..Default::default()
         });
         let (_, map) = power(&s, &BuildContext::default()).unwrap();
-        assert_eq!(get(&map, "source"), Some(&Value::from("bus")));
-        assert_eq!(get(&map, "declared_max_ma"), Some(&Value::U32(500)));
+        assert_eq!(get(&map, "source"), Some(&Variant::from("bus")));
+        assert_eq!(get(&map, "declared_max_ma"), Some(&Variant::U32(500)));
         assert!(!map.contains_key("role"));
 
         let unread = DeviceSummary::from_usb_device(&UsbDevice::default());

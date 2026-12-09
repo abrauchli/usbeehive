@@ -901,7 +901,7 @@ fn print_tb_summary<W: Write>(
 /// Gb/s text for a per-lane rate in Mbps: `20000` gives `"20"`, `12500`
 /// gives `"12.5"`.
 fn gbps_text(mbps: u32) -> String {
-    if mbps % 1000 == 0 {
+    if mbps.is_multiple_of(1000) {
         format!("{}", mbps / 1000)
     } else {
         format!("{:.1}", f64::from(mbps) / 1000.0)
@@ -992,7 +992,7 @@ fn sinking_typec_level(dev: &DeviceSummary) -> Option<TypeCCurrent> {
 /// A power figure in mW as watts: whole watts as an integer (`65W`), any
 /// other value with one decimal (`7.5W`, `0.5W`), so no figure reads `0W`.
 fn watts_label(mw: u32) -> String {
-    if mw % 1000 == 0 {
+    if mw.is_multiple_of(1000) {
         format!("{}W", mw / 1000)
     } else {
         format!("{:.1}W", f64::from(mw) / 1000.0)

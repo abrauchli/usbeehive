@@ -70,7 +70,7 @@ mod tests {
     use super::*;
     use crate::net::NetAdapter;
     use crate::usb::UsbDevice;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
     fn nic() -> NetAdapter {
         NetAdapter {
@@ -103,7 +103,7 @@ mod tests {
         map
     }
 
-    fn get(map: &SectionMap, key: &str) -> Value<'static> {
+    fn get(map: &SectionMap, key: &str) -> Variant<'static> {
         map[key].try_clone().unwrap().into()
     }
 
@@ -122,13 +122,13 @@ mod tests {
                 "tx_errors_count",
             ]
         );
-        assert_eq!(get(&map, "ifname"), Value::from("enp0s20f0u1u1"));
-        assert_eq!(get(&map, "speed_mbps"), Value::U32(1000));
-        assert_eq!(get(&map, "duplex"), Value::from("full"));
-        assert_eq!(get(&map, "carrier"), Value::Bool(true));
-        assert_eq!(get(&map, "operstate"), Value::from("up"));
-        assert_eq!(get(&map, "rx_errors_count"), Value::U32(0));
-        assert_eq!(get(&map, "tx_errors_count"), Value::U32(3));
+        assert_eq!(get(&map, "ifname"), Variant::from("enp0s20f0u1u1"));
+        assert_eq!(get(&map, "speed_mbps"), Variant::U32(1000));
+        assert_eq!(get(&map, "duplex"), Variant::from("full"));
+        assert_eq!(get(&map, "carrier"), Variant::Bool(true));
+        assert_eq!(get(&map, "operstate"), Variant::from("up"));
+        assert_eq!(get(&map, "rx_errors_count"), Variant::U32(0));
+        assert_eq!(get(&map, "tx_errors_count"), Variant::U32(3));
     }
 
     #[test]
@@ -137,7 +137,7 @@ mod tests {
             adapter_max_mbps: Some(2500),
             ..nic()
         });
-        assert_eq!(get(&map, "adapter_max_mbps"), Value::U32(2500));
+        assert_eq!(get(&map, "adapter_max_mbps"), Variant::U32(2500));
     }
 
     #[test]
@@ -157,7 +157,7 @@ mod tests {
             carrier: Some(false),
             ..nic()
         });
-        assert_eq!(get(&map, "carrier"), Value::Bool(false));
+        assert_eq!(get(&map, "carrier"), Variant::Bool(false));
     }
 
     #[test]
@@ -172,8 +172,8 @@ mod tests {
             operstate: Some("weird".into()),
             ..nic()
         });
-        assert_eq!(get(&map, "duplex"), Value::from("unknown"));
-        assert_eq!(get(&map, "operstate"), Value::from("unknown"));
+        assert_eq!(get(&map, "duplex"), Variant::from("unknown"));
+        assert_eq!(get(&map, "operstate"), Variant::from("unknown"));
 
         let map = section_of(NetAdapter {
             duplex: Some("unknown".into()),

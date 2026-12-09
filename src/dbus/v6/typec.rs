@@ -279,17 +279,17 @@ mod tests {
     use crate::topology::Topology;
     use crate::typec::{TypeCAltMode, TypeCIdentity};
     use crate::usb::UsbDevice;
-    use zbus::zvariant::{OwnedValue, Value};
+    use zbus::{OwnedVariant, Variant};
 
-    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Value<'static>> {
+    fn get<'a>(map: &'a SectionMap, key: &str) -> Option<&'a Variant<'static>> {
         map.get(key).map(|v| &**v)
     }
 
     fn list(map: &SectionMap, key: &str) -> Vec<SectionMap> {
-        let l: Vec<OwnedValue> = Vec::try_from(map[key].try_clone().unwrap()).unwrap();
+        let l: Vec<OwnedVariant> = Vec::try_from(map[key].try_clone().unwrap()).unwrap();
         l.into_iter()
             .map(|v| {
-                std::collections::HashMap::<String, OwnedValue>::try_from(v)
+                std::collections::HashMap::<String, OwnedVariant>::try_from(v)
                     .unwrap()
                     .into_iter()
                     .collect()
@@ -317,15 +317,15 @@ mod tests {
         let s = DeviceSummary::from_typec_port(&port(None), None, None, None);
         let (name, map) = typec(&s, &BuildContext::default()).unwrap();
         assert_eq!(name, "typec");
-        assert_eq!(get(&map, "port_number"), Some(&Value::U32(1)));
-        assert_eq!(get(&map, "data_role"), Some(&Value::from("device")));
-        assert_eq!(get(&map, "power_role"), Some(&Value::from("sink")));
-        assert_eq!(get(&map, "port_type"), Some(&Value::from("dual_role")));
+        assert_eq!(get(&map, "port_number"), Some(&Variant::U32(1)));
+        assert_eq!(get(&map, "data_role"), Some(&Variant::from("device")));
+        assert_eq!(get(&map, "power_role"), Some(&Variant::from("sink")));
+        assert_eq!(get(&map, "port_type"), Some(&Variant::from("dual_role")));
         assert_eq!(
             get(&map, "power_op_mode"),
-            Some(&Value::from("usb_power_delivery"))
+            Some(&Variant::from("usb_power_delivery"))
         );
-        assert_eq!(get(&map, "pd_revision"), Some(&Value::from("3.1")));
+        assert_eq!(get(&map, "pd_revision"), Some(&Variant::from("3.1")));
         // Kernel `unknown` orientation and no partner: no such keys.
         for key in [
             "orientation",
@@ -353,12 +353,12 @@ mod tests {
         let (_, map) = typec(&s, &BuildContext::default()).unwrap();
         // Spec section 4: a value the daemon cannot map is `unknown`, never
         // the raw kernel string and never a missing key.
-        assert_eq!(get(&map, "data_role"), Some(&Value::from("unknown")));
-        assert_eq!(get(&map, "power_op_mode"), Some(&Value::from("unknown")));
-        assert_eq!(get(&map, "orientation"), Some(&Value::from("unknown")));
+        assert_eq!(get(&map, "data_role"), Some(&Variant::from("unknown")));
+        assert_eq!(get(&map, "power_op_mode"), Some(&Variant::from("unknown")));
+        assert_eq!(get(&map, "orientation"), Some(&Variant::from("unknown")));
         // An empty kernel attribute is an absent fact: no key.
         assert!(!map.contains_key("port_type"), "{map:?}");
-        assert_eq!(get(&map, "power_role"), Some(&Value::from("sink")));
+        assert_eq!(get(&map, "power_role"), Some(&Variant::from("sink")));
     }
 
     #[test]
@@ -390,23 +390,23 @@ mod tests {
         let ports = [p];
         let topo = Topology::build(&[], &ports, &[], &[]);
         let (_, map) = typec(&s, &BuildContext::with_topology(&topo)).unwrap();
-        assert_eq!(get(&map, "dp_active"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "dp_advertised"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "tb_active"), Some(&Value::Bool(false)));
-        assert_eq!(get(&map, "tb_advertised"), Some(&Value::Bool(true)));
-        assert_eq!(get(&map, "usb4_active"), Some(&Value::Bool(false)));
+        assert_eq!(get(&map, "dp_active"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "dp_advertised"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "tb_active"), Some(&Variant::Bool(false)));
+        assert_eq!(get(&map, "tb_advertised"), Some(&Variant::Bool(true)));
+        assert_eq!(get(&map, "usb4_active"), Some(&Variant::Bool(false)));
         let modes = list(&map, "altmodes");
         assert_eq!(modes.len(), 2);
-        assert_eq!(get(&modes[0], "svid"), Some(&Value::U32(0xFF01)));
-        assert_eq!(get(&modes[0], "mode"), Some(&Value::U32(1)));
-        assert_eq!(get(&modes[0], "active"), Some(&Value::Bool(true)));
+        assert_eq!(get(&modes[0], "svid"), Some(&Variant::U32(0xFF01)));
+        assert_eq!(get(&modes[0], "mode"), Some(&Variant::U32(1)));
+        assert_eq!(get(&modes[0], "active"), Some(&Variant::Bool(true)));
         assert_eq!(
             get(&map, "partner_ufp_type"),
-            Some(&Value::from("peripheral"))
+            Some(&Variant::from("peripheral"))
         );
         assert_eq!(
             get(&map, "partner_dfp_type"),
-            Some(&Value::from("power_brick"))
+            Some(&Variant::from("power_brick"))
         );
     }
 
@@ -430,22 +430,22 @@ mod tests {
     #[test]
     fn dp_lanes_and_pin_for_entered_mode() {
         let map = dp_section(true, "C", "source");
-        assert_eq!(get(&map, "dp_lanes"), Some(&Value::U32(4)));
-        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Value::from("c")));
+        assert_eq!(get(&map, "dp_lanes"), Some(&Variant::U32(4)));
+        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Variant::from("c")));
         let map = dp_section(true, "D", "source");
-        assert_eq!(get(&map, "dp_lanes"), Some(&Value::U32(2)));
-        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Value::from("d")));
+        assert_eq!(get(&map, "dp_lanes"), Some(&Variant::U32(2)));
+        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Variant::from("d")));
     }
 
     #[test]
     fn dp_pin_without_lane_count_or_unmapped() {
         let map = dp_section(true, "A", "source");
-        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Value::from("a")));
+        assert_eq!(get(&map, "dp_pin_assignment"), Some(&Variant::from("a")));
         assert!(!map.contains_key("dp_lanes"), "{map:?}");
         let map = dp_section(true, "Z", "sink");
         assert_eq!(
             get(&map, "dp_pin_assignment"),
-            Some(&Value::from("unknown"))
+            Some(&Variant::from("unknown"))
         );
         assert!(!map.contains_key("dp_lanes"), "{map:?}");
     }
@@ -467,7 +467,7 @@ mod tests {
             DeviceSummary::from_typec_port(&port(Some(TypeCPartner::default())), None, None, None);
         let (_, map) = typec(&s, &BuildContext::default()).unwrap();
         for key in ["dp_active", "dp_advertised", "tb_active", "tb_advertised"] {
-            assert_eq!(get(&map, key), Some(&Value::Bool(false)), "{key}");
+            assert_eq!(get(&map, key), Some(&Variant::Bool(false)), "{key}");
         }
         assert!(!map.contains_key("altmodes"));
         assert!(!map.contains_key("usb4_active"), "unknown without topology");
@@ -509,15 +509,18 @@ mod tests {
         let (_, map) = typec(&s, &BuildContext::default()).unwrap();
         assert_eq!(
             get(&map, "billboard_state"),
-            Some(&Value::from("unsuccessful"))
+            Some(&Variant::from("unsuccessful"))
         );
         let modes = list(&map, "billboard_altmodes");
         assert_eq!(modes.len(), 1);
-        assert_eq!(get(&modes[0], "svid"), Some(&Value::U32(0xFF01)));
-        assert_eq!(get(&modes[0], "state"), Some(&Value::from("unsuccessful")));
+        assert_eq!(get(&modes[0], "svid"), Some(&Variant::U32(0xFF01)));
+        assert_eq!(
+            get(&modes[0], "state"),
+            Some(&Variant::from("unsuccessful"))
+        );
         assert_eq!(
             get(&map, "billboard_failures"),
-            Some(&Value::from(vec!["no_usb_pd".to_string()]))
+            Some(&Variant::from(vec!["no_usb_pd".to_string()]))
         );
         for key in ["port_number", "data_role", "dp_active"] {
             assert!(!map.contains_key(key), "{key} is a Type-C port key");
