@@ -1377,6 +1377,7 @@ payload is self-contained. Defined facts keys:
 | `functional_floor_mbps` | `u` | The vendor's declared floor for full function, Mbps | `data_rate` |
 | `limiting_hub_id` | `s` | Entry `id` of the hub that limits the link (FIX-11) | `data_rate`, `data_link`, `network` |
 | `companion_missing` | `b` | Only the USB 2 half of a SuperSpeed-capable path enumerated (FIX-11) | `data_rate`, `data_link` |
+| `bandwidth_sensitive` | `b` | `false` when every interface of the device has class audio (0x01) or HID (0x03), so the rate below capability costs it no function; `true` when any other interface class is present (for example video, mass storage, CDC / network); absent when the interface classes cannot be determined. Only on `below_capability` and `degraded` | `data_rate` |
 | `active_mbps` | `u` | Active aggregate rate on the port (USB `speed` as is; Thunderbolt lane speed times lanes, LINK-02) | `data_link` |
 | `host_max_mbps` | `u` | Host ceiling, Mbps | `data_link` |
 | `cable_max_mbps` | `u` | Cable ceiling, Mbps | `data_link`, `cable_trust` |
@@ -1462,8 +1463,8 @@ On `usb_device` and `hub` entries. Replaces Devices5 `usb_link_verdict` and
 | Code | Severity | Culprit | Facts | Populated by | Devices5 equivalent |
 |---|---|---|---|---|---|
 | `at_capability` | `info` | `none` | `negotiated_mbps`, `capable_mbps` | Phase 3 (MODEL-02) | `AtCapability`, `is_warning` false |
-| `below_capability` | `info` | `hub` with `limiting_hub_id` when a hub on the path runs at 480 Mbps or less (FIX-11); `unknown` with `companion_missing` when only the USB 2 companion of a SuperSpeed path enumerated (FIX-11: the missing SuperSpeed link, cable or host port); else `unknown` | `negotiated_mbps`, `capable_mbps`, `functional_floor_mbps`, `limiting_hub_id`, `companion_missing` | Phase 3 (MODEL-02, FIX-11) | `BelowCapability`, `is_warning` false |
-| `degraded` | `warning` | as `below_capability` | `negotiated_mbps`, `capable_mbps`, `functional_floor_mbps`, `limiting_hub_id`, `companion_missing` | Phase 3 (MODEL-02, FIX-11) | `Degraded`, `is_warning` true (and `usb_link_degraded`) |
+| `below_capability` | `info` | `hub` with `limiting_hub_id` when a hub on the path runs at 480 Mbps or less (FIX-11); `unknown` with `companion_missing` when only the USB 2 companion of a SuperSpeed path enumerated (FIX-11: the missing SuperSpeed link, cable or host port); else `unknown` | `negotiated_mbps`, `capable_mbps`, `functional_floor_mbps`, `limiting_hub_id`, `companion_missing`, `bandwidth_sensitive` | Phase 3 (MODEL-02, FIX-11) | `BelowCapability`, `is_warning` false |
+| `degraded` | `warning` | as `below_capability` | `negotiated_mbps`, `capable_mbps`, `functional_floor_mbps`, `limiting_hub_id`, `companion_missing`, `bandwidth_sensitive` | Phase 3 (MODEL-02, FIX-11) | `Degraded`, `is_warning` true (and `usb_link_degraded`) |
 
 #### `data_link`
 

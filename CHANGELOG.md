@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`bandwidth_sensitive` fact on Devices6 `data_rate` verdicts.** Verdicts
+  with code `below_capability` or `degraded` carry the optional fact
+  `bandwidth_sensitive` (`b`): `false` when every interface of the device
+  is audio (0x01) or HID (0x03), so the slower link costs it no function,
+  `true` when any other interface class is present, and absent when the
+  interface classes cannot be determined. The fact is additive: codes,
+  severities and culprits are unchanged, and older clients ignore it.
+- `UsbDevice::bandwidth_sensitive()`: the same rule as a library method,
+  computed from the interfaces already read from sysfs.
+
 ## [0.13.0] - 2026-12-08
 
 ### Wire and JSON-visible changes

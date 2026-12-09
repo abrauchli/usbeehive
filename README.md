@@ -329,7 +329,11 @@ envelope: `family`, `code`, `severity`, `culprit`, `summary`, `detail`,
 `battery_full`, `charge_limit_reached`, `charge_paused`,
 `firmware_charge_limit`, `charging_on_hold`, `not_charging` and
 `on_battery_with_charger`; the daemon (like `usbeehive --watch`) reports
-`on_battery_with_charger` only after it has lasted 5 s. The `sources`
+`on_battery_with_charger` only after it has lasted 5 s. A
+`below_capability` or `degraded` `data_rate` verdict carries
+`bandwidth_sensitive`: `false` when every interface of the device is
+audio or HID (the slower link costs it nothing), `true` when another
+interface class is present, absent when the classes are unknown. The `sources`
 section says, per published fact, where its value came from
 (`emarker_claim`, `charger_claim`, `negotiated`, `measured`, `database`,
 …); the CLI shows the same as a short tag after the value, for example
