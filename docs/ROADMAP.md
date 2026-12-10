@@ -64,3 +64,71 @@ popover row only.
 - Grading A-to-C cables beyond data wiring — BC 1.2 / charging
   current quality is invisible in sysfs; 2.0-only A-to-C cables of
   different build quality are protocol-indistinguishable.
+
+### HDMI cable check from SCDC (link lock and error counters)
+
+**Status:** undecided · specced 2026-12-10
+
+**Motivation.** The `display` verdict never names the cable because
+nothing unprivileged proves it. HDMI 2.0 sinks expose SCDC (Status
+and Control Data Channel, I2C address 0x54 on the connector's DDC bus)
+with per-channel lock flags and character error counters, which is
+direct evidence of the cable's signal quality. Verified live
+2026-12-10 on an i915 laptop (Tiger Lake, native HDMI 2.0) with a
+Samsung 4K monitor on `card1-HDMI-A-1`, same cable throughout:
+
+| Mode | TMDS clock | Scrambling | Lock `0x40` | Errors ch0 / ch1 / ch2 |
+|---|---|---|---|---|
+| 3840×2160 at 30 Hz | 297 MHz | off | `0x0f` (all locked) | 0 / 0 / 0 |
+| 3840×2160 at 60 Hz | 594 MHz | on | `0x03` (ch1, ch2 unlocked) | 0 / saturated / saturated |
+| 4096×2160 at 60 Hz | 594 MHz | on | `0x03` | 0 / saturated / saturated |
+
+The counters clear on read: a second read milliseconds later already
+held ~300–350 errors on ch1 and ch2. A link that is clean at 297 MHz
+and loses two channels at 594 MHz is the signature of a cable not
+rated Premium High Speed (or too long). This is the first proof of a
+bad cable usbeehive could report instead of hedging.
+
+**Design sketch.**
+
+- Reader: the DDC bus from `/sys/class/drm/cardN-HDMI-A-M/ddc`
+  (`-> i2c-K`), then `/dev/i2c-K` with one combined `I2C_RDWR`
+  transaction per read (offset write + read). Separate `write()` +
+  `read()` returned garbage through i915's gmbus. Read `0x01` (sink
+  version, must be ≥1), `0x20`–`0x21` (TMDS config: scrambling, clock
+  ratio; scrambler status), `0x40` (bit0 clock detected, bits1–3
+  ch0–ch2 locked), `0x50`–`0x56` (CED: per channel 15-bit count with
+  bit15 valid, then checksum). Read twice a short interval apart and
+  use the second read (the first holds an unknown accumulation window).
+- Access: `/dev/i2c-*` needs the `i2c-dev` module and root or an
+  `i2c` group ACL. The daemon runs on the session bus without root,
+  so this is an opt-in path: a privileged one-shot (`usbeehive
+  --deep` under sudo/pkexec) or a udev rule granting the seat user
+  access to DDC buses of connected HDMI connectors only.
+- Only meaningful when the sink has SCDC and the link runs above
+  340 MHz (scrambling on). Below that, report nothing new: a clean
+  read at 297 MHz says nothing about the cable's 594 MHz capability.
+- New `display` verdict, e.g. `cable_limit` (culprit `cable`), raised
+  only when the clock is detected and a channel is unlocked or its
+  valid error count is non-zero across two reads. Wording: "This
+  cable can't carry 3840×2160 at 60 Hz cleanly: two of its three data
+  channels drop out. Use a Premium High Speed HDMI cable, or 30 Hz."
+- DP analog (same opt-in path, separate entry if pursued): i915
+  debugfs `port_clock`/`lane_count` against `i915_dp_max_link_rate`/
+  `i915_dp_max_lane_count`, or DPCD over `/dev/drm_dp_aux*`; trained
+  below both ends' maximum means the link fell back.
+
+**Wire impact.** Additive verdict code and facts (`scdc_locked`,
+`scdc_errors_ch0..2`) under Devices6; none when the read is absent.
+
+**Open questions.**
+
+- `--deep` one-shot vs. a udev ACL: the ACL exposes raw I2C (EDID
+  writes, monitor DDC/CI) to the user; scope it to read-only use?
+- Safety of DDC reads while the compositor drives the link: the
+  kernel serializes the adapter, and no issue was seen, but i915-only
+  so far; check amdgpu and nouveau before shipping.
+- HDMI 2.1 FRL links use other SCDC registers (`0x40` bit layout and
+  FRL lane CED at `0x50`+ differ): skip or decode separately.
+- Sinks behind DP-to-HDMI converters (LSPCON, dongles) may not pass
+  SCDC through; they must read as unknown, never as clean.
