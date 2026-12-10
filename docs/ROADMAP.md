@@ -84,10 +84,15 @@ Samsung 4K monitor on `card1-HDMI-A-1`, same cable throughout:
 | 4096×2160 at 60 Hz | 594 MHz | on | `0x03` | 0 / saturated / saturated |
 
 The counters clear on read: a second read milliseconds later already
-held ~300–350 errors on ch1 and ch2. A link that is clean at 297 MHz
-and loses two channels at 594 MHz is the signature of a cable not
-rated Premium High Speed (or too long). This is the first proof of a
-bad cable usbeehive could report instead of hedging.
+held ~300–350 errors on ch1 and ch2, and every block's checksum was
+valid. Read alone, that is the signature of a cable not rated Premium
+High Speed. **But the picture was clean:** at 3840×2160 at 60 Hz (later
+with HDR on) the user saw no sparkles or dropouts, while SCDC kept
+reporting ch1 and ch2 unlocked with saturated counters. A sink cannot
+show a full-color picture with two TMDS channels truly unlocked, so
+this sink's SCDC status and CED are not trustworthy: the cable was
+never proven bad. Any verdict built on SCDC must survive sinks like
+this one.
 
 **Design sketch.**
 
@@ -113,6 +118,13 @@ bad cable usbeehive could report instead of hedging.
   valid error count is non-zero across two reads. Wording: "This
   cable can't carry 3840×2160 at 60 Hz cleanly: two of its three data
   channels drop out. Use a Premium High Speed HDMI cable, or 30 Hz."
+  The 2026-12-10 sink shows this rule alone would blame a working
+  cable: it needs a plausibility gate first, e.g. treat "channels
+  unlocked" as impossible while the source reports an active pipe (a
+  lying sink, so read as unknown); require the same sink to read
+  clean on a known-good cable before trusting its counters; or only
+  hedge ("the monitor reports signal errors") and never name the
+  cable from SCDC alone. Validate on several sinks before shipping.
 - DP analog (same opt-in path, separate entry if pursued): i915
   debugfs `port_clock`/`lane_count` against `i915_dp_max_link_rate`/
   `i915_dp_max_lane_count`, or DPCD over `/dev/drm_dp_aux*`; trained
@@ -123,6 +135,9 @@ bad cable usbeehive could report instead of hedging.
 
 **Open questions.**
 
+- Is SCDC status trustworthy on enough sinks to be worth it? The one
+  sink tested reports two channels unlocked under a clean picture. If
+  most consumer sinks misreport, drop the entry.
 - `--deep` one-shot vs. a udev ACL: the ACL exposes raw I2C (EDID
   writes, monitor DDC/CI) to the user; scope it to read-only use?
 - Safety of DDC reads while the compositor drives the link: the
