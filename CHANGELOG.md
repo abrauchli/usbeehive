@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **usbeehived starts again at every graphical login.** The user unit was
+  only wanted by `default.target`. A GNOME logout stops the daemon (it
+  exits cleanly, so `Restart=on-failure` leaves it down), and the systemd
+  user manager, with `default.target`, outlives the logout, so the next
+  login started nothing and usbee's "Start and enable at login" looked
+  broken. The unit that `usbeehived --install-service` writes, and the
+  reference `systemd/usbeehived.service`, are now also wanted by and
+  ordered after `graphical-session.target`; `default.target` stays for
+  headless and CLI use, and the daemon is not stopped with the session.
+  Existing installs must re-run `usbeehived --install-service` and then
+  `systemctl --user reenable usbeehived` (or press usbee's "Start and
+  enable at login" again) so the new `graphical-session.target.wants`
+  symlink is created.
+
 ## [0.14.0] - 2026-12-09
 
 ### Changed

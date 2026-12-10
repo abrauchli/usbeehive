@@ -303,6 +303,18 @@ cargo build --release --no-default-features --features dbus
 Building the `dbus` feature requires a C compiler (`cc`) and the `libudev`
 development headers — on Ubuntu / Debian: `sudo apt install gcc libudev-dev`.
 
+To start the daemon at login:
+
+```bash
+usbeehived --install-service
+systemctl --user enable --now usbeehived.service
+```
+
+`--install-service` writes a systemd user unit pointing at the current
+binary. Once enabled, it starts with the user manager and again at every
+graphical login (a desktop logout stops it). usbee's "Start and enable at
+login" does the same enable over D-Bus.
+
 The daemon owns the bus name `org.usbeehive.Devices` and serves two
 interfaces on the one object path `/org/usbeehive/Devices`:
 `org.usbeehive.Devices6` for new clients and `org.usbeehive.Devices5`,
