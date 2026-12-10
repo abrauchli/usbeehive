@@ -13,11 +13,22 @@
 # Manual install: copy this file to ~/.config/systemd/user/usbeehived.service
 # and edit ExecStart to point at your `usbeehived` binary, then run
 # `systemctl --user daemon-reload`.
+#
+# When it starts: the unit is wanted by default.target, which starts the
+# daemon with the user manager (headless logins included), and by
+# graphical-session.target, which starts it again at each graphical login.
+# A desktop logout stops the daemon while the user manager keeps running,
+# so default.target alone would leave it down after the next login.
+#
+# Upgrading from an older unit (WantedBy=default.target only): re-run
+# `usbeehived --install-service`, then
+# `systemctl --user reenable usbeehived.service`, so the new
+# graphical-session.target.wants symlink gets created.
 
 [Unit]
 Description=usbeehive D-Bus daemon (USB device watcher)
 Documentation=https://github.com/abrauchli/usbeehive
-After=dbus.socket
+After=dbus.socket graphical-session.target
 Requires=dbus.socket
 
 [Service]
@@ -31,4 +42,4 @@ Restart=on-failure
 RestartSec=2
 
 [Install]
-WantedBy=default.target
+WantedBy=default.target graphical-session.target

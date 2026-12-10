@@ -27,6 +27,11 @@
 //! `~/.config/systemd/user/`) with `ExecStart` set to the current binary
 //! path, then runs `systemctl --user daemon-reload`. Symmetric
 //! `--uninstall-service` stops, disables, and removes it.
+//!
+//! The unit is wanted by both `default.target` and `graphical-session.target`:
+//! it starts with the user manager (headless logins included) and again at
+//! every graphical login, because a GNOME logout stops the daemon while the
+//! user manager and `default.target` stay up.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -251,7 +256,7 @@ fn render_unit(exec_start: &std::path::Path) -> String {
         "[Unit]\n\
          Description=usbeehive D-Bus daemon (USB device watcher)\n\
          Documentation=https://github.com/abrauchli/usbeehive\n\
-         After=dbus.socket\n\
+         After=dbus.socket graphical-session.target\n\
          Requires=dbus.socket\n\
          \n\
          [Service]\n\
@@ -262,7 +267,7 @@ fn render_unit(exec_start: &std::path::Path) -> String {
          RestartSec=2\n\
          \n\
          [Install]\n\
-         WantedBy=default.target\n",
+         WantedBy=default.target graphical-session.target\n",
         bus = BUS_NAME,
         exec = exec_start.display(),
     )
@@ -362,8 +367,33 @@ mod tests {
         assert!(unit.contains("ExecStart=/opt/usbeehived/usbeehived\n"));
         assert!(unit.contains(&format!("BusName={BUS_NAME}\n")));
         assert!(unit.contains("Type=dbus\n"));
-        assert!(unit.contains("[Install]\nWantedBy=default.target\n"));
-        assert!(unit.contains("After=dbus.socket"));
+        assert!(unit.contains("[Install]\nWantedBy=default.target graphical-session.target\n"));
+        assert!(unit.contains("\nAfter=dbus.socket graphical-session.target\n"));
+        assert!(unit.contains("\nRequires=dbus.socket\n"));
+        // Ordered after the graphical session, never stopped with it: a
+        // logout must not take down a daemon started for headless use.
+        assert!(!unit.contains("PartOf="));
+        assert!(!unit.contains("BindsTo="));
+    }
+
+    #[test]
+    fn render_unit_matches_reference_unit() {
+        const REFERENCE: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/systemd/usbeehived.service"
+        ));
+        fn key_lines(unit: &str) -> Vec<&str> {
+            unit.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("ExecStart="))
+                .collect()
+        }
+        let rendered = render_unit(Path::new("/opt/usbeehived/usbeehived"));
+        assert_eq!(
+            key_lines(REFERENCE),
+            key_lines(&rendered),
+            "systemd/usbeehived.service and render_unit (src/bin/usbeehived.rs) disagree"
+        );
     }
 
     #[test]
