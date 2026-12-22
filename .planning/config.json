@@ -30,5 +30,13 @@
     "context_warnings": true
   },
   "model_profile": "quality",
-  "commit_docs": true
+  "commit_docs": true,
+  "models": {
+    "planning": "opus",
+    "discuss": "opus",
+    "research": "opus",
+    "execution": "opus",
+    "verification": "opus",
+    "completion": "opus"
+  }
 }
