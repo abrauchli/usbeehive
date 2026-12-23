@@ -1,3 +1,4 @@
+# scripts/gate.sh runs the same feature sets locally; change both together.
 name: CI
 
 on:
@@ -15,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        features: ["", "--no-default-features", "--features drm"]
+        features: ["", "--no-default-features", "--all-features"]
 
     steps:
       - uses: actions/checkout@v5
@@ -63,8 +64,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Clippy (drm)
-        run: cargo clippy --all-targets --features drm -- -D warnings
+      - name: Clippy (all features)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Check (daemon without the CLI)
+        run: cargo check --locked --no-default-features --features dbus
 
   msrv:
     runs-on: ubuntu-latest
