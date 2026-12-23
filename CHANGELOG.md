@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behavior now comes from the battery that sets the shown status, so a
   battery set to `force-discharge` reads as charging on hold instead of
   "Charger connected but running on battery".
+- **A misbehaving dock keeps its fault hint.** The re-enumeration count was
+  lost when the dock's linked USB device dropped for longer than one refresh
+  or the kernel linked its other half (USB 2 or SuperSpeed) instead. It now
+  lasts as long as the dock stays attached.
 
 ## [0.14.0] - 2026-12-09
 

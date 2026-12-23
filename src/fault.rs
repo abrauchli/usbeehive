@@ -58,6 +58,9 @@
 //!   A [`PartnerNote`] (the partner's `add` or `remove` uevent) does the
 //!   same when the snapshots never show the port without a partner, as
 //!   for a dock replugged inside one settle window.
+//! - While the partner stays, its `usb_name` going empty (the linked device
+//!   dropped) or flipping to the companion half continues the connection;
+//!   a name outside the partner's trees starts a new one.
 //!
 //! # Resume
 //!
@@ -283,7 +286,8 @@ type Seen = BTreeMap<String, (u32, u32, u16, u16)>;
 /// Re-enumeration bookkeeping for one Type-C partner connection.
 #[derive(Debug, Default)]
 struct Session {
-    /// The partner's `usb_name`: the USB device the kernel linked to it.
+    /// The partner's latest non-empty `usb_name`: the USB device the kernel
+    /// linked to it.
     usb_name: String,
     /// The tops of the trees the partner carries: `usb_name` and its
     /// companion twin on the other bus (a USB 3 partner is a USB 2 and a
@@ -508,16 +512,18 @@ impl FaultTracker {
         });
         for (name, usb_name) in &partners {
             let session = self.sessions.entry((*name).to_string()).or_default();
-            if !session.usb_name.is_empty() && session.usb_name != *usb_name {
+            if usb_name.is_empty() {
+                // The linked device dropped, the partner did not.
+                continue;
+            }
+            if !session.usb_name.is_empty() && !session.tops.contains(*usb_name) {
                 // A different partner tree on the same port: a new connection.
                 *session = Session::default();
             }
             session.usb_name = (*usb_name).to_string();
-            if !usb_name.is_empty() {
-                session.tops.insert((*usb_name).to_string());
-                for twin in twins(usb_name, present) {
-                    session.tops.insert(twin.to_string());
-                }
+            session.tops.insert((*usb_name).to_string());
+            for twin in twins(usb_name, present) {
+                session.tops.insert(twin.to_string());
             }
         }
 
@@ -1290,6 +1296,54 @@ mod tests {
         // Re-attached with a new device number: a fresh connection.
         assert_eq!(
             obs(&mut t, p(), &[at("2-1", 5, 0x2109)], false, "2-1"),
+            (Some(0), Some(0))
+        );
+    }
+
+    /// The partner's device drops for longer than one refresh while the
+    /// Type-C partner stays: the same connection.
+    #[test]
+    fn an_empty_usb_name_keeps_the_counts() {
+        let mut t = FaultTracker::default();
+        let p = || Some(port0(Some("2-1")));
+        obs(&mut t, p(), &[at("2-1", 3, 0x2109)], false, "2-1");
+        assert_eq!(
+            obs(&mut t, p(), &[at("2-1", 4, 0x2109)], false, "2-1"),
+            (Some(1), Some(1))
+        );
+        assert_eq!(
+            obs(&mut t, Some(port0(Some(""))), &[], false, "2-1"),
+            (None, Some(1))
+        );
+        assert_eq!(
+            obs(&mut t, p(), &[at("2-1", 5, 0x2109)], false, "2-1"),
+            (Some(1), Some(1))
+        );
+    }
+
+    /// The half the kernel linked drops, so `usb_name` names the other one:
+    /// the same connection. A device outside it is a new one.
+    #[test]
+    fn a_flip_to_the_companion_half_keeps_the_counts() {
+        let mut t = FaultTracker::default();
+        let p = |name: &str| Some(port0(Some(name)));
+        let usb2 = |n| at_port("1-1", n, 0x2109, "usb1-port1", "usb2-port1");
+        let usb3 = at_port("2-1", 2, 0x2109, "usb2-port1", "usb1-port1");
+        obs(&mut t, p("1-1"), &[usb2(3), usb3.clone()], false, "1-1");
+        assert_eq!(
+            obs(&mut t, p("1-1"), &[usb2(4), usb3.clone()], false, "1-1"),
+            (Some(1), Some(1))
+        );
+        assert_eq!(
+            obs(&mut t, p("2-1"), std::slice::from_ref(&usb3), false, "2-1"),
+            (Some(0), Some(1))
+        );
+        assert_eq!(
+            obs(&mut t, p("1-1"), &[usb2(5), usb3], false, "1-1"),
+            (Some(1), Some(1))
+        );
+        assert_eq!(
+            obs(&mut t, p("3-1"), &[at("3-1", 2, 0x2109)], false, "3-1"),
             (Some(0), Some(0))
         );
     }
