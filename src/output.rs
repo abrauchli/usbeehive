@@ -938,9 +938,10 @@ fn write_tb_lines<W: Write>(w: &mut W, r: &ThunderboltRouter) -> io::Result<()> 
 /// so every figure carries "up to"; when the active contract allows more
 /// than the sink requests, the contract is shown alongside so a low
 /// number reads as sink policy rather than a bad cable.
-/// The "Charging in" and "Sourcing out" lines. "Charging in" is labeled
-/// with the UCSI request's source when it is published, else as the
-/// charger's claim: the summary then estimates it from the charger's PDOs.
+///
+/// "Charging in" is labeled with the UCSI request's source when it is
+/// published, else as the charger's claim: the summary then estimates it
+/// from the charger's PDOs.
 ///
 /// `level` is the Type-C current level of a sinking port without USB PD
 /// (`None` otherwise). At USB default power there is no figure, so the line
