@@ -350,9 +350,10 @@ impl PowerSupplies {
     /// Several batteries (a two-battery ThinkPad) aggregate: `name` of the
     /// first battery, the status that ranks highest in Discharging >
     /// Charging > Not charging > Full > Unknown, the rounded mean of the
-    /// known capacities, the lowest known start and end thresholds, and the first
-    /// known charge behaviour and charge type. `ac_online` comes from
-    /// [`Self::ac_online`].
+    /// known capacities, the lowest known start and end thresholds, the
+    /// charge behaviour of a battery that has that status (the first known
+    /// one of any battery when none of them publishes it), and the first
+    /// known charge type. `ac_online` comes from [`Self::ac_online`].
     pub fn battery_state(&self) -> Option<BatteryState> {
         let first = self.batteries.first()?;
         let status = self
@@ -388,7 +389,12 @@ impl PowerSupplies {
                 .iter()
                 .filter_map(|b| b.charge_end_threshold_pct)
                 .min(),
-            charge_behaviour: self.batteries.iter().find_map(|b| b.charge_behaviour),
+            charge_behaviour: self
+                .batteries
+                .iter()
+                .filter(|b| b.status == status)
+                .chain(&self.batteries)
+                .find_map(|b| b.charge_behaviour),
             charge_type: self.batteries.iter().find_map(|b| b.charge_type),
             ac_online: self.ac_online,
             charge_power_mw: charge_power_sum(&self.batteries),
@@ -602,6 +608,23 @@ mod tests {
         let b = aggregate(vec![b0, b1]).unwrap();
         assert_eq!(b.charge_behaviour, Some(ChargeBehaviour::InhibitCharge));
         assert_eq!(b.charge_type, Some(ChargeType::Standard));
+    }
+
+    #[test]
+    fn the_behaviour_comes_from_the_battery_that_sets_the_status() {
+        let mut b0 = bat("BAT0", BatteryStatus::NotCharging, None, None);
+        b0.charge_behaviour = Some(ChargeBehaviour::Auto);
+        let mut b1 = bat("BAT1", BatteryStatus::Discharging, None, None);
+        b1.charge_behaviour = Some(ChargeBehaviour::ForceDischarge);
+        let b = aggregate(vec![b0, b1]).unwrap();
+        assert_eq!(b.status, BatteryStatus::Discharging);
+        assert_eq!(b.charge_behaviour, Some(ChargeBehaviour::ForceDischarge));
+        // That battery publishes none: the first known one stands in.
+        let mut b0 = bat("BAT0", BatteryStatus::Full, None, None);
+        b0.charge_behaviour = Some(ChargeBehaviour::InhibitCharge);
+        let b1 = bat("BAT1", BatteryStatus::Discharging, None, None);
+        let b = aggregate(vec![b0, b1]).unwrap();
+        assert_eq!(b.charge_behaviour, Some(ChargeBehaviour::InhibitCharge));
     }
 
     #[test]

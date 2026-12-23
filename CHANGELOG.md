@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   USB4 version 2 run 80 Gbps over existing passive 40 Gbps cables, but the
   cable was reported as contradicting its e-marker. An active 40 Gbps cable
   on such a link still is.
+- **Two-battery laptops name the right charging state.** The charge
+  behavior now comes from the battery that sets the shown status, so a
+  battery set to `force-discharge` reads as charging on hold instead of
+  "Charger connected but running on battery".
 
 ## [0.14.0] - 2026-12-09
 
