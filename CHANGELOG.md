@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or the kernel linked its other half (USB 2 or SuperSpeed) instead. It now
   lasts as long as the dock stays attached.
 
+### Changed
+
+- The published crate holds only the sources, tests, examples, the systemd
+  unit, the README, the changelog and the license files. Planning files, CI
+  files and `AGENTS.md` are no longer packed, which cuts more than half of
+  the download.
+
 ## [0.14.0] - 2026-12-09
 
 ### Changed

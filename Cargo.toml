@@ -11,10 +11,17 @@ rust-version = "1.89"
 resolver = "3"
 keywords = ["usb", "usb-c", "power-delivery", "sysfs", "cli"]
 categories = ["command-line-utilities", "hardware-support", "os::linux-apis"]
-exclude = [
-  ".gsd/",
-  ".planning/quick/",
-  ".planning/config.json",
+# An allowlist, so nothing internal or untracked can ever be packed.
+# `systemd/` is in it because a `usbeehived` test includes the unit.
+include = [
+  "/src",
+  "/tests",
+  "/examples",
+  "/systemd",
+  "/README.md",
+  "/CHANGELOG.md",
+  "/LICENSE",
+  "/THIRD_PARTY_NOTICES.md",
 ]
 
 [lib]
