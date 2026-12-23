@@ -66,13 +66,15 @@ pub struct Ceilings {
 pub struct LinkPath {
     /// A Thunderbolt / USB4 link is up and carried `active`.
     pub live_tb: bool,
-    /// The cable's USB e-marker figure is not authoritative for this live
-    /// Thunderbolt link: a Thunderbolt 3 cable reads USB 3.2 Gen 2 in its
-    /// e-marker yet carries 20 Gb/s per lane. [`classify`] then compares a
-    /// cable figure meaningfully below the link as the link's own rate
-    /// ([`effective_cable_mbps`]) instead of calling it a contradiction. Set
-    /// only for that explained case; any other cable below a live link
-    /// still contradicts it.
+    /// The cable's e-marker figure is not authoritative for this live
+    /// Thunderbolt link, in one of two explained cases: a Thunderbolt 3 cable
+    /// reads USB 3.2 Gen 2 in its e-marker yet carries 20 Gb/s per lane, and
+    /// a passive USB4 Gen 3 (40 Gbps) cable carries 40 Gb/s per lane, since
+    /// USB4 version 2 and Thunderbolt 5 run 80 Gbps over existing passive 40
+    /// Gbps cables. [`classify`] then compares a cable figure meaningfully
+    /// below the link as the link's own rate ([`effective_cable_mbps`])
+    /// instead of calling it a contradiction. Any other cable below a live
+    /// link still contradicts it.
     pub cable_may_exceed_emarker: bool,
     /// The device ceiling describes the end of a multi-hop chain, not the
     /// direct partner, so it may legitimately sit below `active`.
@@ -203,8 +205,7 @@ enum Party {
 
 /// The cable figure a verdict compares with the link: the e-marker's own
 /// figure, except that when [`LinkPath::cable_may_exceed_emarker`] says the
-/// USB e-marker does not bind this live Thunderbolt link (a TBT3 cable), a
-/// figure meaningfully below `active` stands for the rate the link
+/// e-marker does not bind this live Thunderbolt link, a figure meaningfully below `active` stands for the rate the link
 /// demonstrably carried. The published ceiling stays the e-marker's.
 pub fn effective_cable_mbps(cable: Option<u32>, active: u32, p: &LinkPath) -> Option<u32> {
     cable.filter(|&v| v > 0).map(|v| {
@@ -497,9 +498,10 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
 ///     figure of the Type-C port the router is joined to
 ///     ([`Topology::typec_port_for_router`]), `None` without a join;
 ///   - a known active rate makes the link live; a TBT3 cable that reads
-///     exactly USB 3.2 Gen 2 in its e-marker is compared as the link's own
-///     rate ([`LinkPath::cable_may_exceed_emarker`]), any other cable below
-///     a live link contradicts it. The published cable figure is the
+///     exactly USB 3.2 Gen 2 in its e-marker, and a passive USB4 Gen 3 cable
+///     on 40 Gb/s lanes, are compared as the link's own rate
+///     ([`LinkPath::cable_may_exceed_emarker`]); any other cable below a
+///     live link contradicts it. The published cable figure is the
 ///     e-marker's, never floored.
 ///
 /// A generation 4 ceiling is known only with a 40 Gb/s lane to show for it
@@ -576,15 +578,24 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
         let emarker = emarker_ceiling_mbps(c, active, 0);
         emarker.max(tbt3)
     });
-    // The USB e-marker explains a TBT3 cable only when it reads exactly USB
-    // 3.2 Gen 2 (what TBT3 cables are marked with) and the plug's TBT3 mode
-    // VDO gave no figure of its own. Any other cable below the live link
-    // (USB 2.0, Gen 1, USB4 Gen 3 on an 80 Gbps link, a TBT3 figure below
-    // the link) contradicts it.
+    // Two cables carry more than their e-marker says (the field's docs):
+    // a TBT3 cable, which reads exactly USB 3.2 Gen 2, unless its TBT3 mode
+    // VDO gave a figure of its own; and a passive USB4 Gen 3 cable on 40
+    // Gb/s lanes, whatever its TBT3 mode VDO says (a Thunderbolt 4 cable
+    // often reads 40 Gbps there too). Any other cable below the live link
+    // (USB 2.0, Gen 1, an active Gen 3 cable, whose electronics are rated
+    // for its lane speed, a TBT3 figure below the link) contradicts it.
     let cable_may_exceed_emarker = active > 0
-        && tbt3.is_none()
-        && plug
-            .is_some_and(|c| CableInfo::from_typec_cable(c).speed == Some(CableSpeed::Usb32Gen2));
+        && plug.is_some_and(|c| {
+            let info = CableInfo::from_typec_cable(c);
+            match info.speed {
+                Some(CableSpeed::Usb32Gen2) => tbt3.is_none(),
+                Some(CableSpeed::Usb4Gen3) => {
+                    info.is_passive && r.rx_lane_speed_mbps == Some(40_000)
+                }
+                _ => false,
+            }
+        });
     let path = LinkPath {
         live_tb: active > 0,
         cable_may_exceed_emarker,
@@ -664,8 +675,8 @@ impl DataLinkVerdict {
     }
 
     /// The cable figure the code was decided on ([`effective_cable_mbps`]):
-    /// the e-marker's own, or the link's rate for a TBT3 cable the e-marker
-    /// does not bind.
+    /// the e-marker's own, or the link's rate for a cable the e-marker does
+    /// not bind ([`LinkPath::cable_may_exceed_emarker`]).
     fn cable_compared(&self) -> Option<u32> {
         effective_cable_mbps(self.ceilings.cable, self.ceilings.active, &self.path)
     }
@@ -1620,15 +1631,20 @@ mod tests {
         }
     }
 
-    /// Host 0-0 (generation 3) with usb4_port1 -> port0, the router 0-1
-    /// (generation 3) at `lane` x2 behind it, and `cable` on port0.
+    /// [`gen_tb_on_port`] with generation 3 routers.
     fn tb_on_port(lane: u32, cable: TypeCCable) -> DataLinkVerdict {
-        let mut host = tb_router("0-0", 3, None, None);
+        gen_tb_on_port(3, lane, cable)
+    }
+
+    /// Host 0-0 with usb4_port1 -> port0, the router 0-1 at `lane` x2 behind
+    /// it, both of `generation`, and `cable` on port0.
+    fn gen_tb_on_port(generation: u8, lane: u32, cable: TypeCCable) -> DataLinkVerdict {
+        let mut host = tb_router("0-0", generation, None, None);
         host.usb4_ports = vec![crate::thunderbolt::Usb4Port {
             adapter: 1,
             connector: Some("port0".into()),
         }];
-        let tb = [host, tb_router("0-1", 3, Some(lane), Some(2))];
+        let tb = [host, tb_router("0-1", generation, Some(lane), Some(2))];
         let ports = [TypeCPort {
             port_name: "port0".into(),
             cable: Some(cable),
@@ -1685,6 +1701,27 @@ mod tests {
         let v = tb_on_port(10_000, c);
         assert_eq!(v.ceilings.cable, Some(20_000));
         assert_ne!(v.code, DataLinkCode::CableContradictsActive);
+    }
+
+    #[test]
+    fn a_passive_gen3_cable_carries_80_gbps() {
+        // A Thunderbolt 4 cable often answers the TBT3 mode with 40 Gbps too.
+        for tbt3 in [None, Some(3 << 16)] {
+            let mut c = emarked("passive", 3, 3 | (1 << 5), None);
+            c.tbt3_mode_vdo = tbt3;
+            let v = gen_tb_on_port(4, 40_000, c);
+            assert_eq!(v.ceilings.active, 80_000);
+            assert_eq!(v.code, DataLinkCode::Fine, "{tbt3:?}");
+            assert!(v.path.cable_may_exceed_emarker);
+            assert_eq!(v.ceilings.cable, Some(40_000), "never floored");
+
+            // An active cable's electronics are rated for its lane speed.
+            let mut c = emarked("active", 4, 3, None);
+            c.tbt3_mode_vdo = tbt3;
+            let v = gen_tb_on_port(4, 40_000, c);
+            assert!(!v.path.cable_may_exceed_emarker);
+            assert_eq!(v.code, DataLinkCode::CableContradictsActive, "{tbt3:?}");
+        }
     }
 
     #[test]

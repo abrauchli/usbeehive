@@ -388,7 +388,7 @@ pub fn grade(
 ///
 /// `cable` is the e-marker's own figure, never floored to the link. The
 /// only way a link runs above it without a contradiction is a live
-/// Thunderbolt link over a TBT3 cable the USB e-marker does not bind
+/// Thunderbolt link over a cable the e-marker does not bind
 /// ([`crate::datalink::LinkPath::cable_may_exceed_emarker`]); there the link
 /// really carried the rate, so the proof stands with the e-marker figure
 /// reported next to it.

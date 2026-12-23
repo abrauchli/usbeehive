@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sent `cable_limit` or `unknown_cable` for such devices, with
   `device_max_mbps` 480; the tokens are unchanged. The cable still counts as
   proven at its rated speed.
+- **Passive 40 Gbps cables on 80 Gbps links are fine.** Thunderbolt 5 and
+  USB4 version 2 run 80 Gbps over existing passive 40 Gbps cables, but the
+  cable was reported as contradicting its e-marker. An active 40 Gbps cable
+  on such a link still is.
 
 ## [0.14.0] - 2026-12-09
 
