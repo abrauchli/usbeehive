@@ -514,9 +514,10 @@ strings as they are, with standard JSON escaping only.
   VID.
 - **Network facts can lag.** The kernel sends no uevent when an Ethernet
   link's carrier or speed changes, so `usbeehived` re-reads every 5 s
-  while a USB network adapter is present. CLI `--watch` re-renders only on
-  USB and Type-C events, so its network facts can be as old as the last
-  such event. Container `net` uevents (Docker bridges, veths) may trigger
+  while a USB network adapter is present. CLI `--watch` follows the same
+  uevents as the daemon (USB, Type-C, network, power supply, display and
+  Thunderbolt) but has no such timer, so its network facts can be as old
+  as the last event. Container `net` uevents (Docker bridges, veths) may trigger
   daemon refreshes that change nothing. `--capture-sysfs` does not copy
   `/sys/class/net` (interface names can embed a MAC address), so a
   replayed capture shows no network facts.

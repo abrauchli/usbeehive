@@ -1,5 +1,7 @@
 //! Tiny D-Bus client for the `usbeehived` daemon.
 //!
+//! It shows the deprecated Devices5 interface; new clients use Devices6.
+//!
 //! ```sh
 //! # one terminal
 //! cargo run --no-default-features --features dbus --bin usbeehived

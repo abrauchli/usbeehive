@@ -3,7 +3,7 @@
 //! captures.
 //!
 //! ```sh
-//! cargo run --example cable_info -- 0x205AC 0x000005AC 0 0x00000642
+//! cargo run --example cable_info -- 0x180005AC 0x000005AC 0 0x00000642
 //! ```
 //!
 //! The four hex args are pushed in order as `id_header`, `cert_stat`,

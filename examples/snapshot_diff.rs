@@ -1,5 +1,5 @@
-//! Diff two sysfs snapshots: which `bus_port`s appeared, disappeared, or
-//! changed. Useful for capturing a "before vs after plug-in" comparison
+//! Diff two sysfs snapshots: which `bus_port`s appeared or disappeared.
+//! Useful for capturing a "before vs after plug-in" comparison
 //! against a fixture tree.
 //!
 //! ```sh
