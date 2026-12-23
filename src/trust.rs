@@ -381,8 +381,9 @@ pub fn grade(
 }
 
 /// `(active, cable)` Mbps when the data link shows the cable at its rated
-/// speed: nothing else limits the link (`Fine`) or the cable is the floor
-/// (`CableLimit`), and the active rate is in the cable ceiling's tier or
+/// speed: nothing else limits the link (`Fine`), the cable is the floor
+/// (`CableLimit`) or the device is (`DeviceLimit`, a tie with the cable
+/// names the device), and the active rate is in the cable ceiling's tier or
 /// above it. `CableContradictsActive` and every other code prove nothing.
 ///
 /// `cable` is the e-marker's own figure, never floored to the link. The
@@ -392,7 +393,10 @@ pub fn grade(
 /// really carried the rate, so the proof stands with the e-marker figure
 /// reported next to it.
 fn proven_speed(v: &DataLinkVerdict) -> Option<(u32, u32)> {
-    if !matches!(v.code, DataLinkCode::Fine | DataLinkCode::CableLimit) {
+    if !matches!(
+        v.code,
+        DataLinkCode::Fine | DataLinkCode::CableLimit | DataLinkCode::DeviceLimit
+    ) {
         return None;
     }
     let active = v.ceilings.active;
@@ -879,6 +883,22 @@ mod tests {
             &link(DataLinkCode::CableLimit, 5000, Some(5000)),
         );
         assert_eq!(r.state, TrustState::Proven);
+
+        // A USB 2.0-only device on a USB 2.0 cable: the verdict names the
+        // device, yet the link ran at the cable's rating.
+        let r = graded_with_link(
+            vdos.clone(),
+            &link(DataLinkCode::DeviceLimit, 480, Some(480)),
+        );
+        assert_eq!(r.state, TrustState::Proven);
+        assert_eq!(r.proven_speed_mbps, Some(480));
+        // A device slower than the cable says nothing about the cable.
+        let r = graded_with_link(
+            vdos.clone(),
+            &link(DataLinkCode::DeviceLimit, 5000, Some(10_000)),
+        );
+        assert_eq!(r.state, TrustState::Clean);
+        assert_eq!(r.proven_speed_mbps, None);
 
         // The cable is faster than everything on the path: not proven.
         let r = graded_with_link(vdos.clone(), &link(DataLinkCode::Fine, 5000, Some(40_000)));

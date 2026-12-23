@@ -1,0 +1,200 @@
+[
+  {
+    "cable": {
+      "current": "5A",
+      "maxWatts": 100,
+      "speed": "USB 2.0",
+      "type": "passive",
+      "vendorId": "0x05ac",
+      "vendorName": "Apple"
+    },
+    "category": "typec",
+    "dataLink": {
+      "activeMbps": 480,
+      "cableMaxMbps": 480,
+      "code": "device_limit",
+      "culprit": "device",
+      "deviceMaxMbps": 480,
+      "hostMaxMbps": 10000
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 2.0"
+      ],
+      [
+        "cable_max_current",
+        "5A"
+      ],
+      [
+        "cable_max_power",
+        "100W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "sources": {
+      "cable.current": "emarker_claim",
+      "cable.epr_capable": "emarker_claim",
+      "cable.latency_max_ns": "emarker_claim",
+      "cable.max_current_ma": "emarker_claim",
+      "cable.max_power_mw": "emarker_claim",
+      "cable.max_vbus_mv": "emarker_claim",
+      "cable.plug_type": "emarker_claim",
+      "cable.product_id": "emarker_claim",
+      "cable.speed": "emarker_claim",
+      "cable.speed_mbps": "emarker_claim",
+      "cable.type": "emarker_claim",
+      "cable.vendor": "database",
+      "cable.vendor_id": "emarker_claim"
+    },
+    "status": "Connected",
+    "subtitle": "Example Phone",
+    "trust": {
+      "cableMaxMbps": 480,
+      "code": "proven",
+      "flags": [],
+      "provenSpeedMbps": 480,
+      "state": "proven"
+    },
+    "typec": {
+      "connected": true,
+      "dataRole": "device",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "sink"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  },
+  {
+    "category": "usb",
+    "deviceClass": "Phone",
+    "deviceSubclass": "",
+    "headline": "Phone",
+    "icon": "phone",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "",
+    "product": "Phone",
+    "productId": "0x4ee1",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "500"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "port.id",
+        "usb1-port1"
+      ],
+      [
+        "port.peer_id",
+        "usb2-port1"
+      ],
+      [
+        "port.peer_state",
+        "not attached"
+      ],
+      [
+        "port.connect_type",
+        "hotplug"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "sources": {
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
+    "status": "Connected",
+    "subtitle": "Google · Image",
+    "usb": {
+      "bus": 1,
+      "device": 5,
+      "interfaces": [
+        {
+          "class": "Image",
+          "driver": ""
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Example",
+      "maxPowerMA": 500,
+      "product": "Phone",
+      "productId": "0x4ee1",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x18d1",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "Example",
+    "vendorId": "0x18d1"
+  }
+]

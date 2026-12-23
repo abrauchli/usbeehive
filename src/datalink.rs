@@ -54,7 +54,8 @@ pub struct Ceilings {
     pub host: Option<u32>,
     /// The cable's e-marker figure for the lanes in use.
     pub cable: Option<u32>,
-    /// The attached device's own maximum (BOS).
+    /// The attached device's own maximum: its BOS figure, or 480 for a USB
+    /// 2.0-only device.
     pub device: Option<u32>,
     /// The USB 2.0 or 1.1 hub `bos::attribute` named on the path.
     pub hub: Option<u32>,
@@ -378,6 +379,39 @@ fn host_ceiling_mbps(dev: &UsbDevice, topo: &Topology<'_>) -> Option<u32> {
     .max()
 }
 
+/// The device's own maximum in Mbps: the BOS figure, or 480 for a device
+/// known to do USB 2.0 only. `None` when its capability is unknown.
+///
+/// A device is USB 2.0 only when it runs at 480 Mbps and either its complete
+/// BOS lists no SuperSpeed capability, or it has no BOS and its bcdUSB is
+/// below 2.01. The version matters because a SuperSpeed-capable device on a
+/// high-speed link reports 2.10, also on kernels that publish no BOS. The
+/// 480 Mbps link matters because a full-speed headset reports bcdUSB 2.00 as
+/// well: a 480 Mbps ceiling on its 12 Mbps link would make [`classify`] call
+/// it degraded. A BOS the kernel suppresses (`USB_QUIRK_NO_BOS`) proves
+/// nothing.
+fn device_ceiling_mbps(dev: &UsbDevice) -> Option<u32> {
+    let bos_max = dev.bos.as_ref().map_or(0, |b| b.max_capable_mbps());
+    if bos_max > 0 {
+        return Some(bos_max);
+    }
+    if dev.speed != USB2_MBPS || dev.bos_suppressed_by_quirk() {
+        return None;
+    }
+    let usb2_only = match &dev.bos {
+        Some(b) => !b.truncated && b.superspeed().is_none() && b.superspeed_plus().is_none(),
+        None => bcd_usb(&dev.version).is_some_and(|v| v < (2, 1)),
+    };
+    usb2_only.then_some(USB2_MBPS)
+}
+
+/// The kernel's `version` attribute (`" 2.10"`) as its two BCD parts,
+/// `(2, 10)`. `None` when empty or malformed.
+fn bcd_usb(version: &str) -> Option<(u8, u8)> {
+    let (major, minor) = version.trim().split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
 /// `true` when the port's `usb_capability` lists modes but neither `usb3`
 /// nor `usb4` (brackets around the active mode ignored): the port itself
 /// carries USB 2 only. An empty value says nothing.
@@ -397,7 +431,7 @@ pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
 ///   480 Mbps by a USB 2-only `usb_capability`;
 /// - cable: the e-marker speed for the lanes in use
 ///   ([`cable_ceiling_mbps`]);
-/// - device: the BOS maximum;
+/// - device: the BOS maximum, or 480 Mbps for a USB 2.0-only device;
 /// - hub: the hub `bos::attribute` names, with its id and the
 ///   `companion_missing` finding.
 ///
@@ -413,11 +447,7 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
     if active == 0 {
         return None;
     }
-    let device = dev
-        .bos
-        .as_ref()
-        .map(|b| b.max_capable_mbps())
-        .filter(|&m| m > 0);
+    let device = device_ceiling_mbps(dev);
     let cable = port
         .cable
         .as_ref()
@@ -1714,5 +1744,100 @@ mod tests {
         let v = assess_port(&ports[0], &topo).unwrap();
         assert_eq!(v.ceilings.host, Some(480));
         assert_eq!(v.code, DataLinkCode::HostLimit);
+    }
+
+    /// A USB 2.0, 5 A passive e-marker: a common 100 W charging cable.
+    fn usb2_charging_cable() -> TypeCCable {
+        emarked("passive", 3, (2 << 5) | (1 << 13), None)
+    }
+
+    /// The partner `1-1` at `speed` Mbps with bcdUSB `version`.
+    fn usb2_device(speed: u32, version: &str) -> UsbDevice {
+        UsbDevice {
+            bus_port: "1-1".into(),
+            speed,
+            version: version.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `dev` joined to a port of a 10 Gbps controller, through `cable`.
+    fn on_10g_port(dev: UsbDevice, cable: Option<TypeCCable>) -> DataLinkVerdict {
+        let usb = [
+            root("usb1", 480),
+            root("usb2", 10_000),
+            UsbDevice {
+                port_peer_id: "usb2-port1".into(),
+                ..dev
+            },
+        ];
+        let ports = [TypeCPort {
+            partner: Some(TypeCPartner {
+                usb_name: "1-1".into(),
+                ..Default::default()
+            }),
+            cable,
+            ..Default::default()
+        }];
+        let topo = Topology::build(&usb, &ports, &[], &[]);
+        let v = assess_port(&ports[0], &topo).unwrap();
+        assert_eq!(v.ceilings.host, Some(10_000));
+        v
+    }
+
+    #[test]
+    fn a_usb2_only_device_is_the_limit_not_its_cable() {
+        let v = on_10g_port(usb2_device(480, " 2.00"), Some(usb2_charging_cable()));
+        assert_eq!(v.code, DataLinkCode::DeviceLimit);
+        assert_eq!(v.code.severity(), Severity::Info);
+        assert_eq!(v.code.culprit(), Culprit::Device);
+        assert_eq!(v.ceilings.device, Some(480));
+        assert_eq!(v.ceilings.cable, Some(480));
+        // No cable figure is needed to know it.
+        let v = on_10g_port(usb2_device(480, " 2.00"), None);
+        assert_eq!(v.code, DataLinkCode::DeviceLimit);
+    }
+
+    #[test]
+    fn a_bos_without_superspeed_proves_a_usb2_only_device() {
+        let mut dev = usb2_device(480, " 2.10");
+        dev.bos = crate::bos::parse(&[
+            0x05, 0x0f, 0x0c, 0x00, 0x01, //
+            0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00,
+        ]);
+        assert!(!dev.bos.as_ref().unwrap().truncated);
+        let v = on_10g_port(dev.clone(), Some(usb2_charging_cable()));
+        assert_eq!(v.code, DataLinkCode::DeviceLimit);
+        assert_eq!(v.ceilings.device, Some(480));
+        // A cut-off BOS may have lost its SuperSpeed capability.
+        dev.bos.as_mut().unwrap().truncated = true;
+        let v = on_10g_port(dev, Some(usb2_charging_cable()));
+        assert_eq!(v.code, DataLinkCode::CableLimit);
+        assert_eq!(v.ceilings.device, None);
+    }
+
+    #[test]
+    fn an_unproven_usb2_device_has_no_ceiling() {
+        for version in [" 2.01", " 2.10", "", "2", "x.y", "2.\u{e9}"] {
+            let v = on_10g_port(usb2_device(480, version), Some(usb2_charging_cable()));
+            assert_eq!(v.ceilings.device, None, "{version:?}");
+            assert_eq!(v.code, DataLinkCode::CableLimit, "{version:?}");
+        }
+        // The kernel hides the BOS: the device may well do SuperSpeed.
+        let mut dev = usb2_device(480, " 2.00");
+        dev.quirks = crate::usb::USB_QUIRK_NO_BOS;
+        let v = on_10g_port(dev, Some(usb2_charging_cable()));
+        assert_eq!(v.ceilings.device, None);
+        assert_eq!(v.code, DataLinkCode::CableLimit);
+    }
+
+    #[test]
+    fn a_full_speed_device_is_never_degraded() {
+        // A headset also reports bcdUSB 2.00; that says nothing about 480.
+        for cable in [None, Some(usb2_charging_cable())] {
+            let v = on_10g_port(usb2_device(12, " 2.00"), cable);
+            assert_eq!(v.ceilings.device, None);
+            assert_eq!(v.code, DataLinkCode::UnknownCable);
+        }
     }
 }

@@ -1,0 +1,29 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Example Phone
+  ⟨dim⟩• ⟨/⟩Data role: device
+  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩PD revision: 3.1
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Cable speed: USB 2.0 ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max current: 5A ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable max power: 100W ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[emarker claim]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, negotiated 480 Mbps over this cable meets its rating⟨/⟩
+  ⟨dim⟩• ⟨/⟩Data link: 480 Mbps — the device's own maximum is 480 Mbps; the host can do 10 Gbps
+
+⟨bold⟩⟨green⟩Phone⟨/⟩
+  Google · Image
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩VID:PID 18d1:4ee1
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 500 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Port: usb1-port1
+  ⟨dim⟩• ⟨/⟩Companion port: usb2-port1
+  ⟨dim⟩• ⟨/⟩Companion port state: not attached
+  ⟨dim⟩• ⟨/⟩Connector: hotplug
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0

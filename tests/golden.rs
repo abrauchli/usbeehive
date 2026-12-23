@@ -141,6 +141,7 @@ const SCENARIOS: &[&str] = &[
     "usb_host_limit_usb2_capability",
     "gen2x2_over_gen2_cable",
     "usb_device_limit",
+    "usb2_phone_over_usb2_cable",
     "usb_hub_limit",
     "usb_degraded_link",
     "unknown_cable_no_emarker",
@@ -2331,6 +2332,51 @@ fn usb_device_limit() {
         Some("3.1"),
     );
     render_scenario("usb_device_limit", r, false);
+}
+
+/// A USB 2.0-only phone on a USB 2.0, 5 A (100 W) charging cable in a
+/// 10 Gbps port, the usual way to plug in a phone: the phone is the floor
+/// (`device_limit`, no warning), the cable runs at its rated speed.
+#[test]
+fn usb2_phone_over_usb2_cable() {
+    let root = TempRoot::new("golden-usb2_phone_over_usb2_cable");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hotplug");
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x18D1,
+        product: 0x4EE1,
+        product_name: "Phone",
+        manufacturer: "Example",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 500,
+        version: " 2.00",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 5,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x06,
+            sub_class: 0x01,
+            protocol: 0x01,
+            driver: "",
+        }],
+    }
+    .write(r);
+    link_partner_usb(r, "port0", "1-1");
+    link_device_port(r, "1-1", &usb1_port1);
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        (2 << 5) | LATENCY_1M,
+        Some("3.1"),
+    );
+    render_scenario("usb2_phone_over_usb2_cable", r, false);
 }
 
 /// A laptop that routes its Type-C port through a hardwired internal USB 2.0

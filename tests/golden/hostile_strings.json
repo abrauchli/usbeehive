@@ -5,6 +5,7 @@
       "activeMbps": 480,
       "code": "fine",
       "culprit": "none",
+      "deviceMaxMbps": 480,
       "hostMaxMbps": 480
     },
     "deviceClass": "Unknown",

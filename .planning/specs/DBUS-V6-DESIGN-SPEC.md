@@ -1381,7 +1381,7 @@ payload is self-contained. Defined facts keys:
 | `active_mbps` | `u` | Active aggregate rate on the port (USB `speed` as is; Thunderbolt lane speed times lanes, LINK-02) | `data_link` |
 | `host_max_mbps` | `u` | Host ceiling, Mbps | `data_link` |
 | `cable_max_mbps` | `u` | Cable ceiling, Mbps | `data_link`, `cable_trust` |
-| `device_max_mbps` | `u` | Device ceiling (BOS maximum or Thunderbolt generation), Mbps | `data_link` |
+| `device_max_mbps` | `u` | Device ceiling (BOS maximum, 480 for a USB 2.0-only device, or Thunderbolt generation), Mbps | `data_link` |
 | `hub_max_mbps` | `u` | Ceiling of the slowest hub on the path, Mbps | `data_link` |
 | `lanes` | `u` | Lanes in use (Thunderbolt) | `data_link` |
 | `notes_count` | `u` | Trust flags at severity `note` | `cable_trust` |

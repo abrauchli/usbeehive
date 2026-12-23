@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `systemctl --user reenable usbeehived` (or press usbee's "Start and
   enable at login" again) so the new `graphical-session.target.wants`
   symlink is created.
+- **A USB 2.0 phone or headset no longer gets its cable blamed.** A USB
+  2.0-only device at 480 Mbps behind a USB 2.0 charging cable on a faster
+  port drew the yellow "the cable's e-marker caps it at 480 Mbps", although
+  a faster cable would change nothing. The data link now names the device
+  as the limit, without a warning. Devices6 sends `device_limit` where it
+  sent `cable_limit` or `unknown_cable` for such devices, with
+  `device_max_mbps` 480; the tokens are unchanged. The cable still counts as
+  proven at its rated speed.
 
 ## [0.14.0] - 2026-12-09
 

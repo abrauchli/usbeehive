@@ -1,0 +1,271 @@
+[
+  {
+    "category": "TypeCPort",
+    "device_class": "Unknown",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB-C Port 0",
+    "subtitle": "Example Phone",
+    "icon": "plug",
+    "vendor": "",
+    "product": "",
+    "vendor_id": 0,
+    "product_id": 0,
+    "primary_driver": "",
+    "properties": [
+      [
+        "data_role",
+        "device"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "usb_device",
+        "usb:1-1"
+      ],
+      [
+        "pd_revision",
+        "3.1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ],
+      [
+        "cable_speed",
+        "USB 2.0"
+      ],
+      [
+        "cable_max_current",
+        "5A"
+      ],
+      [
+        "cable_max_power",
+        "100W"
+      ],
+      [
+        "cable_type",
+        "passive"
+      ],
+      [
+        "cable_vendor",
+        "Apple"
+      ]
+    ],
+    "link_speed_mbps": 0,
+    "usb_version": "",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "DualRole"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": null,
+    "typec_port": {
+      "sysfs_path": "<ROOT>/class/typec/port0",
+      "port_name": "port0",
+      "port_number": 0,
+      "data_role": "host [device]",
+      "power_role": "source [sink]",
+      "port_type": "dual",
+      "power_op_mode": "usb_power_delivery",
+      "orientation": "normal",
+      "pd_revision": "3.1",
+      "usb_typec_rev": "",
+      "power_supply": null,
+      "partner": {
+        "type": "device",
+        "pd_name": "",
+        "usb_name": "1-1",
+        "identity": null,
+        "altmodes": [],
+        "raw_attributes": {
+          "type": "device"
+        }
+      },
+      "cable": {
+        "type": "passive",
+        "plug_type": "type-c",
+        "identity": {
+          "vendor_id": 1452,
+          "product_id": 0,
+          "vdos": [
+            402654636,
+            0,
+            0,
+            8256
+          ]
+        },
+        "pd_revision": "3.1",
+        "raw_attributes": {
+          "plug_type": "type-c",
+          "type": "passive",
+          "usb_power_delivery_revision": "3.1"
+        }
+      },
+      "raw_attributes": {
+        "data_role": "host [device]",
+        "orientation": "normal",
+        "port_type": "dual",
+        "power_operation_mode": "usb_power_delivery",
+        "power_role": "source [sink]",
+        "usb_power_delivery_revision": "3.1"
+      }
+    },
+    "power_delivery": null,
+    "cable": {
+      "is_active": false,
+      "is_passive": true,
+      "cable_type": "passive",
+      "plug_type": "type-c",
+      "speed": "Usb20",
+      "current_rating": "FiveAmp",
+      "max_watts": 100,
+      "max_vbus_volts": 20,
+      "epr_capable": false,
+      "vdo_layout": "Pd3",
+      "decode_warnings": [],
+      "classification": "Emarker",
+      "vpd": null,
+      "vendor_id": 1452,
+      "vendor_name": "Apple",
+      "trust": {
+        "zero_vid": false,
+        "vid_unknown": false,
+        "reserved_bits_set": false
+      },
+      "raw_attributes": {
+        "plug_type": "type-c",
+        "type": "passive",
+        "usb_power_delivery_revision": "3.1"
+      }
+    }
+  },
+  {
+    "category": "UsbDevice",
+    "device_class": "Phone",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "Phone",
+    "subtitle": "Google · Image",
+    "icon": "phone",
+    "vendor": "Example",
+    "product": "Phone",
+    "vendor_id": 6353,
+    "product_id": 20193,
+    "primary_driver": "",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "500"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "port.id",
+        "usb1-port1"
+      ],
+      [
+        "port.peer_id",
+        "usb2-port1"
+      ],
+      [
+        "port.peer_state",
+        "not attached"
+      ],
+      [
+        "port.connect_type",
+        "hotplug"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.0",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1",
+      "bus_port": "1-1",
+      "vendor_id": 6353,
+      "product_id": 20193,
+      "manufacturer": "Example",
+      "product": "Phone",
+      "serial": "",
+      "version": "2.00",
+      "speed": 480,
+      "max_power_ma": 500,
+      "device_class": 0,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 5,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 6,
+          "sub_class": 1,
+          "protocol": 1,
+          "driver": ""
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "usb1-port1",
+      "port_peer_id": "usb2-port1",
+      "port_peer_state": "not attached",
+      "port_connect_type": "hotplug",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 0,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "00",
+        "bMaxPower": "500mA",
+        "bNumInterfaces": "1",
+        "busnum": "1",
+        "devnum": "5",
+        "idProduct": "4ee1",
+        "idVendor": "18d1",
+        "manufacturer": "Example",
+        "product": "Phone",
+        "removable": "removable",
+        "speed": "480",
+        "version": "2.00"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  }
+]
