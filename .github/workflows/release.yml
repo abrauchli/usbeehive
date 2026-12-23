@@ -5,8 +5,10 @@ on:
     tags:
       - 'v*'
 
+# Read-only by default: the build job runs third-party actions, build scripts
+# and proc macros. Only the release job may write.
 permissions:
-  contents: write
+  contents: read
 
 # Run JavaScript-based actions (e.g. actions/upload-artifact) on Node.js 24
 # instead of the deprecated Node.js 20 runtime.
@@ -19,6 +21,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -50,9 +54,13 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Download artifacts
         uses: actions/download-artifact@v5
@@ -61,7 +69,7 @@ jobs:
           path: assets
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body: |
             ## Release Assets
