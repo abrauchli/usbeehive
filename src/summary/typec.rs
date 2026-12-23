@@ -1,5 +1,31 @@
 //! Type-C port summaries: [`DeviceSummary::from_typec_port`] and the
 //! cable, partner and power helpers only it uses.
+//!
+//! # Trusting the UCSI contract
+//!
+//! sysfs lists the PDOs a charger advertises, not the one in use, so the
+//! active PDO is inferred from the voltage of the port's online UCSI supply.
+//! That reading can be wrong. It is distrusted, and the active PDO left
+//! unknown, for one of two reasons:
+//!
+//! - the battery charges faster than the inferred PDO can supply, which
+//!   proves the reading wrong;
+//! - it sits on vSafe5V while the charger offers 9 V or more to a
+//!   battery-powered sink: UCSI firmware can keep reporting the initial 5 V
+//!   contract after the sink moved on.
+//!
+//! Both hold only while this port can be the battery's only feed. A
+//! distrusted reading stays distrusted while it reads the same and no other
+//! feed appears; otherwise a battery tapering near full would flip the
+//! contract on every refresh.
+//!
+//! A port without USB PD (`power_operation_mode` default, 1.5A or 3.0A) has
+//! no contract at all, so nothing contract-shaped is published for it.
+//!
+//! `ucsi_contract_trust` is the one publish gate: the Devices6 `power`
+//! section, the `sources` labels and the verdict facts all ask it.
+//! `distrusted_ucsi_reading` only feeds the latch, through
+//! [`BuildContext::ucsi_distrusted`].
 
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerRole, PowerSummary, Status};
 use crate::cable::CableInfo;

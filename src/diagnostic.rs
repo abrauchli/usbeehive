@@ -9,7 +9,11 @@
 //! [`ChargingDiagnostic::evaluate_with_battery`] is its battery-aware sibling
 //! for the CLI and Devices6 (`charging`). Both share one classification;
 //! the sibling words it without the battery-charge-limit hedge and then runs
-//! an ordered rule list over it, where the first rule that answers wins.
+//! an ordered rule list over it (`CHARGING_RULES`), where the first rule
+//! that answers wins. A battery that discharges while the port's UCSI supply
+//! is online and every `Mains` supply reads offline
+//! ([`ChargingInputs::mains_offline`]) gets the on-battery warning ahead of
+//! the limit and paused texts, which explain a discharge only while on AC.
 //!
 //! UCSI figures are the negotiated contract and the sink's request, never a
 //! metered flow: the text says "offers", "negotiated" and "requests".

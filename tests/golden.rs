@@ -16,7 +16,8 @@
 //!
 //! The model view is the only place where some facts (partner product ID,
 //! DFP product type, VPD fields, classification source) are visible, so it
-//! is what makes those fixes reviewable.
+//! is what makes those fixes reviewable. It carries Devices5 strings only,
+//! so a `usb.ids` name never reaches it.
 //!
 //! # Normalization
 //!
@@ -24,19 +25,20 @@
 //! no host variable can leak into a golden and the text views keep the
 //! formatter's color although stdout is a pipe (`--color auto` would render
 //! them plain there; `piped_text_output_carries_no_escape` pins that plain
-//! output). Host databases stay out because usbeehive reads
-//! none on a fixture root: vendor names come from the compiled-in
-//! `vendor.rs` table, and the udev hwdb lookup behind `product_db` fails on
-//! a non-`/sys` path (each USB device in a `model.json` golden pins
-//! `"product_db": ""`).
+//! output). No view reads a host database: a vendor name missing from the
+//! pinned `usb.ids` below comes from the compiled-in `vendor.rs` table, and
+//! the udev hwdb lookup behind `product_db` fails on a non-`/sys` path (each
+//! USB device in a `model.json` golden pins `"product_db": ""`).
 //!
 //! The child also gets two pinned input files, so the goldens stay
 //! host-independent: `USBEEHIVE_USB_IDS` points at `tests/golden/usb.ids`
 //! (read by the `usb.ids` reader, LINK-07) and
 //! `USBEEHIVE_CABLE_FINGERPRINTS` at the synthetic
 //! `tests/golden/cable-fingerprints.json` (the fingerprints reader,
-//! LINK-08). The in-process model snapshot gets the same two files through
-//! `DeviceManager::with_usb_ids` and `with_fingerprints`.
+//! LINK-08; invented values, no USB-IF data). The in-process model snapshot
+//! gets the same two files through `DeviceManager::with_usb_ids` and
+//! `with_fingerprints` (the library default reads neither). Both are listed
+//! in `INPUT_FILES`.
 //!
 //! The output is then normalized:
 //!
