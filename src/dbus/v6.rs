@@ -361,7 +361,8 @@ impl Devices6Iface {
         .await
     }
 
-    /// Full structured snapshot as JSON, mirroring CLI `--json`. Diagnostic
+    /// The library's serialized model of every entry as JSON (snake_case
+    /// keys), which is not the shape of the CLI's JSON output. Diagnostic
     /// convenience, not part of the Devices6 contract.
     #[zbus(out_args("json"))]
     fn snapshot_json(&self) -> zbus::fdo::Result<String> {

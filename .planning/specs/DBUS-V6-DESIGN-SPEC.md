@@ -195,7 +195,7 @@ Per D-06:
 | `ListDevices` | method | `() -> a(ssssssa{sv})` | One entry per summary in the latest snapshot, in snapshot order. |
 | `GetDevice` | method | `(s) -> (ssssssa{sv})` | The entry with that `id`. An unknown id returns the D-Bus error `org.usbeehive.Error.NoSuchDevice` (inferred), never an empty entry. |
 | `Refresh` | method | `() -> u` | Force a re-enumeration; returns the `Generation` after it (inferred: `DeviceCount` already carries the count). |
-| `SnapshotJson` | method | `() -> s` | Full structured snapshot as JSON, mirroring CLI `--json`. Diagnostic convenience; not part of this contract and may change with the JSON output. |
+| `SnapshotJson` | method | `() -> s` | The library's serialized model of every entry as JSON (snake_case keys such as `device_class`), not the object the CLI prints with `--json` (camelCase keys such as `deviceClass`). Diagnostic convenience; not part of this contract and may change with the library model. |
 
 Signals `VerdictChanged` and `DevicesChanged` are fixed by D-10 and defined in
 section 8 by plan 02-02.

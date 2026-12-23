@@ -366,7 +366,7 @@ External monitors are `display` entries (`drm:card1-HDMI-A-1`) with a
 | `ListDevices` | method `() → a(ssssssa{sv})` | One entry per summary, in snapshot order. |
 | `GetDevice` | method `(s) → (ssssssa{sv})` | The entry with that id; fails with `org.usbeehive.Error.NoSuchDevice`. |
 | `Refresh` | method `() → u` | Force a re-enumeration; returns the new `Generation`. |
-| `SnapshotJson` | method `() → s` | Full structured snapshot, same shape as `usbeehive --json` (diagnostic, not part of the contract). |
+| `SnapshotJson` | method `() → s` | The library's serialized model of every entry, with snake_case keys such as `device_class`; not the object `usbeehive --json` prints, whose keys are camelCase (`deviceClass`). Diagnostic, not part of the contract. |
 | `Version` | property `s` | Crate version. |
 | `DeviceCount` | property `u` | Number of entries. |
 | `SchemaVersion` | property `u` | Additive revision of the interface (2 since 0.13.1, which added the `bandwidth_sensitive` fact). |
@@ -410,7 +410,7 @@ Each `ListDevices` entry is a 21-field tuple:
 | `ListDevices` | method `() → a(ssssssssssqqsa(ss)ius(uuus)(bsssb)a(usuuuub)i)` | One structured entry per summary. Properties are `(machine_key, value)` pairs; `pdo_list` is the structured source-PDO advertisement. |
 | `ListPorts` | method `() → ai` | Type-C `port_number`s currently exposed. |
 | `Diagnose` | method `(i) → (bsssb)` | Charging diagnostic for a port — same shape as the per-entry `charging_diag`. `present == false` when none available. |
-| `SnapshotJson` | method `() → s` | Full structured snapshot — same shape as `usbeehive --json`. |
+| `SnapshotJson` | method `() → s` | The library's serialized model of the Devices5 entries (snake_case keys such as `device_class`), not the object `usbeehive --json` prints. |
 | `Refresh` | method `() → u` | Force a re-enumeration; returns the new device count. |
 | `Version` / `DeviceCount` | properties | Crate version + summary count. |
 | `DeviceAdded` / `DeviceRemoved` | signals | Fire when a device or port appears / disappears. |
