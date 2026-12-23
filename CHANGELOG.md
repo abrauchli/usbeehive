@@ -42,6 +42,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lost when the dock's linked USB device dropped for longer than one refresh
   or the kernel linked its other half (USB 2 or SuperSpeed) instead. It now
   lasts as long as the dock stays attached.
+- **A bad cable fingerprints file is reported.** `usbeehive` and
+  `usbeehived` print one line on stderr when the file cannot be read, is
+  over 4 MiB or is not a JSON list, and when
+  `$USBEEHIVE_CABLE_FINGERPRINTS` names a file that does not exist. They
+  still carry on without the names, with an unchanged exit status.
+- **Closed pipes and output errors read as such.** `usbeehive | head -1`
+  ends quietly with exit status 0 (`--watch` too), and any other output
+  error, such as a full disk, prints `usbeehive: <error>` with status 1
+  instead of Rust debug text.
+- **A mistyped `--sysfs-root` is an error.** A path that is not a directory
+  prints `usbeehive: sysfs root <path> is not a directory` and exits with
+  status 2, also with `--capture-sysfs`. It used to look like a machine
+  without USB devices.
+- **`usbeehive --raw` shows the raw attributes.** It did nothing in the
+  default tree view. It now implies `--list` unless `--json` is given, and
+  `--raw --tree` is refused.
+
+### Added
+
+- `fingerprints::check`: why the cable fingerprints file in use gives no
+  names, as one line (`cli` or `dbus` feature).
 
 ### Changed
 

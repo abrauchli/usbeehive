@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use clap::Parser;
 
@@ -37,8 +38,9 @@ struct Cli {
     #[arg(long)]
     watch: bool,
 
-    /// Include raw sysfs attributes in the output.
-    #[arg(long)]
+    /// Include raw sysfs attributes in the output. Implies --list unless
+    /// --json is given.
+    #[arg(long, conflicts_with = "tree")]
     raw: bool,
 
     /// When to color text output: auto colors only on a terminal and
@@ -75,19 +77,40 @@ struct Cli {
 /// File name of the reference JSON written inside a capture.
 const REFERENCE_JSON: &str = "usbeehive-reference.json";
 
-fn main() -> io::Result<()> {
+/// A closed pipe (`usbeehive | head -1`) is the reader's choice, not an
+/// error, so it ends quietly with status 0.
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("usbeehive: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> io::Result<()> {
     let cli = Cli::parse();
     let sysfs = match cli.sysfs_root.as_ref() {
-        Some(p) => Sysfs::with_root(p),
+        Some(p) => Sysfs::try_with_root(p).unwrap_or_else(|e| {
+            eprintln!("usbeehive: {e}");
+            std::process::exit(2);
+        }),
         None => Sysfs::linux(),
     };
     if let Some(dir) = cli.capture_sysfs.as_deref() {
         run_capture(&sysfs, dir);
         return Ok(());
     }
+    // Before `with_system_names`, which skips an unusable file silently.
+    if let Some(message) = usbeehive::fingerprints::check(|k| std::env::var(k).ok()) {
+        eprintln!("usbeehive: {message}");
+    }
     let mut mgr = DeviceManager::with_sysfs(sysfs).with_system_names();
 
-    let use_list = cli.list;
+    // The tree has no room for raw attributes.
+    let use_list = cli.list || (cli.raw && !cli.json);
     let is_tty = io::stdout().is_terminal();
     let color = color_enabled(
         cli.color,
@@ -138,8 +161,10 @@ fn main() -> io::Result<()> {
 }
 
 /// `--capture-sysfs DIR`: copy, then render the reference JSON **from the
-/// capture**, so `usbeehive --sysfs-root DIR --json` always equals the stored
-/// file. Any failure prints one line to stderr and exits with status 2; a
+/// capture** and without the host's name databases (`usb.ids`, cable
+/// fingerprints), so it is the same on every machine: it equals a
+/// `usbeehive --sysfs-root DIR --json` replay that loads neither database.
+/// Any failure prints one line to stderr and exits with status 2; a
 /// failure that leaves files behind in a `DIR` that was missing or empty
 /// says so on a second line, since the next attempt refuses a non-empty
 /// `DIR`.

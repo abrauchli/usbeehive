@@ -111,7 +111,9 @@ no USB-IF data. If you have a list of known cables, save it as
 `vid` and `pid` are the e-marker's ID Header VID and Product VDO PID,
 `xid` (optional) its `cert_stat` XID, as numbers or `"0x"` hex strings;
 `name` is at most 128 characters. Rows that do not fit are skipped and a
-file over 4 MiB is ignored. A matching cable shows "Cable matches
+file over 4 MiB is ignored. `usbeehive` and `usbeehived` say so in one line
+on stderr when the file cannot be used, or when
+`$USBEEHIVE_CABLE_FINGERPRINTS` names a file that does not exist. A matching cable shows "Cable matches
 fingerprint: NAME (by the e-marker's own claims)" and Devices6
 `cable.fingerprint_name`. A match is never a trust signal: the VID, PID and
 XID are the cable's own claims.
@@ -190,7 +192,7 @@ usbeehive                                  # topology tree of every USB device a
 usbeehive --list                           # flat list with full per-device details
 usbeehive --json                           # structured JSON output
 usbeehive --watch                          # stream updates as devices come and go
-usbeehive --raw                            # include raw sysfs attributes
+usbeehive --raw                            # flat list with raw sysfs attributes (add --json for JSON)
 usbeehive --color never                    # plain text even on a terminal (auto, always, never)
 usbeehive --capture-sysfs ~/usbeehive-capture  # replayable sysfs tree + reference JSON, serials stripped
 usbeehive --sysfs-root ~/usbeehive-capture # replay a capture (or any fixture tree)
@@ -212,6 +214,16 @@ color into a pipe and wins over `NO_COLOR`. `--color always` and
 Serial numbers and Thunderbolt identifiers are left out and USB BOS
 Container IDs (a UUID unique to each device) are zeroed, so the replay
 shows no serial and no Container ID. Review a capture before sharing it.
+The reference is rendered without the host's name databases, so compare it
+with a replay that loads none:
+
+```bash
+USBEEHIVE_USB_IDS=/nonexistent USBEEHIVE_CABLE_FINGERPRINTS=/nonexistent \
+  usbeehive --sysfs-root DIR --json | diff DIR/usbeehive-reference.json -
+```
+
+The line this prints on stderr about the missing fingerprints file is
+expected.
 
 `--report` prints a Markdown report for each USB-C port with a partner or
 cable: the cable's e-marker facts with their sources, the raw identity

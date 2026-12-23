@@ -129,11 +129,22 @@ pub fn parse(text: &str) -> Fingerprints {
         })
     }
 
-    match serde_json::from_str::<Value>(text) {
-        Ok(Value::Array(rows)) => Fingerprints {
-            rows: rows.iter().filter_map(row).collect(),
-        },
-        _ => Fingerprints::default(),
+    Fingerprints {
+        rows: json_rows(text)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(row)
+            .collect(),
+    }
+}
+
+/// The elements of the JSON list in `text`, or why there are none.
+#[cfg(any(feature = "cli", feature = "dbus"))]
+fn json_rows(text: &str) -> Result<Vec<serde_json::Value>, String> {
+    match serde_json::from_str(text) {
+        Ok(serde_json::Value::Array(rows)) => Ok(rows),
+        Ok(_) => Err("not a JSON list".into()),
+        Err(e) => Err(format!("not valid JSON: {e}")),
     }
 }
 
@@ -144,6 +155,42 @@ pub fn parse(text: &str) -> Fingerprints {
 pub fn load(path: &std::path::Path) -> Option<Fingerprints> {
     let text = crate::usbids::read_capped(path, MAX_FINGERPRINT_BYTES)?;
     Some(parse(&text))
+}
+
+/// Why the fingerprints file that [`fingerprints_path`] finds gives no
+/// names, as one line naming the file; `None` when nothing is wrong.
+///
+/// [`parse`] and [`load`] are silent about a bad file, so a program calls
+/// this to tell its user. It reports a file that cannot be read, is larger
+/// than [`MAX_FINGERPRINT_BYTES`] or is not a JSON list, and a path named by
+/// [`FINGERPRINTS_ENV`] that is not a regular file. A default path without a
+/// regular file is the normal case, and skipped rows are not a problem.
+#[cfg(any(feature = "cli", feature = "dbus"))]
+pub fn check(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let explicit = env(FINGERPRINTS_ENV).is_some_and(|p| !p.is_empty());
+    let path = fingerprints_path(env)?;
+    // The metadata comes first: opening a FIFO would block.
+    let reason = match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            if meta.len() > MAX_FINGERPRINT_BYTES {
+                format!("larger than {} MiB", MAX_FINGERPRINT_BYTES / (1024 * 1024))
+            } else {
+                match crate::usbids::read_capped(&path, MAX_FINGERPRINT_BYTES) {
+                    Some(text) => json_rows(&text).err()?,
+                    None => std::fs::File::open(&path)
+                        .err()
+                        .map_or_else(|| "cannot be read".into(), |e| e.to_string()),
+                }
+            }
+        }
+        _ if !explicit => return None,
+        Ok(_) => "not a regular file".into(),
+        Err(e) => e.to_string(),
+    };
+    Some(format!(
+        "ignoring the cable fingerprints file {}: {reason}",
+        path.display()
+    ))
 }
 
 /// Where the fingerprints file is looked for, in this order:
@@ -294,6 +341,59 @@ mod tests {
         );
         assert_eq!(f.rows().len(), 1);
         assert_eq!(f.lookup(1, 5, None), Some("Fine Cable"));
+    }
+
+    #[cfg(any(feature = "cli", feature = "dbus"))]
+    #[test]
+    fn check_reports_why_a_file_gives_no_names() {
+        let dir = crate::sysfs::reader::tempdir_lite::TmpDir::new("usbeehive-fp-check");
+        let file = dir.path().join("f.json");
+        let explicit =
+            |p: &std::path::Path| check(env_of(&[(FINGERPRINTS_ENV, p.to_str().unwrap())]));
+        let assert_reason = |got: Option<String>, p: &std::path::Path, reason: &str| {
+            let got = got.unwrap_or_else(|| panic!("no message for {reason}"));
+            assert!(got.contains(p.to_str().unwrap()), "{got}");
+            assert!(got.contains(reason), "{got}");
+            assert_eq!(got.lines().count(), 1, "{got}");
+        };
+
+        assert_reason(explicit(&file), &file, "No such file");
+        assert_reason(explicit(dir.path()), dir.path(), "not a regular file");
+        std::fs::write(&file, r#"[{"vid":1,"pid":2,"name":"A"},]"#).unwrap();
+        assert_reason(explicit(&file), &file, "not valid JSON");
+        std::fs::write(&file, "{}").unwrap();
+        assert_reason(explicit(&file), &file, "not a JSON list");
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len(MAX_FINGERPRINT_BYTES + 1)
+            .unwrap();
+        assert_reason(explicit(&file), &file, "larger than 4 MiB");
+
+        // Valid, also when every row is skipped.
+        for text in [r#"[{"vid":1,"pid":2,"name":"A"}]"#, r#"[{"vid":"bad"}, 7]"#] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(explicit(&file), None, "{text}");
+        }
+
+        // The default path: silent without a file, checked with one.
+        let data = dir.path().to_str().unwrap();
+        for vars in [
+            &[("XDG_DATA_HOME", data)][..],
+            &[(FINGERPRINTS_ENV, ""), ("XDG_DATA_HOME", data)],
+            &[],
+        ] {
+            assert_eq!(check(env_of(vars)), None, "{vars:?}");
+        }
+        let default = dir.path().join("usbeehive/cable-fingerprints.json");
+        std::fs::create_dir_all(&default).unwrap();
+        assert_eq!(check(env_of(&[("XDG_DATA_HOME", data)])), None);
+        std::fs::remove_dir(&default).unwrap();
+        std::fs::write(&default, "nope").unwrap();
+        assert_reason(
+            check(env_of(&[("XDG_DATA_HOME", data)])),
+            &default,
+            "not valid JSON",
+        );
     }
 
     #[cfg(any(feature = "cli", feature = "dbus"))]

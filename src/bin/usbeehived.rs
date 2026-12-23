@@ -119,6 +119,9 @@ fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     // Manager + state are shared between dispatch thread (zbus) and the
     // background hot-plug thread.
+    if let Some(message) = usbeehive::fingerprints::check(|k| std::env::var(k).ok()) {
+        eprintln!("usbeehived: {message}");
+    }
     let manager = DeviceManager::new().with_system_names();
     let state = Arc::new(Mutex::new(State::new(manager)));
     let iface = DevicesIface {

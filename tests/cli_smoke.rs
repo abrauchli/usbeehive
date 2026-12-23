@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 struct TempRoot {
     path: PathBuf,
@@ -43,6 +43,18 @@ fn write_attr(dir: &Path, name: &str, value: &str) {
 
 fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_usbeehive"))
+}
+
+/// The binary without any host environment, so no host `usb.ids` override or
+/// fingerprints file leaks in.
+fn bare_cli(root: &Path) -> Command {
+    let mut c = cli();
+    c.env_clear().arg("--sysfs-root").arg(root);
+    c
+}
+
+fn stderr_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 fn write_keyboard_fixture(root: &Path) {
@@ -282,4 +294,120 @@ fn help_flag_works() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("--json"));
     assert!(stdout.contains("--sysfs-root"));
+}
+
+/// Every one-shot view, as its arguments.
+const VIEWS: [&[&str]; 4] = [&[], &["--list"], &["--json"], &["--report"]];
+
+/// `usbeehive | true`: the reader is gone before the first write.
+#[test]
+fn a_closed_pipe_ends_quietly_with_success() {
+    let root = TempRoot::new("closed-pipe");
+    write_keyboard_fixture(root.path());
+    for view in VIEWS {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = bare_cli(root.path())
+            .args(view)
+            .stdout(writer)
+            .stderr(Stdio::piped())
+            .output()
+            .expect("binary runs");
+        assert_eq!(stderr_of(&out), "", "{view:?}");
+        assert_eq!(out.status.code(), Some(0), "{view:?}");
+    }
+}
+
+#[test]
+fn a_full_disk_is_one_plain_error_line() {
+    let root = TempRoot::new("full-disk");
+    write_keyboard_fixture(root.path());
+    for view in VIEWS {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let out = bare_cli(root.path())
+            .args(view)
+            .stdout(full)
+            .stderr(Stdio::piped())
+            .output()
+            .expect("binary runs");
+        let stderr = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(1), "{view:?}: {stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{view:?}: {stderr}");
+        assert!(stderr.starts_with("usbeehive: "), "{view:?}: {stderr}");
+        assert!(!stderr.contains("Os {"), "{view:?}: {stderr}");
+    }
+}
+
+#[test]
+fn a_missing_sysfs_root_is_an_error() {
+    let root = TempRoot::new("missing-root");
+    let missing = root.path().join("captrue");
+    let dest = root.path().join("dest");
+    for capture in [false, true] {
+        let mut cmd = bare_cli(&missing);
+        if capture {
+            cmd.arg("--capture-sysfs").arg(&dest);
+        }
+        let out = cmd.output().expect("binary runs");
+        let stderr = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(2), "capture {capture}: {stderr}");
+        assert!(out.stdout.is_empty(), "capture {capture}");
+        assert!(
+            stderr.contains("is not a directory"),
+            "capture {capture}: {stderr}"
+        );
+        assert!(!dest.exists(), "capture {capture}");
+    }
+}
+
+#[test]
+fn raw_alone_prints_the_list_with_raw_attributes() {
+    let root = TempRoot::new("raw-list");
+    write_keyboard_fixture(root.path());
+    let run = |args: &[&str]| bare_cli(root.path()).args(args).output().unwrap();
+
+    let raw = run(&["--raw"]);
+    assert!(raw.status.success(), "{}", stderr_of(&raw));
+    assert_eq!(raw.stdout, run(&["--list", "--raw"]).stdout);
+    let text = String::from_utf8_lossy(&raw.stdout);
+    assert!(text.contains("Raw sysfs attributes:"), "{text}");
+
+    let with_tree = run(&["--raw", "--tree"]);
+    assert!(!with_tree.status.success());
+    let stderr = stderr_of(&with_tree);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+}
+
+#[test]
+fn an_unusable_fingerprints_file_is_one_stderr_line() {
+    let root = TempRoot::new("fingerprints");
+    let sysfs = root.path().join("sysfs");
+    write_keyboard_fixture(&sysfs);
+    let baseline = bare_cli(&sysfs).output().unwrap();
+    assert_eq!(stderr_of(&baseline), "");
+
+    let missing = root.path().join("missing.json");
+    let broken = root.path().join("broken.json");
+    fs::write(&broken, r#"[{"vid":1,"pid":2,"name":"A"},]"#).unwrap();
+    for path in [&missing, &broken] {
+        let out = bare_cli(&sysfs)
+            .env("USBEEHIVE_CABLE_FINGERPRINTS", path)
+            .output()
+            .unwrap();
+        let stderr = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(out.stdout, baseline.stdout);
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
+    }
+
+    // A default file that does not exist is the normal case: silent.
+    let home = root.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let out = bare_cli(&sysfs).env("HOME", &home).output().unwrap();
+    assert_eq!(stderr_of(&out), "");
+    assert_eq!(out.stdout, baseline.stdout);
 }
