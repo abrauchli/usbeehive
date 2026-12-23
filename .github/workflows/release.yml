@@ -90,5 +90,7 @@ jobs:
             ```bash
             cargo install usbeehive
             ```
+
+            This needs a C compiler, `pkg-config` and the `libudev` headers; see [Requirements](https://github.com/abrauchli/usbeehive#requirements) in the README.
           files: |
             assets/**/*.tar.gz

@@ -118,6 +118,29 @@ XID are the cable's own claims.
 
 ## Install
 
+### Requirements
+
+Rust 1.89 or later ([rustup](https://rustup.rs)), a C compiler, `pkg-config`
+and the `libudev` development headers:
+
+```bash
+# Ubuntu / Debian
+sudo apt install gcc pkg-config libudev-dev
+
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config systemd-devel
+
+# Arch / Manjaro
+sudo pacman -S --needed gcc pkgconf systemd-libs
+```
+
+The default `watch` feature (hotplug support for `--watch`) and the D-Bus
+daemon need `libudev`. To build without it, at the cost of `--watch`:
+
+```bash
+cargo install usbeehive --no-default-features --features cli,sysfs
+```
+
 ### From crates.io
 
 ```bash
@@ -131,29 +154,12 @@ extension, install with the D-Bus daemon enabled:
 cargo install usbeehive --features dbus
 ```
 
-`--features dbus` builds the `usbeehived` daemon, which compiles C code and
-needs a C compiler (`cc`) plus the `libudev` development headers:
-
-```bash
-# Ubuntu / Debian
-sudo apt install gcc libudev-dev
-```
+`--features dbus` builds the `usbeehived` daemon as well; it needs the same
+[packages](#requirements).
 
 ### Build from source
 
-Requires Rust 1.89+ ([rustup](https://rustup.rs)) and `libudev` development
-headers (for `--watch` hotplug support, on by default).
-
-```bash
-# Ubuntu / Debian
-sudo apt install libudev-dev pkg-config
-
-# Fedora
-sudo dnf install systemd-devel pkgconf-pkg-config
-
-# Arch / Manjaro
-sudo pacman -S --needed systemd-libs pkgconf
-```
+Install the [required packages](#requirements) first.
 
 ```bash
 cargo build --release                                  # default (with --watch)
@@ -300,8 +306,7 @@ cargo build --release --no-default-features --features dbus
 ./target/release/usbeehived                                # foreground
 ```
 
-Building the `dbus` feature requires a C compiler (`cc`) and the `libudev`
-development headers — on Ubuntu / Debian: `sudo apt install gcc libudev-dev`.
+Building it needs the packages listed under [Requirements](#requirements).
 
 To start the daemon at login:
 
