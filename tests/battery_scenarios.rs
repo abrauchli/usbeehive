@@ -11,7 +11,7 @@ use std::path::Path;
 
 use usbeehive::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
 use usbeehive::diagnostic::Bottleneck;
-use usbeehive::summary::Category;
+use usbeehive::summary::{Category, PowerRole, Status};
 use usbeehive::verdict::{Culprit, FactValue, Family, Severity};
 use usbeehive::{DeviceManager, Sysfs};
 
@@ -791,16 +791,12 @@ fn discharging_on_a_charger_is_on_battery_with_charger_at_once() {
     assert_eq!(v.fact("charger_max_mw"), Some(&FactValue::UInt(140_000)));
 }
 
-/// CR-02: a laptop on battery powering a dual-role phone. Port0 is the
-/// source (`[source] sink`), and the phone's PD node still publishes a
-/// 5 V × 1.5 A source capability, so the port status reads charging. The
-/// laptop is not on a charger: no `on_battery_with_charger` warning.
-#[test]
-fn source_role_port_on_battery_is_not_on_battery_with_charger() {
-    let root = TempRoot::new("chg-source-role");
-    let r = root.path();
+/// A laptop on battery that powers a dual-role partner (a phone, a power
+/// bank): `port0` with role `[source] sink`, and a partner that publishes a
+/// 5 V x 1.5 A source PDO all the same.
+fn write_source_role_dual_partner(root: &Path) {
     write_typec_port(
-        r,
+        root,
         "port0",
         &[
             ("data_role", "[host] device"),
@@ -811,30 +807,45 @@ fn source_role_port_on_battery_is_not_on_battery_with_charger() {
         ],
     );
     write_typec_partner(
-        r,
+        root,
         "port0",
         "device",
         &[("id_header", 0), ("cert_stat", 0), ("product", 0)],
     );
-    write_pd_port(r, "pd0", 0, &[fixed_pdo(5000, 1500)]);
-    write_bat0(r, &[("status", "Discharging"), ("capacity", "61")]);
-    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "0")]);
+    write_pd_port(root, "pd0", 0, &[fixed_pdo(5000, 1500)]);
+    write_bat0(root, &[("status", "Discharging"), ("capacity", "61")]);
+    write_power_supply(root, "AC", &[("type", "Mains"), ("online", "0")]);
+}
 
+/// CR-02: a laptop on battery powering a dual-role phone. Port0 is the
+/// source (`[source] sink`), and the phone's PD node still publishes a
+/// 5 V × 1.5 A source capability, so the port status reads charging. The
+/// laptop is not on a charger: no `on_battery_with_charger` warning.
+#[test]
+fn source_role_port_on_battery_is_not_on_battery_with_charger() {
+    let root = TempRoot::new("chg-source-role");
+    let r = root.path();
+    write_source_role_dual_partner(r);
+
+    // No charging verdict of any kind: this laptop is the one that charges.
     let s = port_summary(r);
-    let charging = s.charging.as_ref().expect("charging");
-    assert_ne!(
-        charging.bottleneck,
-        Bottleneck::OnBatteryWithCharger,
-        "{charging:?}"
+    assert!(s.is_sourcing());
+    assert!(s.charging.is_none(), "{:?}", s.charging);
+    assert!(s.charging_verdict().is_none());
+    assert!(!s.verdicts().iter().any(|v| v.family == Family::Charging));
+    assert_eq!(s.live_status(), Status::Sourcing);
+    let live = s.live_power();
+    assert_eq!(live.power_role, PowerRole::Source);
+    assert_eq!((live.power_in_mw, live.contract_mw), (0, 0));
+
+    // The fields keep the frozen Devices5 values.
+    assert_eq!(s.status, Status::Charging);
+    assert_eq!(s.power.power_role, PowerRole::Sink);
+    assert_eq!(s.power.power_in_mw, 7_500);
+    assert_eq!(
+        s.charging_diag.as_ref().unwrap().summary,
+        "Charging at up to 7W"
     );
-    assert!(!charging.is_warning, "{charging:?}");
-    let v = s
-        .verdicts()
-        .into_iter()
-        .find(|v| v.family == Family::Charging)
-        .expect("charging verdict");
-    assert_ne!(v.code, "on_battery_with_charger");
-    assert_ne!(v.severity, Severity::Warning);
 
     // The same port as the sink, on the same battery, still warns.
     write_typec_port(r, "port0", &[("power_role", "source [sink]")]);
@@ -1695,6 +1706,22 @@ fn a_capacity_tick_alone_changes_nothing() {
     assert!(!diff.has_generation_events());
 }
 
+/// A dual-role partner swaps the power role: status and role of the frozen
+/// Devices5 fields stay `Charging` and `Sink`, but Devices6 publishes the
+/// live direction and has to announce it.
+#[test]
+fn a_power_role_swap_reaches_devices6_only() {
+    let root = TempRoot::new("fp-role-swap");
+    let r = root.path();
+    write_source_role_dual_partner(r);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    let diff = diff_after(&mut mgr, || {
+        write_typec_port(r, "port0", &[("power_role", "source [sink]")]);
+    });
+    assert_eq!(diff.state_changed, vec!["typec:port0".to_string()]);
+    assert!(diff.changed.is_empty(), "{:?}", diff.changed);
+}
+
 #[test]
 fn a_battery_status_change_reaches_devices6_only() {
     let root = TempRoot::new("fp-status");
@@ -1997,6 +2024,23 @@ mod devices6 {
                     .contains_key(k)
             });
             assert_eq!(src.contains_key(*key), published, "{}: {key}", e.id);
+        }
+    }
+
+    #[test]
+    fn a_port_that_powers_a_dual_role_partner_is_published_as_the_source() {
+        let root = TempRoot::new("bat-dbus6-sourcing");
+        write_source_role_dual_partner(root.path());
+        let port = port_entry(root.path());
+        assert_eq!(port.status, "sourcing");
+        let p = power_section(&port);
+        assert_eq!(string(&p["role"]), "source");
+        assert!(p.contains_key("pdos"), "{p:?}");
+        assert_two_way(&port);
+        let src = sources_section(&port);
+        for key in ["requested_mw", "contract_mw", "charger_max_mw"] {
+            assert!(!p.contains_key(key), "{key} published: {p:?}");
+            assert!(!src.contains_key(&format!("power.{key}")), "{src:?}");
         }
     }
 

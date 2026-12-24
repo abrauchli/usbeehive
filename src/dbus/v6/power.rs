@@ -29,6 +29,11 @@ use crate::summary::{BuildContext, DeviceSummary, PowerRole};
 /// contract: it publishes neither the three keys nor `contract_trusted`.
 /// All of it goes through the one gate,
 /// `crate::summary::ucsi_contract_trust`.
+///
+/// The direction comes from [`DeviceSummary::live_power`]: a port that
+/// powers a dual-role partner publishes role `source` and none of
+/// `requested_mw`, `contract_mw` and `charger_max_mw`, although the partner
+/// advertises source PDOs.
 pub(super) fn power(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -36,7 +41,9 @@ pub(super) fn power(
     let mut map = SectionMap::new();
 
     if let Some(port) = &s.typec_port {
-        if let Some(role) = power_role_token(s.power.power_role) {
+        // Never `s.power`: that one keeps the frozen Devices5 values.
+        let live = s.live_power();
+        if let Some(role) = power_role_token(live.power_role) {
             put(&mut map, "role", role);
         }
         let psy = port.power_supply.as_ref();
@@ -47,7 +54,7 @@ pub(super) fn power(
         let mut has_reading = false;
         // The sink's RDO operating power: only the UCSI reading, never the
         // PDO estimate the summary falls back to for display.
-        if s.power.power_role == PowerRole::Sink && s.power.power_in_mw > 0 {
+        if live.power_role == PowerRole::Sink && live.power_in_mw > 0 {
             if let Some(mw) = psy
                 .and_then(|p| p.negotiated_power_mw())
                 .and_then(|mw| u32::try_from(mw).ok())
@@ -59,11 +66,11 @@ pub(super) fn power(
                 }
             }
         }
-        if s.power.power_out_mw > 0 {
-            put(&mut map, "sourcing_mw", s.power.power_out_mw);
+        if live.power_out_mw > 0 {
+            put(&mut map, "sourcing_mw", live.power_out_mw);
         }
-        if s.power.contract_mw > 0 {
-            put(&mut map, "contract_mw", s.power.contract_mw);
+        if live.contract_mw > 0 {
+            put(&mut map, "contract_mw", live.contract_mw);
         }
         // The live operating point, only while the UCSI supply is online
         // (the Devices5 `pd_contract` rule).
@@ -89,7 +96,9 @@ pub(super) fn power(
             .as_ref()
             .filter(|pd| !pd.source_capabilities.is_empty())
         {
-            if pd.max_source_power_mw > 0 {
+            // What this port powers is no charger; `pdos` still states what
+            // the partner advertises.
+            if pd.max_source_power_mw > 0 && !s.is_sourcing() {
                 put(&mut map, "charger_max_mw", pd.max_source_power_mw);
             }
             let pdos = pd.source_capabilities.iter().map(pdo_map).collect();

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "typec",
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Source"
+    },
+    "powerDelivery": {
+      "maxPowerMW": 7500,
+      "sourceCapabilities": [
+        {
+          "active": false,
+          "currentMA": 1500,
+          "powerMW": 7500,
+          "type": "Fixed",
+          "voltageMV": 5000
+        }
+      ]
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "host"
+      ],
+      [
+        "power_mode",
+        "usb_power_delivery"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ]
+    ],
+    "sources": {
+      "battery.capacity_pct": "measured",
+      "power.pdos": "charger_claim"
+    },
+    "status": "Sourcing",
+    "subtitle": "Device connected",
+    "typec": {
+      "connected": true,
+      "dataRole": "host",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "usb_power_delivery",
+      "powerRole": "source"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  }
+]

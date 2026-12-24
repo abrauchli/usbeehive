@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A phone or power bank the laptop charges no longer reads as a charger.**
+  Such a partner publishes source profiles of its own, so its port showed
+  "Charging in: up to 7.5W" and a charging verdict while the power flowed
+  out. The kernel's power role now decides. Devices6 publishes status
+  `sourcing` and `power.role` `source` without `requested_mw`,
+  `contract_mw` and `charger_max_mw`, announces a role swap in
+  `DevicesChanged`, and sends no charging verdict; the CLI and `--json`
+  follow. A port that powers a partner without profiles reads role `source`
+  too, where it read `dual_role`. Devices5 keeps its values. The library has
+  `DeviceSummary::is_sourcing`, `live_status`, `live_power` and
+  `charging_verdict`.
 - **usbeehived starts again at every graphical login.** The user unit was
   only wanted by `default.target`. A GNOME logout stops the daemon (it
   exits cleanly, so `Restart=on-failure` leaves it down), and the systemd

@@ -532,10 +532,8 @@ fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
     })
 }
 
-/// `charging` producer (spec 7.2): from the battery-aware
-/// [`DeviceSummary::charging`], falling back to
-/// [`DeviceSummary::charging_diag`] when only that is set (a summary built
-/// by hand).
+/// `charging` producer (spec 7.2), from [`DeviceSummary::charging_verdict`]:
+/// none on a port that powers its partner.
 ///
 /// [`ChargingDiagnostic`] carries no figures, so the facts are recomputed
 /// from the same summary inputs `from_typec_port_in` hands to
@@ -546,7 +544,7 @@ fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
 /// diagnostic's own text states findings without remedies, so it is reused
 /// as is.
 fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
-    let d = s.charging.as_ref().or(s.charging_diag.as_ref())?;
+    let d = s.charging_verdict()?;
     let cable_max_mw = s
         .cable
         .as_ref()

@@ -634,14 +634,14 @@ impl DeviceSummary {
         // The battery-aware verdict for the CLI and Devices6, once the status
         // is final. `charging_diag` above stays the frozen Devices5 value.
         //
-        // The battery rules speak for this port only while it sinks. The
-        // status reads `Charging` whenever the partner publishes source
-        // capabilities, and a dual-role partner (a phone, a power bank) does
-        // that while this laptop powers it: on battery, that must not read
-        // as "Charger connected but running on battery".
+        // It speaks for this port only while it sinks. The status reads
+        // `Charging` whenever the partner publishes source capabilities, and
+        // a dual-role partner (a phone, a power bank) does that while this
+        // laptop powers it: neither its PDOs nor the battery may then give a
+        // verdict about a charger.
         let sinking = !power_role_str.eq_ignore_ascii_case("source");
         let charging = ChargingDiagnostic::evaluate_with_battery(&ChargingInputs {
-            pd_port: s.power_delivery.as_ref(),
+            pd_port: s.power_delivery.as_ref().filter(|_| sinking),
             cable: s.cable.as_ref(),
             requested_mw: requested_mw.unwrap_or(0),
             requested_ma,

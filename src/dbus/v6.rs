@@ -246,7 +246,7 @@ fn build_entry(s: &DeviceSummary, ctx: &BuildContext<'_>, builders: &[SectionBui
     Entry {
         id: s.id(),
         category: category_token(s.category).to_string(),
-        status: status_token(s.status).to_string(),
+        status: status_token(s.live_status()).to_string(),
         headline: s.headline.clone(),
         subtitle: s.subtitle.clone(),
         icon: s.icon.clone(),

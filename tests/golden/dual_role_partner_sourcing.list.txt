@@ -1,0 +1,7 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  Device connected
+  ⟨dim⟩• ⟨/⟩Data role: host
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨bold⟩Charger profiles:⟨/⟩ ⟨dim⟩[charger claim]⟨/⟩
+    5.0V @ 1.50A — 7.5W

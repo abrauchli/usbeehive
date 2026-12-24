@@ -455,7 +455,7 @@ fn print_text_iter<W: Write>(
                 tag("identity.driver")
             )?;
         }
-        write_power_lines(w, &dev.power, &sources, sinking_typec_level(dev))?;
+        write_power_lines(w, &dev.live_power(), &sources, sinking_typec_level(dev))?;
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
@@ -662,7 +662,7 @@ fn print_typec_summary<W: Write>(
         writeln!(w, "  {}", term(&dev.subtitle))?;
     }
     let sources = sources_for(dev);
-    write_power_lines(w, &dev.power, &sources, sinking_typec_level(dev))?;
+    write_power_lines(w, &dev.live_power(), &sources, sinking_typec_level(dev))?;
     for (key, value) in &dev.properties {
         if !hidden_property(dev, key) {
             write_property(w, key, value, property_source(&sources, key), devices)?;
@@ -679,10 +679,10 @@ fn print_typec_summary<W: Write>(
 }
 
 /// The charging verdict of a Type-C port: yellow `⚠` for a warning, green
-/// `✓` otherwise, then the detail dimmed. The battery-aware verdict;
-/// `charging_diag` only for a summary built without it.
+/// `✓` otherwise, then the detail dimmed. Nothing on a port that powers its
+/// partner ([`DeviceSummary::charging_verdict`]).
 fn write_charging<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
-    let Some(diag) = dev.charging.as_ref().or(dev.charging_diag.as_ref()) else {
+    let Some(diag) = dev.charging_verdict() else {
         return Ok(());
     };
     if diag.is_warning {
@@ -738,11 +738,14 @@ fn said_in_prose(dev: &DeviceSummary, key: &str, value: &str) -> bool {
 const PD_ONLY_KEYS: &[&str] = &["pd_revision", "pd_contract"];
 
 /// True for a property the CLI text and JSON views leave out: one shown
-/// graded elsewhere ([`graded_elsewhere`]), or a PD-only key
+/// graded elsewhere ([`graded_elsewhere`]), a PD-only key
 /// ([`PD_ONLY_KEYS`]) on a Type-C port that runs without USB PD
-/// (`TypeCPort::uses_usb_pd`). Both stay in `properties` for Devices5.
+/// (`TypeCPort::uses_usb_pd`), or the charger's maximum on a port that
+/// powers its partner. All stay in `properties` for Devices5.
 fn hidden_property(dev: &DeviceSummary, key: &str) -> bool {
-    graded_elsewhere(dev, key) || (PD_ONLY_KEYS.contains(&key) && !may_use_usb_pd(dev))
+    graded_elsewhere(dev, key)
+        || (PD_ONLY_KEYS.contains(&key) && !may_use_usb_pd(dev))
+        || (key == "charger_max" && dev.is_sourcing())
 }
 
 /// False only for a Type-C port that runs without USB PD.
@@ -1063,7 +1066,7 @@ fn sinking_typec_level(dev: &DeviceSummary) -> Option<TypeCCurrent> {
     dev.typec_port
         .as_ref()
         .and_then(|p| p.typec_current())
-        .filter(|_| dev.status == Status::Charging)
+        .filter(|_| dev.live_status() == Status::Charging)
 }
 
 /// The dim tree hint of a USB device that carries a network interface:
@@ -1323,7 +1326,10 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         "deviceSubclass".into(),
         Value::String(dev.device_subclass.clone()),
     );
-    obj.insert("status".into(), Value::String(format!("{:?}", dev.status)));
+    obj.insert(
+        "status".into(),
+        Value::String(format!("{:?}", dev.live_status())),
+    );
     obj.insert("headline".into(), Value::String(dev.headline.clone()));
     obj.insert("subtitle".into(), Value::String(dev.subtitle.clone()));
     obj.insert("icon".into(), Value::String(dev.icon.clone()));
@@ -1343,13 +1349,14 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         Value::Number(dev.link_speed_mbps.into()),
     );
     obj.insert("usbVersion".into(), Value::String(dev.usb_version.clone()));
+    let power = dev.live_power();
     obj.insert(
         "power".into(),
         json!({
-            "powerInMW": dev.power.power_in_mw,
-            "powerOutMW": dev.power.power_out_mw,
-            "contractMW": dev.power.contract_mw,
-            "powerRole": format!("{:?}", dev.power.power_role),
+            "powerInMW": power.power_in_mw,
+            "powerOutMW": power.power_out_mw,
+            "contractMW": power.contract_mw,
+            "powerRole": format!("{:?}", power.power_role),
         }),
     );
     // Properties: array of [key, value] tuples — mirrors the D-Bus a(ss)
@@ -1579,7 +1586,7 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         obj.insert("display".into(), display);
     }
 
-    if let Some(d) = dev.charging.as_ref().or(dev.charging_diag.as_ref()) {
+    if let Some(d) = dev.charging_verdict() {
         obj.insert(
             "charging".into(),
             json!({

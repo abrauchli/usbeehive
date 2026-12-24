@@ -425,6 +425,7 @@ fn state_fingerprint(s: &crate::summary::DeviceSummary) -> String {
 /// data-rate verdict key (`usb_link_verdict`); Devices6 `changed` leaves it
 /// out, since a verdict-only change reaches Devices6 as a verdict
 /// transition (spec 8.2), and adds [`DEVICES6_NET_PROPERTY_KEYS`] (D-20).
+/// Its status and role are the live ones ([`DeviceSummary::live_status`]).
 fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint) -> String {
     // Active PDO index: position of the active entry in source_capabilities.
     let active_pdo: i32 = s
@@ -458,10 +459,17 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
         .collect::<Vec<_>>()
         .join(",");
 
+    // Devices6 publishes the live power direction. Across a role swap with a
+    // dual-role partner the frozen fields stay `Charging` and `Sink`.
+    let (status, power) = match which {
+        Fingerprint::Devices5 => (s.status, s.power),
+        Fingerprint::Devices6 => (s.live_status(), s.live_power()),
+    };
+
     format!(
         "{:?}|{:?}|{}|{}|{}|{}|{}{}",
-        s.status,
-        s.power.power_role,
+        status,
+        power.power_role,
         s.link_speed_mbps,
         s.usb_version,
         s.primary_driver,

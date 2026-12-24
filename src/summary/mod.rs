@@ -198,7 +198,8 @@ pub struct DeviceSummary {
     /// `"sd_reader"` / …). Advisory only; UIs that don't care ignore it.
     /// Empty string by default. Never carries security-relevant info.
     pub device_subclass: String,
-    /// Connection / power flow state.
+    /// Connection / power flow state, as Devices5 publishes it (frozen);
+    /// see [`Self::live_status`].
     pub status: Status,
     /// Single-line title (e.g. `"USB-C Port 0"` or the product string).
     pub headline: String,
@@ -228,7 +229,8 @@ pub struct DeviceSummary {
     /// Canonical USB version short form (`"2.0"`, `"3.2"`, `"4.0"`).
     /// Empty when unknown.
     pub usb_version: String,
-    /// Power flow summary.
+    /// Power flow summary, as Devices5 publishes it (frozen); see
+    /// [`Self::live_power`].
     pub power: PowerSummary,
     /// Computed charging diagnostic. Present only when the port is
     /// actively sinking PD power.
@@ -333,6 +335,63 @@ impl DeviceSummary {
         } else {
             String::new()
         }
+    }
+
+    /// `true` when this machine powers what is attached to this Type-C port:
+    /// something is connected and the kernel's `power_role` is `source`.
+    ///
+    /// The kernel role decides, not the partner's capabilities: a dual-role
+    /// partner (a phone, a power bank) publishes source PDOs while this
+    /// machine powers it. An empty port is never sourcing, although kernels
+    /// report `[source] sink` for one.
+    ///
+    /// [`Self::status`], [`Self::power`] and [`Self::charging_diag`] keep
+    /// the frozen Devices5 values, which read as charging on such a port.
+    /// Devices6 and the CLI go through [`Self::live_status`],
+    /// [`Self::live_power`] and [`Self::charging_verdict`] instead.
+    pub fn is_sourcing(&self) -> bool {
+        self.typec_port.as_ref().is_some_and(|p| {
+            p.is_connected() && p.current_power_role().eq_ignore_ascii_case("source")
+        })
+    }
+
+    /// [`Self::status`] with the live power direction:
+    /// [`Status::Sourcing`] while [`Self::is_sourcing`]. `status` itself
+    /// keeps the frozen Devices5 value.
+    pub fn live_status(&self) -> Status {
+        if self.is_sourcing() {
+            Status::Sourcing
+        } else {
+            self.status
+        }
+    }
+
+    /// [`Self::power`] with the live power direction: while
+    /// [`Self::is_sourcing`] the role is [`PowerRole::Source`] and nothing
+    /// flows in, so the inbound power and the contract are `0`. `power`
+    /// itself keeps the frozen Devices5 values.
+    pub fn live_power(&self) -> PowerSummary {
+        if self.is_sourcing() {
+            PowerSummary {
+                power_in_mw: 0,
+                power_out_mw: self.power.power_out_mw,
+                contract_mw: 0,
+                power_role: PowerRole::Source,
+            }
+        } else {
+            self.power
+        }
+    }
+
+    /// The charging verdict to show: [`Self::charging`], or
+    /// [`Self::charging_diag`] for a summary built without it. `None` while
+    /// [`Self::is_sourcing`]: `charging_diag` keeps the frozen Devices5
+    /// value there, which speaks of a charger.
+    pub fn charging_verdict(&self) -> Option<&ChargingDiagnostic> {
+        if self.is_sourcing() {
+            return None;
+        }
+        self.charging.as_ref().or(self.charging_diag.as_ref())
     }
 }
 

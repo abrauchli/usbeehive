@@ -247,11 +247,12 @@ fn link(s: &DeviceSummary, m: &mut Map) {
 /// Mirrors the Devices6 `power` builder, including its UCSI trust gate.
 fn power(s: &DeviceSummary, m: &mut Map) {
     if let Some(port) = &s.typec_port {
+        let live = s.live_power();
         let psy = port.power_supply.as_ref();
         let trusted = ucsi_contract_trust(s) == Some(true);
         if trusted
-            && s.power.power_role == PowerRole::Sink
-            && s.power.power_in_mw > 0
+            && live.power_role == PowerRole::Sink
+            && live.power_in_mw > 0
             && psy
                 .and_then(|p| p.negotiated_power_mw())
                 .and_then(|mw| u32::try_from(mw).ok())
@@ -259,10 +260,10 @@ fn power(s: &DeviceSummary, m: &mut Map) {
         {
             m.insert("power.requested_mw", Source::Negotiated);
         }
-        if s.power.power_out_mw > 0 {
+        if live.power_out_mw > 0 {
             m.insert("power.sourcing_mw", Source::Negotiated);
         }
-        if s.power.contract_mw > 0 {
+        if live.contract_mw > 0 {
             m.insert("power.contract_mw", Source::Negotiated);
         }
         if let Some(psy) = psy.filter(|p| p.online && trusted) {
@@ -278,7 +279,7 @@ fn power(s: &DeviceSummary, m: &mut Map) {
             .as_ref()
             .filter(|pd| !pd.source_capabilities.is_empty())
         {
-            if pd.max_source_power_mw > 0 {
+            if pd.max_source_power_mw > 0 && !s.is_sourcing() {
                 m.insert("power.charger_max_mw", Source::ChargerClaim);
             }
             m.insert("power.pdos", Source::ChargerClaim);

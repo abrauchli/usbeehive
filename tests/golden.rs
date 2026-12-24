@@ -95,6 +95,7 @@ const SCENARIOS: &[&str] = &[
     "empty_port",
     "root_hub_only",
     "one_port_own_pd_node",
+    "dual_role_partner_sourcing",
     "hub_over_budget",
     "epr_charger_epr_cable",
     "epr_charger_spr_cable",
@@ -596,6 +597,40 @@ fn one_port_own_pd_node() {
     }
     .write(r);
     render_scenario("one_port_own_pd_node", r, false);
+}
+
+/// A laptop on battery that charges a phone. The phone is a dual-role
+/// partner, so it publishes source PDOs of its own (5 V 1.5 A) while the
+/// kernel's power role says this port is the source. No view may read as if
+/// the phone charged the laptop.
+#[test]
+fn dual_role_partner_sourcing() {
+    let root = TempRoot::new("golden-dual_role_partner_sourcing");
+    let r = root.path();
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+            ("power_operation_mode", "usb_power_delivery"),
+        ],
+    );
+    write_typec_partner(r, "port0", "device", &[]);
+    write_pd_port(r, "pd0", 0, &[fixed(5_000, 1_500)]);
+    write_power_supply(
+        r,
+        "BAT0",
+        &[
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "61"),
+        ],
+    );
+    write_power_supply(r, "AC", &[("type", "Mains"), ("online", "0")]);
+    render_scenario("dual_role_partner_sourcing", r, false);
 }
 
 // --- Cable decode scenarios ---------------------------------------------

@@ -16,7 +16,7 @@
       "contractMW": 0,
       "powerInMW": 0,
       "powerOutMW": 0,
-      "powerRole": "DualRole"
+      "powerRole": "Source"
     },
     "primaryDriver": "",
     "product": "",
