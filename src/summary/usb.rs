@@ -106,10 +106,14 @@ fn is_phone(vendor_id: u16, product_lower: &str, ifaces: &[UsbInterface]) -> boo
     // are PTP-only (e.g. Cat S61 in MTP/Photo Transfer modes) or MTP-only.
     // These vendors also make Wi-Fi dongles, LTE sticks and printers with
     // vendor-specific interfaces, so one counts only when it looks like
-    // Android's MTP function: FF/FF/00 with no kernel driver bound, because
-    // MTP is handled in user space.
+    // Android's MTP function: FF/FF/00 without a kernel driver. MTP is
+    // handled in user space, so the interface has no driver, or `usbfs`
+    // while a program (such as gvfs on GNOME) has claimed it.
     let has_mtp = ifaces.iter().any(|i| {
-        i.class_code == 0xFF && i.sub_class == 0xFF && i.protocol == 0x00 && i.driver.is_empty()
+        i.class_code == 0xFF
+            && i.sub_class == 0xFF
+            && i.protocol == 0x00
+            && (i.driver.is_empty() || i.driver == "usbfs")
     });
     PHONE_VIDS.contains(&vendor_id) && (has_ptp || has_mtp)
 }
@@ -946,6 +950,27 @@ mod tests {
         assert_eq!(
             class_of(0x04E8, &[(0xFF, 0xFF, 0x00, "")]),
             DeviceClass::Phone
+        );
+        // The same phone while a program has its storage open, alone and
+        // next to its modem interface.
+        assert_eq!(
+            class_of(0x04E8, &[(0xFF, 0xFF, 0x00, "usbfs")]),
+            DeviceClass::Phone
+        );
+        assert_eq!(
+            class_of(
+                0x04E8,
+                &[(0xFF, 0xFF, 0x00, "usbfs"), (0x02, 0x02, 0x01, "cdc_acm")]
+            ),
+            DeviceClass::Phone
+        );
+        // The multifunction printer while a program scans.
+        assert_eq!(
+            class_of(
+                0x04E8,
+                &[(0x07, 0x01, 0x02, "usblp"), (0xFF, 0xFF, 0xFF, "usbfs")]
+            ),
+            DeviceClass::Printer
         );
     }
 
