@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `typec.usb4_active` and the CLI's "USB4 link" line now follow the kernel's
   link between a router and its port. Where several ports are in use and the
   kernel publishes no such link, or none for the dock's own port, the key is
-  left out. Devices5 keeps its system-wide `transport.usb4`. The library has
-  `Topology::usb4_active` and `DeviceSummary::usb4_active`.
+  left out. `--json`, like Devices5, keeps the system-wide `transport.usb4`
+  on every port with a partner. The library has `Topology::usb4_active` and
+  `DeviceSummary::usb4_active`.
 - **More USB devices are classified for what they are.** MediaTek Wi-Fi
   dongles, Huawei and ZTE LTE sticks and Samsung printers no longer read as
   phones; NCM and RNDIS Ethernet adapters, and Aquantia ones, read as wired

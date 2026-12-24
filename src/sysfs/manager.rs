@@ -376,8 +376,9 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
 const DEVICES6_NET_PROPERTY_KEYS: [&str; 3] = ["net.carrier", "net.ifname", "net.speed_mbps"];
 
 /// The frozen Devices5 USB4 flag: system-wide, so it is set on every port
-/// with a partner while any USB4 link is up. Devices6 and the CLI go by
-/// [`DeviceSummary::usb4_active`] instead.
+/// with a partner while any USB4 link is up. The CLI JSON lists it as is;
+/// Devices6 and the CLI's text views go by [`DeviceSummary::usb4_active`]
+/// instead.
 const SYSTEM_USB4_PROPERTY_KEY: &str = "transport.usb4";
 
 /// Which interface a state fingerprint is for.

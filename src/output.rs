@@ -459,7 +459,7 @@ fn print_text_iter<W: Write>(
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
-            if !hidden_property(dev, key) && !said_in_prose(dev, key, value) {
+            if !hidden_in_text(dev, key) && !said_in_prose(dev, key, value) {
                 write_property(w, key, value, property_source(&sources, key), devices)?;
             }
         }
@@ -664,7 +664,7 @@ fn print_typec_summary<W: Write>(
     let sources = sources_for(dev);
     write_power_lines(w, &dev.live_power(), &sources, sinking_typec_level(dev))?;
     for (key, value) in &dev.properties {
-        if !hidden_property(dev, key) {
+        if !hidden_in_text(dev, key) {
             write_property(w, key, value, property_source(&sources, key), devices)?;
         }
     }
@@ -740,15 +740,20 @@ const PD_ONLY_KEYS: &[&str] = &["pd_revision", "pd_contract"];
 /// True for a property the CLI text and JSON views leave out: one shown
 /// graded elsewhere ([`graded_elsewhere`]), a PD-only key
 /// ([`PD_ONLY_KEYS`]) on a Type-C port that runs without USB PD
-/// (`TypeCPort::uses_usb_pd`), the charger's maximum on a port that powers
-/// its partner, or the system-wide USB4 flag on a port that is not known to
-/// carry the USB4 link ([`DeviceSummary::usb4_active`]). All stay in
-/// `properties` for Devices5.
+/// (`TypeCPort::uses_usb_pd`), or the charger's maximum on a port that
+/// powers its partner. All stay in `properties` for Devices5.
 fn hidden_property(dev: &DeviceSummary, key: &str) -> bool {
     graded_elsewhere(dev, key)
         || (PD_ONLY_KEYS.contains(&key) && !may_use_usb_pd(dev))
         || (key == "charger_max" && dev.is_sourcing())
-        || (key == "transport.usb4" && dev.usb4_active != Some(true))
+}
+
+/// True for a property the text views leave out: every [`hidden_property`],
+/// and the system-wide USB4 flag on a port that is not known to carry the
+/// USB4 link ([`DeviceSummary::usb4_active`]). The CLI JSON keeps that flag,
+/// as Devices5 does.
+fn hidden_in_text(dev: &DeviceSummary, key: &str) -> bool {
+    hidden_property(dev, key) || (key == "transport.usb4" && dev.usb4_active != Some(true))
 }
 
 /// False only for a Type-C port that runs without USB PD.
@@ -1357,7 +1362,8 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     // Properties: array of [key, value] tuples — mirrors the D-Bus a(ss)
     // wire shape so jq users can use the same key vocabulary. The legacy
     // cable trust keys give way to the graded `trust` object, as in the text
-    // views (Devices5 still carries them).
+    // views (Devices5 still carries them). `transport.usb4` is the
+    // system-wide flag here, set on every port with a partner.
     obj.insert(
         "properties".into(),
         Value::Array(
@@ -1727,6 +1733,25 @@ mod tests {
             print_text_iter(&mut buf, &[dev], false).unwrap();
             let out = String::from_utf8(buf).unwrap();
             assert_eq!(out.matches("USB4 link").count(), lines, "{active:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn json_keeps_the_system_usb4_flag() {
+        for active in [Some(true), Some(false), None] {
+            let mut dev = DeviceSummary::from_usb_device(&UsbDevice::default());
+            dev.properties
+                .push(("transport.usb4".into(), "true".into()));
+            dev.usb4_active = active;
+            let v = device_json(&dev, false);
+            assert!(
+                v["properties"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(["transport.usb4", "true"])),
+                "{active:?}: {}",
+                v["properties"]
+            );
         }
     }
 

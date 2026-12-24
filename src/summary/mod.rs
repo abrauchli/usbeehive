@@ -299,11 +299,11 @@ pub struct DeviceSummary {
     pub tb_route: Option<String>,
     /// Whether the link of this Type-C port runs USB4
     /// ([`crate::topology::Topology::usb4_active`]), stored at build time so
-    /// Devices6 `typec.usb4_active` and the CLI read one answer. `None`
-    /// without a partner or a topology, when it cannot be told, and on every
-    /// other entry. The Devices5 property `transport.usb4` stays the
-    /// system-wide signal. Not serialized: Devices5 `SnapshotJson` stays
-    /// byte-identical.
+    /// Devices6 `typec.usb4_active` and the CLI's text views read one
+    /// answer. `None` without a partner or a topology, when it cannot be
+    /// told, and on every other entry. The property `transport.usb4`, in
+    /// Devices5 and the CLI JSON, stays the system-wide signal. Not
+    /// serialized: Devices5 `SnapshotJson` stays byte-identical.
     #[serde(skip)]
     pub usb4_active: Option<bool>,
     /// Graded trust of the cable on this Type-C port ([`crate::trust`]),
