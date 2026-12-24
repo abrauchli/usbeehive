@@ -155,7 +155,6 @@ impl SnapshotDiff {
             && self.verdict_raised.is_empty()
             && self.verdict_updated.is_empty()
             && self.verdict_cleared.is_empty()
-            && self.state_changed.is_empty()
             && self.reenumerated.is_empty()
     }
 
@@ -192,14 +191,15 @@ impl Snapshot {
     pub fn diff(&self, previous: &Snapshot) -> SnapshotDiff {
         use std::collections::{HashMap, HashSet};
 
-        let prev_ids: HashSet<String> = previous.summaries.iter().map(|s| s.id()).collect();
+        let prev_by_id: HashMap<String, &DeviceSummary> =
+            previous.summaries.iter().map(|s| (s.id(), s)).collect();
         let cur_ids: HashSet<String> = self.summaries.iter().map(|s| s.id()).collect();
 
         let added: Vec<String> = self
             .summaries
             .iter()
             .map(|s| s.id())
-            .filter(|id| !prev_ids.contains(id))
+            .filter(|id| !prev_by_id.contains_key(id))
             .collect();
         let removed: Vec<String> = previous
             .summaries
@@ -231,52 +231,36 @@ impl Snapshot {
             }
         }
 
-        // Compute `changed`: ids present in BOTH snapshots whose curated
-        // state fingerprint differs. Excludes ids in `added` (new arrivals).
-        let prev_fingerprints: HashMap<String, (String, String)> = previous
-            .summaries
-            .iter()
-            .map(|s| (s.id(), (state_fingerprint(s), devices6_fingerprint(s))))
-            .collect();
-
-        // `changed` keeps the Devices5 fingerprint (with `usb_link_verdict`,
-        // without the battery or `net.*`); `state_changed` is judged on its
-        // own fingerprint, which drops the verdict and adds the battery and
+        // Ids present in BOTH snapshots whose curated state fingerprint
+        // differs. `changed` keeps the Devices5 fingerprint (with
+        // `usb_link_verdict`, without the battery or `net.*`);
+        // `state_changed` is judged on its own fingerprint, which drops the verdict and adds the battery and
         // the Ethernet carrier, name and speed for Devices6 (spec 8.2, D-12,
         // D-17, D-20).
         let mut changed = Vec::new();
         let mut state_changed = Vec::new();
         for s in &self.summaries {
             let id = s.id();
-            // Must be in both snapshots (not a new arrival).
-            if added.contains(&id) {
-                continue;
-            }
-            let Some((prev_fp, prev_state_fp)) = prev_fingerprints.get(&id) else {
+            let Some(before) = prev_by_id.get(&id) else {
                 continue;
             };
-            if devices6_fingerprint(s) != *prev_state_fp {
+            if devices6_fingerprint(s) != devices6_fingerprint(before) {
                 state_changed.push(id.clone());
             }
-            if state_fingerprint(s) != *prev_fp {
+            if state_fingerprint(s) != state_fingerprint(before) {
                 changed.push(id);
             }
         }
 
         // Data-rate warnings, keyed on the summary id (see the field docs on
         // `newly_rate_degraded` for why this cannot reuse port numbers).
-        let prev_rate_warn: HashMap<String, bool> = previous
-            .summaries
-            .iter()
-            .map(|s| (s.id(), s.data_rate.as_ref().is_some_and(|d| d.is_warning)))
-            .collect();
-
+        let rate_warns = |s: &DeviceSummary| s.data_rate.as_ref().is_some_and(|d| d.is_warning);
         let mut newly_rate_degraded = Vec::new();
         let mut rate_restored = Vec::new();
         for s in &self.summaries {
             let id = s.id();
-            let now_warn = s.data_rate.as_ref().is_some_and(|d| d.is_warning);
-            match prev_rate_warn.get(&id).copied() {
+            let now_warn = rate_warns(s);
+            match prev_by_id.get(&id).map(|p| rate_warns(p)) {
                 Some(true) if !now_warn => rate_restored.push(id),
                 Some(false) | None if now_warn => newly_rate_degraded.push(id),
                 _ => {}
@@ -288,8 +272,6 @@ impl Snapshot {
         // culprit-only change fires nothing and keeps `since_generation`.
         // Every family goes through here; a new family needs only a
         // producer in `verdict.rs`.
-        let prev_by_id: HashMap<String, &DeviceSummary> =
-            previous.summaries.iter().map(|s| (s.id(), s)).collect();
         let mut verdict_raised = Vec::new();
         let mut verdict_updated = Vec::new();
         let mut verdict_cleared = Vec::new();
@@ -320,23 +302,15 @@ impl Snapshot {
 
         // Same id, new USB address: a replug or re-enumeration at the same
         // location (spec 8.2 `reconnected`).
-        let prev_addr: HashMap<String, (u32, u32)> = previous
-            .summaries
-            .iter()
-            .filter_map(|s| {
-                s.usb_device
-                    .as_ref()
-                    .map(|d| (s.id(), (d.bus_num, d.dev_num)))
-            })
-            .collect();
+        let address = |s: &DeviceSummary| s.usb_device.as_ref().map(|d| (d.bus_num, d.dev_num));
         let reenumerated: Vec<String> = self
             .summaries
             .iter()
             .filter_map(|s| {
-                let d = s.usb_device.as_ref()?;
+                let now = address(s)?;
                 let id = s.id();
-                let before = prev_addr.get(&id)?;
-                (*before != (d.bus_num, d.dev_num)).then_some(id)
+                let before = address(prev_by_id.get(&id)?)?;
+                (before != now).then_some(id)
             })
             .collect();
 
