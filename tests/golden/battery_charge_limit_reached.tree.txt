@@ -13,3 +13,5 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩Charger max: 140W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
+  ⟨green⟩✓ Charge limit reached⟨/⟩
+    ⟨dim⟩The battery is at 80% with a charge limit of 80%; charging pauses at the limit⟨/⟩

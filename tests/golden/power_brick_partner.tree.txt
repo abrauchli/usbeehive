@@ -6,3 +6,4 @@
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩Charger max: 60W ⟨dim⟩[charger claim]⟨/⟩
+  ⟨green⟩✓ Charging at up to 60W⟨/⟩

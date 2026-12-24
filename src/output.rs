@@ -458,18 +458,7 @@ fn print_text_iter<W: Write>(
                 write_data_link(w, v)?;
             }
         }
-        // The battery-aware verdict; `charging_diag` only for a summary built
-        // without it.
-        if let Some(diag) = dev.charging.as_ref().or(dev.charging_diag.as_ref()) {
-            if diag.is_warning {
-                writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&diag.summary))?;
-            } else {
-                writeln!(w, "  {GREEN}✓ {}{RESET}", term(&diag.summary))?;
-            }
-            if !diag.detail.is_empty() {
-                writeln!(w, "    {DIM}{}{RESET}", term(&diag.detail))?;
-            }
-        }
+        write_charging(w, dev)?;
         // The network verdict as one finding line. A `notice`, so no
         // warning glyph.
         for v in dev.verdicts() {
@@ -656,6 +645,24 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     write_tb_route(w, dev)?;
     if let Some(v) = &dev.data_link {
         write_data_link(w, v)?;
+    }
+    write_charging(w, dev)
+}
+
+/// The charging verdict of a Type-C port: yellow `⚠` for a warning, green
+/// `✓` otherwise, then the detail dimmed. The battery-aware verdict;
+/// `charging_diag` only for a summary built without it.
+fn write_charging<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
+    let Some(diag) = dev.charging.as_ref().or(dev.charging_diag.as_ref()) else {
+        return Ok(());
+    };
+    if diag.is_warning {
+        writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&diag.summary))?;
+    } else {
+        writeln!(w, "  {GREEN}✓ {}{RESET}", term(&diag.summary))?;
+    }
+    if !diag.detail.is_empty() {
+        writeln!(w, "    {DIM}{}{RESET}", term(&diag.detail))?;
     }
     Ok(())
 }

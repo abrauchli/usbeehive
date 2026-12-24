@@ -12,3 +12,5 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩Charger max: 140W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
+  ⟨green⟩✓ Charging on hold⟨/⟩
+    ⟨dim⟩The battery charge behavior is set to inhibit charge, so the battery does not charge⟨/⟩

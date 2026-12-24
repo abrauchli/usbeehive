@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The tree says when nothing is plugged in.** With only empty root hubs
   (a virtual machine, a server) it printed a bare speed legend; it now
   prints `No USB devices found.` like `--list`.
+- **The default view shows the charging verdict** under each USB-C port,
+  such as "Charger connected but running on battery". Only `--list` and the
+  JSON had it.
 
 ### Added
 

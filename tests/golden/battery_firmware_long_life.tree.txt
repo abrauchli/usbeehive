@@ -12,3 +12,5 @@
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩Charger max: 140W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable trust: clean, no flags
+  ⟨green⟩✓ Likely a battery-saver limit set by firmware⟨/⟩
+    ⟨dim⟩The battery is not charging at 79% and reports the Long Life charge type; that usually means firmware caps the charge⟨/⟩
