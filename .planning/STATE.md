@@ -212,6 +212,10 @@ Recent decisions affecting current work:
 | 261209-l94 | Add optional bandwidth_sensitive fact to data_rate verdicts on Devices6 | 2026-12-09 | 496d477 | [261209-l94-add-optional-boolean-fact-bandwidth-sens](./quick/261209-l94-add-optional-boolean-fact-bandwidth-sens/) |
 | fast | Bump Devices6 SchemaVersion to 2 for the bandwidth_sensitive fact | 2026-12-09 | eed2852 | — |
 | 261210-j0t | fix(systemd): start usbeehived at every graphical login | 2026-12-10 | cc2b8b7 | [261210-j0t-fix-systemd-start-usbeehived-at-every-gr](./quick/261210-j0t-fix-systemd-start-usbeehived-at-every-gr/) |
+| 261223-lik | Fix the 16 verified review findings in docs, CI, packaging and several source folders (review list 01) | 2026-12-23 | 20370ad | .planning/quick/261223-lik-fix-the-16-verified-review-findings-in-docs-ci-packaging-and |
+| 261223-lil | Fix the 16 verified review findings in src CLI output, fingerprints and docs (review list 02) | 2026-12-23 | 41e3851 | .planning/quick/261223-lil-fix-the-16-verified-review-findings-in-src-cli-output-finger |
+| 261223-lim | Fix the 15 verified review findings in src daemon, install, report and D-Bus docs (review list 03) | 2026-12-23 | b3df099 | .planning/quick/261223-lim-fix-the-15-verified-review-findings-in-src-daemon-install-re |
+| 261223-lin | Fix the 13 verified review findings in src summary, classification and capture (review list 04) | 2026-12-24 | e20cf9b | .planning/quick/261223-lin-fix-the-13-verified-review-findings-in-src-summary-classific |
 
 ## Deferred Items
 
