@@ -204,18 +204,7 @@ fn from_sysfs(path: &Path, name: &str) -> Option<PowerDeliveryPort> {
 }
 
 pub(crate) fn enumerate_in(base: &Path) -> Vec<PowerDeliveryPort> {
-    if !reader::path_exists(base) {
-        return Vec::new();
-    }
-    let mut entries: Vec<(PathBuf, String)> = reader::subdirs(base)
-        .into_iter()
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().into_owned();
-            Some((p, name))
-        })
-        .collect();
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
-    entries
+    reader::named_subdirs(base)
         .iter()
         .filter_map(|(p, n)| from_sysfs(p, n))
         .collect()

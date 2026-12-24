@@ -5,7 +5,7 @@
 //! a colon as an interface child of its parent device.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::bos::SPEED_LOW_MBPS;
 use crate::usb::{UsbDevice, UsbInterface};
@@ -299,16 +299,7 @@ fn bus_port_depth(bp: &str) -> usize {
 }
 
 pub(crate) fn enumerate_in(base: &Path) -> Vec<UsbDevice> {
-    let mut entries: Vec<(PathBuf, String)> = reader::subdirs(base)
-        .into_iter()
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().into_owned();
-            Some((p, name))
-        })
-        .collect();
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
-
-    let mut devices: Vec<UsbDevice> = entries
+    let mut devices: Vec<UsbDevice> = reader::named_subdirs(base)
         .iter()
         .filter_map(|(p, n)| from_sysfs(p, n))
         .collect();

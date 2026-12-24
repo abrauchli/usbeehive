@@ -1,6 +1,6 @@
 //! Thunderbolt / USB4 router enumeration from `/sys/bus/thunderbolt/devices/`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::thunderbolt::{parse_tb_lane_speed_mbps, ThunderboltRouter, Usb4Port};
 use crate::topology::parse_tb_route;
@@ -121,24 +121,11 @@ fn read_lanes(path: &Path, attr: &str) -> Option<u32> {
 }
 
 pub(crate) fn enumerate_in(base: &Path) -> Vec<ThunderboltRouter> {
-    if !reader::path_exists(base) {
-        return Vec::new();
-    }
-    let mut entries: Vec<(PathBuf, String)> = reader::subdirs(base)
-        .into_iter()
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().into_owned();
-            // Skip subsystem links (`domain0`, etc.) and anything that
-            // doesn't look like a route string.
-            if !name.contains('-') {
-                return None;
-            }
-            Some((p, name))
-        })
-        .collect();
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
-    entries
+    reader::named_subdirs(base)
         .iter()
+        // Skip subsystem links (`domain0`, etc.) and anything that doesn't
+        // look like a route string.
+        .filter(|(_, n)| n.contains('-'))
         .filter_map(|(p, n)| from_sysfs(p, n))
         .collect()
 }

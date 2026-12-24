@@ -254,6 +254,17 @@ pub fn subdirs(path: impl AsRef<Path>) -> Vec<PathBuf> {
     out
 }
 
+/// [`subdirs`] with each directory's name, lossily converted to UTF-8.
+pub(crate) fn named_subdirs(path: impl AsRef<Path>) -> Vec<(PathBuf, String)> {
+    subdirs(path)
+        .into_iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            Some((p, name))
+        })
+        .collect()
+}
+
 /// Read the raw target text of a symlink, without resolving it.
 ///
 /// Returns `None` when the path is missing or is not a symlink. Callers
@@ -496,6 +507,21 @@ mod tests {
         let attrs = read_all_attrs(d.path());
         assert_eq!(attrs.get("speed").map(String::as_str), Some("480"));
         assert_eq!(attrs.get("idVendor").map(String::as_str), Some("05ac"));
+    }
+
+    #[test]
+    fn named_subdirs_lists_directories_by_name() {
+        let d = tmp();
+        write(&d.path().join("a_file"), "x");
+        for name in ["port1", "port0", "port10"] {
+            fs::create_dir_all(d.path().join(name)).unwrap();
+        }
+        let want: Vec<(PathBuf, String)> = ["port0", "port1", "port10"]
+            .iter()
+            .map(|n| (d.path().join(n), n.to_string()))
+            .collect();
+        assert_eq!(named_subdirs(d.path()), want);
+        assert!(named_subdirs("/no/such/path/usbeehive").is_empty());
     }
 
     #[test]
