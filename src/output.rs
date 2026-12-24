@@ -490,7 +490,13 @@ fn print_text_iter<W: Write>(
         write_display_verdict(w, dev)?;
         if let Some(pd) = &dev.power_delivery {
             if !pd.source_capabilities.is_empty() {
-                writeln!(w, "  {BOLD}Charger profiles:{RESET}{}", tag("power.pdos"))?;
+                // The partner of a sourcing port is no charger, so its
+                // heading carries no `[charger claim]` tag either.
+                if dev.is_sourcing() {
+                    writeln!(w, "  {BOLD}Partner's source profiles:{RESET}")?;
+                } else {
+                    writeln!(w, "  {BOLD}Charger profiles:{RESET}{}", tag("power.pdos"))?;
+                }
                 for pdo in &pd.source_capabilities {
                     let marker = if pdo.is_active {
                         format!("{GREEN} ◀ active{RESET}")
@@ -1363,7 +1369,8 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     // wire shape so jq users can use the same key vocabulary. The legacy
     // cable trust keys give way to the graded `trust` object, as in the text
     // views (Devices5 still carries them). `transport.usb4` is the
-    // system-wide flag here, set on every port with a partner.
+    // system-wide flag here, set on every port with a partner while any USB4
+    // link is up.
     obj.insert(
         "properties".into(),
         Value::Array(
@@ -2051,6 +2058,55 @@ mod tests {
         assert!(out.contains("◀ active"));
         assert!(out.contains("    5.0-20.0V @ 3.00A — 60W\n"), "{out}");
         assert!(out.contains("    5.0-20.0V — 45W\n"), "{out}");
+    }
+
+    /// A port in the given `power_role` whose partner declares one 5 V 1.5 A
+    /// source profile.
+    fn port_with_a_7_5_w_partner(power_role: &str) -> DeviceSummary {
+        use usbeehive::power::{PdoType, PowerDataObject, PowerDeliveryPort};
+        use usbeehive::typec::{TypeCPartner, TypeCPort};
+        let port = TypeCPort {
+            power_role: power_role.into(),
+            partner: Some(TypeCPartner::default()),
+            ..Default::default()
+        };
+        let pd = PowerDeliveryPort {
+            source_capabilities: vec![PowerDataObject {
+                r#type: PdoType::FixedSupply,
+                voltage_mv: 5_000,
+                current_ma: 1_500,
+                power_mw: 7_500,
+                ..Default::default()
+            }],
+            max_source_power_mw: 7_500,
+            ..Default::default()
+        };
+        DeviceSummary::from_typec_port(&port, Some(pd), None, None)
+    }
+
+    #[test]
+    fn a_powered_partner_lists_its_own_source_profiles() {
+        let render = |role: &str| {
+            let mut buf = Vec::new();
+            print_text_iter(&mut buf, &[port_with_a_7_5_w_partner(role)], false).unwrap();
+            String::from_utf8(buf).unwrap()
+        };
+        let sourcing = render("[source] sink");
+        assert!(
+            sourcing.contains(&format!("{BOLD}Partner's source profiles:{RESET}\n")),
+            "{sourcing}"
+        );
+        assert!(sourcing.contains("5.0V @ 1.50A — 7.5W"), "{sourcing}");
+        assert!(!sourcing.to_lowercase().contains("charger"), "{sourcing}");
+
+        let sinking = render("source [sink]");
+        assert!(
+            sinking.contains(&format!(
+                "{BOLD}Charger profiles:{RESET} {DIM}[charger claim]{RESET}\n"
+            )),
+            "{sinking}"
+        );
+        assert!(!sinking.contains("Partner's"), "{sinking}");
     }
 
     // --- FIX-09: terminal escaping ---------------------------------------

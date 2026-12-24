@@ -329,7 +329,9 @@ fn write_trust(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// One bullet per charger profile, the active one marked.
+/// One bullet per source profile of the partner, the active one marked. The
+/// heading calls the partner a charger only when this machine does not power
+/// it.
 fn write_profiles(md: &mut String, dev: &DeviceSummary) {
     let Some(pd) = dev
         .power_delivery
@@ -338,7 +340,11 @@ fn write_profiles(md: &mut String, dev: &DeviceSummary) {
     else {
         return;
     };
-    md.push_str("\nCharger profiles:\n\n");
+    md.push_str(if dev.is_sourcing() {
+        "\nPartner's source profiles:\n\n"
+    } else {
+        "\nCharger profiles:\n\n"
+    });
     for pdo in &pd.source_capabilities {
         let active = if pdo.is_active { " (active)" } else { "" };
         // A battery supply declares its power, not a current.
@@ -734,6 +740,33 @@ mod tests {
             "{md}"
         );
         assert!(md.contains("- 5.0V at 1.50A = 7.5W (active)\n"), "{md}");
+    }
+
+    #[test]
+    fn the_profiles_heading_names_the_side_that_declares_them() {
+        use crate::power::{PowerDataObject, PowerDeliveryPort};
+        const CHARGER: &str = "\nCharger profiles:\n";
+        const PARTNER: &str = "\nPartner's source profiles:\n";
+        for (role, heading, other) in [
+            ("[source] sink", PARTNER, CHARGER),
+            ("source [sink]", CHARGER, PARTNER),
+        ] {
+            let mut s = emarked_port(0);
+            s.typec_port.as_mut().unwrap().power_role = role.into();
+            s.power_delivery = Some(PowerDeliveryPort {
+                source_capabilities: vec![PowerDataObject {
+                    voltage_mv: 5_000,
+                    current_ma: 1_500,
+                    power_mw: 7_500,
+                    ..Default::default()
+                }],
+                max_source_power_mw: 7_500,
+                ..Default::default()
+            });
+            let md = cable_report(&[s]).markdown;
+            assert!(md.contains(heading), "{role}: {md}");
+            assert!(!md.contains(other), "{role}: {md}");
+        }
     }
 
     #[test]

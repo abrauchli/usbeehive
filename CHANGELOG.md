@@ -16,8 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sourcing` and `power.role` `source` without `requested_mw`,
   `contract_mw` and `charger_max_mw`, announces a role swap in
   `DevicesChanged`, and sends no charging verdict; the CLI and `--json`
-  follow. A port that powers a partner without profiles reads role `source`
-  too, where it read `dual_role`. Devices5 keeps its values. The library has
+  follow. `--list` and `--report` head the profiles of such a partner
+  "Partner's source profiles" instead of "Charger profiles". A port that
+  powers a partner without profiles reads role `source` too, where it read
+  `dual_role`. Devices5 keeps its values. The library has
   `DeviceSummary::is_sourcing`, `live_status`, `live_power` and
   `charging_verdict`.
 - **A USB PD charger without a contract no longer reads as 65 W.** While a

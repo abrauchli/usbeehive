@@ -3,5 +3,5 @@
   ⟨dim⟩• ⟨/⟩Data role: host
   ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
-  ⟨bold⟩Charger profiles:⟨/⟩ ⟨dim⟩[charger claim]⟨/⟩
+  ⟨bold⟩Partner's source profiles:⟨/⟩
     5.0V @ 1.50A — 7.5W
