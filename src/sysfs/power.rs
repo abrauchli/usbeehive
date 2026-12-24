@@ -42,11 +42,13 @@ fn read_pdo_int(path: PathBuf) -> Option<i64> {
 ///
 /// A source PDO states its `maximum_current` or `maximum_power`, a sink PDO
 /// the `operational_current` or `operational_power` it asks for; the maximum
-/// wins when both exist. A PDO without a power file is rated from voltage × current.
-/// A fixed supply uses its one voltage; a PPS, variable or battery APDO
-/// uses its **maximum** voltage, since the source offers its maximum
-/// current across the whole range (a 3.3-21 V × 3.25 A APDO is 68 W, not
-/// the 11 W its minimum voltage gives). An APDO whose `pps_power_limited`
+/// wins when both exist.
+///
+/// A PDO without a power file is rated from voltage × current. A fixed
+/// supply uses its one voltage; a PPS, variable or battery APDO uses its
+/// **maximum** voltage, since the source offers its maximum current across
+/// the whole range (a 3.3-21 V × 3.25 A APDO is 68 W, not the 11 W its
+/// minimum voltage gives). An APDO whose `pps_power_limited`
 /// reads `1` cannot exceed the source's power rating, so its computed
 /// figure is capped at the highest fixed-PDO power in the same set. An
 /// explicit power is never changed.

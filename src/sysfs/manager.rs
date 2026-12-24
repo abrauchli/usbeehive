@@ -93,8 +93,8 @@ pub struct SnapshotDiff {
     /// entry (Devices6 `VerdictChanged` `raised`, spec 8.1). `key` is the
     /// new fingerprint.
     pub verdict_raised: Vec<VerdictChange>,
-    /// Verdicts present before and after whose code, severity or culprit
-    /// changed (Devices6 `VerdictChanged` `updated`, spec 8.1). A change of
+    /// Verdicts present before and after whose code or severity changed
+    /// (Devices6 `VerdictChanged` `updated`, spec 8.1). A change of culprit,
     /// summary, detail or facts alone is not listed. `key` is the new
     /// fingerprint.
     pub verdict_updated: Vec<VerdictChange>,
