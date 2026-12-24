@@ -207,10 +207,12 @@ pub fn tb_class(generation: u8, lane_mbps: Option<u32>) -> Option<TbClass> {
 /// Sentinel for "the local system has at least one USB4-capable host
 /// adapter AND at least one non-host router has negotiated USB4."
 ///
-/// USB4 is link-local, but the kernel's `thunderbolt` sysfs doesn't link
-/// individual routers back to specific Type-C ports — so this is the
-/// strongest "USB4 link in use somewhere on this system" signal available
-/// without a separate port-mapping table.
+/// USB4 is link-local, and the kernel can tie a router to a Type-C port
+/// through the host's `usb4_port<N>/connector`:
+/// [`Topology::usb4_active`](crate::topology::Topology::usb4_active) answers
+/// for one port that way. This is the system-wide signal it falls back on
+/// for kernels that publish no such link, and what the frozen Devices5
+/// property `transport.usb4` states.
 pub fn system_has_usb4_link(routers: &[ThunderboltRouter]) -> bool {
     let host_supports = routers.iter().any(|r| r.is_host && r.supports_usb4());
     if !host_supports {

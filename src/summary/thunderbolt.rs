@@ -64,6 +64,7 @@ impl DeviceSummary {
                 .topology
                 .and_then(|t| crate::datalink::assess_router(r, t)),
             tb_route: None,
+            usb4_active: None,
             trust: None,
             vendor_db: (!r.vendor_name.is_empty()).then(|| VendorName {
                 name: r.vendor_name.clone(),

@@ -641,6 +641,7 @@ impl DeviceSummary {
             tb_router: None,
             data_link,
             tb_route: None,
+            usb4_active: None,
             trust: None,
             vendor_db,
             fault: None,

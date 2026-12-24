@@ -378,6 +378,7 @@ fn summary(info: DisplayInfo) -> DeviceSummary {
         tb_router: None,
         data_link: None,
         tb_route: None,
+        usb4_active: None,
         trust: None,
         vendor_db: None,
         fault: None,

@@ -34,16 +34,16 @@ const SVID_TB: u16 = 0x8087;
 /// `billboard_state`, `billboard_failures`. Anything else has no section.
 pub(super) fn typec(
     s: &DeviceSummary,
-    ctx: &BuildContext<'_>,
+    _ctx: &BuildContext<'_>,
 ) -> Option<(&'static str, SectionMap)> {
     if let Some(port) = &s.typec_port {
-        return Some(("typec", port_keys(port, ctx)));
+        return Some(("typec", port_keys(port, s.usb4_active)));
     }
     let bb = s.usb_device.as_ref()?.bos.as_ref()?.billboard()?;
     Some(("typec", billboard_keys(bb)))
 }
 
-fn port_keys(port: &TypeCPort, ctx: &BuildContext<'_>) -> SectionMap {
+fn port_keys(port: &TypeCPort, usb4_active: Option<bool>) -> SectionMap {
     let mut map = SectionMap::new();
     if let Ok(n) = u32::try_from(port.port_number) {
         put(&mut map, "port_number", n);
@@ -69,13 +69,13 @@ fn port_keys(port: &TypeCPort, ctx: &BuildContext<'_>) -> SectionMap {
         put(&mut map, "pd_revision", port.pd_revision.clone());
     }
     if let Some(partner) = &port.partner {
-        partner_keys(&mut map, partner, ctx);
+        partner_keys(&mut map, partner, usb4_active);
     }
     map
 }
 
 /// The keys that exist only with a partner attached.
-fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, ctx: &BuildContext<'_>) {
+fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, usb4_active: Option<bool>) {
     // `*_active`: the kernel reports the mode entered. `*_advertised`: the
     // partner offers the mode at all, entered or not (spec row: "partner
     // advertises DisplayPort").
@@ -101,10 +101,11 @@ fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, ctx: &BuildContext
             put(map, "dp_lanes", lanes);
         }
     }
-    // USB4 is no altmode: the same system-wide signal Devices5
-    // `transport.usb4` uses. Unknown without a topology.
-    if let Some(topo) = ctx.topology {
-        put(map, "usb4_active", topo.system_has_usb4_link());
+    // USB4 is no altmode: whether this port carries a USB4 link comes from
+    // the Thunderbolt routers. Left out when it cannot be told; the Devices5
+    // `transport.usb4` is a system-wide signal instead.
+    if let Some(active) = usb4_active {
+        put(map, "usb4_active", active);
     }
     if !partner.altmodes.is_empty() {
         let modes = partner
@@ -381,10 +382,11 @@ mod tests {
             ..Default::default()
         };
         let p = port(Some(partner));
-        let s = DeviceSummary::from_typec_port(&p, None, None, None);
         let ports = [p];
         let topo = Topology::build(&[], &ports, &[], &[]);
-        let (_, map) = typec(&s, &BuildContext::with_topology(&topo)).unwrap();
+        let ctx = BuildContext::with_topology(&topo);
+        let s = DeviceSummary::from_typec_port_in(&ports[0], None, None, None, &ctx);
+        let (_, map) = typec(&s, &ctx).unwrap();
         assert_eq!(get(&map, "dp_active"), Some(&Variant::Bool(true)));
         assert_eq!(get(&map, "dp_advertised"), Some(&Variant::Bool(true)));
         assert_eq!(get(&map, "tb_active"), Some(&Variant::Bool(false)));

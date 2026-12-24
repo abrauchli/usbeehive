@@ -241,8 +241,7 @@ impl<'a> Topology<'a> {
     }
 
     /// `true` when a USB4 host and a USB4 device router are both present.
-    /// See [`crate::thunderbolt::system_has_usb4_link`] for why this is a
-    /// system-wide signal and not a per-port one.
+    /// The system-wide signal; [`Self::usb4_active`] answers for one port.
     pub fn system_has_usb4_link(&self) -> bool {
         crate::thunderbolt::system_has_usb4_link(self.tb)
     }
@@ -325,6 +324,39 @@ impl<'a> Topology<'a> {
                     })
             })
         })
+    }
+
+    /// Whether the link of `port` runs USB4. `None` when nothing is attached
+    /// there and when it cannot be told.
+    ///
+    /// A USB4 link needs a USB4 router on both ends: a generation 3 host
+    /// cannot drive one, and a generation 3 dock on a USB4 host links as
+    /// Thunderbolt 3. Without such a pair on the system the answer is a
+    /// certain `false`. With one, the kernel's `usb4_port<N>/connector` links
+    /// say which port carries it ([`Self::router_for_typec`]). A kernel that
+    /// publishes no such link leaves only a count: the one port with a
+    /// partner carries it, and with several it is unknown.
+    pub fn usb4_active(&self, port: &TypeCPort) -> Option<bool> {
+        port.partner.as_ref()?;
+        if !self.system_has_usb4_link() {
+            return Some(false);
+        }
+        let linked = self
+            .tb
+            .iter()
+            .filter(|r| r.is_host)
+            .flat_map(|h| &h.usb4_ports)
+            .any(|u| u.connector.is_some());
+        if linked {
+            return Some(self.router_for_typec(port).is_some_and(|r| {
+                r.supports_usb4()
+                    && self
+                        .tb_routers_in(r.domain)
+                        .any(|h| h.is_host && h.supports_usb4())
+            }));
+        }
+        let attached = self.ports.iter().filter(|p| p.partner.is_some()).count();
+        (attached == 1).then_some(true)
     }
 
     /// The Type-C port a depth-1 router (`"0-1"`) is attached through: the
@@ -898,6 +930,58 @@ mod tests {
         let t = Topology::build(&[], &ports, &[], &bare);
         assert!(t.router_for_typec(&ports[0]).is_none());
         assert!(t.typec_port_for_router("0-1").is_none());
+    }
+
+    #[test]
+    fn usb4_active_is_true_only_on_the_port_with_the_usb4_router() {
+        let attached = |name: &str| TypeCPort {
+            partner: Some(Default::default()),
+            ..named_port(name)
+        };
+        let gen = |generation: u8, r: ThunderboltRouter| ThunderboltRouter { generation, ..r };
+        let ports = [attached("port0"), attached("port1"), named_port("port2")];
+        let host_ports = [(1, Some("port0"))];
+        let answers = |ports: &[TypeCPort], routers: &[ThunderboltRouter]| -> Vec<Option<bool>> {
+            let t = Topology::build(&[], ports, &[], routers);
+            ports.iter().map(|p| t.usb4_active(p)).collect()
+        };
+
+        // The kernel ties the USB4 dock to port0.
+        let linked =
+            |host: u8, dock: u8| [gen(host, tb("0-0", &host_ports)), gen(dock, tb("0-1", &[]))];
+        assert_eq!(
+            answers(&ports, &linked(4, 4)),
+            [Some(true), Some(false), None]
+        );
+        // A generation 3 dock or host links as Thunderbolt 3.
+        for (host, dock) in [(4, 3), (3, 4)] {
+            assert_eq!(
+                answers(&ports, &linked(host, dock)),
+                [Some(false), Some(false), None],
+                "host {host}, dock {dock}"
+            );
+        }
+        // The generation 3 host's port says nothing about a USB4 pair in
+        // another domain.
+        let mut two_domains = linked(3, 4).to_vec();
+        two_domains.push(gen(4, tb("1-0", &[])));
+        two_domains.push(gen(4, tb("1-1", &[])));
+        assert_eq!(answers(&ports[..1], &two_domains), [Some(false)]);
+
+        // No connector links: certain only for a single port with a partner.
+        let bare = [gen(4, tb("0-0", &[(1, None)])), gen(4, tb("0-1", &[]))];
+        assert_eq!(
+            answers(&[ports[0].clone(), ports[2].clone()], &bare),
+            [Some(true), None]
+        );
+        assert_eq!(answers(&ports, &bare), [None, None, None]);
+
+        // No USB4 link anywhere: a certain false on every port.
+        assert_eq!(answers(&ports, &[]), [Some(false), Some(false), None]);
+        assert_eq!(
+            answers(&ports, &bare[..1]),
+            [Some(false), Some(false), None]
+        );
     }
 
     #[test]

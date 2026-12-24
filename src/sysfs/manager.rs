@@ -401,6 +401,11 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
 /// rename comes as a `net` uevent. None of them ticks with traffic.
 const DEVICES6_NET_PROPERTY_KEYS: [&str; 3] = ["net.carrier", "net.ifname", "net.speed_mbps"];
 
+/// The frozen Devices5 USB4 flag: system-wide, so it is set on every port
+/// with a partner while any USB4 link is up. Devices6 and the CLI go by
+/// [`DeviceSummary::usb4_active`] instead.
+const SYSTEM_USB4_PROPERTY_KEY: &str = "transport.usb4";
+
 /// Which interface a state fingerprint is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fingerprint {
@@ -408,7 +413,8 @@ enum Fingerprint {
     /// key (frozen).
     Devices5,
     /// Devices6 `DevicesChanged` `changed`: drops `usb_link_verdict`, adds
-    /// [`DEVICES6_NET_PROPERTY_KEYS`].
+    /// [`DEVICES6_NET_PROPERTY_KEYS`], and reads USB4 per port instead of
+    /// [`SYSTEM_USB4_PROPERTY_KEY`].
     Devices6,
 }
 
@@ -447,11 +453,16 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
             Fingerprint::Devices6 => {
                 (FINGERPRINTED_PROPERTY_KEYS.contains(&k.as_str()) && k != VERDICT_PROPERTY_KEY)
                     || DEVICES6_NET_PROPERTY_KEYS.contains(&k.as_str())
-                    || k.starts_with("transport.")
+                    || (k.starts_with("transport.") && k != SYSTEM_USB4_PROPERTY_KEY)
             }
         })
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
+    // Devices6 publishes USB4 per port, so a dock on another port changes
+    // nothing here.
+    if let (Fingerprint::Devices6, Some(on)) = (which, s.usb4_active) {
+        curated_props.push(("usb4_active", if on { "true" } else { "false" }));
+    }
     curated_props.sort_by_key(|(k, _)| *k);
     let props_str = curated_props
         .iter()
@@ -1052,13 +1063,14 @@ fn build_summaries_ctx(
         let cable = tc.cable.as_ref().map(CableInfo::from_typec_cable);
         let mut summary = DeviceSummary::from_typec_port_in(tc, pd_match, cable, usb_match, &ctx);
         // USB4 isn't an altmode — it's negotiated in PD enter-mode and only
-        // surfaces through the `thunderbolt` subsystem. Fire `transport.usb4`
-        // when the system has an active USB4 link AND this port has a
-        // partner that could plausibly be carrying it.
+        // surfaces through the `thunderbolt` subsystem. `transport.usb4` is
+        // the frozen Devices5 signal, system-wide on purpose: it fires when
+        // the system has an active USB4 link AND this port has a partner.
+        // The per-port answer is `DeviceSummary::usb4_active`.
         if usb4_link && tc.partner.is_some() {
             summary
                 .properties
-                .push(("transport.usb4".into(), "true".into()));
+                .push((SYSTEM_USB4_PROPERTY_KEY.into(), "true".into()));
         }
         out.push(summary);
     }

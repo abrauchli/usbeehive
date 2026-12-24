@@ -1079,7 +1079,7 @@ section 3; enum columns point at the table in section 4.
 | `typec.dp_advertised` | `b` | partner advertises DisplayPort | 1 | Phase 3 (WIRE-04); key Phase 1 (FIX-08) | existing | `transport.dp_advertised` | No partner |
 | `typec.tb_active` | `b` | Thunderbolt altmode active (FIX-08) | 1 | Phase 3 (WIRE-04); value Phase 1 (FIX-08) | existing | `transport.tb` | No partner |
 | `typec.tb_advertised` | `b` | partner advertises Thunderbolt | 1 | Phase 3 (WIRE-04); key Phase 1 (FIX-08) | existing | `transport.tb_advertised` | No partner |
-| `typec.usb4_active` | `b` | USB4 link on this port | 1 | Phase 3 (WIRE-04) | existing | `transport.usb4` | No partner |
+| `typec.usb4_active` | `b` | USB4 link on this port | 1 | Phase 3 (WIRE-04) | existing | `transport.usb4` (system-wide there) | No partner, or a USB4 link exists, the kernel ties no router to a port (`usb4_port<N>/connector`) and several ports have a partner |
 | `typec.altmodes` | `aa{sv}` | partner altmodes: `svid` `u`, `mode` `u`, `active` `b` | 1 | Phase 3 (WIRE-04, FIX-08) | existing | `transport.*` inputs (not published raw) | No partner, or it advertises none |
 | `typec.partner_ufp_type` | `s` | enum 4.25 | 1 | Phase 3 (WIRE-04) | existing | `subtitle` (product-type prose) | No partner ID Header, or field undefined |
 | `typec.partner_dfp_type` | `s` | enum 4.25 (FIX-05: `host`, `power_brick`) | 1 | Phase 3 (WIRE-04); value Phase 1 (FIX-05) | existing | `subtitle` (product-type prose) | No partner ID Header, or field undefined |

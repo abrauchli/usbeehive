@@ -740,12 +740,15 @@ const PD_ONLY_KEYS: &[&str] = &["pd_revision", "pd_contract"];
 /// True for a property the CLI text and JSON views leave out: one shown
 /// graded elsewhere ([`graded_elsewhere`]), a PD-only key
 /// ([`PD_ONLY_KEYS`]) on a Type-C port that runs without USB PD
-/// (`TypeCPort::uses_usb_pd`), or the charger's maximum on a port that
-/// powers its partner. All stay in `properties` for Devices5.
+/// (`TypeCPort::uses_usb_pd`), the charger's maximum on a port that powers
+/// its partner, or the system-wide USB4 flag on a port that is not known to
+/// carry the USB4 link ([`DeviceSummary::usb4_active`]). All stay in
+/// `properties` for Devices5.
 fn hidden_property(dev: &DeviceSummary, key: &str) -> bool {
     graded_elsewhere(dev, key)
         || (PD_ONLY_KEYS.contains(&key) && !may_use_usb_pd(dev))
         || (key == "charger_max" && dev.is_sourcing())
+        || (key == "transport.usb4" && dev.usb4_active != Some(true))
 }
 
 /// False only for a Type-C port that runs without USB PD.
@@ -1719,6 +1722,20 @@ mod tests {
             Some(Source::EmarkerClaim),
         );
         assert!(!out.contains("claim]"), "{out:?}");
+    }
+
+    #[test]
+    fn the_usb4_line_follows_the_port_and_not_the_system_flag() {
+        for (active, lines) in [(Some(true), 1), (Some(false), 0), (None, 0)] {
+            let mut dev = DeviceSummary::from_usb_device(&UsbDevice::default());
+            dev.properties
+                .push(("transport.usb4".into(), "true".into()));
+            dev.usb4_active = active;
+            let mut buf = Vec::new();
+            print_text_iter(&mut buf, &[dev], false).unwrap();
+            let out = String::from_utf8(buf).unwrap();
+            assert_eq!(out.matches("USB4 link").count(), lines, "{active:?}: {out}");
+        }
     }
 
     #[test]

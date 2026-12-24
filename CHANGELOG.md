@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to 65W". This corrects Devices5 too: `power_in_mw`, `contract_mw`, the
   active profile index and `charging_diag`, and on a port that powers its
   partner the status and role.
+- **Only the port with the USB4 dock reports a USB4 link.** Every port with a
+  partner did once any USB4 link was up, a charger's too. Devices6
+  `typec.usb4_active` and the CLI's "USB4 link" line now follow the kernel's
+  link between a router and its port. Where the kernel publishes none and
+  several ports are in use, the key is left out. Devices5 keeps its
+  system-wide `transport.usb4`. The library has `Topology::usb4_active` and
+  `DeviceSummary::usb4_active`.
 - **usbeehived starts again at every graphical login.** The user unit was
   only wanted by `default.target`. A GNOME logout stops the daemon (it
   exits cleanly, so `Restart=on-failure` leaves it down), and the systemd

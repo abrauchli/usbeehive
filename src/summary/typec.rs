@@ -133,6 +133,7 @@ impl DeviceSummary {
                 .topology
                 .and_then(|t| t.router_for_typec(port))
                 .map(|r| r.route.clone()),
+            usb4_active: ctx.topology.and_then(|t| t.usb4_active(port)),
             trust: None,
             vendor_db: None,
             fault: None,

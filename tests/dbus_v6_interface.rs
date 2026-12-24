@@ -1973,6 +1973,53 @@ fn typec_port_joined_to_a_router_publishes_via() {
     assert!(verdict_of_opt(&dock, "data_link").is_none());
 }
 
+/// A USB4 host with a charger on `port1` and, when `dock` is set, a USB4
+/// dock on `port0`.
+fn write_usb4_dock_and_charger(r: &Path, dock: bool) {
+    for port in ["port0", "port1"] {
+        write_typec_port(r, port, &[("data_role", "[host] device")]);
+    }
+    write_typec_partner(r, "port1", "device", &[]);
+    if dock {
+        write_typec_partner(r, "port0", "device", &[]);
+        write_thunderbolt_router(r, "0-1", 4, &[]);
+    } else {
+        write_thunderbolt_router(r, "0-0", 4, &[]);
+        write_usb4_port(r, "0-0", 1, Some("port0"));
+    }
+}
+
+/// Only the port the kernel ties to the USB4 dock runs USB4; the charger
+/// port does not, and plugging the dock in changes nothing there. The
+/// Devices5 property stays the system-wide signal on both.
+#[test]
+fn usb4_active_is_true_on_the_dock_port_only() {
+    let root = TempRoot::new("dbus6-usb4");
+    let r = root.path();
+    write_usb4_dock_and_charger(r, false);
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    let before = mgr.snapshot().clone();
+    write_usb4_dock_and_charger(r, true);
+    mgr.refresh();
+    let diff = mgr.snapshot().diff(&before);
+    assert_eq!(diff.state_changed, vec!["typec:port0".to_string()]);
+    for id in ["typec:port0", "typec:port1"] {
+        let s = mgr.devices().iter().find(|s| s.id() == id).unwrap();
+        assert!(
+            s.properties.iter().any(|(k, _)| k == "transport.usb4"),
+            "{id}"
+        );
+    }
+
+    let state = make_state(r);
+    state.lock().unwrap().refresh();
+    let iface = Devices6Iface { state };
+    let active = |id: &str| boolean(&section(&entry_by_id(&iface, id), "typec")["usb4_active"]);
+    assert!(active("typec:port0"));
+    assert!(!active("typec:port1"));
+}
+
 // --- names: usb.ids vendor source and XID claims (05-05) -----------------
 
 /// The pinned mini usb.ids of the golden tests.
