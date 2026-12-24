@@ -629,6 +629,18 @@ pub struct PdoFixture {
     pub max_voltage_mv: u32,
 }
 
+/// A fixed-supply PDO whose power is voltage times current.
+pub fn fixed_pdo(voltage_mv: u32, current_ma: u32) -> PdoFixture {
+    PdoFixture {
+        voltage_mv,
+        current_ma,
+        power_mw: voltage_mv * current_ma / 1000,
+        kind: "fixed_supply",
+        min_voltage_mv: 0,
+        max_voltage_mv: 0,
+    }
+}
+
 pub fn write_pd_port(root: &Path, port_name: &str, parent_port: i32, source_pdos: &[PdoFixture]) {
     let dir = root.join("class/usb_power_delivery").join(port_name);
     let caps = dir.join("source-capabilities");

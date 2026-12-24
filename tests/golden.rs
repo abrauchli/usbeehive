@@ -605,7 +605,7 @@ fn one_port_own_pd_node() {
             ("orientation", "normal"),
         ],
     );
-    write_pd_port(r, "pd0", -1, &[fixed(5_000, 3_000)]);
+    write_pd_port(r, "pd0", -1, &[fixed_pdo(5_000, 3_000)]);
     write_typec_partner(r, "port0", "device", &[]);
     link_partner_usb(r, "port0", "2-1");
     root_hub(r, 2, 5000, " 3.10", 0x0003);
@@ -655,7 +655,7 @@ fn dual_role_partner_sourcing() {
         ],
     );
     write_typec_partner(r, "port0", "device", &[]);
-    write_pd_port(r, "pd0", 0, &[fixed(5_000, 1_500)]);
+    write_pd_port(r, "pd0", 0, &[fixed_pdo(5_000, 1_500)]);
     write_power_supply(
         r,
         "BAT0",
@@ -721,18 +721,6 @@ fn cable(root: &Path, kind: &str, id_header: u32, vdo: u32, rev: Option<&str>) {
     }
 }
 
-/// A fixed-supply PDO.
-fn fixed(voltage_mv: u32, current_ma: u32) -> PdoFixture {
-    PdoFixture {
-        voltage_mv,
-        current_ma,
-        power_mw: voltage_mv * current_ma / 1000,
-        kind: "fixed_supply",
-        min_voltage_mv: 0,
-        max_voltage_mv: 0,
-    }
-}
-
 /// A 140 W EPR charger (5/9/15 V at 3 A, 20/28 V at 5 A) as partner of port0.
 fn epr_charger(root: &Path) {
     write_typec_partner(root, "port0", "device", &[]);
@@ -741,11 +729,11 @@ fn epr_charger(root: &Path) {
         "pd0",
         0,
         &[
-            fixed(5000, 3000),
-            fixed(9000, 3000),
-            fixed(15_000, 3000),
-            fixed(20_000, 5000),
-            fixed(28_000, 5000),
+            fixed_pdo(5000, 3000),
+            fixed_pdo(9000, 3000),
+            fixed_pdo(15_000, 3000),
+            fixed_pdo(20_000, 5000),
+            fixed_pdo(28_000, 5000),
         ],
     );
 }
@@ -1189,10 +1177,10 @@ fn cable_proven_by_contract() {
         "pd0",
         0,
         &[
-            fixed(5000, 3000),
-            fixed(9000, 3000),
-            fixed(15_000, 3000),
-            fixed(20_000, 5000),
+            fixed_pdo(5000, 3000),
+            fixed_pdo(9000, 3000),
+            fixed_pdo(15_000, 3000),
+            fixed_pdo(20_000, 5000),
         ],
     );
     let vdo = 2 | (2 << 5) | LATENCY_1M | PLUG_TYPE_C;
@@ -1624,10 +1612,10 @@ fn power_brick_partner() {
         "pd0",
         0,
         &[
-            fixed(5000, 3000),
-            fixed(9000, 3000),
-            fixed(15_000, 3000),
-            fixed(20_000, 3000),
+            fixed_pdo(5000, 3000),
+            fixed_pdo(9000, 3000),
+            fixed_pdo(15_000, 3000),
+            fixed_pdo(20_000, 3000),
         ],
     );
     render_scenario("power_brick_partner", r, false);

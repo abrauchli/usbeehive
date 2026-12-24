@@ -642,22 +642,13 @@ const APPLE_VID: u32 = 0x05AC;
 /// ID header product type (bits 29..27): passive cable.
 const PASSIVE_CABLE: u32 = 3 << 27;
 
-fn fixed_pdo(voltage_mv: u32, current_ma: u32) -> PdoFixture {
-    PdoFixture {
-        voltage_mv,
-        current_ma,
-        power_mw: voltage_mv * current_ma / 1000,
-        kind: "fixed_supply",
-        min_voltage_mv: 0,
-        max_voltage_mv: 0,
-    }
-}
-
 /// The golden `epr_charger_epr_cable` setup (a 140 W EPR charger on the
 /// sink port0 of a laptop, through a 240 W EPR cable), with the UCSI
 /// supply online at a 28 V / 5 A operating point so one PDO is active. Its
 /// Cable VDO keeps the reserved latency 0 the golden no longer carries.
-fn write_epr_charger_epr_cable(r: &Path) {
+/// `tests/battery_scenarios.rs` has the same charger without a UCSI supply,
+/// where no PDO is active.
+fn write_epr_charger_with_ucsi(r: &Path) {
     let controller = "USBC000:00";
     write_typec_port_under_ucsi(
         r,
@@ -736,7 +727,7 @@ fn dict_items(v: &OwnedVariant) -> Vec<HashMap<String, OwnedVariant>> {
 #[test]
 fn epr_charger_power_section_carries_the_contract_and_pdos() {
     let root = TempRoot::new("dbus6-power");
-    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let iface = iface_over(&root, write_epr_charger_with_ucsi);
     let port = entry_by_id(&iface, "typec:port0");
     assert_eq!(port.status, "charging");
 
@@ -771,7 +762,7 @@ fn epr_charger_power_section_carries_the_contract_and_pdos() {
 #[test]
 fn epr_charger_typec_section_is_tokens_and_known_false_flags() {
     let root = TempRoot::new("dbus6-typec");
-    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let iface = iface_over(&root, write_epr_charger_with_ucsi);
     let typec = section(&entry_by_id(&iface, "typec:port0"), "typec");
     assert_eq!(uint(&typec["port_number"]), 0);
     assert_eq!(string(&typec["data_role"]), "device");
@@ -964,7 +955,7 @@ fn emarked_epr_cable_publishes_its_claims() {
     // latency field at the reserved 0 (the golden now sets a 1 m latency)
     // and the plug field at a reserved value.
     let root = TempRoot::new("dbus6-cable");
-    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let iface = iface_over(&root, write_epr_charger_with_ucsi);
     let port = entry_by_id(&iface, "typec:port0");
     assert_eq!(
         trust_flags(&port),
@@ -1355,7 +1346,7 @@ fn every_labeled_fact_is_labeled_exactly_when_published() {
         ("dp_monitor_on_port0", write_dp_monitor_on_port0),
         ("dp_partner_source", write_dp_partner_source),
         ("dp_partner_usb", write_dp_partner_usb),
-        ("epr_charger_epr_cable", write_epr_charger_epr_cable),
+        ("epr_charger_with_ucsi", write_epr_charger_with_ucsi),
         ("hub_and_hdmi_monitor", write_hub_and_hdmi_monitor),
         ("nic_behind_usb2_hub", write_nic_behind_usb2_hub),
         ("phone_on_typec_port", write_phone_on_typec_port),
@@ -1386,7 +1377,7 @@ fn every_labeled_fact_is_labeled_exactly_when_published() {
 #[test]
 fn sources_name_the_cable_and_charger_claims() {
     let root = TempRoot::new("dbus6-sources-epr");
-    let iface = iface_over(&root, write_epr_charger_epr_cable);
+    let iface = iface_over(&root, write_epr_charger_with_ucsi);
     let port = entry_by_id(&iface, "typec:port0");
     let sources = section(&port, "sources");
     let token = |k: &str| String::try_from(sources[k].try_clone().unwrap()).unwrap();

@@ -414,17 +414,6 @@ const APPLE_VID: u32 = 0x05AC;
 /// ID header product type (bits 29..27): passive cable.
 const PASSIVE_CABLE: u32 = 3 << 27;
 
-fn fixed_pdo(voltage_mv: u32, current_ma: u32) -> PdoFixture {
-    PdoFixture {
-        voltage_mv,
-        current_ma,
-        power_mw: voltage_mv * current_ma / 1000,
-        kind: "fixed_supply",
-        min_voltage_mv: 0,
-        max_voltage_mv: 0,
-    }
-}
-
 /// The 140 W EPR charger PDOs: 5/9/15 V at 3 A, 20/28 V at 5 A.
 fn epr_charger_pdos() -> [PdoFixture; 5] {
     [
