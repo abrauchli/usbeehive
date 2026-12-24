@@ -177,6 +177,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tree that linked to `/dev/zero` was read until memory ran out, and one that
   linked to a named pipe blocked. Only regular files of up to 64 KiB count as
   attributes now; anything else reads as missing.
+- **A USB 3 dock on a USB-C port is judged by its SuperSpeed link.** The kernel
+  links both halves of a dock to the port, and usbeehive took the USB 2 one,
+  so a working dock read "Data link 480 Mbps", slower than every known part
+  supports, or had its cable blamed. The port now joins the fastest half that
+  came up; one that came up only at USB 2 speed is still reported. For
+  clients, `usb_device` on Devices5 and `topology.usb_device_id` on Devices6
+  name the SuperSpeed half, and `topology.typec_port_id` and the data-link
+  verdict move to its entry. The library has `TypeCPartner::usb_names`.
 
 ### Added
 

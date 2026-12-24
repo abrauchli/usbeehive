@@ -24,6 +24,7 @@
 //! Later phases append their accessors under a section header of their own
 //! instead of adding new types.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use crate::display::DisplayJoin;
@@ -65,6 +66,16 @@ pub struct Topology<'a> {
 fn is_root_hub_name(name: &str) -> bool {
     name.strip_prefix("usb")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The bus and port numbers of a `bus_port` name, so that names compare as
+/// numbers: `2-9` before `2-10`, bus 9 before bus 10. A number that does not
+/// fit sorts last.
+fn bus_port_key(bus_port: &str) -> Vec<u32> {
+    bus_port
+        .split(['-', '.'])
+        .map(|n| n.parse().unwrap_or(u32::MAX))
+        .collect()
 }
 
 /// `true` when a hub is built into whatever its parent is: the kernel marks
@@ -214,30 +225,39 @@ impl<'a> Topology<'a> {
             })
     }
 
-    /// The USB device enumerated through `port`'s partner.
+    /// The USB device enumerated through `port`'s partner: the one that
+    /// carries the port's data link.
     ///
-    /// Resolved via the partner's USB child directory (e.g. `2-2`) — the
+    /// Resolved via the partner's USB child directories (e.g. `2-2`) — the
     /// kernel's canonical port↔USB-device linkage, same shape as the
-    /// `usb_power_delivery` symlink pairing. Chargers enumerate no USB
-    /// device, so `usb_name` is empty there and the lookup is a no-op.
+    /// `usb_power_delivery` symlink pairing. A USB 3 hub or dock has two of
+    /// them, its USB 2 half and its SuperSpeed half, so the fastest
+    /// enumerated one counts; at equal speed the lower bus and port does.
+    /// Chargers enumerate no USB device and give `None`.
     pub fn usb_for_typec(&self, port: &TypeCPort) -> Option<&'a UsbDevice> {
-        port.partner
-            .as_ref()
-            .filter(|pa| !pa.usb_name.is_empty())
-            .and_then(|pa| self.usb(&pa.usb_name))
+        let partner = port.partner.as_ref()?;
+        partner
+            .usb_names
+            .iter()
+            .chain([&partner.usb_name])
+            .filter(|name| !name.is_empty())
+            .filter_map(|name| self.usb(name))
+            .max_by_key(|d| (d.speed, Reverse(bus_port_key(&d.bus_port))))
     }
 
     /// The Type-C port whose partner enumerated as the USB device
     /// `bus_port`: the reverse of [`Self::usb_for_typec`]. `None` for a
     /// device that is not directly behind a Type-C partner (most devices,
-    /// and everything behind a hub on the partner).
+    /// and everything behind a hub on the partner), and for the slower half
+    /// of a dock whose SuperSpeed half is up.
     pub fn typec_port_for_usb(&self, bus_port: &str) -> Option<&'a TypeCPort> {
         if bus_port.is_empty() {
             return None;
         }
-        self.ports
-            .iter()
-            .find(|p| p.partner.as_ref().is_some_and(|pa| pa.usb_name == bus_port))
+        self.ports.iter().find(|p| {
+            self.usb_for_typec(p)
+                .is_some_and(|d| d.bus_port == bus_port)
+        })
     }
 
     /// `true` when a USB4 host and a USB4 device router are both present.
@@ -805,6 +825,56 @@ mod tests {
         assert_eq!(t.typec_port_for_usb("2-2").map(|p| p.port_number), Some(0));
         assert_eq!(t.typec_port_for_usb("2-3"), None);
         assert_eq!(t.typec_port_for_usb(""), None);
+    }
+
+    /// Both halves of a dock are linked into the partner directory: the
+    /// fastest enumerated one is the port's device, in both directions.
+    #[test]
+    fn a_dock_joins_by_its_fastest_half() {
+        let at = |bus_port: &str, speed: u32| UsbDevice {
+            speed,
+            ..dev(bus_port)
+        };
+        let mut dock = port(0, "", "1-1");
+        dock.partner.as_mut().unwrap().usb_names = vec!["1-1".into(), "2-1".into()];
+        let ports = [dock];
+        let joined = |usb: &[UsbDevice]| -> Option<String> {
+            let t = Topology::build(usb, &ports, &[], &[]);
+            let name = t.usb_for_typec(&ports[0]).map(|d| d.bus_port.clone());
+            for d in usb {
+                let is_joined = name.as_ref() == Some(&d.bus_port);
+                assert_eq!(t.typec_port_for_usb(&d.bus_port).is_some(), is_joined);
+            }
+            name
+        };
+        assert_eq!(
+            joined(&[at("1-1", 480), at("2-1", 10_000)]).as_deref(),
+            Some("2-1")
+        );
+        assert_eq!(joined(&[at("1-1", 480)]).as_deref(), Some("1-1"));
+        assert_eq!(joined(&[at("2-1", 10_000)]).as_deref(), Some("2-1"));
+        assert_eq!(joined(&[]), None);
+    }
+
+    #[test]
+    fn equal_speeds_join_the_lowest_bus_and_port_number() {
+        for (names, want) in [
+            (["2-10", "2-9"], "2-9"),
+            (["10-1", "9-1"], "9-1"),
+            (["2-1.10", "2-1.2"], "2-1.2"),
+            // Too large for a number: last, and no panic.
+            (["2-1", "2-99999999999"], "2-1"),
+        ] {
+            let usb = names.map(dev);
+            let mut p = port(0, "", names[0]);
+            p.partner.as_mut().unwrap().usb_names = names.map(String::from).to_vec();
+            let ports = [p];
+            let t = Topology::build(&usb, &ports, &[], &[]);
+            assert_eq!(
+                t.usb_for_typec(&ports[0]).map(|d| d.bus_port.as_str()),
+                Some(want)
+            );
+        }
     }
 
     #[test]

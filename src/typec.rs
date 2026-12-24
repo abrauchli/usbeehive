@@ -120,8 +120,18 @@ pub struct TypeCPartner {
     /// `bus-port` like `"2-2"`) — the kernel's canonical linkage from a
     /// Type-C partner to its USB device node. Empty when the partner
     /// enumerates no USB device (e.g. a charger).
+    ///
+    /// The first of [`Self::usb_names`]: a stable name for the connection,
+    /// not its fastest link. [`crate::topology::Topology::usb_for_typec`]
+    /// gives the device that carries the port's data link.
     #[serde(default)]
     pub usb_name: String,
+    /// Every USB device child directory of the partner, sorted by name. A USB
+    /// 3 hub or dock has two: its USB 2 half and its SuperSpeed half.
+    ///
+    /// Not serialized: the Devices5 `SnapshotJson` payload is frozen.
+    #[serde(skip)]
+    pub usb_names: Vec<String>,
     /// Decoded Discover Identity, if the partner advertises one.
     pub identity: Option<TypeCIdentity>,
     /// Altmodes advertised by the partner (DisplayPort, Thunderbolt, …).

@@ -629,6 +629,46 @@ fn typec_join_publishes_typec_port_id_and_usb_device_id() {
     assert!(iface.entry("usb:1-1").is_ok());
 }
 
+/// A dock with both USB halves up: the port and the SuperSpeed half `2-1`
+/// name each other, and the USB 2 half names no port.
+#[test]
+fn a_docks_port_joins_its_superspeed_half() {
+    let root = TempRoot::new("dbus6-dock-join");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    root_hub(r, 2, 10_000, " 3.20", 0x0003);
+    write_typec_port(r, "port0", &[("data_role", "[host] device")]);
+    write_typec_partner(r, "port0", "device", &[]);
+    for (bus_port, bus_num, speed_mbps) in [("1-1", 1, 480), ("2-1", 2, 10_000)] {
+        UsbDeviceFixture {
+            bus_port,
+            vendor: 0x2109,
+            product: 0x0822,
+            product_name: "USB-C Dock",
+            manufacturer: "VIA Labs, Inc.",
+            serial: "",
+            speed_mbps,
+            max_power_ma: 0,
+            version: " 3.20",
+            device_class: 0x09,
+            bus_num,
+            dev_num: 2,
+            removable: "removable",
+            interfaces: HUB_IFACE,
+        }
+        .write(r);
+        link_partner_usb(r, "port0", bus_port);
+    }
+    let state = make_state(r);
+    state.lock().unwrap().refresh();
+    let iface = Devices6Iface { state };
+
+    let topology = |id: &str| section(&entry_by_id(&iface, id), "topology");
+    assert_eq!(string(&topology("typec:port0")["usb_device_id"]), "usb:2-1");
+    assert_eq!(string(&topology("usb:2-1")["typec_port_id"]), "typec:port0");
+    assert!(!topology("usb:1-1").contains_key("typec_port_id"));
+}
+
 /// The Devices6 introspection element as shipped (characterization guard).
 const DEVICES6_INTROSPECTION: &str = r#"<interface name="org.usbeehive.Devices6">
   <!--

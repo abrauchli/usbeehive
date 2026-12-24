@@ -151,6 +151,7 @@ const SCENARIOS: &[&str] = &[
     "usb2_phone_over_usb2_cable",
     "usb_hub_limit",
     "usb_degraded_link",
+    "typec_dock_both_halves",
     "unknown_cable_no_emarker",
     "cable_contradicts_active",
     "gen2x1_over_gen1_cable",
@@ -2634,6 +2635,52 @@ fn usb_degraded_link() {
         Some("3.1"),
     );
     render_scenario("usb_degraded_link", r, false);
+}
+
+/// A 10 Gbps dock through a Gen 2 cable with both halves up, which the kernel
+/// both links into the partner directory: the SuperSpeed half `2-1` carries
+/// the port's data link, at full rate; the USB 2 half `1-1` carries none.
+#[test]
+fn typec_dock_both_halves() {
+    let root = TempRoot::new("golden-typec_dock_both_halves");
+    let r = root.path();
+    let usb1_port1 = xhci_root_hubs(r, "hotplug");
+    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
+    cable_port(r);
+    write_typec_partner(r, "port0", "device", &[]);
+    for (bus_port, bus_num, speed_mbps, version, port) in [
+        ("1-1", 1, 480, " 2.10", &usb1_port1),
+        ("2-1", 2, 10_000, " 3.20", &usb2_port1),
+    ] {
+        UsbDeviceFixture {
+            bus_port,
+            vendor: 0x2109,
+            product: 0x0822,
+            product_name: "USB-C Dock",
+            manufacturer: "VIA Labs, Inc.",
+            serial: "",
+            speed_mbps,
+            max_power_ma: 0,
+            version,
+            device_class: 0x09,
+            bus_num,
+            dev_num: 2,
+            removable: "removable",
+            interfaces: HUB_IFACE,
+        }
+        .write(r);
+        write_bos(r, bus_port, BOS_GEN2X1);
+        link_device_port(r, bus_port, port);
+        link_partner_usb(r, "port0", bus_port);
+    }
+    cable(
+        r,
+        "passive",
+        PASSIVE_CABLE | APPLE_VID,
+        2 | (1 << 5) | LATENCY_1M,
+        Some("3.1"),
+    );
+    render_scenario("typec_dock_both_halves", r, false);
 }
 
 /// A 10 Gbps SSD at 5 Gbps on a 10 Gbps port through a cable without an

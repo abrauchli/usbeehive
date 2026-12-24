@@ -163,21 +163,16 @@ fn partner_pd_name(partner_path: &Path) -> String {
     candidates.into_iter().next().unwrap_or_default()
 }
 
-/// Resolve the basename of the partner's enumerated USB device child
-/// directory (a `bus-port` like `"2-2"`) — the kernel's canonical linkage
-/// from a Type-C partner to its USB device node.
-///
-/// Scans the first (sorted) child of `partner_path` whose name matches the
-/// bus-port pattern `<digits>-<digits>(.<digits>)*` using byte checks (no
-/// regex). Returns an empty string when no match is found.
-fn partner_usb_name(partner_path: &Path) -> String {
-    let mut candidates: Vec<String> = reader::subdirs(partner_path)
+/// The names of the partner's enumerated USB device child directories (a
+/// `bus-port` like `"2-2"`), sorted: the kernel's canonical linkage from a
+/// Type-C partner to its USB device nodes. The kernel links both halves of a
+/// USB 3 hub or dock. Empty when the partner enumerates no USB device.
+fn partner_usb_names(partner_path: &Path) -> Vec<String> {
+    reader::named_subdirs(partner_path)
         .into_iter()
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .map(|(_, name)| name)
         .filter(|n| is_bus_port_name(n))
-        .collect();
-    candidates.sort();
-    candidates.into_iter().next().unwrap_or_default()
+        .collect()
 }
 
 /// Returns `true` when `s` matches the kernel bus-port pattern
@@ -308,10 +303,12 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
 
     let partner_path = path.with_file_name(format!("{name}-partner"));
     if reader::path_exists(&partner_path) {
+        let usb_names = partner_usb_names(&partner_path);
         port.partner = Some(TypeCPartner {
             r#type: reader::read_attr(partner_path.join("type")).unwrap_or_default(),
             pd_name: partner_pd_name(&partner_path),
-            usb_name: partner_usb_name(&partner_path),
+            usb_name: usb_names.first().cloned().unwrap_or_default(),
+            usb_names,
             identity: read_identity(&partner_path),
             altmodes: read_altmodes(&partner_path),
             raw_attributes: reader::read_all_attrs(&partner_path),
@@ -421,7 +418,7 @@ mod tests {
         assert!(result.is_empty());
     }
 
-    // --- is_bus_port_name / partner_usb_name tests ---
+    // --- is_bus_port_name / partner_usb_names tests ---
 
     #[test]
     fn bus_port_name_accepts_simple() {
@@ -465,37 +462,39 @@ mod tests {
     }
 
     #[test]
-    fn partner_usb_name_finds_bus_port_child() {
+    fn partner_usb_names_finds_bus_port_children() {
         let root = TmpDir(make_tmp("usb-name-a"));
         let partner = root.0.join("port0-partner");
         std::fs::create_dir_all(partner.join("2-2")).unwrap();
-        assert_eq!(partner_usb_name(&partner), "2-2");
+        assert_eq!(partner_usb_names(&partner), ["2-2"]);
+        std::fs::create_dir_all(partner.join("1-2")).unwrap();
+        assert_eq!(partner_usb_names(&partner), ["1-2", "2-2"]);
     }
 
     #[test]
-    fn partner_usb_name_returns_empty_when_only_pd_node() {
+    fn partner_usb_names_is_empty_when_only_pd_node() {
         let root = TmpDir(make_tmp("usb-name-b"));
         let partner = root.0.join("port0-partner");
         std::fs::create_dir_all(partner.join("pd1")).unwrap();
-        assert_eq!(partner_usb_name(&partner), "");
+        assert!(partner_usb_names(&partner).is_empty());
     }
 
     #[test]
-    fn partner_usb_name_hub_chain_returned_verbatim() {
+    fn partner_usb_names_hub_chain_returned_verbatim() {
         let root = TmpDir(make_tmp("usb-name-c"));
         let partner = root.0.join("port0-partner");
         std::fs::create_dir_all(partner.join("2-2.1.4")).unwrap();
-        assert_eq!(partner_usb_name(&partner), "2-2.1.4");
+        assert_eq!(partner_usb_names(&partner), ["2-2.1.4"]);
     }
 
     #[test]
-    fn partner_usb_name_rejects_non_matching_names() {
+    fn partner_usb_names_rejects_non_matching_names() {
         let root = TmpDir(make_tmp("usb-name-d"));
         let partner = root.0.join("port0-partner");
         std::fs::create_dir_all(partner.join("identity")).unwrap();
         std::fs::create_dir_all(partner.join("port0-partner.0")).unwrap();
         std::fs::create_dir_all(partner.join("foo")).unwrap();
-        assert_eq!(partner_usb_name(&partner), "");
+        assert!(partner_usb_names(&partner).is_empty());
     }
 
     fn write_altmode(dir: &Path, svid: &str, active: &str) {

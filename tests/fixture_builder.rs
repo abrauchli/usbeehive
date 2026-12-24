@@ -478,8 +478,8 @@ pub fn link_partner_pd(root: &Path, port_name: &str, pd_name: &str) {
 /// Helper: create the USB-device child node in a partner directory the way
 /// the kernel exposes it — a plain subdirectory named after the USB
 /// bus-port position (e.g. `"2-2"`) directly under `<port>-partner/`.
-/// This is the canonical port↔USB-device linkage that `partner_usb_name`
-/// scans for.
+/// This is the canonical port↔USB-device linkage that the reader scans for;
+/// the kernel links both halves of a USB 3 dock, so call it once per half.
 pub fn link_partner_usb(root: &Path, port_name: &str, bus_port: &str) {
     let partner_dir = root
         .join("class/typec")
