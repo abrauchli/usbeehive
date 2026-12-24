@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several ports are in use, the key is left out. Devices5 keeps its
   system-wide `transport.usb4`. The library has `Topology::usb4_active` and
   `DeviceSummary::usb4_active`.
+- **More USB devices are classified for what they are.** MediaTek Wi-Fi
+  dongles, Huawei and ZTE LTE sticks and Samsung printers no longer read as
+  phones; NCM and RNDIS Ethernet adapters, and Aquantia ones, read as wired
+  network; a gaming mouse with a macro keyboard interface reads as a mouse.
+  The device class and icon change on both D-Bus interfaces.
 - **usbeehived starts again at every graphical login.** The user unit was
   only wanted by `default.target`. A GNOME logout stops the daemon (it
   exits cleanly, so `Restart=on-failure` leaves it down), and the systemd

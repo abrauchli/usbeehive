@@ -104,11 +104,15 @@ fn is_phone(vendor_id: u16, product_lower: &str, ifaces: &[UsbInterface]) -> boo
         return true;
     }
     // Phone-VID fallback: catches Android phones that don't expose ADB and
-    // are PTP-only (e.g. Cat S61 in MTP/Photo Transfer modes).
-    if PHONE_VIDS.contains(&vendor_id) && (has_ptp || has_vendor_specific) {
-        return true;
-    }
-    false
+    // are PTP-only (e.g. Cat S61 in MTP/Photo Transfer modes) or MTP-only.
+    // These vendors also make Wi-Fi dongles, LTE sticks and printers with
+    // vendor-specific interfaces, so one counts only when it looks like
+    // Android's MTP function: FF/FF/00 with no kernel driver bound, because
+    // MTP is handled in user space.
+    let has_mtp = ifaces.iter().any(|i| {
+        i.class_code == 0xFF && i.sub_class == 0xFF && i.protocol == 0x00 && i.driver.is_empty()
+    });
+    PHONE_VIDS.contains(&vendor_id) && (has_ptp || has_mtp)
 }
 
 fn is_capture_card(product_lower: &str) -> bool {
@@ -134,9 +138,11 @@ const SERIAL_DRIVERS: &[&str] = &[
     "io_ti",
 ];
 
-/// Drivers commonly bound to USB-to-Ethernet vendor-specific NICs.
+/// Drivers bound to USB-to-Ethernet adapters: the vendor-specific NICs and
+/// the CDC Ethernet, NCM and RNDIS class drivers.
 const ETHERNET_DRIVERS: &[&str] = &[
     "cdc_ether",
+    "cdc_ncm",
     "r8152",
     "asix",
     "ax88179_178a",
@@ -145,6 +151,7 @@ const ETHERNET_DRIVERS: &[&str] = &[
     "smsc75xx",
     "smsc95xx",
     "lan78xx",
+    "aqc111",
 ];
 
 fn primary_driver(dev: &UsbDevice) -> String {
@@ -187,10 +194,19 @@ pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
     let driver = primary_driver(dev);
     let driver_l = driver.to_ascii_lowercase();
 
+    // Before the interface scan: RNDIS declares itself as CDC ACM (02/02/FF)
+    // or Wireless (E0/01/03), so only the bound driver tells it apart.
+    if ETHERNET_DRIVERS.iter().any(|d| driver_l == *d) {
+        return (DeviceClass::NetworkWired, String::new());
+    }
+
     // Interface-class scan. First match wins — order is important for
     // overlapping cases (e.g. CCID + HID is a smartcard, not a keyboard).
-    let mut hid_keyboard = false;
-    let mut hid_mouse = false;
+    //
+    // Of the HID interfaces the first keyboard or mouse decides: gaming mice
+    // carry a keyboard interface for macro keys after the mouse, keyboards a
+    // mouse interface after the keyboard.
+    let mut hid_boot: Option<DeviceClass> = None;
     let mut hid_other = false;
     for iface in &dev.interfaces {
         match iface.class_code {
@@ -237,9 +253,10 @@ pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
                 return (DeviceClass::NetworkWireless, String::new());
             }
             0x02 => {
-                // CDC. Subclass 0x06 = Ethernet, 0x02 = ACM (serial).
+                // CDC. Subclass 0x06 = Ethernet, 0x0D = NCM (Ethernet),
+                // 0x02 = ACM (serial).
                 match iface.sub_class {
-                    0x06 => return (DeviceClass::NetworkWired, String::new()),
+                    0x06 | 0x0D => return (DeviceClass::NetworkWired, String::new()),
                     0x02 => return (DeviceClass::Serial, String::new()),
                     _ => {}
                 }
@@ -248,8 +265,12 @@ pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
                 // HID. Protocol 0x01 = keyboard, 0x02 = mouse. Tablets /
                 // gamepads use product-string heuristics on the boot protocol 0.
                 match iface.protocol {
-                    0x01 => hid_keyboard = true,
-                    0x02 => hid_mouse = true,
+                    0x01 => {
+                        hid_boot.get_or_insert(DeviceClass::Keyboard);
+                    }
+                    0x02 => {
+                        hid_boot.get_or_insert(DeviceClass::Mouse);
+                    }
                     _ => hid_other = true,
                 }
             }
@@ -257,20 +278,14 @@ pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
         }
     }
 
-    // Vendor-specific driver allowlists for serial UARTs and NICs (FTDI,
-    // CP210x, CH340, etc. don't advertise CDC).
+    // Vendor-specific driver allowlist for serial UARTs (FTDI, CP210x,
+    // CH340, etc. don't advertise CDC).
     if SERIAL_DRIVERS.iter().any(|d| driver_l == *d) {
         return (DeviceClass::Serial, String::new());
     }
-    if ETHERNET_DRIVERS.iter().any(|d| driver_l == *d) {
-        return (DeviceClass::NetworkWired, String::new());
-    }
 
-    if hid_keyboard {
-        return (DeviceClass::Keyboard, String::new());
-    }
-    if hid_mouse {
-        return (DeviceClass::Mouse, String::new());
+    if let Some(class) = hid_boot {
+        return (class, String::new());
     }
     if hid_other {
         if ["tablet", "digitizer", "pen", "wacom"]
@@ -901,6 +916,85 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(classify_usb(&d).0, DeviceClass::Phone);
+    }
+
+    /// The class of a device of vendor `vid` with `ifaces`, each
+    /// `(class, subclass, protocol, driver)`.
+    fn class_of(vid: u16, ifaces: &[(u8, u8, u8, &str)]) -> DeviceClass {
+        let d = UsbDevice {
+            vendor_id: vid,
+            interfaces: ifaces
+                .iter()
+                .map(|&(class_code, sub_class, protocol, driver)| UsbInterface {
+                    class_code,
+                    sub_class,
+                    protocol,
+                    driver: driver.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        classify_usb(&d).0
+    }
+
+    #[test]
+    fn a_phone_vendor_with_a_vendor_interface_is_not_a_phone_by_itself() {
+        // MediaTek MT7612U Wi-Fi dongle, Huawei and ZTE LTE sticks (the
+        // second without a driver).
+        for (vid, iface) in [
+            (0x0E8D, (0xFF, 0xFF, 0xFF, "mt76x2u")),
+            (0x12D1, (0xFF, 0xFF, 0x00, "option")),
+            (0x19D2, (0xFF, 0xFF, 0xFF, "")),
+        ] {
+            assert_ne!(class_of(vid, &[iface]), DeviceClass::Phone, "{vid:04x}");
+        }
+        // A Samsung multifunction printer with an unbound scanner interface.
+        assert_eq!(
+            class_of(
+                0x04E8,
+                &[(0x07, 0x01, 0x02, "usblp"), (0xFF, 0xFF, 0xFF, "")]
+            ),
+            DeviceClass::Printer
+        );
+        // An older Samsung phone that offers MTP only.
+        assert_eq!(
+            class_of(0x04E8, &[(0xFF, 0xFF, 0x00, "")]),
+            DeviceClass::Phone
+        );
+    }
+
+    #[test]
+    fn ethernet_adapters_are_wired_whatever_class_they_declare() {
+        for iface in [
+            (0x02, 0x0D, 0x00, "cdc_ncm"),
+            (0x02, 0x0D, 0x00, ""),
+            (0x02, 0x02, 0xFF, "rndis_host"),
+            (0xE0, 0x01, 0x03, "rndis_host"),
+            (0xFF, 0xFF, 0x00, "aqc111"),
+        ] {
+            assert_eq!(
+                class_of(0x1234, &[iface]),
+                DeviceClass::NetworkWired,
+                "{iface:?}"
+            );
+        }
+        assert_eq!(
+            class_of(0x1234, &[(0x02, 0x02, 0x01, "cdc_acm")]),
+            DeviceClass::Serial
+        );
+        assert_eq!(
+            class_of(0x1234, &[(0xE0, 0x01, 0x01, "btusb")]),
+            DeviceClass::Bluetooth
+        );
+    }
+
+    #[test]
+    fn the_first_hid_boot_interface_tells_a_mouse_from_a_keyboard() {
+        let mouse = (0x03, 0x01, 0x02, "usbhid");
+        let keyboard = (0x03, 0x01, 0x01, "usbhid");
+        assert_eq!(class_of(0x1234, &[mouse, keyboard]), DeviceClass::Mouse);
+        assert_eq!(class_of(0x1234, &[keyboard, mouse]), DeviceClass::Keyboard);
     }
 
     #[test]
