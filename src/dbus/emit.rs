@@ -42,6 +42,7 @@ use super::v6::{ov, verdict_map, Devices6Iface, SectionMap};
 use super::{group, DevicesIface, State};
 use crate::summary::{is_devices5_id, DeviceSummary};
 use crate::sysfs::manager::SnapshotDiff;
+use crate::text::escape_controls;
 use crate::verdict::{Family, VerdictRef};
 
 /// One D-Bus signal to emit, with owned arguments.
@@ -508,12 +509,13 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
 /// The emitter is bound to the connection and the object path, not to an
 /// interface, so one emitter sends both the Devices5 and the Devices6
 /// signals. A failed emission is logged and does not stop the remaining
-/// signals.
+/// signals. Device-supplied text is escaped in the log, which may be a
+/// terminal; the signals carry it raw.
 pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
     for signal in signals {
         let (name, result) = match signal {
             Signal::DeviceAdded { id, headline } => {
-                eprintln!("usbeehived: + {id} ({headline})");
+                eprintln!("usbeehived: + {id} ({})", escape_controls(headline));
                 (
                     "device_added",
                     DevicesIface::device_added(emitter, id.clone(), headline.clone()).await,
@@ -538,7 +540,10 @@ pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
                 summary,
                 detail,
             } => {
-                eprintln!("usbeehived: ! port {port} degraded — {summary}");
+                eprintln!(
+                    "usbeehived: ! port {port} degraded — {}",
+                    escape_controls(summary)
+                );
                 (
                     "capability_degraded",
                     DevicesIface::capability_degraded(
@@ -562,7 +567,10 @@ pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
                 summary,
                 detail,
             } => {
-                eprintln!("usbeehived: ! {id} data rate degraded — {summary}");
+                eprintln!(
+                    "usbeehived: ! {id} data rate degraded — {}",
+                    escape_controls(summary)
+                );
                 (
                     "data_rate_degraded",
                     DevicesIface::data_rate_degraded(

@@ -3,13 +3,16 @@
 #
 # Builds the daemon, starts it under its own `dbus-run-session` (so it never
 # displaces a usbeehived on your real session bus), then checks with gdbus:
+#   - the Devices6 Generation property is at least 1 on the first read after
+#     the bus name appeared, so a client that lists then gets every device
 #   - introspecting /org/usbeehive/Devices lists org.usbeehive.Devices5 and
 #     org.usbeehive.Devices6
-#   - the Devices6 Generation property reaches at least 1
 #   - Devices6.ListDevices and Devices5.ListDevices succeed
 #   - Devices6.GetDevice on an unknown id fails with
 #     org.usbeehive.Error.NoSuchDevice
 #   - the Devices6 Features property lists verdict:fault (LIVE-02)
+#   - a second usbeehived on the same bus exits with an error that names the
+#     owner conflict, and the first one keeps serving
 #
 # The daemon reads the host's real /sys, so the script asserts shapes and
 # error names, never device counts. Signal delivery needs a real hot-plug
@@ -34,7 +37,6 @@ fi
 
 DEST=org.usbeehive.Devices
 OBJ=/org/usbeehive/Devices
-TRIES=100
 
 cd "$(dirname "$0")/.."
 
@@ -64,36 +66,33 @@ bin="${CARGO_TARGET_DIR:-target}/debug/usbeehived"
 "$bin" 2>"$log" &
 daemon_pid=$!
 
-# 1. Wait for the name to appear (bounded poll, 0.1 s apart).
-introspection=""
-for ((i = 0; i < TRIES; i++)); do
-    kill -0 "$daemon_pid" 2>/dev/null || fail "daemon exited during startup"
-    if introspection=$(gdbus introspect --session --dest "$DEST" --object-path "$OBJ" 2>/dev/null); then
-        break
+# Print the Devices6 Generation, or nothing when it cannot be read.
+read_generation() {
+    local reply
+    reply=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
+        --method org.freedesktop.DBus.Properties.Get \
+        org.usbeehive.Devices6 Generation 2>/dev/null) || return 0
+    if [[ "$reply" =~ uint32\ ([0-9]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
     fi
-    introspection=""
-    sleep 0.1
-done
-[[ -n "$introspection" ]] || fail "timed out waiting for $DEST on the private bus"
+}
 
-# 2. Both interfaces on the one path.
+# 1. Wait for the name to appear.
+gdbus wait --session --timeout 10 "$DEST" ||
+    fail "timed out waiting for $DEST on the private bus"
+
+# 2. The first read after that, with no retry, already sees the initial
+#    enumeration.
+generation=$(read_generation)
+((${generation:-0} >= 1)) ||
+    fail "Devices6 Generation was '$generation' when the name appeared, expected at least 1"
+
+# 3. Both interfaces on the one path.
+introspection=$(gdbus introspect --session --dest "$DEST" --object-path "$OBJ" 2>&1) ||
+    fail "introspection failed: $introspection"
 for iface in org.usbeehive.Devices5 org.usbeehive.Devices6; do
     grep -q "interface $iface " <<<"$introspection" || fail "introspection lacks $iface"
 done
-
-# 3. Generation reaches at least 1 once the initial enumeration ran.
-generation=0
-for ((i = 0; i < TRIES; i++)); do
-    reply=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
-        --method org.freedesktop.DBus.Properties.Get \
-        org.usbeehive.Devices6 Generation 2>/dev/null) || reply=""
-    if [[ "$reply" =~ uint32\ ([0-9]+) ]]; then
-        generation=${BASH_REMATCH[1]}
-        ((generation >= 1)) && break
-    fi
-    sleep 0.1
-done
-((generation >= 1)) || fail "Devices6 Generation stayed at $generation"
 
 # 4. Both ListDevices methods answer.
 gdbus call --session --dest "$DEST" --object-path "$OBJ" \
@@ -119,4 +118,16 @@ features=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
 grep -q "'verdict:fault'" <<<"$features" ||
     fail "Devices6 Features lacks verdict:fault: $features"
 
-echo "dbus-smoke: OK (Devices5 + Devices6 served, Generation $generation, Features lists verdict:fault)"
+# 7. A second daemon refuses to start (124 is `timeout` stopping one that
+#    did not), and the first one still owns the name.
+status=0
+second=$(timeout 5 "$bin" 2>&1) || status=$?
+[[ "$status" != 0 && "$status" != 124 ]] ||
+    fail "a second usbeehived kept running or exited cleanly (status $status): $second"
+grep -q 'already owns' <<<"$second" ||
+    fail "the second usbeehived does not name the owner conflict: $second"
+after=$(read_generation)
+((${after:-0} >= 1)) ||
+    fail "the first usbeehived stopped serving after a second one started"
+
+echo "dbus-smoke: OK (Devices5 + Devices6 served, Generation $generation, Features lists verdict:fault, second instance refused)"

@@ -402,8 +402,9 @@ fn partner_note_from(
 
 /// Send `notes` to `sink` without blocking: stop at the first note the
 /// channel cannot take (full or disconnected) and drop the rest. Never
-/// `send`: the daemon drains the receiver on the thread that runs this
-/// loop, so a blocking send would deadlock.
+/// `send`: the daemon drains the receiver only when something refreshes, on
+/// this loop's own thread or in a D-Bus `Refresh`, so a blocking send could
+/// stall the loop for good.
 fn forward_notes(sink: Option<&SyncSender<FaultNote>>, notes: Vec<FaultNote>) {
     let Some(sink) = sink else {
         return;

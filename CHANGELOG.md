@@ -99,6 +99,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `1.5 W`.
 - USB vendor IDs 0x2D01 and 0x1022 are no longer named Google and AMD. The
   first is an Android accessory product ID, the second AMD's PCI vendor ID.
+- **usbeehived has the device list ready when it appears on the bus.** It
+  took its bus name before the first enumeration, so a client that listed on
+  name-appeared, as usbee does, could get no devices until the next hotplug.
+  `Generation` is now 1 from the start. A device plugged in while the daemon
+  starts is still signaled.
+- **A second usbeehived no longer takes the name from the running one.** It
+  exits with an error that says how to stop the other. Before, stopping the
+  second one left no daemon on the bus. While a hand-started daemon runs,
+  the user service now fails and retries until that one stops.
+- **usbeehived exits with status 1 when its hot-plug thread fails or
+  panics**, so the unit's `Restart=on-failure` restarts it. It used to exit
+  with 0, as after a clean stop.
+- **A D-Bus `Refresh` right after replugging a dock raises no false fault.**
+  Only the hot-plug loop applied the waiting Type-C partner events; now
+  every refresh does. `dbus::State::set_fault_notes` is new for this.
+- The daemon's log escapes control characters in device names and verdict
+  texts, as the CLI does.
 
 ### Added
 

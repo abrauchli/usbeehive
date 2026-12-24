@@ -185,9 +185,10 @@ nobody can explain is a regression, not a refresh.
 
 Live D-Bus smoke test (local only, not in CI): `scripts/dbus-smoke.sh`
 builds `usbeehived`, starts it on a private bus under `dbus-run-session`
-(never your session bus) and checks with `gdbus` that both interfaces are
-served, `Generation` reaches 1, both `ListDevices` answer and `GetDevice`
-on an unknown id fails with `org.usbeehive.Error.NoSuchDevice`. It reads
+(never your session bus) and checks with `gdbus` that `Generation` is at
+least 1 as soon as the bus name appears, both interfaces are served, both
+`ListDevices` answer, `GetDevice` on an unknown id fails with
+`org.usbeehive.Error.NoSuchDevice` and a second daemon is refused. It reads
 the host's real `/sys`, so it asserts shapes, not device counts. Run it
 after any change to `src/dbus/` or `src/bin/usbeehived.rs`.
 

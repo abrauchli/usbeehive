@@ -933,6 +933,33 @@ fn dock_replugged_inside_one_window_raises_no_fault() {
     }
 }
 
+/// The same replug seen first by a refresh that nobody handed the notes to
+/// (a D-Bus `Refresh` ahead of the hot-plug loop): the state drains the
+/// watcher's channel itself.
+#[test]
+fn a_refresh_applies_the_partner_notes_waiting_in_the_channel() {
+    let root = TempRoot::new("live-partner-channel");
+    let r = root.path();
+    let mut steady = Steady::new();
+    let mut state = primed_dock(r, true, &mut steady);
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    state.set_fault_notes(rx);
+
+    for _ in 0..2 {
+        let note = PartnerNote::from_uevent("typec_partner", "port0-partner").unwrap();
+        tx.try_send(note.into()).unwrap();
+    }
+    for (bus_port, dev_num) in [("2-1", 6), ("1-1", 6), ("2-1.1", 7), ("1-1.2", 7)] {
+        bump_devnum(r, bus_port, dev_num);
+    }
+    let diff = steady.refresh(&mut state);
+    let signals = emit::plan_v6(&state, &diff, Origin::Method);
+    assert!(fault_changes(&signals).is_empty(), "{signals:?}");
+    for id in DOCK_MEMBERS.iter().copied().chain(["typec:port0"]) {
+        assert!(!has_fault_verdict(&state, id), "{id}");
+    }
+}
+
 #[test]
 fn usb_a_dock_never_raises_reenumerated() {
     let root = TempRoot::new("live-usb-a-dock");

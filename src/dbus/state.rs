@@ -8,10 +8,12 @@
 //! on-battery [`BatteryHold`] with the timer wake it asks for (D-11).
 
 use std::collections::BTreeMap;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use std::time::Instant;
 
 use crate::battery::BatteryHold;
+use crate::fault::FaultNote;
 use crate::resume::ResumeDetector;
 use crate::sysfs::manager::{DeviceManager, Snapshot, SnapshotDiff};
 use crate::verdict::Family;
@@ -54,6 +56,8 @@ pub struct State {
     pub resumed: bool,
     /// Suspend detection over the clock samples of successive refreshes.
     resume: ResumeDetector,
+    /// Fault notes waiting for the next refresh ([`Self::set_fault_notes`]).
+    fault_notes: Option<Receiver<FaultNote>>,
 }
 
 impl State {
@@ -77,12 +81,24 @@ impl State {
             battery_wake: None,
             resumed: false,
             resume: ResumeDetector::new(),
+            fault_notes: None,
         }
+    }
+
+    /// Take the receiving end of the watcher's fault notes
+    /// ([`crate::watch::WatchConfig::fault_notes`]). From then on every
+    /// refresh applies the notes waiting in it first, whoever asks for the
+    /// refresh, so a D-Bus `Refresh` that runs ahead of the hot-plug loop
+    /// does not take a replugged dock for a re-enumeration. Replaces an
+    /// earlier receiver.
+    pub fn set_fault_notes(&mut self, notes: Receiver<FaultNote>) {
+        self.fault_notes = Some(notes);
     }
 
     /// Queue fault uevent notes (over-current and Type-C partner, see
     /// [`DeviceManager::note_fault`]) for the fault tracker. Call it before
-    /// [`Self::refresh`]: the notes apply on the next refresh.
+    /// [`Self::refresh`]: the notes apply on the next refresh. Notes from a
+    /// watcher need no call: see [`Self::set_fault_notes`].
     pub fn note_faults<N>(&mut self, notes: impl IntoIterator<Item = N>)
     where
         N: Into<crate::fault::FaultNote>,
@@ -132,8 +148,12 @@ impl State {
         self.refresh_resumed(resumed)
     }
 
-    /// Refresh with [`Self::resumed`] set to `resumed`.
+    /// Refresh with [`Self::resumed`] set to `resumed`, after applying the
+    /// waiting fault notes. Every refresh goes through here.
     fn refresh_resumed(&mut self, resumed: bool) -> SnapshotDiff {
+        for note in self.fault_notes.iter().flat_map(|rx| rx.try_iter()) {
+            self.manager.note_fault(note);
+        }
         self.resumed = resumed;
         self.battery_wake = self.manager.refresh_with_hold_and_resume(
             &mut self.battery_hold,
