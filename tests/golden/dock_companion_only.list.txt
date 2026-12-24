@@ -10,7 +10,6 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 12 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
   ⟨dim⟩• ⟨/⟩Port: usb2-port1
   ⟨dim⟩• ⟨/⟩Companion port: usb3-port1
   ⟨dim⟩• ⟨/⟩Companion port state: not attached
@@ -20,6 +19,8 @@
   ⟨dim⟩• ⟨/⟩Hub ports: 4
   ⟨dim⟩• ⟨/⟩Hub ports in use: 1
   ⟨dim⟩• ⟨/⟩Hub committed (mA): 248
+  ⟨dim⟩• ⟨/⟩Linked at 480 Mbps of an advertised 5 Gbps
+    ⟨dim⟩Vendor declares full functionality from 12 Mbps — not a fault⟨/⟩
 
 ⟨bold⟩⟨green⟩AX88179A⟨/⟩
   ASIX Electronics · Vendor Specific
@@ -33,9 +34,9 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: Degraded
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Linked below this device's own requirement⟨/⟩
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Only the USB 2 half of the hub above came up; its SuperSpeed link (cable or host port) did not⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1
   ⟨dim⟩• ⟨/⟩Hubs above: 1
   ⟨dim⟩• ⟨/⟩External hubs above: 1
+  ⟨yellow⟩⚠ Linked at 480 Mbps — below the 5 Gbps this device needs⟨/⟩
+    ⟨dim⟩Only the USB 2 half of USB3.0 Hub (2-1) enumerated; its SuperSpeed link (cable or host port) did not come up⟨/⟩

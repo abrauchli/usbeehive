@@ -10,7 +10,6 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0
   ⟨dim⟩• ⟨/⟩Network interface: enp0s20f0u1
@@ -20,5 +19,7 @@
   ⟨dim⟩• ⟨/⟩Interface state: up
   ⟨dim⟩• ⟨/⟩RX errors: 0 ⟨dim⟩[measured]⟨/⟩
   ⟨dim⟩• ⟨/⟩TX errors: 0 ⟨dim⟩[measured]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Linked at 480 Mbps of an advertised 5 Gbps
+    ⟨dim⟩Vendor declares full functionality from 480 Mbps — not a fault⟨/⟩
   ⟨dim⟩• ⟨/⟩Network: Ethernet linked at 2.5 Gbps over a 480 Mbps USB link
     ⟨dim⟩The USB link carries less than the Ethernet link⟨/⟩

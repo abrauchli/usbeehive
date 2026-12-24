@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **USB tethering no longer reads "no Ethernet link".** An adapter whose link
   is up but whose driver reports no speed shows "Ethernet link up" in the
   tree.
+- **`--list` explains a slow USB link in words.** It printed the verdict as
+  `Link vs capability: Degraded`; it now prints the sentence and the advice
+  the JSON carries, such as "Linked at 480 Mbps — below the 5 Gbps this
+  device needs".
 
 ### Added
 

@@ -29,11 +29,11 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: Degraded
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Linked below this device's own requirement⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1
   ⟨dim⟩• ⟨/⟩Hubs above: 1
   ⟨dim⟩• ⟨/⟩External hubs above: 1
+  ⟨yellow⟩⚠ Linked at 480 Mbps — below the 5 Gbps this device needs⟨/⟩
+    ⟨dim⟩Device advertises up to 5 Gbps; move it to a faster port or use a cable that supports it⟨/⟩
 
 ⟨bold⟩⟨blue⟩USB3.0 Hub⟨/⟩
   Realtek · Hub
@@ -47,7 +47,6 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 12 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: AtCapability
   ⟨dim⟩• ⟨/⟩Port: usb3-port1
   ⟨dim⟩• ⟨/⟩Companion port: usb2-port1
   ⟨dim⟩• ⟨/⟩Companion port state: configured
@@ -55,3 +54,4 @@
   ⟨dim⟩• ⟨/⟩Hubs above: 0
   ⟨dim⟩• ⟨/⟩External hubs above: 0
   ⟨dim⟩• ⟨/⟩Hub ports: 4
+  ⟨dim⟩• ⟨/⟩Running at its full 5 Gbps capability

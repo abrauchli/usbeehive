@@ -26,8 +26,8 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: Degraded
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Linked below this device's own requirement⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1
   ⟨dim⟩• ⟨/⟩Hubs above: 1
   ⟨dim⟩• ⟨/⟩External hubs above: 1
+  ⟨yellow⟩⚠ Linked at 480 Mbps — below the 5 Gbps this device needs⟨/⟩
+    ⟨dim⟩Device advertises up to 5 Gbps; move it to a faster port or use a cable that supports it⟨/⟩

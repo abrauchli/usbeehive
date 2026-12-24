@@ -28,7 +28,6 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: BelowCapability
   ⟨dim⟩• ⟨/⟩Limited by: 4-Port USB 2.0 Hub (2-1)
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1
   ⟨dim⟩• ⟨/⟩Hubs above: 1
@@ -40,5 +39,7 @@
   ⟨dim⟩• ⟨/⟩Interface state: up
   ⟨dim⟩• ⟨/⟩RX errors: 0 ⟨dim⟩[measured]⟨/⟩
   ⟨dim⟩• ⟨/⟩TX errors: 0 ⟨dim⟩[measured]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Linked at 480 Mbps of an advertised 5 Gbps
+    ⟨dim⟩Vendor declares full functionality from 480 Mbps — not a fault⟨/⟩
   ⟨dim⟩• ⟨/⟩Network: Ethernet linked at 1 Gbps over a 480 Mbps USB link
     ⟨dim⟩The hub usb:2-1 on the USB path holds the link at 480 Mbps, less than the Ethernet link⟨/⟩

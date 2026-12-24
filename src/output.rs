@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use serde_json::{json, Map, Value};
+use usbeehive::bos::DataRateVerdict;
 use usbeehive::datalink::{DataLinkCode, DataLinkVerdict};
 use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
@@ -49,7 +50,6 @@ fn property_label(key: &str) -> String {
         "usb_capable_rx_lanes" => "Capable RX lanes".into(),
         "usb_capable_tx_lanes" => "Capable TX lanes".into(),
         "usb_functional_floor_mbps" => "Needs at least (Mbps)".into(),
-        "usb_link_verdict" => "Link vs capability".into(),
         "usb_link_limited_by" => "Limited by".into(),
         "usb_bos_container_id" => "Container ID".into(),
         "usb_altmode_svids" => "Alt-mode SVIDs".into(),
@@ -121,9 +121,6 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         "cable.no_emarker" => "No cable e-marker visible (3A limit may apply)",
         // A fact, not a warning — renders in the normal style.
         "cable.vpd" => "VCONN-powered device on the cable path (not a cable)",
-        // The device is linked below the speed its own descriptors say it
-        // needs — the app's other headline use case, alongside slow cables.
-        "usb_link_degraded" => "Linked below this device's own requirement",
         // The USB 2 half of a SuperSpeed hub came up without its twin: the
         // SuperSpeed link is missing, not the hub (crate::bos::attribute).
         "usb_link_companion_missing" => {
@@ -196,7 +193,6 @@ fn write_property<W: Write>(
             // stand out against the routine transport / link bullets. The
             // zero-VID flag is a hedged note, not a warning (normal style).
             let warning = (key.starts_with("cable.trust.") && key != "cable.trust.zero_vid")
-                || key == "usb_link_degraded"
                 || key == "usb_link_companion_missing";
             let color = if warning { YELLOW } else { "" };
             return writeln!(w, "  {DIM}• {RESET}{color}{label}{RESET}");
@@ -445,7 +441,7 @@ fn print_text_iter<W: Write>(
         for (key, value) in &dev.properties {
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
-            if !hidden_property(dev, key) {
+            if !hidden_property(dev, key) && !said_in_prose(dev, key, value) {
                 write_property(w, key, value, property_source(&sources, key))?;
             }
         }
@@ -459,6 +455,7 @@ fn print_text_iter<W: Write>(
             }
         }
         write_charging(w, dev)?;
+        write_data_rate(w, dev)?;
         // The network verdict as one finding line. A `notice`, so no
         // warning glyph.
         for v in dev.verdicts() {
@@ -665,6 +662,43 @@ fn write_charging<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
         writeln!(w, "    {DIM}{}{RESET}", term(&diag.detail))?;
     }
     Ok(())
+}
+
+/// The data-rate verdict of a USB device: a yellow `⚠` when the link is below
+/// what the device needs, otherwise a plain bullet, then the detail dimmed.
+/// The detail can name a hub by its product string.
+fn write_data_rate<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
+    let Some(a) = dev
+        .data_rate
+        .as_ref()
+        .filter(|a| a.verdict != DataRateVerdict::Unknown)
+    else {
+        return Ok(());
+    };
+    if a.is_warning {
+        writeln!(w, "  {YELLOW}⚠ {}{RESET}", term(&a.summary))?;
+    } else {
+        writeln!(w, "  {DIM}• {RESET}{}", term(&a.summary))?;
+    }
+    if !a.detail.is_empty() {
+        writeln!(w, "    {DIM}{}{RESET}", term(&a.detail))?;
+    }
+    Ok(())
+}
+
+/// True for a property the list view leaves out because it says the same in
+/// words: the data-rate verdict and its warning flag ([`write_data_rate`]),
+/// and the limiting hub when that verdict's detail names it. The CLI JSON
+/// keeps them all.
+fn said_in_prose(dev: &DeviceSummary, key: &str, value: &str) -> bool {
+    match key {
+        "usb_link_verdict" | "usb_link_degraded" => true,
+        "usb_link_limited_by" => dev
+            .data_rate
+            .as_ref()
+            .is_some_and(|a| a.detail.contains(value)),
+        _ => false,
+    }
 }
 
 /// Property keys that only mean something with USB PD in use.

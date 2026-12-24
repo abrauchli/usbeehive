@@ -28,9 +28,8 @@
   ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Link vs capability: Degraded
-  ⟨dim⟩• ⟨/⟩⟨yellow⟩Linked below this device's own requirement⟨/⟩
-  ⟨dim⟩• ⟨/⟩Limited by: 4-Port USB 2.0 Hub (2-1)
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1
   ⟨dim⟩• ⟨/⟩Hubs above: 1
   ⟨dim⟩• ⟨/⟩External hubs above: 1
+  ⟨yellow⟩⚠ Linked at 480 Mbps — below the 5 Gbps this device needs⟨/⟩
+    ⟨dim⟩Limited by the USB 2.0 hub it is connected through, 4-Port USB 2.0 Hub (2-1), which runs at 480 Mbps⟨/⟩
