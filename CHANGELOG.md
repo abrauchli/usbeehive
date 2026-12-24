@@ -71,11 +71,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Link vs capability: Degraded`; it now prints the sentence and the advice
   the JSON carries, such as "Linked at 480 Mbps — below the 5 Gbps this
   device needs".
+- **`--list` reports an overloaded bus-powered hub.** When its devices
+  declare more current than the hub can offer, a "Hub power" line says so.
+  Only Devices6 had this finding.
 
 ### Added
 
 - `fingerprints::check`: why the cable fingerprints file in use gives no
   names, as one line (`cli` or `dbus` feature).
+- `usbeehive --json`: a `hubPower` object (`code`, `severity`, `summary`,
+  `detail`) on a bus-powered hub with devices attached. No existing key
+  changes.
 
 ### Changed
 

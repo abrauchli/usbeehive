@@ -456,13 +456,15 @@ fn print_text_iter<W: Write>(
         }
         write_charging(w, dev)?;
         write_data_rate(w, dev)?;
-        // The network verdict as one finding line. A `notice`, so no
-        // warning glyph.
+        // The network verdict and an over-budget hub as one finding line
+        // each. A `notice`, so no warning glyph.
         for v in dev.verdicts() {
-            if v.family != Family::Network {
-                continue;
-            }
-            writeln!(w, "  {DIM}• {RESET}Network: {}", term(&v.summary))?;
+            let label = match (v.family, v.severity) {
+                (Family::Network, _) => "Network",
+                (Family::HubPower, Severity::Notice) => "Hub power",
+                _ => continue,
+            };
+            writeln!(w, "  {DIM}• {RESET}{label}: {}", term(&v.summary))?;
             if !v.detail.is_empty() {
                 writeln!(w, "    {DIM}{}{RESET}", term(&v.detail))?;
             }
@@ -1232,22 +1234,21 @@ fn network_json(dev: &DeviceSummary, n: &NetAdapter) -> Value {
             net.insert(k.into(), Value::Number(v.into()));
         }
     }
-    if let Some(v) = dev
-        .verdicts()
-        .into_iter()
-        .find(|v| v.family == Family::Network)
-    {
-        net.insert(
-            "verdict".into(),
-            json!({
-                "code": v.code,
-                "severity": v.severity.wire_token(),
-                "summary": v.summary,
-                "detail": v.detail,
-            }),
-        );
+    if let Some(v) = verdict_json(dev, Family::Network) {
+        net.insert("verdict".into(), v);
     }
     Value::Object(net)
+}
+
+/// The `family` verdict of an entry as a JSON object, if it carries one.
+fn verdict_json(dev: &DeviceSummary, family: Family) -> Option<Value> {
+    let v = dev.verdicts().into_iter().find(|v| v.family == family)?;
+    Some(json!({
+        "code": v.code,
+        "severity": v.severity.wire_token(),
+        "summary": v.summary,
+        "detail": v.detail,
+    }))
 }
 
 /// The `thunderbolt` object of a router or XDomain peer entry. An absent
@@ -1422,6 +1423,11 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
     // network verdict. Absent (not null) without an adapter.
     if let Some(n) = &dev.network {
         obj.insert("network".into(), network_json(dev, n));
+    }
+
+    // A bus-powered hub's budget against what its children declare.
+    if let Some(v) = verdict_json(dev, Family::HubPower) {
+        obj.insert("hubPower".into(), v);
     }
 
     if let Some(r) = &dev.tb_router {

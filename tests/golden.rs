@@ -94,6 +94,7 @@ const SGR_TAGS: &[(&str, &str)] = &[
 const SCENARIOS: &[&str] = &[
     "empty_port",
     "root_hub_only",
+    "hub_over_budget",
     "epr_charger_epr_cable",
     "epr_charger_spr_cable",
     "active_usb4_cable",
@@ -1187,6 +1188,71 @@ fn ss_degraded_behind_usb2_hub() {
     let root = TempRoot::new("golden-ss_degraded_behind_usb2_hub");
     write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SS_FLOOR, true);
     render_scenario("ss_degraded_behind_usb2_hub", root.path(), false);
+}
+
+/// A bus-powered USB 2.0 hub (500 mA) with a portable disk and a webcam that
+/// declare 800 mA together: the `over_budget` finding.
+#[test]
+fn hub_over_budget() {
+    let root = TempRoot::new("golden-hub_over_budget");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    let device = UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x05E3,
+        product: 0x0608,
+        product_name: "USB2.0 Hub",
+        manufacturer: "",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 100,
+        version: " 2.00",
+        device_class: 0x09,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: HUB_IFACE,
+    };
+    device.write(r);
+    write_maxchild(r, "1-1", 4);
+    UsbDeviceFixture {
+        bus_port: "1-1.1",
+        product: 0x0749,
+        product_name: "Portable Disk",
+        max_power_ma: 500,
+        device_class: 0x00,
+        dev_num: 3,
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x50,
+            driver: "usb-storage",
+        }],
+        ..device
+    }
+    .write(r);
+    UsbDeviceFixture {
+        bus_port: "1-1.2",
+        product: 0x0750,
+        product_name: "Webcam",
+        max_power_ma: 300,
+        device_class: 0xEF,
+        dev_num: 4,
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x0E,
+            sub_class: 0x01,
+            protocol: 0x00,
+            driver: "uvcvideo",
+        }],
+        ..device
+    }
+    .write(r);
+    for bus_port in ["1-1", "1-1.1", "1-1.2"] {
+        write_bm_attributes(r, bus_port, 0xA0);
+    }
+    render_scenario("hub_over_budget", r, false);
 }
 
 /// Root hubs usb2/usb3, a USB 2.0 hub `2-1` and an ASIX adapter `2-1.1` at
