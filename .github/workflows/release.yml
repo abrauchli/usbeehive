@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 # Read-only by default: the build job runs third-party actions, build scripts
 # and proc macros. Only the release job may write.
