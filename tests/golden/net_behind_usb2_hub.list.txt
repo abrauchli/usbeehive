@@ -25,7 +25,6 @@
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩Max bus power (mA): 248 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Limited by: 4-Port USB 2.0 Hub (2-1)
@@ -35,7 +34,7 @@
   ⟨dim⟩• ⟨/⟩Network interface: enp0s20f0u1u1
   ⟨dim⟩• ⟨/⟩Ethernet speed (Mbps): 1000 ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩Duplex: full ⟨dim⟩[negotiated]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Carrier: true ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Carrier: yes ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩Interface state: up
   ⟨dim⟩• ⟨/⟩RX errors: 0 ⟨dim⟩[measured]⟨/⟩
   ⟨dim⟩• ⟨/⟩TX errors: 0 ⟨dim⟩[measured]⟨/⟩

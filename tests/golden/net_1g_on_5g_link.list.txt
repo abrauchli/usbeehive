@@ -12,7 +12,7 @@
   ⟨dim⟩• ⟨/⟩Network interface: enp0s20f0u3
   ⟨dim⟩• ⟨/⟩Ethernet speed (Mbps): 1000 ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩Duplex: full ⟨dim⟩[negotiated]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Carrier: true ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Carrier: yes ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩Interface state: up
   ⟨dim⟩• ⟨/⟩RX errors: 0 ⟨dim⟩[measured]⟨/⟩
   ⟨dim⟩• ⟨/⟩TX errors: 0 ⟨dim⟩[measured]⟨/⟩

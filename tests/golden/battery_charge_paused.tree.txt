@@ -2,7 +2,7 @@
   Device connected
   ⟨dim⟩• ⟨/⟩Charging in: up to 7W (140W contract) ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
-  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
   ⟨dim⟩• ⟨/⟩PD contract: 28.0V @ 0.25A ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal

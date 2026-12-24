@@ -25,7 +25,6 @@
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩Max bus power (mA): 248 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: 2-1-port1

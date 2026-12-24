@@ -1,8 +1,8 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
   Samsung Portable SSD
   ⟨dim⟩• ⟨/⟩Data role: device
-  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
-  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
+  ⟨dim⟩• ⟨/⟩USB device: Portable SSD
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩Cable speed: USB 2.0 ⟨dim⟩[emarker claim]⟨/⟩
@@ -22,7 +22,6 @@
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩Max bus power (mA): 896 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Hubs above: 0

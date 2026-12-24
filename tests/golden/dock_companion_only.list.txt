@@ -7,7 +7,6 @@
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
   ⟨dim⟩• ⟨/⟩Container ID: 5eb10c4d-0c4b-4e11-9a7d-000307d0c401
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 12 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Port: usb2-port1
@@ -31,7 +30,6 @@
   ⟨dim⟩• ⟨/⟩Mount: removable
   ⟨dim⟩• ⟨/⟩Max bus power (mA): 248 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed 5 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 5000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩⟨yellow⟩Only the USB 2 half of the hub above came up; its SuperSpeed link (cable or host port) did not⟨/⟩

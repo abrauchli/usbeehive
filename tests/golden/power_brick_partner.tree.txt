@@ -2,7 +2,7 @@
   Apple — Power Brick
   ⟨dim⟩• ⟨/⟩Charging in: up to 60W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
-  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩Charger max: 60W ⟨dim⟩[charger claim]⟨/⟩

@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`--list` reports an overloaded bus-powered hub.** When its devices
   declare more current than the hub can offer, a "Hub power" line says so.
   Only Devices6 had this finding.
+- **The text views print words instead of machine tokens**: `USB Power
+  Delivery` for `usb_power_delivery`, `yes` / `no` for the Ethernet carrier,
+  and the name of a linked device or port instead of its id. The capable
+  speed is no longer listed twice. The JSON keeps the tokens.
 
 ### Added
 

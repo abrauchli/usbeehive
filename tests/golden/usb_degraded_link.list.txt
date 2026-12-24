@@ -1,8 +1,8 @@
 ⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
   Samsung Portable SSD
   ⟨dim⟩• ⟨/⟩Data role: device
-  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
-  ⟨dim⟩• ⟨/⟩USB device: usb:1-1
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
+  ⟨dim⟩• ⟨/⟩USB device: Portable SSD
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal
   ⟨dim⟩• ⟨/⟩Cable speed: USB 3.2 Gen 2 (10 Gbps) ⟨dim⟩[emarker claim]⟨/⟩
@@ -24,7 +24,6 @@
   ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
   ⟨dim⟩• ⟨/⟩Capable RX lanes: 1 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Capable TX lanes: 1 ⟨dim⟩[descriptor]⟨/⟩
-  ⟨dim⟩• ⟨/⟩Device capable of (Mbps): 10000 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device capable of: SuperSpeed+ 10 Gbps ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Device generation: Gen 2x1 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩Needs at least (Mbps): 480 ⟨dim⟩[descriptor]⟨/⟩

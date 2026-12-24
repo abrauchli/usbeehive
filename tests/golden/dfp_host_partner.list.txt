@@ -2,6 +2,6 @@
   Apple — USB Host
   ⟨dim⟩• ⟨/⟩VID:PID 05ac:12a8 (Apple, Inc.) ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
-  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
   ⟨dim⟩• ⟨/⟩PD revision: 3.1
   ⟨dim⟩• ⟨/⟩Plug orientation: normal

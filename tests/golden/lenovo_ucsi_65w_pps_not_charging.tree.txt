@@ -2,7 +2,7 @@
   Device connected
   ⟨dim⟩• ⟨/⟩Charging in: up to 65W ⟨dim⟩[charger claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Data role: device
-  ⟨dim⟩• ⟨/⟩Power mode: usb_power_delivery
+  ⟨dim⟩• ⟨/⟩Power mode: USB Power Delivery
   ⟨dim⟩• ⟨/⟩PD revision: 2.0
   ⟨dim⟩• ⟨/⟩Charger max: 65W ⟨dim⟩[charger claim]⟨/⟩
   ⟨green⟩✓ Charge limit reached⟨/⟩

@@ -1,5 +1,6 @@
 //! Text and JSON rendering for [`DeviceManager`].
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
@@ -180,12 +181,14 @@ fn source_tag(source: Option<Source>) -> String {
 /// Render one property as a bullet line, handling both flag-style
 /// (`{label}` when value == "true") and value-bearing (`{label}: {value}`).
 /// A value-bearing line ends with the dim tag of `source`; flag lines and
-/// the two yellow cable warnings never carry one.
+/// the two yellow cable warnings never carry one. `devices` names the entry a
+/// value links to ([`text_value`]).
 fn write_property<W: Write>(
     w: &mut W,
     key: &str,
     value: &str,
     source: Option<Source>,
+    devices: &[DeviceSummary],
 ) -> io::Result<()> {
     if let Some(label) = property_flag_label(key) {
         if value == "true" {
@@ -218,26 +221,40 @@ fn write_property<W: Write>(
             term(value)
         );
     }
-    // Display modes travel as `3440x1440@99.98`; print them in words.
-    if key == "display.top_mode" || key == "display.live_mode" {
-        if let Some(text) = mode_text(value) {
-            return writeln!(
-                w,
-                "  {DIM}• {RESET}{}: {text}{}",
-                property_label(key),
-                source_tag(source)
-            );
-        }
-    }
     // Unknown keys fall through to their raw (device-reachable) form, so
     // the label is escaped as well as the value.
     writeln!(
         w,
         "  {DIM}• {RESET}{}: {}{}",
         term(&property_label(key)),
-        term(value),
+        term(&text_value(key, value, devices)),
         source_tag(source)
     )
+}
+
+/// A property value in words for the text views: the clear machine tokens
+/// and display modes spelled out, and an entry id as that entry's headline.
+/// Everything else as is. The result can hold device strings, so the caller
+/// escapes it. The CLI JSON keeps the tokens.
+fn text_value<'a>(key: &str, value: &'a str, devices: &'a [DeviceSummary]) -> Cow<'a, str> {
+    match (key, value) {
+        ("power_mode", "usb_power_delivery") => "USB Power Delivery".into(),
+        ("power_mode", "default") => "USB default power".into(),
+        ("net.carrier", "true") => "yes".into(),
+        ("net.carrier", "false") => "no".into(),
+        ("usb_device" | "display.via", id) => match devices.iter().find(|d| d.id() == id) {
+            Some(d) => d.headline.as_str().into(),
+            None => match id.strip_prefix("typec:port") {
+                Some(n) => format!("USB-C Port {n}").into(),
+                None => id.into(),
+            },
+        },
+        // `3440x1440@99.98`; an unexpected shape prints raw.
+        ("display.top_mode" | "display.live_mode", mode) => {
+            mode_text(mode).map_or(mode.into(), Cow::from)
+        }
+        _ => value.into(),
+    }
 }
 
 /// `3440x1440@99.98` as `3440×1440 at 99.98 Hz`; `None` when the value is
@@ -442,7 +459,7 @@ fn print_text_iter<W: Write>(
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
             if !hidden_property(dev, key) && !said_in_prose(dev, key, value) {
-                write_property(w, key, value, property_source(&sources, key))?;
+                write_property(w, key, value, property_source(&sources, key), devices)?;
             }
         }
         if let Some(r) = &dev.trust {
@@ -530,7 +547,7 @@ fn print_tree_colored<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()
 
     for s in mgr.devices() {
         if s.category == Category::TypeCPort {
-            print_typec_summary(w, s)?;
+            print_typec_summary(w, s, mgr.devices())?;
             printed_anything = true;
         }
     }
@@ -559,7 +576,7 @@ fn print_tree_colored<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()
             return writeln!(w, "No USB devices found.");
         }
         // The gap above was written because the Displays block follows.
-        return print_displays(w, &displays, false);
+        return print_displays(w, &displays, mgr.devices(), false);
     }
 
     let mut last_was_root_block = false;
@@ -573,12 +590,17 @@ fn print_tree_colored<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()
 
     writeln!(w)?;
     print_legend(w)?;
-    print_displays(w, &displays, true)
+    print_displays(w, &displays, mgr.devices(), true)
 }
 
 /// The "Displays" block: one external monitor each, after the USB tree.
-/// `gap` puts a blank line before it.
-fn print_displays<W: Write>(w: &mut W, displays: &[&DeviceSummary], gap: bool) -> io::Result<()> {
+/// `devices` is the whole snapshot, `gap` puts a blank line before the block.
+fn print_displays<W: Write>(
+    w: &mut W,
+    displays: &[&DeviceSummary],
+    devices: &[DeviceSummary],
+    gap: bool,
+) -> io::Result<()> {
     if displays.is_empty() {
         return Ok(());
     }
@@ -593,7 +615,7 @@ fn print_displays<W: Write>(w: &mut W, displays: &[&DeviceSummary], gap: bool) -
         }
         let sources = sources_for(dev);
         for (key, value) in &dev.properties {
-            write_property(w, key, value, property_source(&sources, key))?;
+            write_property(w, key, value, property_source(&sources, key), devices)?;
         }
         write_display_verdict(w, dev)?;
     }
@@ -626,7 +648,11 @@ fn display_verdict(dev: &DeviceSummary) -> Option<VerdictRef> {
         .find(|v| v.family == Family::Display)
 }
 
-fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
+fn print_typec_summary<W: Write>(
+    w: &mut W,
+    dev: &DeviceSummary,
+    devices: &[DeviceSummary],
+) -> io::Result<()> {
     writeln!(w, "{BOLD}{CYAN}{}{RESET}", term(&dev.headline))?;
     if !dev.subtitle.is_empty() {
         writeln!(w, "  {}", term(&dev.subtitle))?;
@@ -635,7 +661,7 @@ fn print_typec_summary<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<(
     write_power_lines(w, &dev.power, &sources, sinking_typec_level(dev))?;
     for (key, value) in &dev.properties {
         if !hidden_property(dev, key) {
-            write_property(w, key, value, property_source(&sources, key))?;
+            write_property(w, key, value, property_source(&sources, key), devices)?;
         }
     }
     if let Some(r) = &dev.trust {
@@ -690,8 +716,8 @@ fn write_data_rate<W: Write>(w: &mut W, dev: &DeviceSummary) -> io::Result<()> {
 
 /// True for a property the list view leaves out because it says the same in
 /// words: the data-rate verdict and its warning flag ([`write_data_rate`]),
-/// and the limiting hub when that verdict's detail names it. The CLI JSON
-/// keeps them all.
+/// the limiting hub when that verdict's detail names it, and the capable
+/// speed in Mbps next to its label. The CLI JSON keeps them all.
 fn said_in_prose(dev: &DeviceSummary, key: &str, value: &str) -> bool {
     match key {
         "usb_link_verdict" | "usb_link_degraded" => true,
@@ -699,6 +725,7 @@ fn said_in_prose(dev: &DeviceSummary, key: &str, value: &str) -> bool {
             .data_rate
             .as_ref()
             .is_some_and(|a| a.detail.contains(value)),
+        "usb_capable_speed_mbps" => dev.properties.iter().any(|(k, _)| k == "usb_capable_speed"),
         _ => false,
     }
 }
@@ -1656,13 +1683,13 @@ mod tests {
 
     fn render_property_string(key: &str, value: &str) -> String {
         let mut buf = Vec::new();
-        write_property(&mut buf, key, value, None).unwrap();
+        write_property(&mut buf, key, value, None, &[]).unwrap();
         String::from_utf8(buf).unwrap()
     }
 
     fn render_sourced(key: &str, value: &str, source: Option<Source>) -> String {
         let mut buf = Vec::new();
-        write_property(&mut buf, key, value, source).unwrap();
+        write_property(&mut buf, key, value, source, &[]).unwrap();
         String::from_utf8(buf).unwrap()
     }
 
@@ -1734,6 +1761,47 @@ mod tests {
         assert!(out.contains("Top mode: garbage"), "{out}");
         let out = render_property_string("display.pnp_id", "SAM");
         assert!(out.contains("Manufacturer code: SAM"), "{out}");
+    }
+
+    #[test]
+    fn machine_tokens_render_in_words() {
+        let hub = DeviceSummary::from_usb_device(&UsbDevice {
+            bus_port: "1-1".into(),
+            product: format!("Evil{HOSTILE}"),
+            ..Default::default()
+        });
+        let devices = [hub];
+        let render = |key: &str, value: &str| {
+            let mut buf = Vec::new();
+            write_property(&mut buf, key, value, None, &devices).unwrap();
+            strip_formatter_sgr(&String::from_utf8(buf).unwrap())
+        };
+        for (key, value, expected) in [
+            (
+                "power_mode",
+                "usb_power_delivery",
+                "Power mode: USB Power Delivery",
+            ),
+            ("power_mode", "default", "Power mode: USB default power"),
+            ("power_mode", "3.0A", "Power mode: 3.0A"),
+            ("net.carrier", "true", "Carrier: yes"),
+            ("net.carrier", "false", "Carrier: no"),
+            // An entry that is not in the list: a port by its number, a USB
+            // device by its id.
+            (
+                "display.via",
+                "typec:port1",
+                "Connected through: USB-C Port 1",
+            ),
+            ("usb_device", "usb:9-9", "USB device: usb:9-9"),
+        ] {
+            assert_eq!(render(key, value), format!("  • {expected}\n"));
+        }
+        // A linked entry by its headline, a device string: escaped, one line.
+        let out = render("usb_device", "usb:1-1");
+        assert!(out.contains("USB device: Evil"), "{out}");
+        assert!(out.contains("A\\u{1B}[2J\\u{D}\\u{A}FAKE"), "{out}");
+        assert_eq!(out.lines().count(), 1, "{out}");
     }
 
     #[test]
