@@ -487,7 +487,10 @@ mod tests {
     }
 
     /// A crafted capture can link an attribute to anything: `/dev/zero`
-    /// would be read until memory runs out.
+    /// would be read until memory runs out, and opening a named pipe blocks
+    /// until someone writes to it. The pipe is read in a thread that is never
+    /// joined, so that a read that blocks fails the test instead of hanging
+    /// it.
     #[test]
     fn only_regular_files_are_attributes() {
         let d = tmp();
@@ -497,6 +500,18 @@ mod tests {
         assert!(read_bytes(&zero).is_none());
         assert!(read_attr(d.path()).is_none());
         assert!(read_bytes(d.path()).is_none());
+
+        let pipe = d.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let link = d.path().join("manufacturer");
+        std::os::unix::fs::symlink(&pipe, &link).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send((read_attr(&link), read_bytes(&link))));
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok((None, None))
+        );
     }
 
     #[test]
