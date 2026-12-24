@@ -58,6 +58,10 @@ pub enum ProductType {
     Host,
     /// Power brick / charger (DFP product type 3).
     PowerBrick,
+    /// Power sink device: what UFP product type 3 means for a port partner
+    /// (SOP). [`decode_id_header`] never yields it: it reads the shared field
+    /// the cable (SOP') way, as [`ProductType::PassiveCable`].
+    Psd,
     /// Reserved or vendor-specific value not interpreted.
     Other,
 }
@@ -273,6 +277,7 @@ pub fn product_type_label(t: ProductType) -> &'static str {
         ProductType::Vpd => "VCONN-Powered Device",
         ProductType::Host => "USB Host",
         ProductType::PowerBrick => "Power Brick",
+        ProductType::Psd => "Power Sink Device",
         ProductType::Other => "Other",
         ProductType::Undefined => "Unknown",
     }
@@ -358,6 +363,19 @@ fn ufp_from_bits(bits: u32) -> Option<ProductType> {
         5 => Some(ProductType::Ama),
         6 => Some(ProductType::Vpd),
         _ => None,
+    }
+}
+
+/// What a decoded UFP product type means for a port partner (SOP).
+///
+/// The ID Header decoder shares one UFP table between SOP and SOP' and reads
+/// it the cable way. On SOP, type 3 is a power sink device (USB-PD R3.1 Table
+/// 6.30, the kernel's `IDH_PTYPE_PSD`) and type 4 is reserved.
+pub(crate) fn partner_ufp_type(t: ProductType) -> ProductType {
+    match t {
+        ProductType::PassiveCable => ProductType::Psd,
+        ProductType::ActiveCable => ProductType::Other,
+        t => t,
     }
 }
 
@@ -885,6 +903,18 @@ mod tests {
     }
 
     #[test]
+    fn ufp_type_3_is_a_cable_in_the_header_and_a_power_sink_on_a_partner() {
+        let ufp = |bits: u32| decode_id_header(bits << 27).ufp_product_type;
+        assert_eq!(ufp(3), Some(ProductType::PassiveCable));
+        assert_eq!(ufp(3).map(partner_ufp_type), Some(ProductType::Psd));
+        assert_eq!(ufp(4).map(partner_ufp_type), Some(ProductType::Other));
+        // The other types mean the same on both.
+        for bits in [0, 1, 2, 5, 6, 7] {
+            assert_eq!(ufp(bits).map(partner_ufp_type), ufp(bits), "UFP {bits}");
+        }
+    }
+
+    #[test]
     fn id_header_dfp_field() {
         // The DFP table (bits 25..23) is 1 hub, 2 host, 3 power brick.
         let dfp = |bits: u32| decode_id_header(bits << 23).dfp_product_type;
@@ -1212,6 +1242,7 @@ mod tests {
         assert_eq!(product_type_label(ProductType::Hub), "USB Hub");
         assert_eq!(product_type_label(ProductType::Host), "USB Host");
         assert_eq!(product_type_label(ProductType::PowerBrick), "Power Brick");
+        assert_eq!(product_type_label(ProductType::Psd), "Power Sink Device");
         assert_eq!(
             cable_speed_label(CableSpeed::Usb4Gen3),
             "USB4 Gen 3 (40 Gbps, Thunderbolt 4 class)"

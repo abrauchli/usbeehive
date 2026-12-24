@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Delivery` for `usb_power_delivery`, `yes` / `no` for the Ethernet carrier,
   and the name of a linked device or port instead of its id. The capable
   speed is no longer listed twice. The JSON keeps the tokens.
+- **A power sink device is no longer called a "Passive Cable".** A USB-C
+  partner with UFP product type 3 now reads "Power Sink Device" in the CLI,
+  the report and the subtitle that both D-Bus interfaces publish as display
+  text. The Devices6 `partner_ufp_type` tokens are unchanged.
 
 ### Added
 
@@ -86,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `usbeehive --json`: a `hubPower` object (`code`, `severity`, `summary`,
   `detail`) on a bus-powered hub with devices attached. No existing key
   changes.
+- `pd::ProductType::Psd`: the power sink device, as a partner's product type.
 
 ### Changed
 

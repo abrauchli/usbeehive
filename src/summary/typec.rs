@@ -30,7 +30,10 @@
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerRole, PowerSummary, Status};
 use crate::cable::CableInfo;
 use crate::diagnostic::{ChargingDiagnostic, ChargingInputs};
-use crate::pd::{decode_id_header, decode_ufp_vdo_highest_speed, product_type_label, ProductType};
+use crate::pd::{
+    decode_id_header, decode_ufp_vdo_highest_speed, partner_ufp_type, product_type_label,
+    ProductType,
+};
 use crate::power::{PdoType, PowerDataObject, PowerDeliveryPort, PDO_MATCH_TOLERANCE_MV};
 use crate::typec::{TypeCPort, TypeCPowerSupply};
 use crate::usb::UsbDevice;
@@ -197,9 +200,12 @@ impl DeviceSummary {
                 // otherwise fall back to the DFP type, so a charger partner
                 // reads "Apple — Power Brick" instead of "Apple — Unknown".
                 // Both decoders yield `None`, never `Undefined`, for an
-                // unrecognized type.
+                // unrecognized type; a type reserved on a partner counts as
+                // undefined too.
                 let product_type = hdr
                     .ufp_product_type
+                    .map(partner_ufp_type)
+                    .filter(|&t| t != ProductType::Other)
                     .or(hdr.dfp_product_type)
                     .unwrap_or(ProductType::Undefined);
                 let product_label = product_type_label(product_type);
@@ -1824,6 +1830,20 @@ mod tests {
             subtitle_for_id_header((2 << 23) | 0x05AC),
             "Apple — USB Host"
         );
+    }
+
+    #[test]
+    fn partner_subtitle_reads_the_ufp_type_as_a_partner() {
+        for (ufp, dfp, expected) in [
+            // Type 3 is a power sink device on a partner, not a cable.
+            (3, 0, "Apple — Power Sink Device"),
+            // Type 4 is reserved there: the DFP type counts, if any.
+            (4, 3, "Apple — Power Brick"),
+            (4, 0, "Apple — Unknown"),
+        ] {
+            let vdo = (ufp << 27) | (dfp << 23) | 0x05AC;
+            assert_eq!(subtitle_for_id_header(vdo), expected, "{ufp} {dfp}");
+        }
     }
 
     #[test]

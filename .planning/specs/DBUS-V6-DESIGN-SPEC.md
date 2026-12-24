@@ -688,7 +688,7 @@ From the partner ID Header VDO (`ProductType`; Devices5 only used it inside
 | (subtitle `USB Peripheral`) | `peripheral` | PDUSB peripheral (UFP) |
 | (FIX-05) | `host` | PDUSB host (DFP type 2) |
 | (FIX-05) | `power_brick` | Power brick (DFP type 3) |
-| (new) | `psd` | Power sink device (UFP type 3) |
+| (subtitle `Power Sink Device`) | `psd` | Power sink device (UFP type 3) |
 | (subtitle `Alternate Mode Adapter`) | `ama` | Alternate mode adapter |
 | (subtitle `VCONN-Powered Device`) | `vpd` | VCONN-powered device |
 | (subtitle `Other`) | `other` | Reserved or vendor-specific value |

@@ -14,7 +14,7 @@
 
 use super::{dict_list, put, SectionMap};
 use crate::bos::{AltModeState, BillboardCapability};
-use crate::pd::{decode_id_header, ProductType};
+use crate::pd::{decode_id_header, partner_ufp_type, ProductType};
 use crate::summary::{BuildContext, DeviceSummary};
 use crate::typec::{bracketed, TypeCPartner, TypeCPort};
 
@@ -239,23 +239,18 @@ pub(super) fn billboard_failure_token(reason: &str) -> &'static str {
 
 /// Spec table 4.25 for the partner's (SOP) UFP product type.
 ///
-/// The ID Header decoder shares one UFP table between SOP and SOP', so a
-/// partner's type 3 decodes as [`ProductType::PassiveCable`]: on SOP that
-/// value is a PSD (USB-PD R3.1 Table 6.30). Type 4 is reserved on SOP.
-/// `None` for an undefined field; a DFP-only type in the UFP field (or a
-/// future variant) is the table's `unknown` row.
+/// `t` is the type as `decode_id_header` reads it ([`partner_ufp_type`] maps
+/// it to its partner meaning). `None` for an undefined field; a DFP-only type
+/// in the UFP field (or a future variant) is the table's `unknown` row.
 pub(super) fn partner_ufp_type_token(t: ProductType) -> Option<&'static str> {
-    match t {
+    match partner_ufp_type(t) {
         ProductType::Hub => Some("hub"),
         ProductType::Peripheral => Some("peripheral"),
-        ProductType::PassiveCable => Some("psd"),
+        ProductType::Psd => Some("psd"),
         ProductType::Ama => Some("ama"),
         ProductType::Vpd => Some("vpd"),
-        ProductType::ActiveCable | ProductType::Other => Some("other"),
+        ProductType::Other => Some("other"),
         ProductType::Undefined => None,
-        ProductType::Host | ProductType::PowerBrick => Some("unknown"),
-        // `ProductType` is non-exhaustive: a future variant has no token yet.
-        #[allow(unreachable_patterns)]
         _ => Some("unknown"),
     }
 }
@@ -564,6 +559,10 @@ mod tests {
         assert_eq!(
             partner_ufp_type_token(ProductType::PassiveCable),
             Some("psd")
+        );
+        assert_eq!(
+            partner_ufp_type_token(ProductType::ActiveCable),
+            Some("other")
         );
         assert_eq!(partner_ufp_type_token(ProductType::Undefined), None);
         assert_eq!(
