@@ -185,6 +185,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clients, `usb_device` on Devices5 and `topology.usb_device_id` on Devices6
   name the SuperSpeed half, and `topology.typec_port_id` and the data-link
   verdict move to its entry. The library has `TypeCPartner::usb_names`.
+- **Each USB-C port shows the voltage of its own supply.** The kernel numbers
+  the UCSI supplies within their controller but the ports across all of them,
+  so on a machine with a second Type-C controller a port could show its
+  neighbor's voltage. A port now takes the supply of its rank within its
+  controller. Controllers without an ACPI name (`pmic_glink`, I2C) are matched
+  too, which no machine at hand could confirm.
 
 ### Added
 

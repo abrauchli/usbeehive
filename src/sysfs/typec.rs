@@ -71,27 +71,82 @@ fn read_identity(path: &Path) -> Option<TypeCIdentity> {
 /// `class/power_supply` entries usbeehive reads.
 pub(super) const UCSI_PSY_PREFIX: &str = "ucsi-source-psy-";
 
-fn read_ucsi_power_supply(
-    port_path: &Path,
-    port_number: i32,
-    psy_root: &Path,
-) -> Option<TypeCPowerSupply> {
-    if port_number < 0 {
-        return None;
+/// One `port<N>` directory of the typec class.
+struct PortDir {
+    path: PathBuf,
+    /// `port<N>`.
+    name: String,
+    /// `N`, or -1 when it does not fit.
+    number: i32,
+    /// Name of the device the port belongs to (`USBC000:00`,
+    /// `pmic_glink.ucsi.0`); see [`port_controller`].
+    controller: Option<String>,
+}
+
+impl PortDir {
+    /// `None` for sibling entries like `port0-partner` / `port0-cable` /
+    /// `port0-plug0`: only `port<digits>` is a port.
+    fn new((path, name): (PathBuf, String)) -> Option<Self> {
+        let digits = name.strip_prefix("port")?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(PortDir {
+            number: digits.parse().unwrap_or(-1),
+            controller: port_controller(&path),
+            path,
+            name,
+        })
     }
-    let resolved = reader::canonicalize(port_path)?;
-    let s = resolved.to_string_lossy();
-    let controller = ucsi_controller(&s)?;
-    let psy_path = psy_root.join(format!("{UCSI_PSY_PREFIX}{controller}{}", port_number + 1));
-    if !reader::path_exists(&psy_path) {
-        return None;
+}
+
+/// Name of the device that registered the port: the directory above the
+/// port's real one, past the class directory `typec` the kernel puts in
+/// between (`.../USBC000:00/typec/port0`).
+fn port_controller(port_path: &Path) -> Option<String> {
+    let real = reader::canonicalize(port_path)?;
+    let mut parent = real.parent()?;
+    if parent.file_name()? == "typec" {
+        parent = parent.parent()?;
     }
+    Some(parent.file_name()?.to_string_lossy().into_owned())
+}
+
+/// The UCSI supply directory of `port`, one of `ports`.
+///
+/// The kernel names it `ucsi-source-psy-<controller><connector>`. The
+/// connector number starts at 1 within the controller, while `port<N>` counts
+/// across all Type-C controllers, so the number is the port's rank among the
+/// ports of its controller. When that supply does not exist, `N + 1` is
+/// tried, for a tree that lacks some ports of the controller, unless that
+/// number is another port's rank: it would name a neighbor's supply.
+fn ucsi_supply_dir(port: &PortDir, ports: &[PortDir], psy_root: &Path) -> Option<PathBuf> {
+    let controller = port.controller.as_deref()?;
+    let number = usize::try_from(port.number).ok()?;
+    let siblings = || {
+        ports
+            .iter()
+            .filter(|p| p.number >= 0 && p.controller.as_deref() == Some(controller))
+    };
+    let supply = |connector: usize| {
+        let dir = psy_root.join(format!("{UCSI_PSY_PREFIX}{controller}{connector}"));
+        reader::path_exists(&dir).then_some(dir)
+    };
+    let rank = 1 + siblings().filter(|p| p.number < port.number).count();
+    supply(rank).or_else(|| {
+        let fallback = number + 1;
+        (fallback > siblings().count())
+            .then(|| supply(fallback))
+            .flatten()
+    })
+}
+
+fn read_ucsi_power_supply(psy_path: PathBuf) -> TypeCPowerSupply {
     let name = psy_path
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Some(TypeCPowerSupply {
-        sysfs_path: psy_path.clone(),
+    TypeCPowerSupply {
         name,
         online: reader::read_int(psy_path.join("online")).unwrap_or(0) != 0,
         voltage_now_uv: reader::read_int(psy_path.join("voltage_now")),
@@ -102,7 +157,8 @@ fn read_ucsi_power_supply(
         charge_type: reader::read_attr(psy_path.join("charge_type")).unwrap_or_default(),
         usb_type: reader::read_attr(psy_path.join("usb_type")).unwrap_or_default(),
         raw_attributes: reader::read_all_attrs(&psy_path),
-    })
+        sysfs_path: psy_path,
+    }
 }
 
 /// Extract a UCSI controller id like `USBC000:00` from a canonical sysfs
@@ -270,22 +326,13 @@ fn read_displayport_group(dp: &Path, altmode: &mut TypeCAltMode) {
     altmode.dp_hpd = reader::read_int(dp.join("hpd")).map(|v| v != 0);
 }
 
-fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
-    if !name.starts_with("port") {
-        return None;
-    }
-    let trail = name.trim_start_matches("port");
-    // Reject sibling entries like `port0-partner` / `port0-cable` / `port0-plug0`
-    // — only `port<digits>` should be treated as a port.
-    if trail.is_empty() || !trail.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let port_number = trail.parse::<i32>().unwrap_or(-1);
-
+/// Read `dir`, one of the class's `ports`.
+fn from_sysfs(dir: &PortDir, ports: &[PortDir], psy_root: &Path) -> TypeCPort {
+    let PortDir { path, name, .. } = dir;
     let mut port = TypeCPort {
-        sysfs_path: path.to_path_buf(),
-        port_name: name.to_string(),
-        port_number,
+        sysfs_path: path.clone(),
+        port_name: name.clone(),
+        port_number: dir.number,
         data_role: reader::read_attr(path.join("data_role")).unwrap_or_default(),
         power_role: reader::read_attr(path.join("power_role")).unwrap_or_default(),
         port_type: reader::read_attr(path.join("port_type")).unwrap_or_default(),
@@ -295,7 +342,7 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
             .unwrap_or_default(),
         usb_typec_rev: reader::read_attr(path.join("usb_typec_revision")).unwrap_or_default(),
         usb_capability: reader::read_attr(path.join("usb_capability")).unwrap_or_default(),
-        power_supply: read_ucsi_power_supply(path, port_number, psy_root),
+        power_supply: ucsi_supply_dir(dir, ports, psy_root).map(read_ucsi_power_supply),
         partner: None,
         cable: None,
         raw_attributes: reader::read_all_attrs(path),
@@ -327,7 +374,7 @@ fn from_sysfs(path: &Path, name: &str, psy_root: &Path) -> Option<TypeCPort> {
         });
     }
 
-    Some(port)
+    port
 }
 
 /// The `vdo` of the first (lowest index) `<plug>.<N>` alternate mode of the
@@ -357,9 +404,13 @@ fn read_tbt3_mode_vdo(plug_dir: &Path) -> Option<u32> {
 }
 
 pub(crate) fn enumerate_in(base: &Path, psy_root: &Path) -> Vec<TypeCPort> {
-    reader::named_subdirs(base)
+    let ports: Vec<PortDir> = reader::named_subdirs(base)
+        .into_iter()
+        .filter_map(PortDir::new)
+        .collect();
+    ports
         .iter()
-        .filter_map(|(p, n)| from_sysfs(p, n, psy_root))
+        .map(|dir| from_sysfs(dir, &ports, psy_root))
         .collect()
 }
 
@@ -377,6 +428,92 @@ mod tests {
     fn ucsi_controller_none_when_missing() {
         assert!(ucsi_controller("/sys/class/typec/port0").is_none());
         assert!(ucsi_controller("USBCnope").is_none());
+    }
+
+    /// Voltage each port reads (`None` without a supply), for ports given as
+    /// (controller, port name) and supplies as (name suffix, volts). A port
+    /// is a class link to its real directory below the controller.
+    fn port_volts(ports: &[(&str, &str)], supplies: &[(&str, i64)]) -> Vec<(String, Option<i64>)> {
+        let d = reader::tempdir_lite::TmpDir::new("typec-ucsi");
+        let (class, psy) = (
+            d.path().join("class/typec"),
+            d.path().join("class/power_supply"),
+        );
+        std::fs::create_dir_all(&class).unwrap();
+        for (controller, name) in ports {
+            let real = d
+                .path()
+                .join(format!("devices/platform/{controller}/typec/{name}"));
+            std::fs::create_dir_all(&real).unwrap();
+            std::os::unix::fs::symlink(&real, class.join(name)).unwrap();
+        }
+        for (suffix, volts) in supplies {
+            let supply = psy.join(format!("{UCSI_PSY_PREFIX}{suffix}"));
+            std::fs::create_dir_all(&supply).unwrap();
+            let uv = (volts * 1_000_000).to_string();
+            std::fs::write(supply.join("voltage_now"), uv).unwrap();
+        }
+        enumerate_in(&class, &psy)
+            .into_iter()
+            .map(|p| {
+                let uv = p.power_supply.and_then(|s| s.voltage_now_uv);
+                (p.port_name, uv.map(|uv| uv / 1_000_000))
+            })
+            .collect()
+    }
+
+    fn volts(rows: &[(&str, Option<i64>)]) -> Vec<(String, Option<i64>)> {
+        rows.iter().map(|(n, v)| (n.to_string(), *v)).collect()
+    }
+
+    /// The supply is numbered within its controller, the port across all of
+    /// them.
+    #[test]
+    fn ucsi_supply_follows_the_rank_within_the_controller() {
+        let ports = [
+            ("tcpm-source", "port0"),
+            ("USBC000:00", "port1"),
+            ("USBC000:00", "port2"),
+        ];
+        assert_eq!(
+            port_volts(&ports, &[("USBC000:001", 5), ("USBC000:002", 20)]),
+            volts(&[("port0", None), ("port1", Some(5)), ("port2", Some(20))])
+        );
+        // The second supply alone is port2's, never port1's.
+        assert_eq!(
+            port_volts(&ports, &[("USBC000:002", 20)]),
+            volts(&[("port0", None), ("port1", None), ("port2", Some(20))])
+        );
+    }
+
+    #[test]
+    fn ucsi_supply_falls_back_to_the_port_number() {
+        assert_eq!(
+            port_volts(&[("USBC000:00", "port1")], &[("USBC000:002", 9)]),
+            volts(&[("port1", Some(9))])
+        );
+    }
+
+    #[test]
+    fn ucsi_supply_of_a_controller_without_an_acpi_name() {
+        assert_eq!(
+            port_volts(
+                &[("pmic_glink.ucsi.0", "port0")],
+                &[("pmic_glink.ucsi.01", 9)]
+            ),
+            volts(&[("port0", Some(9))])
+        );
+    }
+
+    #[test]
+    fn ucsi_rank_follows_the_port_number_not_the_name() {
+        assert_eq!(
+            port_volts(
+                &[("USBC000:00", "port10"), ("USBC000:00", "port9")],
+                &[("USBC000:001", 5), ("USBC000:002", 20)]
+            ),
+            volts(&[("port10", Some(20)), ("port9", Some(5))])
+        );
     }
 
     #[test]

@@ -266,7 +266,8 @@ pub fn write_typec_port_under_ucsi(
 
 /// Helper: write a UCSI source-side power-supply directory at
 /// `<root>/class/power_supply/ucsi-source-psy-<controller><port_index>/`.
-/// `port_index` is `port_number + 1` (the kernel uses 1-based naming).
+/// `port_index` is the connector number, which starts at 1 within its
+/// controller.
 pub fn write_ucsi_source_psy(
     root: &Path,
     controller: &str,

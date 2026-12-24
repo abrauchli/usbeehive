@@ -1516,9 +1516,10 @@ fn a_barrel_adapter_charging_the_battery_keeps_a_correct_ucsi_reading() {
     }
 }
 
-/// [`lenovo_ucsi_65w_pps`] plus a second UCSI port's supply online: a
-/// second USB-C charger can feed the battery too.
+/// [`lenovo_ucsi_65w_pps`] plus the controller's first port, `port0`, and its
+/// supply: a second USB-C charger can feed the battery too.
 fn write_second_usb_c_supply(root: &Path, online: &str) {
+    write_typec_port_under_ucsi(root, "USBC000:00", "port0", &[]);
     write_ucsi_source_psy(
         root,
         "USBC000:00",
@@ -1527,20 +1528,34 @@ fn write_second_usb_c_supply(root: &Path, online: &str) {
     );
 }
 
+/// The Lenovo's charging port, `port1`; `port0` comes first in the snapshot.
+fn port1_of(mgr: &DeviceManager) -> &usbeehive::summary::DeviceSummary {
+    mgr.devices()
+        .iter()
+        .find(|s| s.id() == "typec:port1")
+        .expect("port1 summary")
+}
+
+fn lenovo_port(root: &Path) -> usbeehive::summary::DeviceSummary {
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root));
+    mgr.refresh();
+    port1_of(&mgr).clone()
+}
+
 #[test]
 fn a_second_usb_c_charger_keeps_the_ucsi_reading() {
     let root = TempRoot::new("ucsi-second");
     let r = root.path();
     lenovo_ucsi_65w_pps(r);
     write_second_usb_c_supply(r, "1");
-    let s = port_summary(r);
+    let s = lenovo_port(r);
     assert_eq!(s.battery.as_ref().unwrap().charge_power_mw, Some(29_076));
     assert_eq!(active_pdo(&s), Some(0), "another feed explains the 29 W");
     assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
 
     // The same second supply offline: the Lenovo case, distrusted.
     write_second_usb_c_supply(r, "0");
-    assert_eq!(active_pdo(&port_summary(r)), None);
+    assert_eq!(active_pdo(&lenovo_port(r)), None);
 }
 
 #[test]
@@ -1551,19 +1566,23 @@ fn a_second_feed_drops_the_latch() {
     ucsi_reads_9v(r);
     let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
     mgr.refresh();
-    assert_eq!(active_pdo(port_of(&mgr)), None, "29 W latches the distrust");
+    assert_eq!(
+        active_pdo(port1_of(&mgr)),
+        None,
+        "29 W latches the distrust"
+    );
 
     // A second USB-C charger comes online: the battery is no proof now.
     write_second_usb_c_supply(r, "1");
     mgr.refresh();
-    assert_eq!(active_pdo(port_of(&mgr)), Some(1), "latch dropped");
+    assert_eq!(active_pdo(port1_of(&mgr)), Some(1), "latch dropped");
 
     // It goes away again at 9 W, which fits the 27 W contract: the
     // reading is judged on its own, and the dropped latch stays dropped.
     write_second_usb_c_supply(r, "0");
     write_bat0(r, &[("power_now", "9000000")]);
     mgr.refresh();
-    assert_eq!(active_pdo(port_of(&mgr)), Some(1));
+    assert_eq!(active_pdo(port1_of(&mgr)), Some(1));
 }
 
 #[test]
