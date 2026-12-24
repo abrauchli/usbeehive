@@ -1052,7 +1052,7 @@ section 3; enum columns point at the table in section 4.
 | `topology.tb_depth` | `u` | routers between host and this router, from the route string | 1 | Phase 5 (LINK-01) | Thunderbolt link | new | Not a Thunderbolt entry |
 | `power.requested_mw` | `u` | mW, the sink's requested operating power (UCSI RDO, never measured) | 1 | Phase 3 (WIRE-04) | existing | `power.power_in_mw` | Not sinking (always with `power.role` `source`), or no operating point (Devices5 sent `0`), or the summary distrusts the UCSI reading (`contract_trusted` false), or no PD contract (`typec.power_op_mode` `default`, `typec_1_5a` or `typec_3_0a`) (*inferred*) |
 | `power.sourcing_mw` | `u` | mW we source through the port | 1 | Phase 3 (WIRE-04) | existing | `power.power_out_mw` | Not sourcing, or UCSI does not report it (Devices5 sent `0`) |
-| `power.contract_mw` | `u` | mW the active PDO allows | 1 | Phase 3 (WIRE-04) | existing | `power.contract_mw` | No active PDO inferred (Devices5 sent `0`), or `power.role` `source` |
+| `power.contract_mw` | `u` | mW the active PDO allows | 1 | Phase 3 (WIRE-04) | existing | `power.contract_mw` | No active PDO inferred (Devices5 sent `0`), `power.role` `source`, or no PD contract (`typec.power_op_mode` `default`, `typec_1_5a` or `typec_3_0a`) |
 | `power.role` | `s` | enum 4.5 | 1 | Phase 3 (WIRE-04) | existing | `power.power_role` | USB device, hub, Thunderbolt and display entries (Devices5 sent `Unknown`) |
 | `power.source` | `s` | enum 4.14 | 1 | Phase 3 (WIRE-04) | existing | `power.source` | Config descriptor not read |
 | `power.declared_max_ma` | `u` | mA, declared `bMaxPower`, never measured | 1 | Phase 3 (WIRE-04) | existing | `usb_max_power_ma` | `bMaxPower` is zero or unread |

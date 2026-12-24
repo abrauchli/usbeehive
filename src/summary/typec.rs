@@ -414,11 +414,11 @@ impl DeviceSummary {
         //
         // `ucsi_reading_distrusted` is set when the battery proves that
         // reading wrong, or when it is an unconfirmed vSafe5V reading
-        // (below).
+        // (below). Without USB PD there is no contract, so nothing to infer.
         let mut ucsi_reading_distrusted = false;
         if let (Some(pd_port), Some(psy)) = (s.power_delivery.as_mut(), port.power_supply.as_ref())
         {
-            if psy.online {
+            if psy.online && typec_current.is_none() {
                 if let Some(uv) = psy.voltage_now_uv {
                     if uv > 0 {
                         let live_mv = (uv / 1000) as u32;
@@ -550,12 +550,19 @@ impl DeviceSummary {
                 s.status = Status::Charging;
                 // Active PDO ⇒ what the contract allows. Fall back to the
                 // advertised max for the display figure only — contract_mw
-                // stays 0 unless a contract was actually inferred.
-                let active_pdo = pd_port.source_capabilities.iter().find(|p| p.is_active);
+                // stays 0 unless a contract was actually inferred. A port
+                // without USB PD has no contract: the Type-C current level
+                // below is its only inbound figure.
+                let active_pdo = pd_port
+                    .source_capabilities
+                    .iter()
+                    .find(|p| p.is_active && typec_current.is_none());
                 let active_pdo_mw = active_pdo.map(|p| p.power_mw);
                 let active_ma = active_pdo.map(|p| p.current_ma).unwrap_or(0);
                 contract_mw = active_pdo_mw.unwrap_or(0);
-                sink_power_mw = active_pdo_mw.unwrap_or(pd_port.max_source_power_mw);
+                if typec_current.is_none() {
+                    sink_power_mw = active_pdo_mw.unwrap_or(pd_port.max_source_power_mw);
+                }
 
                 // No e-marker visible while the *selected* PDO offers more
                 // than 3A: the cable may silently pin the contract at the
@@ -597,27 +604,32 @@ impl DeviceSummary {
                         .push(("cable.no_emarker".into(), "true".into()));
                 }
             }
-            s.charging_diag = ChargingDiagnostic::evaluate(
-                pd_port,
-                s.cable.as_ref(),
-                requested_mw.unwrap_or(0),
-                requested_ma,
-            );
+            // Without a contract the verdict would quote the charger's
+            // maximum ("Charging at up to 65W") for a port that gets 7.5 W.
+            if typec_current.is_none() {
+                s.charging_diag = ChargingDiagnostic::evaluate(
+                    pd_port,
+                    s.cable.as_ref(),
+                    requested_mw.unwrap_or(0),
+                    requested_ma,
+                );
+            }
         }
 
-        // A port without USB PD sinking from an online UCSI supply: the
-        // Type-C current level is the only inbound figure (none at USB
-        // default power). The port still counts as a charger port for the
-        // battery rules.
+        // A port without USB PD that sinks, from an online UCSI supply or a
+        // partner that advertises source PDOs: the Type-C current level is
+        // the only inbound figure (none at USB default power). The port
+        // still counts as a charger port for the battery rules.
+        let sinking = !power_role_str.eq_ignore_ascii_case("source");
         if let Some(level) = typec_current {
             let online = port.power_supply.as_ref().is_some_and(|p| p.online);
-            if online && !power_role_str.eq_ignore_ascii_case("source") && sink_power_mw == 0 {
+            if sinking && (online || s.status == Status::Charging) {
                 sink_power_mw = level.power_mw().unwrap_or(0);
                 s.status = Status::Charging;
             }
         }
 
-        if power_role_str.eq_ignore_ascii_case("source") && sink_power_mw == 0 {
+        if !sinking && sink_power_mw == 0 {
             // We're the source: power flows out. UCSI seldom reports the
             // outbound direction, so this is usually 0 and the role flag carries.
             source_power_mw = requested_mw.unwrap_or(0);
@@ -638,10 +650,13 @@ impl DeviceSummary {
         // `Charging` whenever the partner publishes source capabilities, and
         // a dual-role partner (a phone, a power bank) does that while this
         // laptop powers it: neither its PDOs nor the battery may then give a
-        // verdict about a charger.
-        let sinking = !power_role_str.eq_ignore_ascii_case("source");
+        // verdict about a charger. Without a contract the PDOs stay out
+        // as well, and the battery rules decide alone.
         let charging = ChargingDiagnostic::evaluate_with_battery(&ChargingInputs {
-            pd_port: s.power_delivery.as_ref().filter(|_| sinking),
+            pd_port: s
+                .power_delivery
+                .as_ref()
+                .filter(|_| sinking && typec_current.is_none()),
             cable: s.cable.as_ref(),
             requested_mw: requested_mw.unwrap_or(0),
             requested_ma,
@@ -714,13 +729,18 @@ pub(crate) fn ucsi_contract_trust(s: &DeviceSummary) -> Option<bool> {
 /// the summary carries no active PDO, because the battery charged faster
 /// than that PDO can supply, or because it is an unconfirmed vSafe5V
 /// reading (5 V while the charger offers 9 V or more to a battery-powered
-/// sink). `None` for any other summary.
+/// sink). `None` for any other summary, and for a port without USB PD
+/// ([`TypeCPort::typec_current`]): its 5 V is no contract, so it must not be
+/// latched against a later real one.
 ///
 /// The latch feed only: the manager feeds these back through
 /// [`BuildContext::ucsi_distrusted`] on its next refresh. Publishing
 /// decisions go through [`ucsi_contract_trust`].
 pub(crate) fn distrusted_ucsi_reading(s: &DeviceSummary) -> Option<(i32, u32)> {
     let port = s.typec_port.as_ref()?;
+    if port.typec_current().is_some() {
+        return None;
+    }
     let psy = port.power_supply.as_ref().filter(|p| p.online)?;
     let uv = psy.voltage_now_uv.filter(|&uv| uv > 0)?;
     let pd = s.power_delivery.as_ref()?;
@@ -803,6 +823,51 @@ mod tests {
         assert!(s.properties.iter().any(|(k, _)| k == "pd_contract"));
         assert_eq!(s.power.power_in_mw, 500);
         assert_eq!(ucsi_contract_trust(&s), Some(true));
+    }
+
+    /// A 65 W charger whose PD node is linked while the port still runs on
+    /// the Type-C current level: 5 V there is no contract, so it is never
+    /// latched as a distrusted one.
+    #[test]
+    fn a_reading_without_a_contract_is_never_latched() {
+        use crate::typec::TypeCPartner;
+        let fixed = |index: u32, mv: u32, ma: u32| PowerDataObject {
+            r#type: PdoType::FixedSupply,
+            voltage_mv: mv,
+            current_ma: ma,
+            power_mw: mv * ma / 1000,
+            index,
+            ..Default::default()
+        };
+        let pd = PowerDeliveryPort {
+            source_capabilities: vec![fixed(1, 5_000, 3_000), fixed(2, 20_000, 3_250)],
+            max_source_power_mw: 65_000,
+            ..Default::default()
+        };
+        let battery = crate::battery::BatteryState::default();
+        let ctx = BuildContext::default().with_battery(Some(&battery));
+        let summary = |mode: &str| {
+            let port = TypeCPort {
+                port_number: 1,
+                power_role: "source [sink]".into(),
+                power_op_mode: mode.into(),
+                partner: Some(TypeCPartner::default()),
+                power_supply: Some(TypeCPowerSupply {
+                    online: true,
+                    voltage_now_uv: Some(5_000_000),
+                    current_now_ua: Some(3_000_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            DeviceSummary::from_typec_port_in(&port, Some(pd.clone()), None, None, &ctx)
+        };
+        let s = summary("1.5A");
+        assert_eq!(s.power.power_in_mw, 7_500);
+        assert_eq!(distrusted_ucsi_reading(&s), None);
+        // Under PD the same reading is the unconfirmed vSafe5V contract.
+        let s = summary("usb_power_delivery");
+        assert_eq!(distrusted_ucsi_reading(&s), Some((1, 5_000)));
     }
 
     #[test]

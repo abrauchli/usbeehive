@@ -1231,6 +1231,62 @@ fn a_typec_1_5a_or_3_0a_port_reports_its_current_level() {
     }
 }
 
+/// The 65 W Lenovo charger before PD negotiation, or after it failed: the
+/// partner's PD node is linked, but the port runs in `mode`, so its 5 V
+/// UCSI reading is no contract.
+fn lenovo_65w_without_a_contract(root: &Path, mode: &str) {
+    lenovo_ucsi_65w_pps_charger(root);
+    write_attr(
+        &root.join("class/typec/port1"),
+        "power_operation_mode",
+        mode,
+    );
+}
+
+#[test]
+fn a_pd_charger_without_a_contract_reports_the_typec_current_level() {
+    for battery in [false, true] {
+        for (mode, mw) in [("default", 0), ("1.5A", 7_500), ("3.0A", 15_000)] {
+            let root = TempRoot::new("lenovo-no-contract");
+            let r = root.path();
+            lenovo_65w_without_a_contract(r, mode);
+            if battery {
+                write_bat0(r, &[("status", "Charging"), ("power_now", "5000000")]);
+            }
+            let s = port_summary(r);
+            let case = format!("{mode}, battery {battery}");
+            assert_eq!(s.status, Status::Charging, "{case}");
+            assert_eq!(s.power.power_role, PowerRole::Sink, "{case}");
+            assert_eq!(s.power.power_in_mw, mw, "{case}");
+            assert_eq!(s.power.contract_mw, 0, "{case}");
+            assert_eq!(active_pdo(&s), None, "{case}");
+            assert!(s.charging_diag.is_none(), "{case}");
+            let texts = charging_texts(&s);
+            assert!(!texts.contains("65W"), "{case}: {texts}");
+            // The charger's own claims stay.
+            assert!(s
+                .properties
+                .iter()
+                .any(|(k, v)| k == "charger_max" && v == "65W"));
+        }
+    }
+}
+
+#[test]
+fn a_battery_rule_still_speaks_for_a_pd_charger_without_a_contract() {
+    let root = TempRoot::new("lenovo-no-contract-limit");
+    let r = root.path();
+    lenovo_ucsi_65w_pps_not_charging(r);
+    write_attr(&r.join("class/typec/port1"), "power_operation_mode", "1.5A");
+    assert_eq!(
+        charging_of(r),
+        (
+            Bottleneck::ChargeLimitReached,
+            "charge_limit_reached".into()
+        )
+    );
+}
+
 #[test]
 fn lenovo_battery_charging_below_the_contract_keeps_the_27w_inference() {
     // 9 W into the battery fits a 27 W contract: nothing is impossible.

@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   too, where it read `dual_role`. Devices5 keeps its values. The library has
   `DeviceSummary::is_sourcing`, `live_status`, `live_power` and
   `charging_verdict`.
+- **A USB PD charger without a contract no longer reads as 65 W.** While a
+  port still runs on the Type-C current level (`power_operation_mode`
+  `default`, `1.5A` or `3.0A`), its 5 V supply was taken for a contract, or
+  the charger's maximum for the charging power. It now reports that level,
+  7.5 W at 1.5 A, with no contract, no active profile and no "Charging at up
+  to 65W". This corrects Devices5 too: `power_in_mw`, `contract_mw`, the
+  active profile index and `charging_diag`, and on a port that powers its
+  partner the status and role.
 - **usbeehived starts again at every graphical login.** The user unit was
   only wanted by `default.target`. A GNOME logout stops the daemon (it
   exits cleanly, so `Restart=on-failure` leaves it down), and the systemd
