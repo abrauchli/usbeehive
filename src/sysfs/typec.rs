@@ -232,6 +232,27 @@ fn partner_usb_names(partner_path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The alternate-mode directories `<owner>.<index>` below a partner or cable
+/// plug directory `owner_dir`, in index order (by name, `.10` would come
+/// before `.2`).
+fn altmode_dirs(owner_dir: &Path) -> Vec<PathBuf> {
+    let Some(owner) = owner_dir.file_name().and_then(|n| n.to_str()) else {
+        return Vec::new();
+    };
+    let mut indexed: Vec<(u64, PathBuf)> = reader::named_subdirs(owner_dir)
+        .into_iter()
+        .filter_map(|(path, name)| {
+            let index = name.strip_prefix(owner)?.strip_prefix('.')?;
+            if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some((index.parse().unwrap_or(u64::MAX), path))
+        })
+        .collect();
+    indexed.sort_by_key(|(i, _)| *i);
+    indexed.into_iter().map(|(_, path)| path).collect()
+}
+
 /// Enumerate the alternate modes of a partner (or cable plug) directory.
 ///
 /// Alternate modes are child devices of the partner, not members of the
@@ -246,21 +267,8 @@ fn partner_usb_names(partner_path: &Path) -> Vec<String> {
 /// Entries are returned in index order. Returns an empty vec when the
 /// directory is unreadable or carries no altmodes.
 fn read_altmodes(owner_dir: &Path) -> Vec<TypeCAltMode> {
-    let Some(prefix) = owner_dir.file_name().and_then(|n| n.to_str()) else {
-        return Vec::new();
-    };
-    let needle = format!("{prefix}.");
-    let mut indexed: Vec<(u64, TypeCAltMode)> = Vec::new();
-    for sub in reader::subdirs(owner_dir) {
-        let Some(name) = sub.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let Some(tail) = name.strip_prefix(&needle) else {
-            continue;
-        };
-        if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
+    let mut modes = Vec::new();
+    for sub in altmode_dirs(owner_dir) {
         let Some(svid) = reader::read_hex(sub.join("svid")) else {
             continue;
         };
@@ -278,11 +286,9 @@ fn read_altmodes(owner_dir: &Path) -> Vec<TypeCAltMode> {
         if svid == 0xFF01 {
             read_displayport_group(&sub.join("displayport"), &mut altmode);
         }
-        indexed.push((tail.parse().unwrap_or(u64::MAX), altmode));
+        modes.push(altmode);
     }
-    // `subdirs` sorts by name, which puts `.10` before `.2`.
-    indexed.sort_by_key(|(i, _)| *i);
-    indexed.into_iter().map(|(_, a)| a).collect()
+    modes
 }
 
 /// Fill the DisplayPort facts of a `0xFF01` altmode from its `displayport/`
@@ -353,20 +359,7 @@ fn from_sysfs(dir: &PortDir, ports: &[PortDir], psy_root: &Path) -> TypeCPort {
 /// cable plug `plug_dir` whose `svid` is the Thunderbolt 3 SVID `8087`.
 /// `None` when the plug, the mode or a readable `vdo` is missing.
 fn read_tbt3_mode_vdo(plug_dir: &Path) -> Option<u32> {
-    let prefix = plug_dir.file_name()?.to_str()?;
-    let needle = format!("{prefix}.");
-    let mut modes: Vec<(u64, PathBuf)> = reader::subdirs(plug_dir)
-        .into_iter()
-        .filter_map(|sub| {
-            let tail = sub.file_name()?.to_str()?.strip_prefix(&needle)?;
-            if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            Some((tail.parse().unwrap_or(u64::MAX), sub))
-        })
-        .collect();
-    modes.sort_by_key(|(i, _)| *i);
-    modes.into_iter().find_map(|(_, sub)| {
+    altmode_dirs(plug_dir).into_iter().find_map(|sub| {
         let svid = reader::read_hex(sub.join("svid"))?;
         if (svid & 0xFFFF) as u16 != crate::pd::TBT3_SVID {
             return None;
