@@ -191,6 +191,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neighbor's voltage. A port now takes the supply of its rank within its
   controller. Controllers without an ACPI name (`pmic_glink`, I2C) are matched
   too, which no machine at hand could confirm.
+- **Sink power profiles carry their current and power.** The kernel names them
+  `operational_current` and `operational_power`, which were not read, so what
+  a partner asks for as a sink read 0 A and 0 W. This changes
+  `PowerDeliveryPort::sink_capabilities` in the library and in both
+  interfaces' `SnapshotJson`; the CLI does not show sink profiles.
 
 ### Added
 

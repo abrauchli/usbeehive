@@ -40,14 +40,16 @@ fn read_pdo_int(path: PathBuf) -> Option<i64> {
 
 /// Parse one `*-capabilities` directory into its PDOs, in index order.
 ///
-/// A PDO without a `maximum_power` file is rated from voltage × current.
+/// A source PDO states its `maximum_current` or `maximum_power`, a sink PDO
+/// the `operational_current` or `operational_power` it asks for; the maximum
+/// wins when both exist. A PDO without a power file is rated from voltage × current.
 /// A fixed supply uses its one voltage; a PPS, variable or battery APDO
 /// uses its **maximum** voltage, since the source offers its maximum
 /// current across the whole range (a 3.3-21 V × 3.25 A APDO is 68 W, not
 /// the 11 W its minimum voltage gives). An APDO whose `pps_power_limited`
 /// reads `1` cannot exceed the source's power rating, so its computed
 /// figure is capped at the highest fixed-PDO power in the same set. An
-/// explicit `maximum_power` is never changed.
+/// explicit power is never changed.
 fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
     if !reader::path_exists(caps_path) {
         return Vec::new();
@@ -62,8 +64,8 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
             .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
     });
     entries.sort();
-    // Each PDO with a flag: `true` when its power was computed (no
-    // `maximum_power`) and `pps_power_limited` is set, so the cap applies.
+    // Each PDO with a flag: `true` when its power was computed (no power
+    // file) and `pps_power_limited` is set, so the cap applies.
     let parsed: Vec<(PowerDataObject, bool)> = entries
         .into_iter()
         .map(|p| {
@@ -97,10 +99,13 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
 
             let current_ma = read_pdo_int(p.join("maximum_current"))
                 .or_else(|| read_pdo_int(p.join("current")))
+                .or_else(|| read_pdo_int(p.join("operational_current")))
                 .map(|v| v as u32)
                 .unwrap_or(0);
 
-            let explicit_power = read_pdo_int(p.join("maximum_power")).map(|v| v as u32);
+            let explicit_power = read_pdo_int(p.join("maximum_power"))
+                .or_else(|| read_pdo_int(p.join("operational_power")))
+                .map(|v| v as u32);
             // Range APDOs offer their maximum current up to the maximum
             // voltage; `voltage_mv` stays the minimum, which range
             // matching in `infer_active_source_pdo` relies on. Only the
@@ -331,6 +336,56 @@ mod tests {
         }
         d.pdo("6:programmable_supply", &pps);
         d
+    }
+
+    /// Sink PDOs carry what the sink asks for in `operational_current` and
+    /// `operational_power`, and no `type` file.
+    #[test]
+    fn sink_pdos_carry_their_operational_values() {
+        let d = PdDir::new("sink");
+        d.pdo(
+            "1:fixed_supply",
+            &[("voltage", "5000mV"), ("operational_current", "3000mA")],
+        )
+        .pdo(
+            "2:variable_supply",
+            &[
+                ("minimum_voltage", "5000mV"),
+                ("maximum_voltage", "20000mV"),
+                ("operational_current", "2000mA"),
+            ],
+        )
+        .pdo(
+            "3:battery",
+            &[
+                ("minimum_voltage", "5000mV"),
+                ("maximum_voltage", "20000mV"),
+                ("operational_power", "45000mW"),
+            ],
+        )
+        .pdo(
+            "4:fixed_supply",
+            &[
+                ("voltage", "9000mV"),
+                ("maximum_current", "3000mA"),
+                ("operational_current", "1000mA"),
+            ],
+        );
+        let sink = d.0.join("sink-capabilities");
+        std::fs::rename(d.caps(), &sink).unwrap();
+        let figures: Vec<(u32, u32)> = parse_pdos(&sink)
+            .iter()
+            .map(|p| (p.current_ma, p.power_mw))
+            .collect();
+        assert_eq!(
+            figures,
+            [
+                (3_000, 15_000),
+                (2_000, 40_000),
+                (0, 45_000),
+                (3_000, 27_000)
+            ]
+        );
     }
 
     #[test]

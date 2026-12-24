@@ -67,9 +67,11 @@ pub struct PowerDataObject {
     /// Maximum voltage in **mV**, only meaningful for PPS / variable / battery
     /// supplies.
     pub max_voltage_mv: u32,
-    /// Maximum current in **mA**.
+    /// Maximum current in **mA**; for a sink PDO the operational current it
+    /// asks for.
     pub current_ma: u32,
-    /// Maximum power in **mW** (`voltage × current` if not provided).
+    /// Maximum power in **mW** (`voltage × current` if not provided); for a
+    /// sink PDO the operational power it asks for.
     pub power_mw: u32,
     /// `true` if this PDO is the currently negotiated contract.
     pub is_active: bool,
