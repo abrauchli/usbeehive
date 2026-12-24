@@ -496,13 +496,16 @@ fn print_text_iter<W: Write>(
                     } else {
                         String::new()
                     };
+                    // A battery supply declares its power, not a current.
+                    let current = match pdo.current_ma {
+                        0 => String::new(),
+                        _ => format!(" @ {}", pdo.current_label()),
+                    };
                     writeln!(
                         w,
-                        "    {} @ {} — {}{}",
+                        "    {}{current} — {}{marker}",
                         pdo.voltage_label(),
-                        pdo.current_label(),
-                        pdo.power_label(),
-                        marker
+                        pdo.power_label()
                     )?;
                 }
             }
@@ -1987,14 +1990,31 @@ mod tests {
             ..Default::default()
         };
         let pd = PowerDeliveryPort {
-            source_capabilities: vec![PowerDataObject {
-                r#type: PdoType::FixedSupply,
-                voltage_mv: 20_000,
-                current_ma: 5_000,
-                power_mw: 100_000,
-                is_active: true,
-                ..Default::default()
-            }],
+            source_capabilities: vec![
+                PowerDataObject {
+                    r#type: PdoType::FixedSupply,
+                    voltage_mv: 20_000,
+                    current_ma: 5_000,
+                    power_mw: 100_000,
+                    is_active: true,
+                    ..Default::default()
+                },
+                PowerDataObject {
+                    r#type: PdoType::VariableSupply,
+                    voltage_mv: 5_000,
+                    max_voltage_mv: 20_000,
+                    current_ma: 3_000,
+                    power_mw: 60_000,
+                    ..Default::default()
+                },
+                PowerDataObject {
+                    r#type: PdoType::Battery,
+                    voltage_mv: 5_000,
+                    max_voltage_mv: 20_000,
+                    power_mw: 45_000,
+                    ..Default::default()
+                },
+            ],
             max_source_power_mw: 100_000,
             ..Default::default()
         };
@@ -2005,6 +2025,8 @@ mod tests {
         assert!(out.contains("Charger profiles:"));
         assert!(out.contains("20.0V @ 5.00A"));
         assert!(out.contains("◀ active"));
+        assert!(out.contains("    5.0-20.0V @ 3.00A — 60W\n"), "{out}");
+        assert!(out.contains("    5.0-20.0V — 45W\n"), "{out}");
     }
 
     // --- FIX-09: terminal escaping ---------------------------------------

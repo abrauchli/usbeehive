@@ -340,11 +340,15 @@ fn write_profiles(md: &mut String, dev: &DeviceSummary) {
     md.push_str("\nCharger profiles:\n\n");
     for pdo in &pd.source_capabilities {
         let active = if pdo.is_active { " (active)" } else { "" };
+        // A battery supply declares its power, not a current.
+        let current = match pdo.current_ma {
+            0 => String::new(),
+            _ => format!(" at {}", pdo.current_label()),
+        };
         let _ = writeln!(
             md,
-            "- {} at {} = {}{active}",
+            "- {}{current} = {}{active}",
             pdo.voltage_label(),
-            pdo.current_label(),
             pdo.power_label()
         );
     }
@@ -448,6 +452,31 @@ mod tests {
     use crate::cable::CableInfo;
     use crate::typec::{TypeCCable, TypeCIdentity, TypeCPartner, TypeCPort};
     use crate::usb::UsbDevice;
+
+    #[test]
+    fn profiles_show_the_voltage_range_and_no_undeclared_current() {
+        use crate::power::{PdoType, PowerDataObject, PowerDeliveryPort};
+        let pdo = |r#type, current_ma, power_mw| PowerDataObject {
+            r#type,
+            voltage_mv: 5_000,
+            max_voltage_mv: 20_000,
+            current_ma,
+            power_mw,
+            ..Default::default()
+        };
+        let mut dev = emarked_port(0);
+        dev.power_delivery = Some(PowerDeliveryPort {
+            source_capabilities: vec![
+                pdo(PdoType::VariableSupply, 3_000, 60_000),
+                pdo(PdoType::Battery, 0, 45_000),
+            ],
+            ..Default::default()
+        });
+        let mut md = String::new();
+        write_profiles(&mut md, &dev);
+        assert!(md.contains("- 5.0-20.0V at 3.00A = 60W\n"), "{md}");
+        assert!(md.contains("- 5.0-20.0V = 45W\n"), "{md}");
+    }
 
     /// Decode a percent-encoded value (test helper).
     fn percent_decode(s: &str) -> String {

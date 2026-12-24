@@ -82,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   partner with UFP product type 3 now reads "Power Sink Device" in the CLI,
   the report and the subtitle that both D-Bus interfaces publish as display
   text. The Devices6 `partner_ufp_type` tokens are unchanged.
+- **Variable and battery charger profiles show their voltage range**, such as
+  `5.0-20.0V`, instead of only the minimum, and a battery profile no longer
+  shows `0.00A`.
 
 ### Added
 

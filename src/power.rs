@@ -51,9 +51,10 @@ pub(crate) fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
 pub struct PowerDataObject {
     /// Type discriminator parsed from the `type` sysfs file.
     pub r#type: PdoType,
-    /// Voltage in **mV** (or minimum voltage for PPS / variable).
+    /// Voltage in **mV** (or minimum voltage for PPS / variable / battery).
     pub voltage_mv: u32,
-    /// Maximum voltage in **mV**, only meaningful for PPS / variable supplies.
+    /// Maximum voltage in **mV**, only meaningful for PPS / variable / battery
+    /// supplies.
     pub max_voltage_mv: u32,
     /// Maximum current in **mA**.
     pub current_ma: u32,
@@ -66,9 +67,10 @@ pub struct PowerDataObject {
 }
 
 impl PowerDataObject {
-    /// Voltage label, with a `"3.3-21.0V"`-style range for PPS.
+    /// Voltage label, with a `"3.3-21.0V"`-style range for a supply whose
+    /// maximum is above its minimum (PPS, variable, battery).
     pub fn voltage_label(&self) -> String {
-        if matches!(self.r#type, PdoType::Pps) && self.max_voltage_mv > 0 {
+        if self.max_voltage_mv > self.voltage_mv {
             format!(
                 "{:.1}-{:.1}V",
                 self.voltage_mv as f64 / 1000.0,
@@ -249,6 +251,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(pdo.voltage_label(), "9.0V");
+    }
+
+    #[test]
+    fn voltage_label_is_a_range_only_above_the_minimum() {
+        for r#type in [PdoType::VariableSupply, PdoType::Battery, PdoType::Pps] {
+            let mut pdo = PowerDataObject {
+                r#type,
+                voltage_mv: 5_000,
+                max_voltage_mv: 20_000,
+                ..Default::default()
+            };
+            assert_eq!(pdo.voltage_label(), "5.0-20.0V", "{type:?}");
+            pdo.max_voltage_mv = 5_000;
+            assert_eq!(pdo.voltage_label(), "5.0V", "{type:?}");
+        }
     }
 
     #[test]
