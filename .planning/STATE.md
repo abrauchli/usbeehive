@@ -216,6 +216,8 @@ Recent decisions affecting current work:
 | 261223-lil | Fix the 16 verified review findings in src CLI output, fingerprints and docs (review list 02) | 2026-12-23 | 41e3851 | .planning/quick/261223-lil-fix-the-16-verified-review-findings-in-src-cli-output-finger |
 | 261223-lim | Fix the 15 verified review findings in src daemon, install, report and D-Bus docs (review list 03) | 2026-12-23 | b3df099 | .planning/quick/261223-lim-fix-the-15-verified-review-findings-in-src-daemon-install-re |
 | 261223-lin | Fix the 13 verified review findings in src summary, classification and capture (review list 04) | 2026-12-24 | e20cf9b | .planning/quick/261223-lin-fix-the-13-verified-review-findings-in-src-summary-classific |
+| 261223-lio | Fix the 15 verified review findings in src/sysfs and snapshot diffing (review list 05) | 2026-12-24 | 3b732eb | .planning/quick/261223-lio-fix-the-15-verified-review-findings-in-src-sysfs-and-snapsho |
+| 261223-lip | Fix the 1 verified review finding in tests fixture setup (review list 06) | 2026-12-24 | 1b960ad | .planning/quick/261223-lip-fix-the-1-verified-review-finding-in-tests-fixture-setup-rev |
 
 ## Deferred Items
 

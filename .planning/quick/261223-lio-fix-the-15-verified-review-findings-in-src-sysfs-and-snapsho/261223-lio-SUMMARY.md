@@ -1,7 +1,7 @@
 ---
 phase: quick-261223-lio
 plan: 01
-status: partial
+status: complete
 subsystem: sysfs
 tags: [sysfs, typec, usb, power, snapshot-diff]
 requirements: [QUICK-261223-lio]
@@ -23,27 +23,12 @@ commits: 11
 # Quick 261223-lio: sysfs readers, Type-C joins and snapshot diff
 
 All code changes of the three tasks are committed. The final verification run of
-Task 3 was stopped in the queue, before it started, because of a machine shutdown.
+Task 3 ran at the paused tree (`3b732eb` code) after the restart and passed:
+`--lib` (823), `golden` (76), `typec_pd_scenarios` (9); with only `dbus` `--lib`
+(956), `dbus_v6_interface` (48) and `live_events` (17); `cargo fmt --all --check`,
+clippy over all targets and features, and rustdoc over all features.
 
-## Missing
-
-Run at `3b732eb` (the Task 3 verify command):
-
-- `cargo test --lib --test typec_pd_scenarios --test golden`
-- `cargo test --no-default-features --features dbus --lib --test live_events --test dbus_v6_interface`
-- `cargo fmt --all --check`
-- `cargo clippy --all-targets --all-features -- -D warnings`
-- `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features` (not run at all in this item)
-
-What did run on the last code change: `--lib` (823), `golden` (76), and with only
-`dbus` `--lib` (956), `dbus_v6_interface` (48) and `live_events` (17), all passed.
-After that run only a comment in `src/sysfs/manager.rs` was rewrapped.
-`typec_pd_scenarios` (9) last passed at `e1bc21b`. Clippy over all features was
-last clean on the tree of `55c3049`, so the four code commits after it have not
-been linted.
-
-The release gate and `scripts/dbus-smoke.sh` were not run either; the gate is
-planned once, after the batch.
+The release gate and `scripts/dbus-smoke.sh` run once, after the batch.
 
 ## Commits
 

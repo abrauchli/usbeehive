@@ -4,7 +4,7 @@
   "created_at": "2026-12-23T20:29:27.557Z",
   "options": {},
   "base_revision": "b567aae38893d0268edd4bdcae72028038262645",
-  "head_revision": "e20cf9baeb05079d937fb5e17e57452e14915cf7",
+  "head_revision": "466a10335f0d14f6da83841b5846145f8a46da7f",
   "items": [
     {
       "quick_id": "261223-lik",
@@ -199,7 +199,7 @@
       "quick_id": "261223-lio",
       "client_id": null,
       "description": "Fix the 15 verified review findings in src/sysfs and snapshot diffing (review list 05)",
-      "status": "pending",
+      "status": "complete",
       "depends_on": [
         "261223-lin"
       ],
@@ -241,7 +241,7 @@
       "dispatched_branch": null,
       "dispatched_base": null,
       "wave": 4,
-      "commit": null,
+      "commit": "3b732eb",
       "failure_reason": null,
       "planned": true,
       "merged": false,
@@ -252,7 +252,7 @@
       "quick_id": "261223-lip",
       "client_id": null,
       "description": "Fix the 1 verified review finding in tests fixture setup (review list 06)",
-      "status": "pending",
+      "status": "complete",
       "depends_on": [
         "261223-lik",
         "261223-lil",
@@ -274,7 +274,7 @@
       "dispatched_branch": null,
       "dispatched_base": null,
       "wave": 5,
-      "commit": null,
+      "commit": "1b960ad",
       "failure_reason": null,
       "planned": true,
       "merged": false,
