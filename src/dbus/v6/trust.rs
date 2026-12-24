@@ -5,12 +5,13 @@
 //! The section exists whenever a cable is attached. With no identity VDOs
 //! read the state is `not_read` and `flags` is absent: no flag is possible
 //! then (LINK-04), so "not read" is never shown as "clean". With VDOs read
-//! and nothing to flag, `flags` is an empty list. Every token comes from an
-//! explicit `match` (tables 4.29-4.32).
+//! and nothing to flag, `flags` is an empty list. Every token comes from the
+//! explicit matches in [`crate::trust`] (`wire_token`, tables 4.29-4.32),
+//! which the CLI JSON uses too.
 
 use super::{dict_list, put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
-use crate::trust::{FlagCode, FlagKind, FlagSeverity, TrustReport, TrustState};
+use crate::trust::{TrustReport, TrustState};
 
 /// Build the `trust` section of `s`: Type-C port entries with a cable.
 pub(super) fn trust(
@@ -19,16 +20,16 @@ pub(super) fn trust(
 ) -> Option<(&'static str, SectionMap)> {
     let r: &TrustReport = s.trust.as_ref()?;
     let mut map = SectionMap::new();
-    put(&mut map, "state", state_token(r.state));
+    put(&mut map, "state", r.state.wire_token());
     if r.state != TrustState::NotRead {
         let list = r
             .flags
             .iter()
             .map(|f| {
                 let mut m = SectionMap::new();
-                put(&mut m, "code", code_token(f.code));
-                put(&mut m, "severity", severity_token(f.severity));
-                put(&mut m, "kind", kind_token(f.kind));
+                put(&mut m, "code", f.code.wire_token());
+                put(&mut m, "severity", f.severity.wire_token());
+                put(&mut m, "kind", f.kind.wire_token());
                 m
             })
             .collect();
@@ -37,52 +38,11 @@ pub(super) fn trust(
     Some(("trust", map))
 }
 
-/// Spec table 4.29.
-fn state_token(s: TrustState) -> &'static str {
-    match s {
-        TrustState::Proven => "proven",
-        TrustState::Clean => "clean",
-        TrustState::Noted => "noted",
-        TrustState::Warned => "warned",
-        TrustState::NotRead => "not_read",
-    }
-}
-
-/// Spec table 4.30.
-fn code_token(c: FlagCode) -> &'static str {
-    match c {
-        FlagCode::ZeroVid => "zero_vid",
-        FlagCode::VidUnknown => "vid_unknown",
-        FlagCode::ReservedBits => "reserved_bits",
-        FlagCode::InvalidVdoVersion => "invalid_vdo_version",
-        FlagCode::InvalidTermination => "invalid_termination",
-        FlagCode::EprWith20vMax => "epr_with_20v_max",
-        FlagCode::ReservedLatency => "reserved_latency",
-        FlagCode::ReservedSpeed => "reserved_speed",
-        FlagCode::ReservedCurrent => "reserved_current",
-    }
-}
-
-/// Spec table 4.31.
-fn severity_token(s: FlagSeverity) -> &'static str {
-    match s {
-        FlagSeverity::Note => "note",
-        FlagSeverity::Warning => "warning",
-    }
-}
-
-/// Spec table 4.32.
-fn kind_token(k: FlagKind) -> &'static str {
-    match k {
-        FlagKind::Trust => "trust",
-        FlagKind::Decode => "decode",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cable::CableInfo;
+    use crate::trust::{FlagCode, FlagKind, FlagSeverity};
     use crate::typec::{TypeCCable, TypeCIdentity, TypeCPort};
     use std::collections::HashMap;
     use zbus::OwnedVariant;
@@ -194,30 +154,32 @@ mod tests {
     }
 
     #[test]
-    fn tokens_follow_tables_4_29_to_4_32_and_the_grader() {
-        for st in [
-            TrustState::Proven,
-            TrustState::Clean,
-            TrustState::Noted,
-            TrustState::Warned,
-            TrustState::NotRead,
+    fn tokens_follow_tables_4_29_to_4_32() {
+        for (state, token) in [
+            (TrustState::Proven, "proven"),
+            (TrustState::Clean, "clean"),
+            (TrustState::Noted, "noted"),
+            (TrustState::Warned, "warned"),
+            (TrustState::NotRead, "not_read"),
         ] {
-            assert_eq!(state_token(st), st.wire_token());
+            assert_eq!(state.wire_token(), token);
         }
-        for c in [
-            FlagCode::ZeroVid,
-            FlagCode::VidUnknown,
-            FlagCode::ReservedBits,
-            FlagCode::InvalidVdoVersion,
-            FlagCode::InvalidTermination,
-            FlagCode::EprWith20vMax,
-            FlagCode::ReservedLatency,
-            FlagCode::ReservedSpeed,
-            FlagCode::ReservedCurrent,
+        for (code, token) in [
+            (FlagCode::ZeroVid, "zero_vid"),
+            (FlagCode::VidUnknown, "vid_unknown"),
+            (FlagCode::ReservedBits, "reserved_bits"),
+            (FlagCode::InvalidVdoVersion, "invalid_vdo_version"),
+            (FlagCode::InvalidTermination, "invalid_termination"),
+            (FlagCode::EprWith20vMax, "epr_with_20v_max"),
+            (FlagCode::ReservedLatency, "reserved_latency"),
+            (FlagCode::ReservedSpeed, "reserved_speed"),
+            (FlagCode::ReservedCurrent, "reserved_current"),
         ] {
-            assert_eq!(code_token(c), c.wire_token());
+            assert_eq!(code.wire_token(), token);
         }
-        assert_eq!(severity_token(FlagSeverity::Note), "note");
-        assert_eq!(kind_token(FlagKind::Decode), "decode");
+        assert_eq!(FlagSeverity::Note.wire_token(), "note");
+        assert_eq!(FlagSeverity::Warning.wire_token(), "warning");
+        assert_eq!(FlagKind::Trust.wire_token(), "trust");
+        assert_eq!(FlagKind::Decode.wire_token(), "decode");
     }
 }
