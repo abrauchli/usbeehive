@@ -173,6 +173,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from 0 to 2, `link.speed_mbps` on Devices6 from absent to 2 (these fields
   hold whole Mbps), and `transport.usb2` appears. Such a device on a USB-C
   port is named as its own limit (`device_limit`); no cable is blamed.
+- **A crafted capture can no longer hang `--sysfs-root`.** An attribute of the
+  tree that linked to `/dev/zero` was read until memory ran out, and one that
+  linked to a named pipe blocked. Only regular files of up to 64 KiB count as
+  attributes now; anything else reads as missing.
 
 ### Added
 

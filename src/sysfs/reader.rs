@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::error::{Error, Result};
@@ -110,10 +111,38 @@ impl Sysfs {
     }
 }
 
-/// Read a sysfs attribute as a trimmed string. Returns `None` if the file
-/// is missing, unreadable, or empty.
+/// Upper bound on one attribute read by [`read_attr`] or [`read_bytes`].
+///
+/// A text attribute is at most one page, and `bos_descriptors` is a
+/// `wTotalLength`-bounded blob of a few hundred bytes; 64 KiB is generous
+/// headroom that still refuses to slurp anything else into memory.
+const MAX_ATTR_BYTES: u64 = 64 * 1024;
+
+/// The content of a regular file of at most [`MAX_ATTR_BYTES`], else `None`.
+///
+/// A replayed capture may come from someone else, and its links can point
+/// anywhere: at `/dev/zero`, which never ends, or at a FIFO, which blocks.
+/// The file type is checked before the open, because opening a FIFO blocks
+/// already. The length is checked on what was read, because many sysfs files
+/// report 0 or 4096 bytes whatever they hold.
+fn read_capped(path: &Path) -> Option<Vec<u8>> {
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_ATTR_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_ATTR_BYTES).then_some(bytes)
+}
+
+/// Read a sysfs attribute as a trimmed string. Returns `None` if it is
+/// missing, unreadable, empty, not UTF-8, not a regular file, or larger than
+/// 64 KiB.
 pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = String::from_utf8(read_capped(path.as_ref())?).ok()?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         None
@@ -137,34 +166,14 @@ pub fn read_hex(path: impl AsRef<Path>) -> Option<u32> {
     u32::from_str_radix(stripped, 16).ok()
 }
 
-/// Upper bound on a binary sysfs attribute read by [`read_bytes`].
-///
-/// `bos_descriptors` is a `wTotalLength`-bounded blob, so a few hundred bytes
-/// at most; 64 KiB is generous headroom that still refuses to slurp a
-/// pathological pseudo-file into memory.
-const MAX_BINARY_ATTR_BYTES: u64 = 64 * 1024;
-
 /// Read a **binary** sysfs attribute (e.g. `bos_descriptors`) as raw bytes.
 ///
-/// Returns `None` when the file is missing, unreadable, empty, or larger than
-/// the internal 64 KiB cap. Same convention as [`read_attr`]: absence is
+/// Returns `None` when it is missing, unreadable, empty, not a regular file,
+/// or larger than 64 KiB. Same convention as [`read_attr`]: absence is
 /// normal, not an error — see [`super::error::Error`], which is reserved for
 /// misconfiguration rather than missing attributes.
 pub fn read_bytes(path: impl AsRef<Path>) -> Option<Vec<u8>> {
-    let path = path.as_ref();
-    // Guard before reading: sysfs binary attributes report a real size, and
-    // anything absurd is a sign we are not looking at what we think we are.
-    if let Ok(md) = fs::metadata(path) {
-        if md.len() > MAX_BINARY_ATTR_BYTES {
-            return None;
-        }
-    }
-    let bytes = fs::read(path).ok()?;
-    if bytes.is_empty() || bytes.len() as u64 > MAX_BINARY_ATTR_BYTES {
-        None
-    } else {
-        Some(bytes)
-    }
+    read_capped(path.as_ref()).filter(|bytes| !bytes.is_empty())
 }
 
 /// A sysfs attribute listing its choices with the active one in brackets,
@@ -436,16 +445,38 @@ mod tests {
     }
 
     #[test]
-    fn read_bytes_rejects_empty_and_oversized() {
+    fn read_bytes_rejects_empty() {
         let d = tmp();
         let p = d.path().join("empty");
         fs::File::create(&p).unwrap();
         assert!(read_bytes(&p).is_none());
+    }
 
-        let big = d.path().join("big");
-        let payload = vec![0u8; (MAX_BINARY_ATTR_BYTES + 1) as usize];
-        fs::File::create(&big).unwrap().write_all(&payload).unwrap();
-        assert!(read_bytes(&big).is_none());
+    #[test]
+    fn attributes_are_read_up_to_the_size_limit() {
+        let d = tmp();
+        let p = d.path().join("a");
+        let mut text = "x".repeat(MAX_ATTR_BYTES as usize);
+        write(&p, &text);
+        assert_eq!(read_attr(&p).as_deref(), Some(text.as_str()));
+        assert_eq!(read_bytes(&p).as_deref(), Some(text.as_bytes()));
+        text.push('x');
+        write(&p, &text);
+        assert!(read_attr(&p).is_none());
+        assert!(read_bytes(&p).is_none());
+    }
+
+    /// A crafted capture can link an attribute to anything: `/dev/zero`
+    /// would be read until memory runs out.
+    #[test]
+    fn only_regular_files_are_attributes() {
+        let d = tmp();
+        let zero = d.path().join("product");
+        std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+        assert!(read_attr(&zero).is_none());
+        assert!(read_bytes(&zero).is_none());
+        assert!(read_attr(d.path()).is_none());
+        assert!(read_bytes(d.path()).is_none());
     }
 
     #[test]
