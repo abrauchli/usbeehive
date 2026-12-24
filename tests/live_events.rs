@@ -56,37 +56,8 @@ use zbus::OwnedVariant;
 
 // --- fixture helpers -----------------------------------------------------
 
-const HUB_IFACE: &[InterfaceFixture] = &[InterfaceFixture {
-    number: 0,
-    class: 0x09,
-    sub_class: 0,
-    protocol: 0,
-    driver: "hub",
-}];
-
 fn make_state(root: &Path) -> State {
     State::new(DeviceManager::with_sysfs(Sysfs::with_root(root)))
-}
-
-fn root_hub(root: &Path, bus: u32, speed_mbps: u32, version: &str, product: u16) {
-    let bus_port = format!("usb{bus}");
-    UsbDeviceFixture {
-        bus_port: &bus_port,
-        vendor: 0x1D6B,
-        product,
-        product_name: "xHCI Host Controller",
-        manufacturer: "Linux xhci-hcd",
-        serial: "0000:00:14.0",
-        speed_mbps,
-        max_power_ma: 0,
-        version,
-        device_class: 0x09,
-        bus_num: bus,
-        dev_num: 1,
-        removable: "unknown",
-        interfaces: HUB_IFACE,
-    }
-    .write(root);
 }
 
 /// Root hubs `usb1` (USB 2) and `usb2` (SuperSpeed) with one root port

@@ -3,6 +3,8 @@
 //! sysfs is a directory of small text files; replicating that on a tmpdir
 //! gives us deterministic, portable fixtures without needing data captured
 //! from a specific machine.
+//!
+//! Fixtures that more than one test file needs live here, not as copies.
 
 #![allow(dead_code, missing_docs)]
 
@@ -206,6 +208,135 @@ pub fn link_port_peer(port_dir: &Path, peer_dir: &Path) {
     let link = port_dir.join("peer");
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(peer_dir, link).unwrap();
+}
+
+/// A USB hub interface bound to the `hub` driver.
+pub const HUB_IFACE: &[InterfaceFixture] = &[InterfaceFixture {
+    number: 0,
+    class: 0x09,
+    sub_class: 0,
+    protocol: 0,
+    driver: "hub",
+}];
+
+/// A Linux root hub `usb<bus>` with the given link speed and USB version.
+pub fn root_hub(root: &Path, bus: u32, speed_mbps: u32, version: &str, product: u16) {
+    let bus_port = format!("usb{bus}");
+    UsbDeviceFixture {
+        bus_port: &bus_port,
+        vendor: 0x1D6B,
+        product,
+        product_name: "xHCI Host Controller",
+        manufacturer: "Linux xhci-hcd",
+        serial: "0000:00:14.0",
+        speed_mbps,
+        max_power_ma: 0,
+        version,
+        device_class: 0x09,
+        bus_num: bus,
+        dev_num: 1,
+        removable: "unknown",
+        interfaces: HUB_IFACE,
+    }
+    .write(root);
+}
+
+/// Real blob captured from a "USB 10/100/1000 LAN" adapter: advertises
+/// SuperSpeed (`wSpeedsSupported == 0x000E`) but declares full functionality
+/// already at High Speed (`bFunctionalitySupport == 2`).
+///
+/// The frozen `tests/dbus_interface.rs` keeps its own copy.
+pub const BOS_LAN_SUPERSPEED: &[u8] = &[
+    0x05, 0x0f, 0x16, 0x00, 0x02, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07,
+];
+
+/// `BOS_LAN_SUPERSPEED` with bFunctionalitySupport 0x03: the adapter declares
+/// full function only from SuperSpeed (5 Gbps), so 480 Mbps is Degraded.
+pub const BOS_LAN_SS_FLOOR: &[u8] = &[
+    0x05, 0x0f, 0x16, 0x00, 0x02, //
+    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
+    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x03, 0x0a, 0xff, 0x07,
+];
+
+/// Root hubs usb2/usb3, a USB 2.0 hub `2-1` and an ASIX adapter `2-1.1` at
+/// 480 Mbps carrying `adapter_bos`. With `root_port_peered` the first ports
+/// of the two root hubs are SuperSpeed companions; without it `usb2-port1`
+/// is a USB 2-only port.
+pub fn write_adapter_behind_usb2_hub(r: &Path, adapter_bos: &[u8], root_port_peered: bool) {
+    root_hub(r, 2, 480, " 2.00", 0x0002);
+    root_hub(r, 3, 5000, " 3.10", 0x0003);
+    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
+    let usb3_port1 = write_hub_port(
+        r,
+        "usb3",
+        "3-0:1.0",
+        "usb3-port1",
+        "not attached",
+        "hotplug",
+    );
+    if root_port_peered {
+        link_port_peer(&usb2_port1, &usb3_port1);
+        link_port_peer(&usb3_port1, &usb2_port1);
+    }
+
+    UsbDeviceFixture {
+        bus_port: "2-1",
+        vendor: 0x0BDA,
+        product: 0x5411,
+        product_name: "4-Port USB 2.0 Hub",
+        manufacturer: "Generic",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 0,
+        version: " 2.10",
+        device_class: 0x09,
+        bus_num: 2,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: HUB_IFACE,
+    }
+    .write(r);
+    link_device_port(r, "2-1", &usb2_port1);
+    write_maxchild(r, "2-1", 4);
+    let hub_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
+    for n in 2..=4 {
+        write_hub_port(
+            r,
+            "2-1",
+            "2-1:1.0",
+            &format!("2-1-port{n}"),
+            "not attached",
+            "",
+        );
+    }
+
+    UsbDeviceFixture {
+        bus_port: "2-1.1",
+        vendor: 0x0B95,
+        product: 0x1790,
+        product_name: "AX88179A",
+        manufacturer: "ASIX",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 248,
+        version: " 3.20",
+        device_class: 0xFF,
+        bus_num: 2,
+        dev_num: 3,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0xFF,
+            sub_class: 0xFF,
+            protocol: 0,
+            driver: "ax88179_178a",
+        }],
+    }
+    .write(r);
+    write_bos(r, "2-1.1", adapter_bos);
+    link_device_port(r, "2-1.1", &hub_port1);
 }
 
 /// Helper: write a Type-C port directory (without partner/cable).

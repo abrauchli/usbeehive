@@ -256,15 +256,6 @@ fn missing_root_yields_empty_manager() {
 // BOS descriptors — capability vs negotiated data rate.
 // ---------------------------------------------------------------------
 
-/// Real blob captured from a "USB 10/100/1000 LAN" adapter: advertises
-/// SuperSpeed (`wSpeedsSupported == 0x000E`) but declares full functionality
-/// already at High Speed (`bFunctionalitySupport == 2`).
-const BOS_LAN_SUPERSPEED: &[u8] = &[
-    0x05, 0x0f, 0x16, 0x00, 0x02, //
-    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
-    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07,
-];
-
 fn lan_fixture(bus_port: &str, speed_mbps: u32) -> UsbDeviceFixture<'_> {
     UsbDeviceFixture {
         bus_port,

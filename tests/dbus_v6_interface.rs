@@ -22,122 +22,13 @@ use zbus::object_server::Interface;
 use zbus::DBusError;
 use zbus::{OwnedVariant, Type};
 
-// --- fixture: a SuperSpeed LAN adapter behind a USB 2.0 hub --------------
-// Same shape as the `usb_behind_hub` golden scenario in `tests/golden.rs`.
-
-const HUB_IFACE: &[InterfaceFixture] = &[InterfaceFixture {
-    number: 0,
-    class: 0x09,
-    sub_class: 0,
-    protocol: 0,
-    driver: "hub",
-}];
-
-/// BOS of a "USB 10/100/1000 LAN" adapter that advertises SuperSpeed.
-const BOS_LAN_SUPERSPEED: &[u8] = &[
-    0x05, 0x0f, 0x16, 0x00, 0x02, //
-    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
-    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x02, 0x0a, 0xff, 0x07,
-];
-
-fn root_hub(root: &Path, bus: u32, speed_mbps: u32, version: &str, product: u16) {
-    let bus_port = format!("usb{bus}");
-    UsbDeviceFixture {
-        bus_port: &bus_port,
-        vendor: 0x1D6B,
-        product,
-        product_name: "xHCI Host Controller",
-        manufacturer: "Linux xhci-hcd",
-        serial: "0000:00:14.0",
-        speed_mbps,
-        max_power_ma: 0,
-        version,
-        device_class: 0x09,
-        bus_num: bus,
-        dev_num: 1,
-        removable: "unknown",
-        interfaces: HUB_IFACE,
-    }
-    .write(root);
-}
-
-fn write_adapter_behind_usb2_hub(r: &Path) {
-    root_hub(r, 2, 480, " 2.00", 0x0002);
-    root_hub(r, 3, 5000, " 3.10", 0x0003);
-    let usb2_port1 = write_hub_port(r, "usb2", "2-0:1.0", "usb2-port1", "configured", "hotplug");
-    let usb3_port1 = write_hub_port(
-        r,
-        "usb3",
-        "3-0:1.0",
-        "usb3-port1",
-        "not attached",
-        "hotplug",
-    );
-    link_port_peer(&usb2_port1, &usb3_port1);
-    link_port_peer(&usb3_port1, &usb2_port1);
-
-    UsbDeviceFixture {
-        bus_port: "2-1",
-        vendor: 0x0BDA,
-        product: 0x5411,
-        product_name: "4-Port USB 2.0 Hub",
-        manufacturer: "Generic",
-        serial: "",
-        speed_mbps: 480,
-        max_power_ma: 0,
-        version: " 2.10",
-        device_class: 0x09,
-        bus_num: 2,
-        dev_num: 2,
-        removable: "removable",
-        interfaces: HUB_IFACE,
-    }
-    .write(r);
-    link_device_port(r, "2-1", &usb2_port1);
-    write_maxchild(r, "2-1", 4);
-    let hub_port1 = write_hub_port(r, "2-1", "2-1:1.0", "2-1-port1", "configured", "");
-    for n in 2..=4 {
-        write_hub_port(
-            r,
-            "2-1",
-            "2-1:1.0",
-            &format!("2-1-port{n}"),
-            "not attached",
-            "",
-        );
-    }
-
-    UsbDeviceFixture {
-        bus_port: "2-1.1",
-        vendor: 0x0B95,
-        product: 0x1790,
-        product_name: "AX88179A",
-        manufacturer: "ASIX",
-        serial: "",
-        speed_mbps: 480,
-        max_power_ma: 248,
-        version: " 3.20",
-        device_class: 0xFF,
-        bus_num: 2,
-        dev_num: 3,
-        removable: "removable",
-        interfaces: &[InterfaceFixture {
-            number: 0,
-            class: 0xFF,
-            sub_class: 0xFF,
-            protocol: 0,
-            driver: "ax88179_178a",
-        }],
-    }
-    .write(r);
-    write_bos(r, "2-1.1", BOS_LAN_SUPERSPEED);
-    link_device_port(r, "2-1.1", &hub_port1);
-}
+// --- fixture: a netdev on the adapter behind a USB 2.0 hub ---------------
+// Built on the same tree as the `usb_behind_hub` golden scenario.
 
 /// The adapter-behind-hub fixture plus its netdev: a 1 GbE link up on the
 /// AX88179A `2-1.1`, whose USB link the USB 2.0 hub `2-1` holds at 480 Mbps.
 fn write_nic_behind_usb2_hub(r: &Path) {
-    write_adapter_behind_usb2_hub(r);
+    write_adapter_behind_usb2_hub(r, BOS_LAN_SUPERSPEED, true);
     let nic = NetdevFixture {
         tx_errors: Some("3"),
         ..NetdevFixture::up("enp0s20f0u1u1", "1000")
@@ -154,7 +45,7 @@ fn make_state(root: &Path) -> Arc<Mutex<State>> {
 
 /// A refreshed Devices6 interface over the adapter-behind-hub fixture.
 fn hub_fixture_iface(root: &TempRoot) -> Devices6Iface {
-    write_adapter_behind_usb2_hub(root.path());
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED, true);
     let state = make_state(root.path());
     state.lock().unwrap().refresh();
     Devices6Iface { state }
@@ -297,7 +188,7 @@ fn get_device_on_an_unknown_id_is_no_such_device() {
 #[test]
 fn generation_schema_version_and_device_count() {
     let root = TempRoot::new("dbus6-gen");
-    write_adapter_behind_usb2_hub(root.path());
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED, true);
     let state = make_state(root.path());
     let iface = Devices6Iface {
         state: state.clone(),
@@ -317,14 +208,6 @@ fn generation_schema_version_and_device_count() {
     let count = state.lock().unwrap().manager.devices().len();
     assert_eq!(iface.entries().len(), count);
 }
-
-/// BOS of the same adapter declaring SuperSpeed as its functional floor:
-/// at 480 Mbps its data_rate verdict is `degraded` (warning).
-const BOS_LAN_SS_FLOOR: &[u8] = &[
-    0x05, 0x0f, 0x16, 0x00, 0x02, //
-    0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00, //
-    0x0a, 0x10, 0x03, 0x02, 0x0e, 0x00, 0x03, 0x0a, 0xff, 0x07,
-];
 
 /// The `verdicts` list of an entry, each element unpacked.
 fn verdicts(e: &Entry) -> Vec<HashMap<String, OwnedVariant>> {
@@ -397,7 +280,7 @@ fn every_verdict_after_the_first_refresh_carries_since_generation_1() {
 #[test]
 fn since_generation_moves_on_update_and_leaves_on_clear() {
     let root = TempRoot::new("dbus6-since");
-    write_adapter_behind_usb2_hub(root.path());
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED, true);
     let state = make_state(root.path());
     let iface = Devices6Iface {
         state: state.clone(),
@@ -445,7 +328,7 @@ fn plan_v6_over_a_real_refresh_updates_the_verdict_at_the_new_generation() {
     use usbeehive::dbus::emit::{plan_v6, Origin, Signal};
 
     let root = TempRoot::new("dbus6-plan");
-    write_adapter_behind_usb2_hub(root.path());
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED, true);
     let state = make_state(root.path());
     let mut guard = state.lock().unwrap();
     guard.refresh();
@@ -957,7 +840,7 @@ fn billboard_bos() -> Vec<u8> {
 fn billboard_device_carries_billboard_keys_and_plain_devices_no_typec() {
     let root = TempRoot::new("dbus6-billboard");
     let iface = iface_over(&root, |r| {
-        write_adapter_behind_usb2_hub(r);
+        write_adapter_behind_usb2_hub(r, BOS_LAN_SUPERSPEED, true);
         write_bos(r, "2-1", &billboard_bos());
     });
     let hub = section(&entry_by_id(&iface, "usb:2-1"), "typec");
@@ -1363,7 +1246,7 @@ fn cable_trust_states_and_flags() {
 fn kernel_quirks_are_tokens_and_every_usb_entry_carries_the_list() {
     let root = TempRoot::new("dbus6-quirks");
     let iface = iface_over(&root, |r| {
-        write_adapter_behind_usb2_hub(r);
+        write_adapter_behind_usb2_hub(r, BOS_LAN_SUPERSPEED, true);
         // NO_LPM (bit 10) and a bit this build has no name for.
         write_quirks(r, "2-1.1", (1 << 10) | (1 << 20));
     });
@@ -1559,7 +1442,7 @@ fn dp_lanes_absent_when_configuration_is_usb() {
 
 /// The adapter-behind-hub tree plus a Samsung LS34A650U on `card1-HDMI-A-1`.
 fn write_hub_and_hdmi_monitor(root: &Path) {
-    write_adapter_behind_usb2_hub(root);
+    write_adapter_behind_usb2_hub(root, BOS_LAN_SUPERSPEED, true);
     write_drm_connector(
         root,
         "card1-HDMI-A-1",
@@ -2241,7 +2124,7 @@ fn over_current_rise_raises_a_fault_warning_and_the_kernel_count() {
     use usbeehive::verdict::Family;
 
     let root = TempRoot::new("dbus6-fault-oc");
-    write_adapter_behind_usb2_hub(root.path());
+    write_adapter_behind_usb2_hub(root.path(), BOS_LAN_SUPERSPEED, true);
     // The port object of `2-1.1` (hub `2-1`, port 1).
     let port = root.path().join("bus/usb/devices/2-1/2-1:1.0/2-1-port1");
     write_attr(&port, "over_current_count", "0");
