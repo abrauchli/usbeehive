@@ -217,7 +217,7 @@ fn is_digits(s: &str) -> bool {
 
 /// A non-root USB device name: `<digits>-<digits>` with optional
 /// `.<digits>` groups.
-fn is_bus_port(s: &str) -> bool {
+pub(crate) fn is_bus_port(s: &str) -> bool {
     match s.split_once('-') {
         Some((bus, chain)) => is_digits(bus) && chain.split('.').all(is_digits),
         None => false,
@@ -664,6 +664,30 @@ mod tests {
     ) -> Option<u32> {
         t.observe(&summaries(devs), resumed, Duration::ZERO);
         oc_of(t, devs, bus_port)
+    }
+
+    #[test]
+    fn bus_port_name_accepts_simple() {
+        assert!(is_bus_port("2-2"));
+        assert!(is_bus_port("1-1"));
+        assert!(is_bus_port("10-3"));
+    }
+
+    #[test]
+    fn bus_port_name_accepts_hub_chain() {
+        assert!(is_bus_port("2-2.1.4"));
+        assert!(is_bus_port("1-1.2"));
+    }
+
+    #[test]
+    fn bus_port_name_rejects_non_matching() {
+        assert!(!is_bus_port("identity"));
+        assert!(!is_bus_port("pd1"));
+        assert!(!is_bus_port("port0-partner.0"));
+        assert!(!is_bus_port("foo"));
+        assert!(!is_bus_port(""));
+        assert!(!is_bus_port("-2"));
+        assert!(!is_bus_port("2-"));
     }
 
     #[test]

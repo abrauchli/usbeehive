@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::fault::is_bus_port;
 use crate::typec::{
     TypeCAltMode, TypeCCable, TypeCIdentity, TypeCPartner, TypeCPort, TypeCPowerSupply,
 };
@@ -227,37 +228,8 @@ fn partner_usb_names(partner_path: &Path) -> Vec<String> {
     reader::named_subdirs(partner_path)
         .into_iter()
         .map(|(_, name)| name)
-        .filter(|n| is_bus_port_name(n))
+        .filter(|n| is_bus_port(n))
         .collect()
-}
-
-/// Returns `true` when `s` matches the kernel bus-port pattern
-/// `<digits>-<port>` where `<port>` is `<digits>` optionally followed by
-/// `.<digits>` hub-chain groups (e.g. `"2-2"`, `"2-2.1.4"`).
-///
-/// Implemented with byte checks — the codebase avoids the regex crate.
-pub(super) fn is_bus_port_name(s: &str) -> bool {
-    let b = s.as_bytes();
-    // Must have at least two bytes and contain a '-'.
-    let Some(dash) = b.iter().position(|&c| c == b'-') else {
-        return false;
-    };
-    if dash == 0 {
-        return false;
-    }
-    // Bus part (before '-'): all ASCII digits, non-empty.
-    if !b[..dash].iter().all(|c| c.is_ascii_digit()) {
-        return false;
-    }
-    // Port part (after '-'): `<digits>` optionally followed by `.<digits>`
-    // groups. Split on '.' and verify each segment is non-empty all-digits.
-    let port_part = &s[dash + 1..];
-    if port_part.is_empty() {
-        return false;
-    }
-    port_part
-        .split('.')
-        .all(|seg| !seg.is_empty() && seg.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// Enumerate the alternate modes of a partner (or cable plug) directory.
@@ -555,31 +527,7 @@ mod tests {
         assert!(result.is_empty());
     }
 
-    // --- is_bus_port_name / partner_usb_names tests ---
-
-    #[test]
-    fn bus_port_name_accepts_simple() {
-        assert!(is_bus_port_name("2-2"));
-        assert!(is_bus_port_name("1-1"));
-        assert!(is_bus_port_name("10-3"));
-    }
-
-    #[test]
-    fn bus_port_name_accepts_hub_chain() {
-        assert!(is_bus_port_name("2-2.1.4"));
-        assert!(is_bus_port_name("1-1.2"));
-    }
-
-    #[test]
-    fn bus_port_name_rejects_non_matching() {
-        assert!(!is_bus_port_name("identity"));
-        assert!(!is_bus_port_name("pd1"));
-        assert!(!is_bus_port_name("port0-partner.0"));
-        assert!(!is_bus_port_name("foo"));
-        assert!(!is_bus_port_name(""));
-        assert!(!is_bus_port_name("-2"));
-        assert!(!is_bus_port_name("2-"));
-    }
+    // --- partner_usb_names tests ---
 
     fn make_tmp(label: &str) -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};

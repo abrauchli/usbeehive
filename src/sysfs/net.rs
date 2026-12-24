@@ -108,8 +108,7 @@ fn usb_interface_parent(name: &str) -> Option<&str> {
     let (bus_port, iface) = name.split_once(':')?;
     let (config, number) = iface.split_once('.')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    (super::typec::is_bus_port_name(bus_port) && digits(config) && digits(number))
-        .then_some(bus_port)
+    (crate::fault::is_bus_port(bus_port) && digits(config) && digits(number)).then_some(bus_port)
 }
 
 /// `speed`: a positive value is the link speed; `-1`, `0`, garbage or an

@@ -63,7 +63,8 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::reader::{self, EntryKind, Sysfs};
-use super::typec::{is_bus_port_name, UCSI_PSY_PREFIX};
+use super::typec::UCSI_PSY_PREFIX;
+use crate::fault::is_bus_port;
 
 /// Counts reported by [`Sysfs::capture_into`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -503,7 +504,7 @@ impl Walker {
             match e.kind {
                 EntryKind::File => {}
                 EntryKind::Symlink => {
-                    if e.name == "usb_power_delivery" || is_bus_port_name(&e.name) {
+                    if e.name == "usb_power_delivery" || is_bus_port(&e.name) {
                         self.link(&e.path, &child)?;
                     }
                 }
@@ -516,7 +517,7 @@ impl Walker {
                         if reader::path_exists(&dp) {
                             self.files(&dp, &child.join("displayport"), &[])?;
                         }
-                    } else if is_bus_port_name(&e.name) {
+                    } else if is_bus_port(&e.name) {
                         self.mkdir(&child)?;
                     }
                 }
