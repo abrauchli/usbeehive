@@ -153,16 +153,25 @@ pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
 
 /// Read a base-10 integer attribute.
 pub fn read_int(path: impl AsRef<Path>) -> Option<i64> {
-    read_attr(path)?.parse().ok()
+    parse_int(&read_attr(path)?)
+}
+
+/// The rule of [`read_int`] for a value already read.
+pub(crate) fn parse_int(s: &str) -> Option<i64> {
+    s.parse().ok()
 }
 
 /// Read a hex attribute (with or without a `0x` prefix).
 pub fn read_hex(path: impl AsRef<Path>) -> Option<u32> {
-    let s = read_attr(path)?;
+    parse_hex(&read_attr(path)?)
+}
+
+/// The rule of [`read_hex`] for a value already read.
+pub(crate) fn parse_hex(s: &str) -> Option<u32> {
     let stripped = s
         .strip_prefix("0x")
         .or_else(|| s.strip_prefix("0X"))
-        .unwrap_or(&s);
+        .unwrap_or(s);
     u32::from_str_radix(stripped, 16).ok()
 }
 

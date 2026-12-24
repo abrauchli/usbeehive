@@ -186,10 +186,18 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
     if name.contains(':') {
         return None;
     }
-    let vid = reader::read_hex(path.join("idVendor"))?;
-    let pid = reader::read_hex(path.join("idProduct"))?;
+    // One pass over the directory gives every attribute, for the fields below
+    // and for `raw_attributes`.
+    let attrs = reader::read_all_attrs(path);
+    let raw = |name: &str| attrs.get(name).map_or("", String::as_str);
+    let text = |name: &str| raw(name).to_string();
+    let int = |name: &str| reader::parse_int(raw(name)).unwrap_or(0).max(0) as u32;
+    let hex = |name: &str| reader::parse_hex(raw(name));
 
-    let device_class = reader::read_hex(path.join("bDeviceClass")).unwrap_or(0) as u8;
+    let vid = hex("idVendor")?;
+    let pid = hex("idProduct")?;
+
+    let device_class = hex("bDeviceClass").unwrap_or(0) as u8;
     let is_hub = device_class == 0x09;
     let port = read_port_view(path);
 
@@ -198,30 +206,24 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         bus_port: name.to_string(),
         vendor_id: vid as u16,
         product_id: pid as u16,
-        manufacturer: reader::read_attr(path.join("manufacturer")).unwrap_or_default(),
-        product: reader::read_attr(path.join("product")).unwrap_or_default(),
-        serial: reader::read_attr(path.join("serial")).unwrap_or_default(),
-        version: reader::read_attr(path.join("version")).unwrap_or_default(),
-        removable: reader::read_attr(path.join("removable")).unwrap_or_default(),
+        manufacturer: text("manufacturer"),
+        product: text("product"),
+        serial: text("serial"),
+        version: text("version"),
+        removable: text("removable"),
 
-        speed: parse_speed(&reader::read_attr(path.join("speed")).unwrap_or_default()),
-        max_power_ma: parse_max_power(
-            &reader::read_attr(path.join("bMaxPower")).unwrap_or_default(),
-        ),
-        bus_num: reader::read_int(path.join("busnum")).unwrap_or(0).max(0) as u32,
-        dev_num: reader::read_int(path.join("devnum")).unwrap_or(0).max(0) as u32,
-        rx_lanes: reader::read_int(path.join("rx_lanes")).unwrap_or(0).max(0) as u32,
-        tx_lanes: reader::read_int(path.join("tx_lanes")).unwrap_or(0).max(0) as u32,
-        num_configurations: reader::read_int(path.join("bNumConfigurations"))
-            .unwrap_or(0)
-            .max(0) as u32,
-        num_interfaces: reader::read_attr(path.join("bNumInterfaces"))
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
+        speed: parse_speed(raw("speed")),
+        max_power_ma: parse_max_power(raw("bMaxPower")),
+        bus_num: int("busnum"),
+        dev_num: int("devnum"),
+        rx_lanes: int("rx_lanes"),
+        tx_lanes: int("tx_lanes"),
+        num_configurations: int("bNumConfigurations"),
+        num_interfaces: raw("bNumInterfaces").parse().unwrap_or(0),
 
         device_class,
-        device_sub_class: reader::read_hex(path.join("bDeviceSubClass")).unwrap_or(0) as u8,
-        device_protocol: reader::read_hex(path.join("bDeviceProtocol")).unwrap_or(0) as u8,
+        device_sub_class: hex("bDeviceSubClass").unwrap_or(0) as u8,
+        device_protocol: hex("bDeviceProtocol").unwrap_or(0) as u8,
 
         is_hub,
         is_root_hub: name.starts_with("usb"),
@@ -235,16 +237,12 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         port_peer_state: port.peer_state,
         port_connect_type: port.connect_type,
         over_current_count: port.over_current_count,
-        max_child: if is_hub {
-            reader::read_int(path.join("maxchild")).unwrap_or(0).max(0) as u32
-        } else {
-            0
-        },
+        max_child: if is_hub { int("maxchild") } else { 0 },
         ports_used: if is_hub { count_ports_used(path) } else { None },
 
         // Config `bmAttributes` — bit 6 self-powered, bit 5 remote wakeup.
         // Without it `bMaxPower` cannot be read as a bus-power commitment.
-        bm_attributes: reader::read_hex(path.join("bmAttributes")).unwrap_or(0),
+        bm_attributes: hex("bmAttributes").unwrap_or(0),
 
         product_db: read_product_db(path),
 
@@ -255,11 +253,11 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         bos: reader::read_bytes(path.join("bos_descriptors"))
             .as_deref()
             .and_then(crate::bos::parse),
-        quirks: reader::read_hex(path.join("quirks")).unwrap_or(0),
+        quirks: hex("quirks").unwrap_or(0),
 
         interfaces: read_interfaces(path),
         children: Vec::new(),
-        raw_attributes: reader::read_all_attrs(path),
+        raw_attributes: attrs,
     };
 
     Some(dev)
