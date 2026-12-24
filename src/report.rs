@@ -19,6 +19,7 @@
 use std::fmt::Write as _;
 
 use crate::pd::{cable_current_label, cable_speed_label};
+use crate::power::watts_label;
 use crate::sources::sources_for;
 use crate::summary::{cable_identity, DeviceSummary};
 use crate::text::escape_controls;
@@ -237,7 +238,7 @@ fn write_facts(md: &mut String, dev: &DeviceSummary) {
         if sources.contains_key("power.charger_max_mw") {
             row(
                 "Charger maximum",
-                format!("{}W", pd.max_source_power_mw / 1000),
+                watts_label(pd.max_source_power_mw),
                 "power.charger_max_mw",
             );
         }
@@ -251,7 +252,7 @@ fn write_facts(md: &mut String, dev: &DeviceSummary) {
         {
             row(
                 "Requested power",
-                format!("{}W", mw / 1000),
+                watts_label(u32::try_from(mw).unwrap_or(u32::MAX)),
                 "power.requested_mw",
             );
         }
@@ -691,6 +692,48 @@ mod tests {
         for v in s.verdicts() {
             assert!(md.contains(&v.summary), "{md}");
         }
+    }
+
+    #[test]
+    fn power_rows_keep_the_decimal() {
+        use crate::power::{PowerDataObject, PowerDeliveryPort};
+        use crate::summary::PowerRole;
+        use crate::typec::TypeCPowerSupply;
+        // A sink on USB PD that requests 5 V at 0.5 A from a 7.5 W charger.
+        let mut s = emarked_port(0);
+        let port = s.typec_port.as_mut().unwrap();
+        port.power_op_mode = "usb_power_delivery".into();
+        port.power_supply = Some(TypeCPowerSupply {
+            online: true,
+            voltage_now_uv: Some(5_000_000),
+            current_now_ua: Some(500_000),
+            ..Default::default()
+        });
+        s.power.power_role = PowerRole::Sink;
+        s.power.power_in_mw = 2_500;
+        s.power_delivery = Some(PowerDeliveryPort {
+            source_capabilities: vec![PowerDataObject {
+                voltage_mv: 5_000,
+                current_ma: 1_500,
+                power_mw: 7_500,
+                index: 1,
+                is_active: true,
+                ..Default::default()
+            }],
+            max_source_power_mw: 7_500,
+            active_source_pdo_index: Some(1),
+            ..Default::default()
+        });
+        let md = cable_report(&[s]).markdown;
+        assert!(
+            md.contains("| Charger maximum | 7.5W | charger claim |"),
+            "{md}"
+        );
+        assert!(
+            md.contains("| Requested power | 2.5W | negotiated |"),
+            "{md}"
+        );
+        assert!(md.contains("- 5.0V at 1.50A = 7.5W (active)\n"), "{md}");
     }
 
     #[test]

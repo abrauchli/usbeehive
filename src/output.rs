@@ -9,6 +9,7 @@ use usbeehive::bos::DataRateVerdict;
 use usbeehive::datalink::{DataLinkCode, DataLinkVerdict};
 use usbeehive::display::{connector_type_token, DisplayInfo, LiveMode};
 use usbeehive::pd::{cable_current_label, cable_speed_label};
+use usbeehive::power::watts_label;
 use usbeehive::sources::{sources_for, Source};
 use usbeehive::summary::{Category, DeviceSummary, PowerSummary, Status};
 use usbeehive::text::escape_controls as term;
@@ -1065,16 +1066,6 @@ fn sinking_typec_level(dev: &DeviceSummary) -> Option<TypeCCurrent> {
         .filter(|_| dev.status == Status::Charging)
 }
 
-/// A power figure in mW as watts: whole watts as an integer (`65W`), any
-/// other value with one decimal (`7.5W`, `0.5W`), so no figure reads `0W`.
-fn watts_label(mw: u32) -> String {
-    if mw.is_multiple_of(1000) {
-        format!("{}W", mw / 1000)
-    } else {
-        format!("{:.1}W", f64::from(mw) / 1000.0)
-    }
-}
-
 /// The dim tree hint of a USB device that carries a network interface:
 /// `(<ifname>: <speed> Ethernet)`, `(<ifname>: Ethernet link up)` when the
 /// carrier is up but the driver reports no speed (USB tethering), or
@@ -1668,14 +1659,6 @@ mod tests {
     use super::*;
     use usbeehive::summary::Status;
     use usbeehive::usb::UsbDevice;
-
-    #[test]
-    fn watts_label_prints_whole_watts_bare_and_others_with_one_decimal() {
-        assert_eq!(watts_label(500), "0.5W");
-        assert_eq!(watts_label(7_500), "7.5W");
-        assert_eq!(watts_label(15_000), "15W");
-        assert_eq!(watts_label(65_000), "65W");
-    }
 
     #[test]
     fn empty_text_says_no_devices() {

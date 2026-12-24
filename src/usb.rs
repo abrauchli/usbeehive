@@ -443,14 +443,14 @@ impl UsbDevice {
         link_speed_tier(self.speed)
     }
 
-    /// Power label (`"500 mA"` or `"1.5 W"`), or `None` if the device draws
-    /// no recorded current.
+    /// Declared current label (`"500 mA"` or `"1.5 A"`), or `None` if the
+    /// device draws no recorded current.
     pub fn power_label(&self) -> Option<String> {
         if self.max_power_ma == 0 {
             return None;
         }
         Some(if self.max_power_ma >= 1000 {
-            format!("{:.1} W", self.max_power_ma as f64 / 1000.0)
+            format!("{:.1} A", self.max_power_ma as f64 / 1000.0)
         } else {
             format!("{} mA", self.max_power_ma)
         })
@@ -633,7 +633,7 @@ mod tests {
             max_power_ma: 1500,
             ..Default::default()
         };
-        assert_eq!(d.power_label().as_deref(), Some("1.5 W"));
+        assert_eq!(d.power_label().as_deref(), Some("1.5 A"));
     }
 
     #[test]

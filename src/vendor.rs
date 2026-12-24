@@ -29,7 +29,7 @@ pub fn lookup(vid: u16) -> String {
         0x0835 => "Action Star Enterprise",
         0x291A => "Anker",
         0x1BCF => "Sunplus",
-        0x2D01 | 0x18D1 => "Google",
+        0x18D1 => "Google",
         0x046D => "Logitech",
         0x1532 => "Razer",
         0x1B1C => "Corsair",
@@ -45,7 +45,7 @@ pub fn lookup(vid: u16) -> String {
         0x1058 => "Western Digital",
         0x0BC2 => "Seagate",
         0x174C | 0x1B21 => "ASMedia",
-        0x0438 | 0x1022 => "AMD",
+        0x0438 => "AMD",
         0x0955 => "NVIDIA",
         0x056A => "Wacom",
         0x1050 => "Yubico",
@@ -87,7 +87,15 @@ mod tests {
     fn known_vendors() {
         assert_eq!(lookup(0x05AC), "Apple");
         assert_eq!(lookup(0x18D1), "Google");
-        assert_eq!(lookup(0x2D01), "Google");
+        assert_eq!(lookup(0x0438), "AMD");
+    }
+
+    /// 0x2D01 is an Android accessory product ID (under vendor 0x18D1) and
+    /// 0x1022 is AMD's PCI vendor ID; neither is their USB vendor ID.
+    #[test]
+    fn product_and_pci_ids_are_not_vendors() {
+        assert_eq!(lookup(0x2D01), "0x2d01");
+        assert_eq!(lookup(0x1022), "0x1022");
     }
 
     #[test]

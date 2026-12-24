@@ -91,6 +91,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the port's own capabilities there, so a USB stick read as a charger
   ("Charging in: up to 15W") and an empty port listed charger profiles. A
   node now needs the kernel's partner link or a parent port number.
+- **Watts read the same everywhere.** The cable report cut `2.5W` to `2W`
+  and `0.5W` to `0W`, and the charger profiles rounded `7.5W` to `8W`. Both
+  now print whole watts bare and any other figure with one decimal, like the
+  rest of the CLI, through the new `power::watts_label`.
+- `UsbDevice::power_label` labels amps as `A`; it printed 1500 mA as
+  `1.5 W`.
+- USB vendor IDs 0x2D01 and 0x1022 are no longer named Google and AMD. The
+  first is an Android accessory product ID, the second AMD's PCI vendor ID.
 
 ### Added
 

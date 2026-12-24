@@ -46,6 +46,17 @@ pub(crate) fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
         .filter(|&v| v > 0)
 }
 
+/// A power figure in mW as watts: whole watts as an integer (`65W`), any
+/// other value with one decimal (`7.5W`, `0.5W`), so a small figure is not
+/// rounded down to `0W`.
+pub fn watts_label(mw: u32) -> String {
+    if mw.is_multiple_of(1000) {
+        format!("{}W", mw / 1000)
+    } else {
+        format!("{:.1}W", f64::from(mw) / 1000.0)
+    }
+}
+
 /// One PDO published by a USB-PD source or sink.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct PowerDataObject {
@@ -86,9 +97,9 @@ impl PowerDataObject {
         format!("{:.2}A", self.current_ma as f64 / 1000.0)
     }
 
-    /// Integer-watt power label (e.g. `"60W"`).
+    /// Power label from [`watts_label`] (e.g. `"60W"`, `"7.5W"`).
     pub fn power_label(&self) -> String {
-        format!("{:.0}W", self.power_mw as f64 / 1000.0)
+        watts_label(self.power_mw)
     }
 }
 
@@ -269,6 +280,15 @@ mod tests {
     }
 
     #[test]
+    fn watts_label_prints_whole_watts_bare_and_others_with_one_decimal() {
+        assert_eq!(watts_label(500), "0.5W");
+        assert_eq!(watts_label(2_500), "2.5W");
+        assert_eq!(watts_label(7_500), "7.5W");
+        assert_eq!(watts_label(15_000), "15W");
+        assert_eq!(watts_label(65_000), "65W");
+    }
+
+    #[test]
     fn current_and_power_labels() {
         let pdo = PowerDataObject {
             current_ma: 3000,
@@ -277,6 +297,11 @@ mod tests {
         };
         assert_eq!(pdo.current_label(), "3.00A");
         assert_eq!(pdo.power_label(), "60W");
+        let pdo = PowerDataObject {
+            power_mw: 7_500,
+            ..Default::default()
+        };
+        assert_eq!(pdo.power_label(), "7.5W");
     }
 
     #[test]
