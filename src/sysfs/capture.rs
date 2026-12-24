@@ -783,7 +783,7 @@ mod tests {
         usb_tree(src.path());
         let dest = dest_of(&out);
         capture(src.path(), &dest);
-        let mut names: Vec<String> = reader::entries(&dest.join("bus/usb/devices/5-2/5-2:1.0"))
+        let mut names: Vec<String> = reader::entries(dest.join("bus/usb/devices/5-2/5-2:1.0"))
             .into_iter()
             .map(|e| e.name)
             .collect();
