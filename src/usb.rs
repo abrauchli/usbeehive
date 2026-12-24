@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use crate::usbclass;
+
 /// A single interface descriptor of a USB device.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct UsbInterface {
@@ -249,6 +251,28 @@ impl UsbDevice {
     /// Empty when the kernel applied none — see [`quirk_names`].
     pub fn quirk_names(&self) -> Vec<String> {
         quirk_names(self.quirks)
+    }
+
+    /// Names of what the device does, for a subtitle or a synthesized name:
+    /// the name of its device class, or the distinct class names of its
+    /// interfaces, in order, when the device class names no function.
+    ///
+    /// That is so for `0x00` (each interface says it), `0xFF` (vendor
+    /// specific) and `0xEF`: 0xEF/02/01 only means that the interfaces are
+    /// grouped by association descriptors, as on nearly every webcam.
+    /// Interface classes without a name are left out.
+    pub fn function_class_names(&self) -> Vec<String> {
+        if !matches!(self.device_class, 0x00 | 0xEF | 0xFF) {
+            return vec![usbclass::class_name(self.device_class)];
+        }
+        let mut names: Vec<String> = Vec::new();
+        for iface in &self.interfaces {
+            let name = usbclass::class_name(iface.class_code);
+            if name != "Composite" && !name.starts_with("0x") && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
     }
 
     /// `true` when the active configuration declares itself **self-powered**
@@ -517,6 +541,33 @@ mod tests {
             num_interfaces: declared,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn function_class_names_list_the_interfaces_unless_the_device_class_says_it() {
+        let names = |device_class: u8, classes: &[u8]| {
+            UsbDevice {
+                device_class,
+                ..with_classes(classes, classes.len() as u32)
+            }
+            .function_class_names()
+        };
+        // A webcam with a button, for each class that names no function.
+        for device_class in [0x00, 0xEF, 0xFF] {
+            assert_eq!(
+                names(device_class, &[0x0E, 0x0E, 0x01, 0x01, 0x03]),
+                ["Video", "Audio", "HID"],
+                "{device_class:#04x}"
+            );
+            // Unnamed classes are left out, and no interface gives no name.
+            assert_eq!(
+                names(device_class, &[0xAA, 0x00, 0xFF]),
+                ["Vendor Specific"]
+            );
+            assert!(names(device_class, &[]).is_empty());
+        }
+        assert_eq!(names(0x09, &[0x09]), ["Hub"]);
+        assert_eq!(names(0xE0, &[0x03]), ["Wireless"]);
     }
 
     #[test]

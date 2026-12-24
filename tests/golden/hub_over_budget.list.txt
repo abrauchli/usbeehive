@@ -30,7 +30,7 @@
   ⟨dim⟩• ⟨/⟩Powered by: bus
 
 ⟨bold⟩⟨green⟩Webcam⟨/⟩
-  Genesys Logic · Miscellaneous
+  Genesys Logic · Video
   ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
   ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
   ⟨dim⟩• ⟨/⟩VID:PID 05e3:0750

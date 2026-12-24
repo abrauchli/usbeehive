@@ -1190,17 +1190,10 @@ fn root_label(d: &UsbDevice) -> &'static str {
 }
 
 fn first_class_name(dev: &UsbDevice) -> String {
-    if dev.device_class != 0 && dev.device_class != 0xFF {
-        return usbclass::class_name(dev.device_class);
-    }
-    for iface in &dev.interfaces {
-        let name = usbclass::class_name(iface.class_code);
-        if name == "Composite" || name.starts_with("0x") {
-            continue;
-        }
-        return name;
-    }
-    String::new()
+    dev.function_class_names()
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 /// Render the manager's snapshot as pretty-printed JSON.

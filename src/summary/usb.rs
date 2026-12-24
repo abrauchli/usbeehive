@@ -4,7 +4,6 @@
 
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerSummary, Status};
 use crate::usb::{UsbDevice, UsbInterface};
-use crate::usbclass;
 use crate::usbids::{VendorName, VendorSource};
 use crate::vendor;
 
@@ -354,21 +353,7 @@ impl DeviceSummary {
         let vendor_name = vendor::lookup(dev.vendor_id);
         let has_vendor = !vendor::is_hex_fallback(&vendor_name);
 
-        let device_type = if dev.device_class != 0 && dev.device_class != 0xFF {
-            usbclass::class_name(dev.device_class)
-        } else {
-            let mut types: Vec<String> = Vec::new();
-            for iface in &dev.interfaces {
-                let t = usbclass::class_name(iface.class_code);
-                if t == "Composite" || vendor::is_hex_fallback(&t) {
-                    continue;
-                }
-                if !types.contains(&t) {
-                    types.push(t);
-                }
-            }
-            types.join(", ")
-        };
+        let device_type = dev.function_class_names().join(", ");
 
         let mut subtitle = String::new();
         if has_vendor {
@@ -995,6 +980,27 @@ mod tests {
         let keyboard = (0x03, 0x01, 0x01, "usbhid");
         assert_eq!(class_of(0x1234, &[mouse, keyboard]), DeviceClass::Mouse);
         assert_eq!(class_of(0x1234, &[keyboard, mouse]), DeviceClass::Keyboard);
+    }
+
+    #[test]
+    fn a_class_ef_device_is_named_after_its_functions() {
+        let mut d = UsbDevice {
+            vendor_id: 0x046D,
+            product: "Logitech StreamCam".into(),
+            device_class: 0xEF,
+            interfaces: [0x0E, 0x0E, 0x01, 0x01, 0x03]
+                .map(|class_code| UsbInterface {
+                    class_code,
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..Default::default()
+        };
+        let s = DeviceSummary::from_usb_device(&d);
+        assert_eq!(s.subtitle, "Logitech · Video, Audio, HID");
+        d.product.clear();
+        let s = DeviceSummary::from_usb_device(&d);
+        assert_eq!(s.headline, "Logitech Video, Audio, HID");
     }
 
     #[test]

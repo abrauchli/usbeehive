@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   phones; NCM and RNDIS Ethernet adapters, and Aquantia ones, read as wired
   network; a gaming mouse with a macro keyboard interface reads as a mouse.
   The device class and icon change on both D-Bus interfaces.
+- **Webcams and other composite devices list their functions** instead of
+  `Miscellaneous`: a device of class 0xEF now reads `Logitech · Video, Audio,
+  HID`. The subtitle, and the headline of a device without a product string,
+  change on both D-Bus interfaces. The library has
+  `UsbDevice::function_class_names`.
 - **usbeehived starts again at every graphical login.** The user unit was
   only wanted by `default.target`. A GNOME logout stops the daemon (it
   exits cleanly, so `Restart=on-failure` leaves it down), and the systemd
