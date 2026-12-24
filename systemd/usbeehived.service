@@ -20,10 +20,14 @@
 # A desktop logout stops the daemon while the user manager keeps running,
 # so default.target alone would leave it down after the next login.
 #
-# Upgrading from an older unit (WantedBy=default.target only): re-run
-# `usbeehived --install-service`, then
-# `systemctl --user reenable usbeehived.service`, so the new
-# graphical-session.target.wants symlink gets created.
+# Upgrading: re-run `usbeehived --install-service`, then
+#
+#     systemctl --user reenable usbeehived.service
+#     systemctl --user restart usbeehived.service
+#
+# The first re-creates the symlinks (an older unit, wanted by default.target
+# only, has none in graphical-session.target.wants), the second replaces the
+# running daemon.
 
 [Unit]
 Description=usbeehive D-Bus daemon (USB device watcher)

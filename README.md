@@ -333,6 +333,11 @@ binary. Once enabled, it starts with the user manager and again at every
 graphical login (a desktop logout stops it). usbee's "Start and enable at
 login" does the same enable over D-Bus.
 
+After an upgrade, run `usbeehived --install-service` again, then
+`systemctl --user reenable usbeehived.service` and
+`systemctl --user restart usbeehived.service`: a daemon that is already
+running keeps the old version until it is restarted.
+
 The daemon owns the bus name `org.usbeehive.Devices` and serves two
 interfaces on the one object path `/org/usbeehive/Devices`:
 `org.usbeehive.Devices6` for new clients and `org.usbeehive.Devices5`,

@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Existing installs must re-run `usbeehived --install-service` and then
   `systemctl --user reenable usbeehived` (or press usbee's "Start and
   enable at login" again) so the new `graphical-session.target.wants`
-  symlink is created.
+  symlink is created, and `systemctl --user restart usbeehived` so the new
+  version replaces the running one.
 - **A USB 2.0 phone or headset no longer gets its cable blamed.** A USB
   2.0-only device at 480 Mbps behind a USB 2.0 charging cable on a faster
   port drew the yellow "the cable's e-marker caps it at 480 Mbps", although
@@ -114,6 +115,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A D-Bus `Refresh` right after replugging a dock raises no false fault.**
   Only the hot-plug loop applied the waiting Type-C partner events; now
   every refresh does. `dbus::State::set_fault_notes` is new for this.
+- **`usbeehived --install-service` handles any binary path.** A path with a
+  space or a percent sign gave a unit that could not start; it is now quoted
+  and escaped. A path systemd cannot run at all (quotes, backslashes,
+  control characters) is refused before anything is written. After an update,
+  the printed steps restart the daemon; they used to leave the old version
+  running.
 - The daemon's log escapes control characters in device names and verdict
   texts, as the CLI does.
 

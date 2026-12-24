@@ -19,7 +19,7 @@
 //! enumeration. The daemon exits with status 0 only after SIGINT or SIGTERM;
 //! when the thread fails or panics, the status is 1.
 //!
-//! Run with `RUST_LOG=info` for connect/disconnect tracing on stderr.
+//! Connect and disconnect events are always logged to stderr.
 //!
 //! ```sh
 //! cargo run --no-default-features --features dbus --bin usbeehived
@@ -33,7 +33,8 @@
 //! `usbeehived --install-service` writes a unit to
 //! `$XDG_CONFIG_HOME/systemd/user/usbeehived.service` (default
 //! `~/.config/systemd/user/`) with `ExecStart` set to the current binary
-//! path, then runs `systemctl --user daemon-reload`. Symmetric
+//! path, then runs `systemctl --user daemon-reload` and prints the next
+//! steps. A path systemd cannot run is refused. Symmetric
 //! `--uninstall-service` stops, disables, and removes it.
 //!
 //! The unit is wanted by both `default.target` and `graphical-session.target`:
@@ -42,7 +43,7 @@
 //! user manager and `default.target` stay up.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::{RecvError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -301,8 +302,29 @@ fn resolve_unit_dir(
     Ok(PathBuf::from(home).join(".config/systemd/user"))
 }
 
-fn render_unit(exec_start: &std::path::Path) -> String {
-    format!(
+/// The `ExecStart=` value for the binary at `path`: in double quotes, with
+/// `%` doubled so systemd reads no specifier. `$` stays single: systemd
+/// substitutes no variable in the executable path, and `$$` would name
+/// another file.
+///
+/// A path systemd cannot run is an error. It refuses an executable path with
+/// quotes or a backslash even when they are escaped, a control character can
+/// end the line, and a unit file is UTF-8.
+fn exec_start_value(path: &Path) -> Result<String, String> {
+    match path.to_str() {
+        Some(p) if !p.contains(|c: char| c.is_control() || matches!(c, '"' | '\'' | '\\')) => {
+            Ok(format!("\"{}\"", p.replace('%', "%%")))
+        }
+        _ => Err(format!(
+            "systemd cannot run a binary at {path:?}: the path holds a quote, a backslash, \
+             a control character or invalid UTF-8. Move usbeehived to another directory and \
+             run --install-service from there"
+        )),
+    }
+}
+
+fn render_unit(exec_start: &Path) -> Result<String, String> {
+    Ok(format!(
         "[Unit]\n\
          Description=usbeehive D-Bus daemon (USB device watcher)\n\
          Documentation=https://github.com/abrauchli/usbeehive\n\
@@ -319,8 +341,39 @@ fn render_unit(exec_start: &std::path::Path) -> String {
          [Install]\n\
          WantedBy=default.target graphical-session.target\n",
         bus = BUS_NAME,
-        exec = exec_start.display(),
-    )
+        exec = exec_start_value(exec_start)?,
+    ))
+}
+
+/// Write the unit for the binary `exe` into `dir`. Returns its path and
+/// whether it replaced an existing unit. An unusable `exe` fails before
+/// anything is created.
+fn write_unit(dir: &Path, exe: &Path) -> Result<(PathBuf, bool), String> {
+    let unit = render_unit(exe)?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let path = dir.join(SERVICE_FILE_NAME);
+    let existed = path.exists();
+    std::fs::write(&path, unit).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok((path, existed))
+}
+
+/// The commands to run after `--install-service`. An update must restart the
+/// daemon (`enable --now` leaves a running one alone) and re-create the
+/// links of a changed `[Install]` section.
+fn next_steps(existed: bool) -> Vec<&'static str> {
+    let mut steps = if existed {
+        vec![
+            "systemctl --user reenable usbeehived.service",
+            "systemctl --user restart usbeehived.service",
+        ]
+    } else {
+        vec!["systemctl --user enable --now usbeehived.service"]
+    };
+    steps.extend([
+        "systemctl --user status usbeehived.service",
+        "journalctl --user -u usbeehived.service -f",
+    ]);
+    steps
 }
 
 fn install_service() -> Result<(), String> {
@@ -329,13 +382,7 @@ fn install_service() -> Result<(), String> {
         .canonicalize()
         .map_err(|e| format!("cannot canonicalize {}: {e}", exe.display()))?;
 
-    let dir = user_unit_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
-    let path = dir.join(SERVICE_FILE_NAME);
-
-    let existed = path.exists();
-    let unit = render_unit(&exe);
-    std::fs::write(&path, unit).map_err(|e| format!("write {}: {e}", path.display()))?;
+    let (path, existed) = write_unit(&user_unit_dir()?, &exe)?;
 
     eprintln!(
         "usbeehived: {} {}",
@@ -354,9 +401,9 @@ fn install_service() -> Result<(), String> {
     }
 
     println!("Next steps:");
-    println!("  systemctl --user enable --now usbeehived.service");
-    println!("  systemctl --user status usbeehived.service");
-    println!("  journalctl --user -u usbeehived.service -f");
+    for step in next_steps(existed) {
+        println!("  {step}");
+    }
     Ok(())
 }
 
@@ -400,7 +447,6 @@ mod tests {
     use super::fixture_builder::{TempRoot, UsbDeviceFixture};
     use super::*;
     use std::ffi::OsStr;
-    use std::path::Path;
     use usbeehive::Sysfs;
 
     /// Plug a USB stick in at `bus_port`.
@@ -514,8 +560,8 @@ mod tests {
 
     #[test]
     fn render_unit_substitutes_exec_start() {
-        let unit = render_unit(Path::new("/opt/usbeehived/usbeehived"));
-        assert!(unit.contains("ExecStart=/opt/usbeehived/usbeehived\n"));
+        let unit = render_unit(Path::new("/opt/usbeehived/usbeehived")).unwrap();
+        assert!(unit.contains("\nExecStart=\"/opt/usbeehived/usbeehived\"\n"));
         assert!(unit.contains(&format!("BusName={BUS_NAME}\n")));
         assert!(unit.contains("Type=dbus\n"));
         assert!(unit.contains("[Install]\nWantedBy=default.target graphical-session.target\n"));
@@ -525,6 +571,60 @@ mod tests {
         // logout must not take down a daemon started for headless use.
         assert!(!unit.contains("PartOf="));
         assert!(!unit.contains("BindsTo="));
+    }
+
+    #[test]
+    fn exec_start_quotes_spaces_and_doubles_percent_signs() {
+        for (path, value) in [
+            (
+                "/home/u/My Apps/usbeehived",
+                r#""/home/u/My Apps/usbeehived""#,
+            ),
+            ("/opt/100%h/usbeehived", r#""/opt/100%%h/usbeehived""#),
+            ("/opt/$HOME/usbeehived", r#""/opt/$HOME/usbeehived""#),
+        ] {
+            assert_eq!(exec_start_value(Path::new(path)).as_deref(), Ok(value));
+        }
+    }
+
+    #[test]
+    fn an_unusable_binary_path_is_refused_before_anything_is_written() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = TempRoot::new("daemon-refused-path");
+        let dir = root.path().join("systemd/user");
+        for path in [
+            &b"/opt/a\nb/usbeehived"[..],
+            b"/opt/a\x1bb/usbeehived",
+            b"/opt/a\"b/usbeehived",
+            b"/opt/a'b/usbeehived",
+            b"/opt/a\\b/usbeehived",
+            b"/opt/a\xffb/usbeehived",
+        ] {
+            let path = Path::new(OsStr::from_bytes(path));
+            let err = write_unit(&dir, path).unwrap_err();
+            assert!(err.contains(&format!("{path:?}")), "{err}");
+            assert!(!err.contains(char::is_control), "{err:?}");
+        }
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn an_update_restarts_the_daemon_and_a_first_install_starts_it() {
+        let root = TempRoot::new("daemon-install");
+        let dir = root.path().join("systemd/user");
+        let exe = Path::new("/opt/usbeehived/usbeehived");
+        let (path, existed) = write_unit(&dir, exe).unwrap();
+        assert_eq!(path, dir.join(SERVICE_FILE_NAME));
+        assert!(!existed);
+        assert!(write_unit(&dir, exe).unwrap().1);
+
+        let first = next_steps(false).join("\n");
+        assert!(first.contains("enable --now"), "{first}");
+        assert!(!first.contains("restart"), "{first}");
+        let update = next_steps(true).join("\n");
+        assert!(update.contains("--user reenable"), "{update}");
+        assert!(update.contains("--user restart"), "{update}");
+        assert!(!update.contains("enable --now"), "{update}");
     }
 
     #[test]
@@ -539,7 +639,7 @@ mod tests {
                 .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("ExecStart="))
                 .collect()
         }
-        let rendered = render_unit(Path::new("/opt/usbeehived/usbeehived"));
+        let rendered = render_unit(Path::new("/opt/usbeehived/usbeehived")).unwrap();
         assert_eq!(
             key_lines(REFERENCE),
             key_lines(&rendered),
