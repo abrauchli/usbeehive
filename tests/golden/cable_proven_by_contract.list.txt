@@ -12,7 +12,7 @@
   ⟨dim⟩• ⟨/⟩Cable type: passive ⟨dim⟩[emarker claim]⟨/⟩
   ⟨dim⟩• ⟨/⟩Cable vendor: Apple ⟨dim⟩[database]⟨/⟩
   ⟨dim⟩• ⟨/⟩Charger max: 100W ⟨dim⟩[charger claim]⟨/⟩
-  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, the negotiated 100 W PD contract meets this cable's rating (a contract, not a test)⟨/⟩
+  ⟨dim⟩• ⟨/⟩⟨green⟩Cable trust: proven, the negotiated 100W PD contract meets this cable's rating (a contract, not a test)⟨/⟩
   ⟨green⟩✓ Charging at up to 100W⟨/⟩
   ⟨bold⟩Charger profiles:⟨/⟩ ⟨dim⟩[charger claim]⟨/⟩
     5.0V @ 3.00A — 15W

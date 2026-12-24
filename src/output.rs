@@ -233,6 +233,17 @@ fn write_property<W: Write>(
     )
 }
 
+/// The value the text views print for the property `key` of `dev`: the
+/// charger's maximum with its fraction of a watt, which the frozen Devices5
+/// property cuts off (`7W` for 7.5 W), and every other value as is. The CLI
+/// JSON keeps the property's value.
+fn exact_value<'a>(dev: &DeviceSummary, key: &str, value: &'a str) -> Cow<'a, str> {
+    match (key, &dev.power_delivery) {
+        ("charger_max", Some(pd)) => watts_label(pd.max_source_power_mw).into(),
+        _ => value.into(),
+    }
+}
+
 /// A property value in words for the text views: the clear machine tokens
 /// and display modes spelled out, and an entry id as that entry's headline.
 /// Everything else as is. The result can hold device strings, so the caller
@@ -460,7 +471,8 @@ fn print_text_iter<W: Write>(
             // `usb_max_power_ma` is shown in mA — the daemon emits the raw
             // descriptor value (bMaxPower), so don't multiply.
             if !hidden_in_text(dev, key) && !said_in_prose(dev, key, value) {
-                write_property(w, key, value, property_source(&sources, key), devices)?;
+                let value = exact_value(dev, key, value);
+                write_property(w, key, &value, property_source(&sources, key), devices)?;
             }
         }
         if let Some(r) = &dev.trust {
@@ -671,7 +683,8 @@ fn print_typec_summary<W: Write>(
     write_power_lines(w, &dev.live_power(), &sources, sinking_typec_level(dev))?;
     for (key, value) in &dev.properties {
         if !hidden_in_text(dev, key) {
-            write_property(w, key, value, property_source(&sources, key), devices)?;
+            let value = exact_value(dev, key, value);
+            write_property(w, key, &value, property_source(&sources, key), devices)?;
         }
     }
     if let Some(r) = &dev.trust {
@@ -2107,6 +2120,25 @@ mod tests {
             "{sinking}"
         );
         assert!(!sinking.contains("Partner's"), "{sinking}");
+    }
+
+    #[test]
+    fn the_charger_maximum_reads_exact_in_text_and_whole_in_json() {
+        let dev = port_with_a_7_5_w_partner("source [sink]");
+        let mut list = Vec::new();
+        print_text_iter(&mut list, std::slice::from_ref(&dev), false).unwrap();
+        let mut tree = Vec::new();
+        print_typec_summary(&mut tree, &dev, &[]).unwrap();
+        for out in [list, tree] {
+            let out = String::from_utf8(out).unwrap();
+            assert!(out.contains("Charger max: 7.5W"), "{out}");
+            assert!(!out.contains("7W"), "{out}");
+        }
+        // The property itself is the frozen Devices5 value.
+        assert!(device_json(&dev, false)["properties"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["charger_max", "7W"])));
     }
 
     // --- FIX-09: terminal escaping ---------------------------------------

@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
 use crate::cable::CableInfo;
-use crate::power::PowerDeliveryPort;
+use crate::power::{watts_label, PowerDeliveryPort};
 
 /// Categorical reason a USB-C port may not be charging at full speed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -270,12 +270,12 @@ fn on_battery_with_charger(
     {
         return None;
     }
-    let charger_max_w = inputs.pd_port.map_or(0, |p| p.max_source_power_mw / 1000);
+    let charger_max_mw = inputs.pd_port.map_or(0, |p| p.max_source_power_mw);
     let capacity = battery
         .capacity_pct
         .map_or(String::new(), |pct| format!(" at {pct}%"));
-    let charger = if charger_max_w > 0 {
-        format!("the charger offers {charger_max_w}W")
+    let charger = if charger_max_mw > 0 {
+        format!("the charger offers {}", watts_label(charger_max_mw))
     } else {
         "a charger is connected".to_string()
     };
@@ -431,15 +431,18 @@ fn not_charging(
 struct Classification {
     bottleneck: Bottleneck,
     cable_max_w: u32,
-    charger_max_w: u32,
-    active_w: u32,
+    charger_max_mw: u32,
+    active_mw: u32,
     active_ma: u32,
-    requested_w: u32,
+    requested_mw: u32,
 }
 
 /// The shared classification behind [`ChargingDiagnostic::evaluate`] and
 /// [`ChargingDiagnostic::evaluate_with_battery`]; see `evaluate` for the
 /// inputs. `None` without source capabilities.
+///
+/// The comparisons run on whole watts, so that `charging_diag` and `charging`
+/// always name the same bottleneck; the figures keep the mW for [`text`].
 fn classify(
     pd_port: &PowerDeliveryPort,
     cable: Option<&CableInfo>,
@@ -455,10 +458,11 @@ fn classify(
     }
 
     let active_pdo = pd_port.source_capabilities.iter().find(|p| p.is_active);
-    let active_w = active_pdo
-        .map(|p| p.power_mw / 1000)
-        .filter(|w| *w > 0)
-        .unwrap_or(charger_max_w);
+    let active_mw = active_pdo
+        .map(|p| p.power_mw)
+        .filter(|mw| *mw >= 1000)
+        .unwrap_or(pd_port.max_source_power_mw);
+    let active_w = active_mw / 1000;
     let active_ma = active_pdo.map(|p| p.current_ma).unwrap_or(0);
 
     let cable_max_w = cable.map(|c| c.max_watts).unwrap_or(0);
@@ -489,24 +493,27 @@ fn classify(
     Some(Classification {
         bottleneck,
         cable_max_w,
-        charger_max_w,
-        active_w,
+        charger_max_mw: pd_port.max_source_power_mw,
+        active_mw,
         active_ma,
-        requested_w,
+        requested_mw,
     })
 }
 
 /// The frozen Devices5 text of a classification, byte for byte what
-/// `charging_diag` has always published (D-17). Never reword it.
+/// `charging_diag` has always published: watts are cut to whole ones. Never
+/// reword it.
 fn legacy_text(c: &Classification) -> ChargingDiagnostic {
     let Classification {
         bottleneck,
         cable_max_w,
-        charger_max_w,
-        active_w,
+        charger_max_mw,
+        active_mw,
         active_ma,
-        requested_w,
+        requested_mw,
     } = *c;
+    let [charger_max_w, active_w, requested_w] =
+        [charger_max_mw, active_mw, requested_mw].map(|mw| mw / 1000);
     let (summary, detail) = match bottleneck {
         Bottleneck::CableLimit => (
             "Cable is limiting charging speed".to_string(),
@@ -547,20 +554,22 @@ fn legacy_text(c: &Classification) -> ChargingDiagnostic {
 /// The CLI and Devices6 text of a classification: "the charger offers"
 /// instead of "can deliver", "requests" instead of "draws", and no
 /// battery-charge-limit hedge (the battery rules state that as a fact when
-/// it is one) (D-08, D-18).
+/// it is one). Watts read exactly ([`watts_label`]).
 fn text(c: &Classification) -> ChargingDiagnostic {
     let Classification {
         bottleneck,
         cable_max_w,
-        charger_max_w,
-        active_w,
+        charger_max_mw,
+        active_mw,
         active_ma,
-        requested_w,
+        requested_mw,
     } = *c;
+    let [charger_max, active, requested] =
+        [charger_max_mw, active_mw, requested_mw].map(watts_label);
     let (summary, detail) = match bottleneck {
         Bottleneck::CableLimit => (
             "Cable is limiting charging speed".to_string(),
-            format!("Cable rated for {cable_max_w}W; the charger offers {charger_max_w}W"),
+            format!("Cable rated for {cable_max_w}W; the charger offers {charger_max}"),
         ),
         Bottleneck::CableNoEMarker => (
             "Cable may be limiting current to 3A".to_string(),
@@ -571,20 +580,20 @@ fn text(c: &Classification) -> ChargingDiagnostic {
             ),
         ),
         Bottleneck::DeviceLimit => (
-            format!("Contract limited to {active_w}W"),
+            format!("Contract limited to {active}"),
             format!(
-                "Negotiated {active_w}W of the {charger_max_w}W the charger offers; \
+                "Negotiated {active} of the {charger_max} the charger offers; \
                  the device sets its own draw"
             ),
         ),
         Bottleneck::SinkLimit => (
-            format!("Device is limiting its draw to {requested_w}W"),
+            format!("Device is limiting its draw to {requested}"),
             format!(
-                "Contract allows {active_w}W; the device requests up to {requested_w}W \
+                "Contract allows {active}; the device requests up to {requested} \
                  and sets its own draw"
             ),
         ),
-        _ => (format!("Charging at up to {active_w}W"), String::new()),
+        _ => (format!("Charging at up to {active}"), String::new()),
     };
     ChargingDiagnostic {
         bottleneck,
@@ -1373,16 +1382,108 @@ mod tests {
         assert!(d.detail.contains("requests 3.0A"), "{}", d.detail);
     }
 
+    /// The battery-aware text prints fractions of a watt, the frozen
+    /// Devices5 text cuts them; both reach the same bottleneck.
+    #[test]
+    fn new_texts_print_exact_watts_and_the_frozen_ones_whole_watts() {
+        let small = pd(vec![pdo(7_500, true)]);
+        let low = pd(vec![pdo(22_500, false), pdo(7_500, true)]);
+        let healthy = pd(vec![pdo(22_500, true)]);
+        let cable_15w = CableInfo {
+            max_watts: 15,
+            ..Default::default()
+        };
+        // Port, cable, requested mW; then the bottleneck, what the new
+        // summary and detail hold, and what the frozen ones hold.
+        type Texts = (&'static str, &'static [&'static str]);
+        let cases: [(_, Option<&CableInfo>, u32, _, Texts, Texts); 4] = [
+            (
+                &small,
+                None,
+                0,
+                Bottleneck::Fine,
+                ("Charging at up to 7.5W", &[]),
+                ("Charging at up to 7W", &[]),
+            ),
+            (
+                &low,
+                None,
+                0,
+                Bottleneck::DeviceLimit,
+                ("Contract limited to 7.5W", &["7.5W of the 22.5W"]),
+                ("Contract limited to 7W", &["7W of the 22W"]),
+            ),
+            (
+                &healthy,
+                None,
+                7_500,
+                Bottleneck::SinkLimit,
+                (
+                    "Device is limiting its draw to 7.5W",
+                    &["allows 22.5W", "up to 7.5W"],
+                ),
+                (
+                    "Device is limiting its draw to 7W",
+                    &["allows 22W", "up to 7W"],
+                ),
+            ),
+            (
+                &healthy,
+                Some(&cable_15w),
+                0,
+                Bottleneck::CableLimit,
+                (
+                    "Cable is limiting charging speed",
+                    &["rated for 15W", "the charger offers 22.5W"],
+                ),
+                (
+                    "Cable is limiting charging speed",
+                    &["rated for 15W", "charger can deliver 22W"],
+                ),
+            ),
+        ];
+        let check = |d: ChargingDiagnostic, bottleneck, (summary, details): Texts| {
+            assert_eq!(d.bottleneck, bottleneck);
+            assert_eq!(d.summary, summary);
+            for t in details {
+                assert!(d.detail.contains(t), "{t}: {}", d.detail);
+            }
+        };
+        for (port, cable, requested_mw, bottleneck, _, frozen) in cases {
+            let d = ChargingDiagnostic::evaluate(port, cable, requested_mw, 0).unwrap();
+            check(d, bottleneck, frozen);
+        }
+        for (port, cable, requested_mw, bottleneck, new, _) in cases {
+            let mut i = inputs(port, cable, None);
+            i.requested_mw = requested_mw;
+            let d = ChargingDiagnostic::evaluate_with_battery(&i).unwrap();
+            check(d, bottleneck, new);
+        }
+    }
+
+    #[test]
+    fn a_discharging_battery_names_the_exact_charger_watts() {
+        let port = pd(vec![pdo(7_500, true)]);
+        let b = bat(BatteryStatus::Discharging, 60, None);
+        let d = ChargingDiagnostic::evaluate_with_battery(&inputs(&port, None, Some(&b))).unwrap();
+        assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
+        assert!(
+            d.detail.ends_with("the charger offers 7.5W"),
+            "{}",
+            d.detail
+        );
+    }
+
     /// Every text the battery-aware path can produce.
     fn every_new_text() -> Vec<ChargingDiagnostic> {
         let mut out = Vec::new();
         let figures = Classification {
             bottleneck: Bottleneck::Fine,
             cable_max_w: 100,
-            charger_max_w: 140,
-            active_w: 15,
+            charger_max_mw: 140_000,
+            active_mw: 15_000,
             active_ma: 5_000,
-            requested_w: 15,
+            requested_mw: 15_000,
         };
         for bottleneck in [
             Bottleneck::CableLimit,

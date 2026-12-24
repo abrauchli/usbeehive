@@ -42,7 +42,7 @@
 use crate::cable::CableInfo;
 use crate::datalink::{rate_label, same_tier, DataLinkCode, DataLinkVerdict};
 use crate::pd::{decode_id_header, CableDecodeWarning, ProductType};
-use crate::power::PowerDeliveryPort;
+use crate::power::{watts_label, PowerDeliveryPort};
 use crate::summary::{Category, DeviceSummary};
 use crate::typec::TypeCPort;
 use crate::vendor;
@@ -298,8 +298,8 @@ impl TrustReport {
                     rate_label(mbps)
                 ),
                 (None, Some(mw)) => format!(
-                    "proven, the negotiated {} W PD contract meets this cable's rating (a contract, not a test)",
-                    mw / 1000
+                    "proven, the negotiated {} PD contract meets this cable's rating (a contract, not a test)",
+                    watts_label(mw)
                 ),
                 (None, None) => "proven".into(),
             },
@@ -587,8 +587,8 @@ pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
                         rate_label(mbps)
                     ),
                     (None, Some(mw)) => format!(
-                        "The negotiated {} W PD contract meets the cable's rating (a contract, not a test of the cable)",
-                        mw / 1000
+                        "The negotiated {} PD contract meets the cable's rating (a contract, not a test of the cable)",
+                        watts_label(mw)
                     ),
                     (None, None) => "The cable met its rating".to_string(),
                 }
@@ -1036,7 +1036,7 @@ mod tests {
 
         let r = graded_with_power(2 | (2 << 5) | (1 << 13), 20, 5, Some(&pd_with(20, 5)));
         let text = r.state_sentence();
-        assert!(text.contains("negotiated 100 W PD contract"), "{text}");
+        assert!(text.contains("negotiated 100W PD contract"), "{text}");
         let v = producer(&summary_with(r)).unwrap();
         assert_eq!(
             v.facts,
@@ -1049,6 +1049,20 @@ mod tests {
         for t in [text, v.summary, v.detail] {
             assert!(!t.to_lowercase().contains("delivered"), "{t}");
         }
+    }
+
+    #[test]
+    fn a_proven_contract_keeps_its_fraction_of_a_watt() {
+        let mut r = graded_with_power(2 | (2 << 5) | (1 << 13), 20, 5, Some(&pd_with(20, 5)));
+        r.proven_power_mw = Some(67_500);
+        let text = r.state_sentence();
+        assert!(text.contains("negotiated 67.5W PD contract"), "{text}");
+        let v = producer(&summary_with(r)).unwrap();
+        assert!(
+            v.summary.contains("negotiated 67.5W PD contract"),
+            "{}",
+            v.summary
+        );
     }
 
     #[test]
