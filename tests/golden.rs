@@ -94,6 +94,7 @@ const SGR_TAGS: &[(&str, &str)] = &[
 const SCENARIOS: &[&str] = &[
     "empty_port",
     "root_hub_only",
+    "one_port_own_pd_node",
     "hub_over_budget",
     "epr_charger_epr_cable",
     "epr_charger_spr_cable",
@@ -548,6 +549,53 @@ fn root_hub_only() {
     let root = TempRoot::new("golden-root_hub_only");
     root_hub(root.path(), 1, 480, " 2.00", 0x0002);
     render_scenario("root_hub_only", root.path(), false);
+}
+
+/// A laptop with one USB-C port whose kernel publishes only the port's own PD
+/// node (5 V 3 A source), with a USB stick without PD plugged in. The node is
+/// what the laptop offers, so no view may show a charger.
+#[test]
+fn one_port_own_pd_node() {
+    let root = TempRoot::new("golden-one_port_own_pd_node");
+    let r = root.path();
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+            ("port_type", "dual"),
+            ("orientation", "normal"),
+        ],
+    );
+    write_pd_port(r, "pd0", -1, &[fixed(5_000, 3_000)]);
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "2-1");
+    root_hub(r, 2, 5000, " 3.10", 0x0003);
+    UsbDeviceFixture {
+        bus_port: "2-1",
+        vendor: 0x0781,
+        product: 0x5581,
+        product_name: "Ultra",
+        manufacturer: "SanDisk",
+        serial: "",
+        speed_mbps: 5000,
+        max_power_ma: 896,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num: 2,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x50,
+            driver: "usb-storage",
+        }],
+    }
+    .write(r);
+    render_scenario("one_port_own_pd_node", r, false);
 }
 
 // --- Cable decode scenarios ---------------------------------------------

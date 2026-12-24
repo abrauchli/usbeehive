@@ -194,7 +194,12 @@ impl<'a> Topology<'a> {
     ///      attribute, so this is the only signal on live hardware.
     ///   2. `parent_port_number` — the fixture convention; -1 ("not
     ///      linked") never matches a real port number.
-    ///   3. Single-pd + single-port fallback.
+    ///
+    /// There is no fallback for a node that neither rule pairs, not even
+    /// with one port and one node: UCSI kernels also register a node for the
+    /// port's own capabilities, and the kernel always links a partner's
+    /// node. Pairing an unlinked one would show what this machine offers as
+    /// a charger.
     pub fn pd_for_typec(&self, port: &TypeCPort) -> Option<&'a PowerDeliveryPort> {
         let pd = self.pd;
         pd.iter()
@@ -206,13 +211,6 @@ impl<'a> Topology<'a> {
             .or_else(|| {
                 pd.iter()
                     .find(|p| p.parent_port_number >= 0 && p.parent_port_number == port.port_number)
-            })
-            .or_else(|| {
-                if pd.len() == 1 && self.ports.len() == 1 {
-                    pd.first()
-                } else {
-                    None
-                }
             })
     }
 
@@ -753,14 +751,12 @@ mod tests {
             t.pd_for_typec(&ports[1]).map(|p| p.name.as_str()),
             Some("pd0")
         );
-        // 3. Single PD and single port pair even without a link.
+        // An unlinked node is the port's own, even as the only one of a
+        // one-port machine.
         let one = [port(0, "", "")];
         let pds = [pd("pd7", -1)];
         let t = Topology::build(&[], &one, &pds, &[]);
-        assert_eq!(
-            t.pd_for_typec(&one[0]).map(|p| p.name.as_str()),
-            Some("pd7")
-        );
+        assert_eq!(t.pd_for_typec(&one[0]), None);
     }
 
     #[test]

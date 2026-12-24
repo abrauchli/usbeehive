@@ -85,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Variable and battery charger profiles show their voltage range**, such as
   `5.0-20.0V`, instead of only the minimum, and a battery profile no longer
   shows `0.00A`.
+- **A laptop's own USB-C port is no longer shown as a charger.** With one port
+  and one USB Power Delivery node, usbeehive took that node for the
+  partner's even when the kernel did not link it. Some kernels publish only
+  the port's own capabilities there, so a USB stick read as a charger
+  ("Charging in: up to 15W") and an empty port listed charger profiles. A
+  node now needs the kernel's partner link or a parent port number.
 
 ### Added
 

@@ -1116,7 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn single_port_pd_pairs_with_single_typec() {
+    fn an_unlinked_pd_node_pairs_with_no_port_even_as_the_only_one() {
         let port = TypeCPort {
             port_number: 0,
             cable: None,
@@ -1134,7 +1134,7 @@ mod tests {
         };
         let summaries = build_summaries(&[], &[port], &[pd], &[]);
         assert_eq!(summaries.len(), 1);
-        assert!(summaries[0].power_delivery.is_some());
+        assert_eq!(summaries[0].power_delivery, None);
     }
 
     #[test]

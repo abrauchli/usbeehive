@@ -1,0 +1,125 @@
+[
+  {
+    "category": "typec",
+    "dataLink": {
+      "activeMbps": 5000,
+      "code": "fine",
+      "culprit": "none",
+      "hostMaxMbps": 5000
+    },
+    "deviceClass": "Unknown",
+    "deviceSubclass": "",
+    "headline": "USB-C Port 0",
+    "icon": "plug",
+    "linkSpeedMbps": 0,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "DualRole"
+    },
+    "primaryDriver": "",
+    "product": "",
+    "productId": "0x0000",
+    "properties": [
+      [
+        "data_role",
+        "host"
+      ],
+      [
+        "usb_device",
+        "usb:2-1"
+      ],
+      [
+        "plug_orientation",
+        "normal"
+      ]
+    ],
+    "status": "Sourcing",
+    "subtitle": "SanDisk Ultra",
+    "typec": {
+      "connected": true,
+      "dataRole": "host",
+      "port": 0,
+      "portType": "dual",
+      "powerOpMode": "",
+      "powerRole": "source"
+    },
+    "usbVersion": "",
+    "vendor": "",
+    "vendorId": "0x0000"
+  },
+  {
+    "category": "usb",
+    "deviceClass": "Storage",
+    "deviceSubclass": "scsi",
+    "headline": "Ultra",
+    "icon": "drive-removable-media",
+    "linkSpeedMbps": 5000,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "usb-storage",
+    "product": "Ultra",
+    "productId": "0x5581",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "896"
+      ],
+      [
+        "transport.usb3",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
+    "status": "Connected",
+    "subtitle": "SanDisk · Mass Storage",
+    "usb": {
+      "bus": 2,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Mass Storage",
+          "driver": "usb-storage"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "SanDisk",
+      "maxPowerMA": 896,
+      "product": "Ultra",
+      "productId": "0x5581",
+      "removable": "removable",
+      "serial": "",
+      "speed": 5000,
+      "speedLabel": "SuperSpeed 5 Gbps",
+      "vendorId": "0x0781",
+      "version": "3.20"
+    },
+    "usbVersion": "3.2",
+    "vendor": "SanDisk",
+    "vendorId": "0x0781"
+  }
+]

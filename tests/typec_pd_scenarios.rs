@@ -7,7 +7,7 @@ use fixture_builder::*;
 
 use usbeehive::diagnostic::Bottleneck;
 use usbeehive::pd::{CableCurrent, CableSpeed};
-use usbeehive::summary::Status;
+use usbeehive::summary::{PowerRole, Status};
 use usbeehive::{DeviceManager, Sysfs};
 
 #[test]
@@ -328,6 +328,83 @@ fn cable_bottleneck_flags_warning() {
     assert!(diag.is_warning);
     assert!(diag.detail.contains("60W"));
     assert!(diag.detail.contains("100W"));
+}
+
+/// A one-port laptop whose kernel publishes only the port's own PD node (its
+/// 5 V 3 A source capability, no partner link, no parent attribute). That
+/// node says what the laptop offers, so it is never the partner's charger.
+#[test]
+fn a_ports_own_pd_node_is_not_its_partners_charger() {
+    let root = TempRoot::new("tc-own-pd");
+    let r = root.path();
+    write_typec_port(
+        r,
+        "port0",
+        &[
+            ("data_role", "[host] device"),
+            ("power_role", "[source] sink"),
+            ("port_type", "dual"),
+        ],
+    );
+    write_pd_port(
+        r,
+        "pd0",
+        -1,
+        &[PdoFixture {
+            voltage_mv: 5000,
+            current_ma: 3000,
+            power_mw: 15_000,
+            kind: "fixed_supply",
+            min_voltage_mv: 0,
+            max_voltage_mv: 0,
+        }],
+    );
+
+    // Nothing plugged in: an empty port without charger profiles.
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(r));
+    mgr.refresh();
+    let empty = &mgr.snapshot().summaries[0];
+    assert_eq!(empty.power_delivery, None);
+    assert_eq!(empty.status, Status::Empty);
+    assert_eq!(empty.subtitle, "Nothing connected");
+
+    // A USB stick without PD: a device the laptop powers, no charger.
+    write_typec_partner(r, "port0", "device", &[]);
+    link_partner_usb(r, "port0", "2-1");
+    UsbDeviceFixture {
+        bus_port: "2-1",
+        vendor: 0x0781,
+        product: 0x5581,
+        product_name: "Ultra",
+        manufacturer: "SanDisk",
+        serial: "",
+        speed_mbps: 5000,
+        max_power_ma: 896,
+        version: " 3.20",
+        device_class: 0x00,
+        bus_num: 2,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x08,
+            sub_class: 0x06,
+            protocol: 0x50,
+            driver: "usb-storage",
+        }],
+    }
+    .write(r);
+    mgr.refresh();
+    let port = mgr
+        .snapshot()
+        .summaries
+        .iter()
+        .find(|s| s.typec_port.is_some())
+        .unwrap();
+    assert_eq!(port.power_delivery, None);
+    assert_ne!(port.status, Status::Charging);
+    assert_ne!(port.power.power_role, PowerRole::Sink);
+    assert!(!port.properties.iter().any(|(k, _)| k == "charger_max"));
 }
 
 #[test]

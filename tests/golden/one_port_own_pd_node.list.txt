@@ -1,0 +1,18 @@
+⟨bold⟩⟨cyan⟩USB-C Port 0⟨/⟩
+  SanDisk Ultra
+  ⟨dim⟩• ⟨/⟩Data role: host
+  ⟨dim⟩• ⟨/⟩USB device: Ultra
+  ⟨dim⟩• ⟨/⟩Plug orientation: normal
+  ⟨dim⟩• ⟨/⟩Data link: 5 Gbps — at the full rate of the host
+
+⟨bold⟩⟨green⟩Ultra⟨/⟩
+  SanDisk · Mass Storage
+  ⟨dim⟩• ⟨/⟩SuperSpeed 5 Gbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.2 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩VID:PID 0781:5581
+  ⟨dim⟩• ⟨/⟩Driver: usb-storage ⟨dim⟩[kernel]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 896 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 3.x link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
