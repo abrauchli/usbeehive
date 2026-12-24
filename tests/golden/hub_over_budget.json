@@ -1,0 +1,251 @@
+[
+  {
+    "category": "hub",
+    "deviceClass": "Hub",
+    "deviceSubclass": "",
+    "headline": "USB2.0 Hub",
+    "hubPower": {
+      "code": "over_budget",
+      "detail": "The figures are the children's declared maxima (bMaxPower), not their actual draw",
+      "severity": "notice",
+      "summary": "Children declare 800 mA, more than the 500 mA this bus-powered hub can offer"
+    },
+    "icon": "network-wired",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "hub",
+    "product": "USB2.0 Hub",
+    "productId": "0x0608",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "hub.ports_total",
+        "4"
+      ],
+      [
+        "power.source",
+        "bus"
+      ],
+      [
+        "hub.power_budget_ma",
+        "500"
+      ],
+      [
+        "hub.power_committed_ma",
+        "800"
+      ]
+    ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "database",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
+    "status": "Connected",
+    "subtitle": "Genesys Logic · Hub",
+    "usb": {
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "Hub",
+          "driver": "hub"
+        }
+      ],
+      "isHub": true,
+      "manufacturer": "",
+      "maxPowerMA": 100,
+      "product": "USB2.0 Hub",
+      "productId": "0x0608",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x05e3",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "Genesys Logic",
+    "vendorId": "0x05e3"
+  },
+  {
+    "category": "usb",
+    "deviceClass": "Storage",
+    "deviceSubclass": "scsi",
+    "headline": "Portable Disk",
+    "icon": "drive-removable-media",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "usb-storage",
+    "product": "Portable Disk",
+    "productId": "0x0749",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "500"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
+      ],
+      [
+        "power.source",
+        "bus"
+      ]
+    ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "database",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
+    "status": "Connected",
+    "subtitle": "Genesys Logic · Mass Storage",
+    "usb": {
+      "bus": 1,
+      "device": 3,
+      "interfaces": [
+        {
+          "class": "Mass Storage",
+          "driver": "usb-storage"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "",
+      "maxPowerMA": 500,
+      "product": "Portable Disk",
+      "productId": "0x0749",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x05e3",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "Genesys Logic",
+    "vendorId": "0x05e3"
+  },
+  {
+    "category": "usb",
+    "deviceClass": "Camera",
+    "deviceSubclass": "webcam",
+    "headline": "Webcam",
+    "icon": "camera-web",
+    "linkSpeedMbps": 480,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "uvcvideo",
+    "product": "Webcam",
+    "productId": "0x0750",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "300"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
+      ],
+      [
+        "power.source",
+        "bus"
+      ]
+    ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "database",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
+    "status": "Connected",
+    "subtitle": "Genesys Logic · Miscellaneous",
+    "usb": {
+      "bus": 1,
+      "device": 4,
+      "interfaces": [
+        {
+          "class": "Video",
+          "driver": "uvcvideo"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "",
+      "maxPowerMA": 300,
+      "product": "Webcam",
+      "productId": "0x0750",
+      "removable": "removable",
+      "serial": "",
+      "speed": 480,
+      "speedLabel": "High Speed 480 Mbps",
+      "vendorId": "0x05e3",
+      "version": "2.00"
+    },
+    "usbVersion": "2.0",
+    "vendor": "Genesys Logic",
+    "vendorId": "0x05e3"
+  }
+]

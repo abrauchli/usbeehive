@@ -1,0 +1,465 @@
+[
+  {
+    "category": "Hub",
+    "device_class": "Hub",
+    "device_subclass": "",
+    "status": "Connected",
+    "headline": "USB2.0 Hub",
+    "subtitle": "Genesys Logic · Hub",
+    "icon": "network-wired",
+    "vendor": "Genesys Logic",
+    "product": "USB2.0 Hub",
+    "vendor_id": 1507,
+    "product_id": 1544,
+    "primary_driver": "hub",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ],
+      [
+        "hub.ports_total",
+        "4"
+      ],
+      [
+        "power.source",
+        "bus"
+      ],
+      [
+        "hub.power_budget_ma",
+        "500"
+      ],
+      [
+        "hub.power_committed_ma",
+        "800"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.0",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1",
+      "bus_port": "1-1",
+      "vendor_id": 1507,
+      "product_id": 1544,
+      "manufacturer": "",
+      "product": "USB2.0 Hub",
+      "serial": "",
+      "version": "2.00",
+      "speed": 480,
+      "max_power_ma": 100,
+      "device_class": 9,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 2,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 9,
+          "sub_class": 0,
+          "protocol": 0,
+          "driver": "hub"
+        }
+      ],
+      "children": [
+        {
+          "sysfs_path": "<ROOT>/bus/usb/devices/1-1.1",
+          "bus_port": "1-1.1",
+          "vendor_id": 1507,
+          "product_id": 1865,
+          "manufacturer": "",
+          "product": "Portable Disk",
+          "serial": "",
+          "version": "2.00",
+          "speed": 480,
+          "max_power_ma": 500,
+          "device_class": 0,
+          "device_sub_class": 0,
+          "device_protocol": 0,
+          "bus_num": 1,
+          "dev_num": 3,
+          "rx_lanes": 0,
+          "tx_lanes": 0,
+          "removable": "removable",
+          "num_interfaces": 1,
+          "num_configurations": 0,
+          "interfaces": [
+            {
+              "number": 0,
+              "class_code": 8,
+              "sub_class": 6,
+              "protocol": 80,
+              "driver": "usb-storage"
+            }
+          ],
+          "children": [],
+          "is_hub": false,
+          "is_root_hub": false,
+          "bos": null,
+          "quirks": 0,
+          "port_id": "",
+          "port_peer_id": "",
+          "port_peer_state": "",
+          "port_connect_type": "",
+          "max_child": 0,
+          "ports_used": null,
+          "bm_attributes": 160,
+          "product_db": "",
+          "raw_attributes": {
+            "bDeviceClass": "00",
+            "bMaxPower": "500mA",
+            "bNumInterfaces": "1",
+            "bmAttributes": "a0",
+            "busnum": "1",
+            "devnum": "3",
+            "idProduct": "0749",
+            "idVendor": "05e3",
+            "product": "Portable Disk",
+            "removable": "removable",
+            "speed": "480",
+            "version": "2.00"
+          }
+        },
+        {
+          "sysfs_path": "<ROOT>/bus/usb/devices/1-1.2",
+          "bus_port": "1-1.2",
+          "vendor_id": 1507,
+          "product_id": 1872,
+          "manufacturer": "",
+          "product": "Webcam",
+          "serial": "",
+          "version": "2.00",
+          "speed": 480,
+          "max_power_ma": 300,
+          "device_class": 239,
+          "device_sub_class": 0,
+          "device_protocol": 0,
+          "bus_num": 1,
+          "dev_num": 4,
+          "rx_lanes": 0,
+          "tx_lanes": 0,
+          "removable": "removable",
+          "num_interfaces": 1,
+          "num_configurations": 0,
+          "interfaces": [
+            {
+              "number": 0,
+              "class_code": 14,
+              "sub_class": 1,
+              "protocol": 0,
+              "driver": "uvcvideo"
+            }
+          ],
+          "children": [],
+          "is_hub": false,
+          "is_root_hub": false,
+          "bos": null,
+          "quirks": 0,
+          "port_id": "",
+          "port_peer_id": "",
+          "port_peer_state": "",
+          "port_connect_type": "",
+          "max_child": 0,
+          "ports_used": null,
+          "bm_attributes": 160,
+          "product_db": "",
+          "raw_attributes": {
+            "bDeviceClass": "ef",
+            "bMaxPower": "300mA",
+            "bNumInterfaces": "1",
+            "bmAttributes": "a0",
+            "busnum": "1",
+            "devnum": "4",
+            "idProduct": "0750",
+            "idVendor": "05e3",
+            "product": "Webcam",
+            "removable": "removable",
+            "speed": "480",
+            "version": "2.00"
+          }
+        }
+      ],
+      "is_hub": true,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 4,
+      "ports_used": null,
+      "bm_attributes": 160,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "09",
+        "bMaxPower": "100mA",
+        "bNumInterfaces": "1",
+        "bmAttributes": "a0",
+        "busnum": "1",
+        "devnum": "2",
+        "idProduct": "0608",
+        "idVendor": "05e3",
+        "maxchild": "4",
+        "product": "USB2.0 Hub",
+        "removable": "removable",
+        "speed": "480",
+        "version": "2.00"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  },
+  {
+    "category": "UsbDevice",
+    "device_class": "Storage",
+    "device_subclass": "scsi",
+    "status": "Connected",
+    "headline": "Portable Disk",
+    "subtitle": "Genesys Logic · Mass Storage",
+    "icon": "drive-removable-media",
+    "vendor": "Genesys Logic",
+    "product": "Portable Disk",
+    "vendor_id": 1507,
+    "product_id": 1865,
+    "primary_driver": "usb-storage",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "500"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
+      ],
+      [
+        "power.source",
+        "bus"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.0",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1.1",
+      "bus_port": "1-1.1",
+      "vendor_id": 1507,
+      "product_id": 1865,
+      "manufacturer": "",
+      "product": "Portable Disk",
+      "serial": "",
+      "version": "2.00",
+      "speed": 480,
+      "max_power_ma": 500,
+      "device_class": 0,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 3,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 8,
+          "sub_class": 6,
+          "protocol": 80,
+          "driver": "usb-storage"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 160,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "00",
+        "bMaxPower": "500mA",
+        "bNumInterfaces": "1",
+        "bmAttributes": "a0",
+        "busnum": "1",
+        "devnum": "3",
+        "idProduct": "0749",
+        "idVendor": "05e3",
+        "product": "Portable Disk",
+        "removable": "removable",
+        "speed": "480",
+        "version": "2.00"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  },
+  {
+    "category": "UsbDevice",
+    "device_class": "Camera",
+    "device_subclass": "webcam",
+    "status": "Connected",
+    "headline": "Webcam",
+    "subtitle": "Genesys Logic · Miscellaneous",
+    "icon": "camera-web",
+    "vendor": "Genesys Logic",
+    "product": "Webcam",
+    "vendor_id": 1507,
+    "product_id": 1872,
+    "primary_driver": "uvcvideo",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "300"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "1"
+      ],
+      [
+        "topology.hub_depth_external",
+        "1"
+      ],
+      [
+        "power.source",
+        "bus"
+      ]
+    ],
+    "link_speed_mbps": 480,
+    "usb_version": "2.0",
+    "power": {
+      "power_in_mw": 0,
+      "power_out_mw": 0,
+      "contract_mw": 0,
+      "power_role": "Unknown"
+    },
+    "charging_diag": null,
+    "data_rate": null,
+    "usb_device": {
+      "sysfs_path": "<ROOT>/bus/usb/devices/1-1.2",
+      "bus_port": "1-1.2",
+      "vendor_id": 1507,
+      "product_id": 1872,
+      "manufacturer": "",
+      "product": "Webcam",
+      "serial": "",
+      "version": "2.00",
+      "speed": 480,
+      "max_power_ma": 300,
+      "device_class": 239,
+      "device_sub_class": 0,
+      "device_protocol": 0,
+      "bus_num": 1,
+      "dev_num": 4,
+      "rx_lanes": 0,
+      "tx_lanes": 0,
+      "removable": "removable",
+      "num_interfaces": 1,
+      "num_configurations": 0,
+      "interfaces": [
+        {
+          "number": 0,
+          "class_code": 14,
+          "sub_class": 1,
+          "protocol": 0,
+          "driver": "uvcvideo"
+        }
+      ],
+      "children": [],
+      "is_hub": false,
+      "is_root_hub": false,
+      "bos": null,
+      "quirks": 0,
+      "port_id": "",
+      "port_peer_id": "",
+      "port_peer_state": "",
+      "port_connect_type": "",
+      "max_child": 0,
+      "ports_used": null,
+      "bm_attributes": 160,
+      "product_db": "",
+      "raw_attributes": {
+        "bDeviceClass": "ef",
+        "bMaxPower": "300mA",
+        "bNumInterfaces": "1",
+        "bmAttributes": "a0",
+        "busnum": "1",
+        "devnum": "4",
+        "idProduct": "0750",
+        "idVendor": "05e3",
+        "product": "Webcam",
+        "removable": "removable",
+        "speed": "480",
+        "version": "2.00"
+      }
+    },
+    "typec_port": null,
+    "power_delivery": null,
+    "cable": null
+  }
+]

@@ -555,7 +555,12 @@ fn print_tree_colored<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()
 
     let usb = mgr.usb_devices();
     let net = &mgr.snapshot().net_adapters;
-    let roots = tree_roots(usb);
+    // An empty root hub is not worth a block: with nothing else to show, the
+    // tree says so instead of printing a bare legend.
+    let roots: Vec<_> = tree_roots(usb)
+        .into_iter()
+        .filter(|r| !(r.is_root_hub && r.children.is_empty()))
+        .collect();
     // The gap after the Type-C/Thunderbolt block only when something follows
     // it: a root block or the legend, or the Displays block.
     if printed_anything && (!roots.is_empty() || !displays.is_empty()) {
@@ -571,9 +576,6 @@ fn print_tree_colored<W: Write>(w: &mut W, mgr: &DeviceManager) -> io::Result<()
 
     let mut last_was_root_block = false;
     for root in roots {
-        if root.is_root_hub && root.children.is_empty() {
-            continue;
-        }
         if last_was_root_block {
             writeln!(w)?;
         }

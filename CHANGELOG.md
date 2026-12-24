@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`usbeehive --raw` shows the raw attributes.** It did nothing in the
   default tree view. It now implies `--list` unless `--json` is given, and
   `--raw --tree` is refused.
+- **The tree says when nothing is plugged in.** With only empty root hubs
+  (a virtual machine, a server) it printed a bare speed legend; it now
+  prints `No USB devices found.` like `--list`.
 
 ### Added
 

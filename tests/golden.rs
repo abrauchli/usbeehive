@@ -93,6 +93,7 @@ const SGR_TAGS: &[(&str, &str)] = &[
 /// Every scenario with goldens under `tests/golden/`.
 const SCENARIOS: &[&str] = &[
     "empty_port",
+    "root_hub_only",
     "epr_charger_epr_cable",
     "epr_charger_spr_cable",
     "active_usb4_cable",
@@ -537,6 +538,15 @@ fn empty_port() {
         ],
     );
     render_scenario("empty_port", root.path(), false);
+}
+
+/// A virtual machine or a server with nothing plugged in: one root hub
+/// without children.
+#[test]
+fn root_hub_only() {
+    let root = TempRoot::new("golden-root_hub_only");
+    root_hub(root.path(), 1, 480, " 2.00", 0x0002);
+    render_scenario("root_hub_only", root.path(), false);
 }
 
 // --- Cable decode scenarios ---------------------------------------------

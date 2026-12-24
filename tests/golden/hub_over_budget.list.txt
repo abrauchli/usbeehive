@@ -1,0 +1,43 @@
+⟨bold⟩⟨blue⟩USB2.0 Hub⟨/⟩
+  Genesys Logic · Hub
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩VID:PID 05e3:0608
+  ⟨dim⟩• ⟨/⟩Driver: hub ⟨dim⟩[kernel]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 100 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0
+  ⟨dim⟩• ⟨/⟩Hub ports: 4
+  ⟨dim⟩• ⟨/⟩Powered by: bus
+  ⟨dim⟩• ⟨/⟩Hub budget (mA): 500
+  ⟨dim⟩• ⟨/⟩Hub committed (mA): 800
+  ⟨dim⟩• ⟨/⟩Hub power: Children declare 800 mA, more than the 500 mA this bus-powered hub can offer
+    ⟨dim⟩The figures are the children's declared maxima (bMaxPower), not their actual draw⟨/⟩
+
+⟨bold⟩⟨green⟩Portable Disk⟨/⟩
+  Genesys Logic · Mass Storage
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩VID:PID 05e3:0749
+  ⟨dim⟩• ⟨/⟩Driver: usb-storage ⟨dim⟩[kernel]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 500 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 1
+  ⟨dim⟩• ⟨/⟩External hubs above: 1
+  ⟨dim⟩• ⟨/⟩Powered by: bus
+
+⟨bold⟩⟨green⟩Webcam⟨/⟩
+  Genesys Logic · Miscellaneous
+  ⟨dim⟩• ⟨/⟩High Speed 480 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩VID:PID 05e3:0750
+  ⟨dim⟩• ⟨/⟩Driver: uvcvideo ⟨dim⟩[kernel]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 300 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 1
+  ⟨dim⟩• ⟨/⟩External hubs above: 1
+  ⟨dim⟩• ⟨/⟩Powered by: bus
