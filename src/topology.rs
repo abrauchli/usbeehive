@@ -353,27 +353,44 @@ impl<'a> Topology<'a> {
     /// cannot drive one, and a generation 3 dock on a USB4 host links as
     /// Thunderbolt 3. Without such a pair on the system the answer is a
     /// certain `false`. With one, the kernel's `usb4_port<N>/connector` links
-    /// say which port carries it ([`Self::router_for_typec`]). A kernel that
-    /// publishes no such link leaves only a count: the one port with a
-    /// partner carries it, and with several it is unknown.
+    /// say which port carries it ([`Self::router_for_typec`]). When the kernel
+    /// links some ports but not the one with the USB4 router, a port without
+    /// a link of its own may carry it and is unknown; a linked port stays a
+    /// certain `false`. A kernel that publishes no such link leaves only a
+    /// count: the one port with a partner carries it, and with several it is
+    /// unknown.
     pub fn usb4_active(&self, port: &TypeCPort) -> Option<bool> {
         port.partner.as_ref()?;
         if !self.system_has_usb4_link() {
             return Some(false);
         }
-        let linked = self
+        let linked: Vec<&str> = self
             .tb
             .iter()
             .filter(|r| r.is_host)
             .flat_map(|h| &h.usb4_ports)
-            .any(|u| u.connector.is_some());
-        if linked {
-            return Some(self.router_for_typec(port).is_some_and(|r| {
+            .filter_map(|u| u.connector.as_deref())
+            .collect();
+        if !linked.is_empty() {
+            let runs_usb4 = |r: &ThunderboltRouter| {
                 r.supports_usb4()
                     && self
                         .tb_routers_in(r.domain)
                         .any(|h| h.is_host && h.supports_usb4())
-            }));
+            };
+            if let Some(router) = self.router_for_typec(port) {
+                return Some(runs_usb4(router));
+            }
+            // Nothing sits behind the adapter of a linked port.
+            if linked.contains(&port.port_name.as_str()) {
+                return Some(false);
+            }
+            let unplaced = self.tb.iter().any(|r| {
+                Self::tb_depth(&r.route) == Some(1)
+                    && runs_usb4(r)
+                    && self.typec_port_for_router(&r.route).is_none()
+            });
+            return (!unplaced).then_some(false);
         }
         let attached = self.ports.iter().filter(|p| p.partner.is_some()).count();
         (attached == 1).then_some(true)
@@ -1037,6 +1054,17 @@ mod tests {
         two_domains.push(gen(4, tb("1-0", &[])));
         two_domains.push(gen(4, tb("1-1", &[])));
         assert_eq!(answers(&ports[..1], &two_domains), [Some(false)]);
+        // That pair's host has no links, so any port without a link of its
+        // own could hold the dock 1-1.
+        assert_eq!(answers(&ports, &two_domains), [Some(false), None, None]);
+
+        // The dock sits behind adapter 3, which the kernel ties to no port.
+        // Nothing sits behind port0's adapter: a certain false there.
+        let unplaced = [
+            gen(4, tb("0-0", &[(1, Some("port0")), (3, None)])),
+            gen(4, tb("0-3", &[])),
+        ];
+        assert_eq!(answers(&ports, &unplaced), [Some(false), None, None]);
 
         // No connector links: certain only for a single port with a partner.
         let bare = [gen(4, tb("0-0", &[(1, None)])), gen(4, tb("0-1", &[]))];

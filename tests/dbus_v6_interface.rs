@@ -1934,6 +1934,30 @@ fn usb4_active_is_true_on_the_dock_port_only() {
     assert!(!active("typec:port1"));
 }
 
+/// The kernel ties `port0` to an adapter with nothing behind it and gives no
+/// link for the dock's own adapter: `port1` may hold the dock, so its key is
+/// left out instead of a `false`.
+#[test]
+fn usb4_active_is_left_out_when_the_kernel_does_not_place_the_dock() {
+    let root = TempRoot::new("dbus6-usb4-unplaced");
+    let r = root.path();
+    for port in ["port0", "port1"] {
+        write_typec_port(r, port, &[("data_role", "[host] device")]);
+        write_typec_partner(r, port, "device", &[]);
+    }
+    write_thunderbolt_router(r, "0-0", 4, &[]);
+    write_usb4_port(r, "0-0", 1, Some("port0"));
+    write_usb4_port(r, "0-0", 3, None);
+    write_thunderbolt_router(r, "0-3", 4, &[]);
+
+    let state = make_state(r);
+    state.lock().unwrap().refresh();
+    let iface = Devices6Iface { state };
+    let typec = |id: &str| section(&entry_by_id(&iface, id), "typec");
+    assert!(!boolean(&typec("typec:port0")["usb4_active"]));
+    assert!(!typec("typec:port1").contains_key("usb4_active"));
+}
+
 // --- names: usb.ids vendor source and XID claims (05-05) -----------------
 
 /// The pinned mini usb.ids of the golden tests.
