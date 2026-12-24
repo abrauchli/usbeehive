@@ -79,11 +79,10 @@ const BILLBOARD_BM_CONFIGURED_OFF: usize = 5;
 /// `bmConfigured` is a 32-byte array holding 2 status bits per mode.
 const BILLBOARD_BM_CONFIGURED_LEN: usize = 32;
 
-/// Speed the device advertises via `wSpeedsSupported` bit 0 (Low Speed,
-/// nominally 1.5 Mbps). Reported as `2` so it lands in the crate's
-/// [`crate::usb::LinkSpeed::Low`] bucket, which is keyed on `>= 2` because
-/// sysfs writes the un-parseable string `"1.5"` for this tier.
-const SPEED_LOW_MBPS: u32 = 2;
+/// Low Speed (1.5 Mbps) as this crate stores it: the speed fields hold whole
+/// Mbps, so it is `2`, the lower bound of [`crate::usb::LinkSpeed::Low`].
+/// Used for `wSpeedsSupported` bit 0 and for the sysfs `speed` text `1.5`.
+pub(crate) const SPEED_LOW_MBPS: u32 = 2;
 const SPEED_FULL_MBPS: u32 = 12;
 const SPEED_HIGH_MBPS: u32 = 480;
 const SPEED_GEN1_MBPS: u32 = 5_000;
@@ -800,7 +799,9 @@ pub(crate) fn hub_version_label(mbps: u32) -> &'static str {
 
 /// Render an Mbps figure the way the CLI and the D-Bus prose do.
 pub(crate) fn rate_str(mbps: u32) -> String {
-    if mbps >= 1_000 && mbps.is_multiple_of(1_000) {
+    if mbps == SPEED_LOW_MBPS {
+        "1.5 Mbps".to_string()
+    } else if mbps >= 1_000 && mbps.is_multiple_of(1_000) {
         format!("{} Gbps", mbps / 1_000)
     } else if mbps >= 1_000 {
         format!("{:.1} Gbps", mbps as f64 / 1_000.0)
@@ -1955,6 +1956,7 @@ mod tests {
     fn rate_str_formats_tiers() {
         assert_eq!(rate_str(480), "480 Mbps");
         assert_eq!(rate_str(12), "12 Mbps");
+        assert_eq!(rate_str(SPEED_LOW_MBPS), "1.5 Mbps");
         assert_eq!(rate_str(5_000), "5 Gbps");
         assert_eq!(rate_str(10_000), "10 Gbps");
         assert_eq!(rate_str(1_500), "1.5 Gbps");

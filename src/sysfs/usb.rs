@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::bos::SPEED_LOW_MBPS;
 use crate::usb::{UsbDevice, UsbInterface};
 
 use super::reader::{self, Sysfs};
@@ -32,6 +33,16 @@ fn parse_max_power(s: &str) -> u32 {
         }
     }
     n
+}
+
+/// The `speed` attribute in whole Mbps. The kernel writes Low Speed, the only
+/// speed that is not a whole number, as `1.5`; it is stored as
+/// [`SPEED_LOW_MBPS`]. Anything malformed is 0, "not reported".
+fn parse_speed(s: &str) -> u32 {
+    if s == "1.5" {
+        return SPEED_LOW_MBPS;
+    }
+    s.parse::<i64>().unwrap_or(0).max(0) as u32
 }
 
 fn read_interfaces(dev_path: &Path) -> Vec<UsbInterface> {
@@ -193,7 +204,7 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         version: reader::read_attr(path.join("version")).unwrap_or_default(),
         removable: reader::read_attr(path.join("removable")).unwrap_or_default(),
 
-        speed: reader::read_int(path.join("speed")).unwrap_or(0).max(0) as u32,
+        speed: parse_speed(&reader::read_attr(path.join("speed")).unwrap_or_default()),
         max_power_ma: parse_max_power(
             &reader::read_attr(path.join("bMaxPower")).unwrap_or_default(),
         ),
@@ -317,6 +328,16 @@ mod tests {
         assert_eq!(parse_max_power("100"), 100);
         assert_eq!(parse_max_power(""), 0);
         assert_eq!(parse_max_power("garbage"), 0);
+    }
+
+    #[test]
+    fn parse_speed_maps_low_speed_and_keeps_the_integer_rule() {
+        assert_eq!(parse_speed("1.5"), 2);
+        assert_eq!(parse_speed("480"), 480);
+        assert_eq!(parse_speed("10000"), 10_000);
+        for s in ["", "garbage", "-1"] {
+            assert_eq!(parse_speed(s), 0, "{s:?}");
+        }
     }
 
     #[test]

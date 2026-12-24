@@ -1006,3 +1006,50 @@ fn over_current_counter_flows_into_a_fault_hint() {
     assert_eq!(hint(&tracker, &mgr, "usb:1-1"), Some(2));
     assert_eq!(hint(&tracker, &mgr, "usb:1-2"), None);
 }
+
+/// The kernel writes `1.5` as the speed of a Low-Speed device, the only
+/// speed that is not a whole number of Mbps.
+#[test]
+fn low_speed_device_reports_its_speed() {
+    let root = TempRoot::new("usb-low-speed");
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x413C,
+        product: 0x2006,
+        product_name: "USB Keyboard",
+        manufacturer: "Dell",
+        serial: "",
+        speed_mbps: 0,
+        max_power_ma: 100,
+        version: "1.10",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x03,
+            sub_class: 1,
+            protocol: 1,
+            driver: "usbhid",
+        }],
+    }
+    .write(root.path());
+    write_attr(&root.path().join("bus/usb/devices/1-1"), "speed", "1.5\n");
+
+    let mut mgr = DeviceManager::with_sysfs(Sysfs::with_root(root.path()));
+    mgr.refresh();
+    let dev = &mgr.usb_devices()[0];
+    assert_eq!(dev.speed, 2);
+    assert_eq!(dev.speed_label(), "Low Speed 1.5 Mbps");
+    let summary = mgr
+        .devices()
+        .iter()
+        .find(|s| s.id() == "usb:1-1")
+        .expect("keyboard summary");
+    assert_eq!(summary.link_speed_mbps, 2);
+    assert!(summary
+        .properties
+        .iter()
+        .any(|(k, _)| k == "transport.usb2"));
+}

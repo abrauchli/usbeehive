@@ -1,0 +1,75 @@
+[
+  {
+    "category": "usb",
+    "deviceClass": "Keyboard",
+    "deviceSubclass": "",
+    "headline": "USB Keyboard",
+    "icon": "input-keyboard",
+    "linkSpeedMbps": 2,
+    "power": {
+      "contractMW": 0,
+      "powerInMW": 0,
+      "powerOutMW": 0,
+      "powerRole": "Unknown"
+    },
+    "primaryDriver": "usbhid",
+    "product": "USB Keyboard",
+    "productId": "0x2006",
+    "properties": [
+      [
+        "mount",
+        "removable"
+      ],
+      [
+        "usb_max_power_ma",
+        "100"
+      ],
+      [
+        "transport.usb2",
+        "true"
+      ],
+      [
+        "topology.hub_depth_raw",
+        "0"
+      ],
+      [
+        "topology.hub_depth_external",
+        "0"
+      ]
+    ],
+    "sources": {
+      "identity.driver": "kernel",
+      "identity.vendor": "descriptor",
+      "kernel.quirks": "kernel",
+      "link.speed_mbps": "negotiated",
+      "link.usb_version": "descriptor",
+      "power.declared_max_ma": "descriptor"
+    },
+    "status": "Connected",
+    "subtitle": "Dell · HID",
+    "usb": {
+      "bus": 1,
+      "device": 2,
+      "interfaces": [
+        {
+          "class": "HID",
+          "driver": "usbhid"
+        }
+      ],
+      "isHub": false,
+      "manufacturer": "Dell",
+      "maxPowerMA": 100,
+      "product": "USB Keyboard",
+      "productId": "0x2006",
+      "removable": "removable",
+      "serial": "",
+      "speed": 2,
+      "speedLabel": "Low Speed 1.5 Mbps",
+      "vendorId": "0x413c",
+      "version": "1.10"
+    },
+    "usbVersion": "1.1",
+    "vendor": "Dell",
+    "vendorId": "0x413c"
+  }
+]

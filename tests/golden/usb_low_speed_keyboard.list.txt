@@ -1,0 +1,11 @@
+⟨bold⟩⟨green⟩USB Keyboard⟨/⟩
+  Dell · HID
+  ⟨dim⟩• ⟨/⟩Low Speed 1.5 Mbps ⟨dim⟩[negotiated]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 1.1 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩VID:PID 413c:2006
+  ⟨dim⟩• ⟨/⟩Driver: usbhid ⟨dim⟩[kernel]⟨/⟩
+  ⟨dim⟩• ⟨/⟩Mount: removable
+  ⟨dim⟩• ⟨/⟩Max bus power (mA): 100 ⟨dim⟩[descriptor]⟨/⟩
+  ⟨dim⟩• ⟨/⟩USB 2.0 link⟨/⟩
+  ⟨dim⟩• ⟨/⟩Hubs above: 0
+  ⟨dim⟩• ⟨/⟩External hubs above: 0

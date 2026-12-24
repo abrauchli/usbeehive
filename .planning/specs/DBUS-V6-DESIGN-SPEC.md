@@ -1016,7 +1016,7 @@ section 3; enum columns point at the table in section 4.
 | `identity.product_db` | `s` | hwdb model name | 1 | Phase 3 (WIRE-04) | existing | `product_db` | No hwdb entry, or it adds nothing over iProduct |
 | `identity.xid` | `u` | USB-IF XID from `identity/cert_stat` | 1 | Phase 5 (LINK-07) | XID | new | No PD identity, or XID is zero |
 | `identity.container_id` | `s` | UUID, lowercase hyphenated | 1 | Phase 3 (WIRE-04) | existing | `usb_bos_container_id` | No Container ID capability, or all zero |
-| `link.speed_mbps` | `u` | Mbps, negotiated aggregate | 1 | Phase 3 (WIRE-04); Thunderbolt entries Phase 5 (LINK-01) | existing | `link_speed_mbps` | Unknown (Devices5 sent `0`) |
+| `link.speed_mbps` | `u` | Mbps, negotiated aggregate; Low Speed (1.5 Mbps) is published as `2` | 1 | Phase 3 (WIRE-04); Thunderbolt entries Phase 5 (LINK-01) | existing | `link_speed_mbps` | Unknown (Devices5 sent `0`) |
 | `link.usb_version` | `s` | `"2.0"`, `"3.2"`, `"4.0"` | 1 | Phase 3 (WIRE-04) | existing | `usb_version` | Unknown (Devices5 sent `""`) |
 | `link.capable_speed_mbps` | `u` | Mbps, BOS maximum | 1 | Phase 3 (WIRE-04) | existing | `usb_capable_speed_mbps` | No speed-bearing BOS capability |
 | `link.capable_gen` | `s` | enum 4.22 | 1 | Phase 3 (WIRE-04) | existing | `usb_capable_gen` | No SuperSpeedPlus capability |

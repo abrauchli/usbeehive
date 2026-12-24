@@ -1164,8 +1164,7 @@ fn print_legend<W: Write>(w: &mut W) -> io::Result<()> {
 }
 
 fn speed_color(tier: LinkSpeed) -> &'static str {
-    // Low Speed and Unknown both bucket to gray. Some Low-Speed devices
-    // report `speed = "1.5"` which fails int parse and falls into Unknown.
+    // Low Speed and Unknown share gray.
     match tier {
         LinkSpeed::Usb4 => BRIGHT_MAGENTA,
         LinkSpeed::SuperPlus20 => MAGENTA,

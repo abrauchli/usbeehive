@@ -94,6 +94,7 @@ const SGR_TAGS: &[(&str, &str)] = &[
 const SCENARIOS: &[&str] = &[
     "empty_port",
     "root_hub_only",
+    "usb_low_speed_keyboard",
     "one_port_own_pd_node",
     "dual_role_partner_sourcing",
     "hub_over_budget",
@@ -550,6 +551,40 @@ fn root_hub_only() {
     let root = TempRoot::new("golden-root_hub_only");
     root_hub(root.path(), 1, 480, " 2.00", 0x0002);
     render_scenario("root_hub_only", root.path(), false);
+}
+
+/// A wired keyboard at Low Speed, which the kernel reports as `1.5`: every
+/// view names the speed instead of "Unknown speed".
+#[test]
+fn usb_low_speed_keyboard() {
+    let root = TempRoot::new("golden-usb_low_speed_keyboard");
+    let r = root.path();
+    root_hub(r, 1, 480, " 2.00", 0x0002);
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x413C,
+        product: 0x2006,
+        product_name: "USB Keyboard",
+        manufacturer: "Dell",
+        serial: "",
+        speed_mbps: 0,
+        max_power_ma: 100,
+        version: " 1.10",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 2,
+        removable: "removable",
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x03,
+            sub_class: 1,
+            protocol: 1,
+            driver: "usbhid",
+        }],
+    }
+    .write(r);
+    write_attr(&r.join("bus/usb/devices/1-1"), "speed", "1.5\n");
+    render_scenario("usb_low_speed_keyboard", r, false);
 }
 
 /// A laptop with one USB-C port whose kernel publishes only the port's own PD

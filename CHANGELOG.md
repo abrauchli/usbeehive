@@ -166,6 +166,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   running.
 - The daemon's log escapes control characters in device names and verdict
   texts, as the CLI does.
+- **Low-Speed keyboards and mice show their speed.** The kernel reports it as
+  `1.5`, which was read as no speed at all, so every such device said
+  "Unknown speed". It now reads `Low Speed 1.5 Mbps`. For clients, `speed`
+  and `linkSpeedMbps` in the CLI JSON and `link_speed_mbps` on Devices5 go
+  from 0 to 2, `link.speed_mbps` on Devices6 from absent to 2 (these fields
+  hold whole Mbps), and `transport.usb2` appears. Such a device on a USB-C
+  port is named as its own limit (`device_limit`); no cable is blamed.
 
 ### Added
 

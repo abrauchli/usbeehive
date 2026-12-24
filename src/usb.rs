@@ -51,7 +51,8 @@ pub struct UsbDevice {
 
     /// `version` string (e.g. `"2.10"`).
     pub version: String,
-    /// Negotiated link speed in **Mbps**.
+    /// Negotiated link speed in whole **Mbps**. Low Speed (1.5 Mbps) is
+    /// stored as `2`; `0` means the speed was not reported.
     pub speed: u32,
     /// `bMaxPower` × 2 (i.e. milliamps drawn from the upstream port).
     pub max_power_ma: u32,
@@ -389,14 +390,9 @@ impl UsbDevice {
 /// USB link-speed tier negotiated for a device's upstream connection.
 ///
 /// Bucketing matches the historical thresholds used by [`speed_label`]; the
-/// `Mbps` value reported by sysfs is mapped to whichever variant covers it.
-/// Two values report `Mbps == 0` for distinct reasons:
-///
-/// - The device negotiated a speed but sysfs returns it as a fractional
-///   string (`"1.5"`) that fails int parse — those callers see [`Self::Low`]
-///   if the raw value is `>= 2` and [`Self::Unknown`] otherwise.
-/// - The kernel did not yet populate the attribute — those callers see
-///   [`Self::Unknown`].
+/// Mbps figure is mapped to whichever variant covers it. Low Speed (1.5 Mbps,
+/// sysfs `1.5`) is stored as `2`, because [`UsbDevice::speed`] holds whole
+/// Mbps. `0` means the speed was not reported and gives [`Self::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum LinkSpeed {
     /// Speed not reported by sysfs.

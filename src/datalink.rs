@@ -19,7 +19,7 @@
 //! `typec_port` entry keeps the same outcome for its "Data link" CLI line and
 //! the cable's trust grade, but publishes no verdict.
 
-use crate::bos::{hub_version_label, rate_str};
+use crate::bos::{hub_version_label, rate_str, SPEED_LOW_MBPS};
 use crate::cable::CableInfo;
 use crate::pd::{active_cable_two_lanes, tbt3_cable_speed_mbps, CableSpeed, CableVdoLayout};
 use crate::summary::{Category, DeviceSummary};
@@ -54,8 +54,8 @@ pub struct Ceilings {
     pub host: Option<u32>,
     /// The cable's e-marker figure for the lanes in use.
     pub cable: Option<u32>,
-    /// The attached device's own maximum: its BOS figure, or 480 for a USB
-    /// 2.0-only device.
+    /// The attached device's own maximum: its BOS figure, 480 for a USB
+    /// 2.0-only device, or Low Speed for a Low-Speed device.
     pub device: Option<u32>,
     /// The USB 2.0 or 1.1 hub `bos::attribute` named on the path.
     pub hub: Option<u32>,
@@ -380,8 +380,9 @@ fn host_ceiling_mbps(dev: &UsbDevice, topo: &Topology<'_>) -> Option<u32> {
     .max()
 }
 
-/// The device's own maximum in Mbps: the BOS figure, or 480 for a device
-/// known to do USB 2.0 only. `None` when its capability is unknown.
+/// The device's own maximum in Mbps: the BOS figure, 480 for a device known
+/// to do USB 2.0 only, or Low Speed for a device that runs at it. `None` when
+/// its capability is unknown.
 ///
 /// A device is USB 2.0 only when it runs at 480 Mbps and either its complete
 /// BOS lists no SuperSpeed capability, or it has no BOS and its bcdUSB is
@@ -395,6 +396,12 @@ fn device_ceiling_mbps(dev: &UsbDevice) -> Option<u32> {
     let bos_max = dev.bos.as_ref().map_or(0, |b| b.max_capable_mbps());
     if bos_max > 0 {
         return Some(bos_max);
+    }
+    // A Low-Speed device is built for that rate alone: its pull-up resistor
+    // sits on D- and tells the host so, and it has no faster mode to fall
+    // back from. No cable or port could make it run faster.
+    if dev.speed == SPEED_LOW_MBPS {
+        return Some(SPEED_LOW_MBPS);
     }
     if dev.speed != USB2_MBPS || dev.bos_suppressed_by_quirk() {
         return None;
@@ -432,7 +439,8 @@ pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
 ///   480 Mbps by a USB 2-only `usb_capability`;
 /// - cable: the e-marker speed for the lanes in use
 ///   ([`cable_ceiling_mbps`]);
-/// - device: the BOS maximum, or 480 Mbps for a USB 2.0-only device;
+/// - device: the BOS maximum, 480 Mbps for a USB 2.0-only device, or Low
+///   Speed for a Low-Speed device;
 /// - hub: the hub `bos::attribute` names, with its id and the
 ///   `companion_missing` finding.
 ///
@@ -1781,6 +1789,45 @@ mod tests {
         let v = assess_port(&ports[0], &topo).unwrap();
         assert_eq!(v.ceilings.host, Some(480));
         assert_eq!(v.code, DataLinkCode::HostLimit);
+    }
+
+    /// A Low-Speed keyboard cannot link faster, so it is its own limit. A
+    /// Full-Speed device may be one a faster link was refused to.
+    #[test]
+    fn a_low_speed_device_is_its_own_limit() {
+        let on_port = |speed: u32| {
+            let usb = [
+                UsbDevice {
+                    bus_port: "usb1".into(),
+                    is_root_hub: true,
+                    speed: 480,
+                    ..Default::default()
+                },
+                UsbDevice {
+                    bus_port: "1-1".into(),
+                    speed,
+                    version: " 1.10".into(),
+                    ..Default::default()
+                },
+            ];
+            let ports = [TypeCPort {
+                partner: Some(TypeCPartner {
+                    usb_name: "1-1".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }];
+            let topo = Topology::build(&usb, &ports, &[], &[]);
+            assess_port(&ports[0], &topo).unwrap()
+        };
+        let low = on_port(SPEED_LOW_MBPS);
+        assert_eq!(low.code, DataLinkCode::DeviceLimit);
+        assert_eq!(low.code.severity(), Severity::Info);
+        assert_eq!(
+            low.summary(),
+            "Data link 1.5 Mbps: the device's own maximum is 1.5 Mbps; the host can do 480 Mbps"
+        );
+        assert_eq!(on_port(12).code, DataLinkCode::UnknownCable);
     }
 
     /// A USB 2.0, 5 A passive e-marker: a common 100 W charging cable.
