@@ -1010,15 +1010,17 @@ fn watts_label(mw: u32) -> String {
 }
 
 /// The dim tree hint of a USB device that carries a network interface:
-/// `(<ifname>: <speed> Ethernet)`, or `(<ifname>: no Ethernet link)` when
-/// the carrier is not up or the speed is unknown. Empty without one. The
-/// ifname is user-settable, so it is escaped.
+/// `(<ifname>: <speed> Ethernet)`, `(<ifname>: Ethernet link up)` when the
+/// carrier is up but the driver reports no speed (USB tethering), or
+/// `(<ifname>: no Ethernet link)` when the carrier is down or unknown. Empty
+/// without one. The ifname is user-settable, so it is escaped.
 fn net_hint(net: &[NetAdapter], dev: &UsbDevice) -> String {
     let Some(n) = usbeehive::net::pick_for_usb(net, &dev.bus_port) else {
         return String::new();
     };
-    let link = match n.speed_label() {
-        Some(speed) if n.carrier == Some(true) => format!("{speed} Ethernet"),
+    let link = match (n.carrier, n.speed_label()) {
+        (Some(true), Some(speed)) => format!("{speed} Ethernet"),
+        (Some(true), None) => "Ethernet link up".to_string(),
         _ => "no Ethernet link".to_string(),
     };
     format!("  {DIM}({}: {link}){RESET}", term(&n.ifname))
@@ -2106,7 +2108,7 @@ mod tests {
     }
 
     #[test]
-    fn net_hint_escapes_the_interface_name() {
+    fn net_hint_names_the_link_and_escapes_the_interface_name() {
         let dev = UsbDevice {
             bus_port: "2-1".into(),
             ..Default::default()
@@ -2130,9 +2132,22 @@ mod tests {
             "only DIM and RESET: {hint}"
         );
 
-        n.carrier = Some(false);
-        let hint = net_hint(std::slice::from_ref(&n), &dev);
-        assert!(hint.contains(": no Ethernet link)"), "{hint}");
         assert!(net_hint(&[], &dev).is_empty());
+
+        // The speed counts only with the carrier up; a phone's tethering
+        // interface is up without one.
+        n.ifname = "usb0".into();
+        for (carrier, speed, expected) in [
+            (Some(true), Some(1000), "(usb0: 1 Gbps Ethernet)"),
+            (Some(true), None, "(usb0: Ethernet link up)"),
+            (Some(false), Some(1000), "(usb0: no Ethernet link)"),
+            (Some(false), None, "(usb0: no Ethernet link)"),
+            (None, None, "(usb0: no Ethernet link)"),
+        ] {
+            n.carrier = carrier;
+            n.speed_mbps = speed;
+            let hint = net_hint(std::slice::from_ref(&n), &dev);
+            assert!(hint.contains(expected), "{carrier:?} {speed:?}: {hint}");
+        }
     }
 }

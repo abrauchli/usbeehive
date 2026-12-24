@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The default view shows the charging verdict** under each USB-C port,
   such as "Charger connected but running on battery". Only `--list` and the
   JSON had it.
+- **USB tethering no longer reads "no Ethernet link".** An adapter whose link
+  is up but whose driver reports no speed shows "Ethernet link up" in the
+  tree.
 
 ### Added
 
