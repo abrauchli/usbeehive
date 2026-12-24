@@ -218,8 +218,12 @@ Manual smoke tests:
 attributes usbeehive reads (USB devices, Type-C, USB PD, UCSI power supply,
 system batteries and AC supplies, Thunderbolt; never a `scope=Device`
 supply such as a Bluetooth mouse battery) into a replayable tree and writes `DIR/usbeehive-reference.json`
-next to it. Serial numbers and Thunderbolt identifiers are stripped and
-USB BOS Container IDs zeroed; `DIR` must be missing or empty. Replay with
+next to it. It leaves out `class/net` (a name can embed a MAC address) and
+`class/drm` (an EDID carries a serial number), so a replay has no network
+facts, no display entries and no verdict of either. Serial numbers,
+Thunderbolt identifiers and a Thunderbolt peer's hostname are stripped, a
+USB interface is copied by whitelist (a printer's `ieee1284_id` holds its
+serial) and USB BOS Container IDs are zeroed; `DIR` must be missing or empty. Replay with
 `usbeehive --sysfs-root DIR`. The replay lacks `product_db` model names
 (the udev hwdb only resolves real `/sys` paths), shows blank USB serials
 and has no `usb_bos_container_id`. Review a capture for personal data

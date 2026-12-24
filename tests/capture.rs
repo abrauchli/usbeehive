@@ -517,6 +517,69 @@ fn redact_container_id(v: &mut Value) {
     }
 }
 
+/// A printer's IEEE 1284 ID (which `usblp` publishes in the interface
+/// directory, serial number included) and the hostname of a computer on a
+/// Thunderbolt cable never enter a capture, nor its reference JSON.
+#[test]
+fn capture_holds_no_printer_serial_and_no_peer_hostname() {
+    const PRINTER_SERIAL: &str = "PRN-SECRET-1";
+    const PEER_HOST: &str = "alices-laptop";
+    let src = TempRoot::new("capture-src");
+    let out = TempRoot::new("capture-out");
+    let r = src.path();
+    build_fixture(r, "");
+    UsbDeviceFixture {
+        bus_port: "1-1",
+        vendor: 0x04f9,
+        product: 0x0042,
+        product_name: "Laser Printer",
+        manufacturer: "Example",
+        serial: "",
+        speed_mbps: 480,
+        max_power_ma: 2,
+        version: "2.00",
+        device_class: 0x00,
+        bus_num: 1,
+        dev_num: 5,
+        interfaces: &[InterfaceFixture {
+            number: 0,
+            class: 0x07,
+            sub_class: 0x01,
+            protocol: 0x02,
+            driver: "usblp",
+        }],
+        removable: "removable",
+    }
+    .write(r);
+    let iface = r.join("bus/usb/devices/1-1/1-1:1.0");
+    assert!(iface.join("bInterfaceClass").exists(), "fixture layout");
+    write_attr(
+        &iface,
+        "ieee1284_id",
+        &format!("MFG:Example;MDL:Laser;SN:{PRINTER_SERIAL};"),
+    );
+    write_xdomain_peer(
+        r,
+        "0-3",
+        &[("device_name", PEER_HOST), ("vendor_name", "Linux")],
+    );
+    let dest = out.path().join("c");
+    assert!(capture(r, &dest).status.success());
+
+    assert!(dest.join(REFERENCE).exists());
+    for (rel, content) in snapshot(&dest) {
+        assert!(!rel.ends_with("ieee1284_id"), "{}", rel.display());
+        let text = String::from_utf8_lossy(&content);
+        for secret in [PRINTER_SERIAL, PEER_HOST] {
+            assert!(!text.contains(secret), "{} holds {secret}", rel.display());
+        }
+    }
+    // Both entries still replay.
+    let replay = String::from_utf8(json_of(&dest)).unwrap();
+    assert!(replay.contains("Laser Printer"), "{replay}");
+    assert!(replay.contains("Thunderbolt peer"), "{replay}");
+}
+
 /// Bluetooth peripheral battery, kernel-shaped: the class entry links to a
 /// uhid device whose directory name and `uevent` carry the MAC address.
 const BT_MAC: &str = "ec:3a:11:22:33:44";

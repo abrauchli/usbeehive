@@ -102,7 +102,7 @@ fn read_usb4_ports(path: &Path) -> Vec<Usb4Port> {
 }
 
 /// `true` when the generation-less entry at `path` is an XDomain peer.
-fn is_xdomain_peer(path: &Path) -> bool {
+pub(super) fn is_xdomain_peer(path: &Path) -> bool {
     reader::path_exists(path.join("maxhopid"))
         || reader::read_attr(path.join("uevent"))
             .is_some_and(|u| u.lines().any(|l| l.trim() == XDOMAIN_DEVTYPE))

@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HID`. The subtitle, and the headline of a device without a product string,
   change on both D-Bus interfaces. The library has
   `UsbDevice::function_class_names`.
+- **`--capture-sysfs` no longer copies a printer's serial number or another
+  computer's name.** The IEEE 1284 ID of a USB printer usually holds its
+  serial number, and the name of a computer connected by a Thunderbolt cable
+  is its hostname; both were in the capture. If you shared a capture, look in
+  it for `ieee1284_id` files and for the `device_name` of a Thunderbolt peer
+  (a directory with a `maxhopid` file). The docs now also say that displays
+  are not captured.
 - **usbeehived starts again at every graphical login.** The user unit was
   only wanted by `default.target`. A GNOME logout stops the daemon (it
   exits cleanly, so `Restart=on-failure` leaves it down), and the systemd

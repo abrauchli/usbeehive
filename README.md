@@ -211,9 +211,12 @@ color into a pipe and wins over `NO_COLOR`. `--color always` and
 
 `--capture-sysfs DIR` copies only the attributes usbeehive reads and writes
 `DIR/usbeehive-reference.json` beside them; `DIR` must be missing or empty.
-Serial numbers and Thunderbolt identifiers are left out and USB BOS
+Serial numbers (a printer's IEEE 1284 ID too), Thunderbolt identifiers and
+the hostname of a computer on a Thunderbolt cable are left out and USB BOS
 Container IDs (a UUID unique to each device) are zeroed, so the replay
-shows no serial and no Container ID. Review a capture before sharing it.
+shows none of them. Displays (an EDID carries a serial number) and network
+interfaces (a name can embed a MAC address) are not captured, so a replay
+has neither. Review a capture before sharing it.
 The reference is rendered without the host's name databases, so compare it
 with a replay that loads none:
 

@@ -1,10 +1,17 @@
 //! Capture a replayable sysfs fixture tree from a live system.
 //!
-//! [`Sysfs::capture_into`] copies exactly the attributes and links the
-//! enumerators in this module read, from the five trees usbeehive walks
-//! (`bus/usb/devices`, `class/typec`, `class/usb_power_delivery`,
-//! `class/power_supply`, `bus/thunderbolt/devices`), into a destination
-//! directory. Of `class/power_supply` the UCSI source supplies
+//! [`Sysfs::capture_into`] copies the attributes and links the enumerators
+//! read from five trees (`bus/usb/devices`, `class/typec`,
+//! `class/usb_power_delivery`, `class/power_supply`,
+//! `bus/thunderbolt/devices`) into a destination directory. Two trees they
+//! read are left out on purpose:
+//!
+//! - `class/net`: interface names can embed a MAC address (D-20). A replay
+//!   has no network data and no `network` verdict.
+//! - `class/drm`: an EDID carries the monitor's serial number. A replay has
+//!   no display entries and no `display` verdict.
+//!
+//! Of `class/power_supply` the UCSI source supplies
 //! (`ucsi-source-psy-*`), system batteries and AC / USB supplies are read,
 //! so only they are copied, selected by `type` and `scope` like the
 //! battery reader. A `scope=Device` peripheral (the `hid-<MAC>-battery`
@@ -31,6 +38,12 @@
 //! Container ID is a UUID unique to one physical unit, so it is zeroed in
 //! the copied `bos_descriptors`; the replay then lacks
 //! `usb_bos_container_id`, the way it shows a blank USB serial.
+//!
+//! Of a USB interface only four descriptor files are copied, because class
+//! drivers add their own: a printer's `ieee1284_id` holds its serial number.
+//! The `device_name` of a Thunderbolt host-to-host peer is the other
+//! computer's hostname, so it is dropped too, and the replay shows the peer
+//! under its generic name.
 //!
 //! # Write safety
 //!
@@ -63,7 +76,8 @@ pub struct CaptureReport {
     /// outside the source root (or would resolve outside the destination).
     pub skipped: usize,
     /// Identifying attributes removed: whole files (`serial`,
-    /// `serial_number`, `unique_id`, ...) plus each
+    /// `serial_number`, `unique_id`, the `device_name` of a Thunderbolt
+    /// peer, ...) plus each
     /// `POWER_SUPPLY_SERIAL_NUMBER=` line dropped from a `uevent` and each
     /// Container ID zeroed in a `bos_descriptors`.
     pub stripped: usize,
@@ -74,6 +88,15 @@ const BOS_DESCRIPTORS: &str = "bos_descriptors";
 
 /// USB device attributes that identify one physical unit.
 const USB_STRIP: &[&str] = &["serial"];
+/// The files copied from a USB interface directory. A whitelist, unlike the
+/// strip lists here: class drivers add attributes to that directory, such as
+/// `usblp`'s `ieee1284_id` with the printer's serial number.
+const USB_INTERFACE_FILES: &[&str] = &[
+    "bInterfaceNumber",
+    "bInterfaceClass",
+    "bInterfaceSubClass",
+    "bInterfaceProtocol",
+];
 /// Power-supply attributes that identify one physical unit.
 const PSY_STRIP: &[&str] = &["serial_number"];
 /// `uevent` line prefix carrying a power supply's serial number.
@@ -103,10 +126,11 @@ const TREES: &[(&str, Kind)] = &[
 impl Sysfs {
     /// Copy the sysfs attributes usbeehive reads from this root into `dest`,
     /// as a tree that [`Sysfs::with_root`]`(dest)` enumerates the same way
-    /// (minus the stripped serial numbers), except for USB network adapters:
-    /// `class/net` is not copied (interface names can embed a MAC address,
-    /// D-20), so a replayed capture has no `network` data and no `network`
-    /// verdict.
+    /// (minus the stripped identifiers), except for USB network adapters and
+    /// displays: `class/net` is not copied (interface names can embed a MAC
+    /// address, D-20) and neither is `class/drm` (an EDID carries the
+    /// monitor's serial number), so a replayed capture has no `network` data,
+    /// no display entries and no verdict of either family.
     ///
     /// `dest` is created when missing. An existing non-empty `dest` (or a
     /// non-directory) is refused with [`io::ErrorKind::AlreadyExists`]
@@ -365,10 +389,15 @@ impl Walker {
     /// Thunderbolt router: files minus the private ones, and each
     /// `usb4_port<N>` child with its files and its `connector` link (link
     /// text recreated, never followed, T-05-11), so a replay keeps the
-    /// router-to-Type-C join.
+    /// router-to-Type-C join. Of an XDomain peer the `device_name` goes too:
+    /// Linux fills it with the other computer's hostname.
     fn thunderbolt(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         let strip = super::thunderbolt::PRIVATE_ATTRS;
-        self.files(src, rel, strip)?;
+        if super::thunderbolt::is_xdomain_peer(src) {
+            self.files(src, rel, &[strip, &["device_name"]].concat())?;
+        } else {
+            self.files(src, rel, strip)?;
+        }
         for e in reader::entries(src) {
             let is_usb4_port = e
                 .name
@@ -434,12 +463,16 @@ impl Walker {
         Ok(())
     }
 
-    /// USB interface: files, the `driver` link and hub port objects.
+    /// USB interface: the [`USB_INTERFACE_FILES`], the `driver` link and hub
+    /// port objects.
     fn usb_interface(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
-        self.files(src, rel, &[])?;
+        self.mkdir(rel)?;
         for e in reader::entries(src) {
             let child = rel.join(&e.name);
             match e.kind {
+                EntryKind::File if USB_INTERFACE_FILES.contains(&e.name.as_str()) => {
+                    self.copy_file(&e.path, &child)?;
+                }
                 EntryKind::Symlink if e.name == "driver" => {
                     self.link(&e.path, &child)?;
                 }
@@ -676,6 +709,11 @@ mod tests {
         symlink("../../../bus/usb", d.join("subsystem")).unwrap();
         let iface = d.join("5-2:1.0");
         w(&iface, "bInterfaceClass", b"09");
+        w(&iface, "bInterfaceNumber", b"00");
+        w(&iface, "bInterfaceProtocol", b"00");
+        w(&iface, "bInterfaceSubClass", b"00");
+        w(&iface, "ieee1284_id", b"SN:SECRET123;");
+        w(&iface, "interface", b"Unit SECRET123");
         let drv = root.join("bus/usb/drivers/hub");
         fs::create_dir_all(&drv).unwrap();
         symlink(&drv, iface.join("driver")).unwrap();
@@ -736,6 +774,66 @@ mod tests {
         assert_eq!(r.stripped, 2);
         assert_eq!(r.links, 3);
         assert_eq!(r.skipped, 0);
+    }
+
+    #[test]
+    fn a_usb_interface_is_copied_by_whitelist() {
+        let src = TmpDir::new("cap-src");
+        let out = TmpDir::new("cap-out");
+        usb_tree(src.path());
+        let dest = dest_of(&out);
+        capture(src.path(), &dest);
+        let mut names: Vec<String> = reader::entries(&dest.join("bus/usb/devices/5-2/5-2:1.0"))
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "5-2-port1",
+                "bInterfaceClass",
+                "bInterfaceNumber",
+                "bInterfaceProtocol",
+                "bInterfaceSubClass",
+                "driver"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thunderbolt_peer_loses_its_hostname_and_a_router_keeps_its_name() {
+        let src = TmpDir::new("cap-src");
+        let out = TmpDir::new("cap-out");
+        let tb = src.path().join("bus/thunderbolt/devices");
+        w(&tb.join("0-1"), "generation", b"4");
+        w(&tb.join("0-1"), "device_name", b"TB4 Dock");
+        w(&tb.join("0-3"), "maxhopid", b"15");
+        w(&tb.join("0-3"), "device_name", b"alices-laptop");
+        w(&tb.join("0-3"), "vendor_name", b"Linux");
+        let dest = dest_of(&out);
+        let r = capture(src.path(), &dest);
+
+        let ctb = dest.join("bus/thunderbolt/devices");
+        assert!(absent(&ctb.join("0-3/device_name")));
+        assert_eq!(
+            reader::read_bytes(ctb.join("0-3/vendor_name")).unwrap(),
+            b"Linux"
+        );
+        assert_eq!(
+            reader::read_bytes(ctb.join("0-1/device_name")).unwrap(),
+            b"TB4 Dock"
+        );
+        assert_eq!(r.stripped, 1);
+
+        let mut mgr = crate::DeviceManager::with_sysfs(Sysfs::with_root(&dest));
+        mgr.refresh();
+        let headline = |id: &str| {
+            let s = mgr.devices().iter().find(|s| s.id() == id).unwrap();
+            s.headline.clone()
+        };
+        assert_eq!(headline("tb:0-3"), "Thunderbolt peer");
+        assert_eq!(headline("tb:0-1"), "TB4 Dock");
     }
 
     #[test]
