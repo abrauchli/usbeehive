@@ -67,24 +67,6 @@ fn power_contract_string(psy: &TypeCPowerSupply) -> Option<String> {
 }
 
 impl DeviceSummary {
-    /// Map a negotiated USB link speed in Mbps to a comparable
-    /// [`crate::pd::CableSpeed`] tier.
-    ///
-    /// Thresholds mirror the single-lane Gbps buckets encoded by
-    /// `cable_speed_max_gbps`. Returns `None` for `0` (unknown — never
-    /// trigger on unknown speed).
-    fn negotiated_cable_speed(mbps: u32) -> Option<crate::pd::CableSpeed> {
-        use crate::pd::CableSpeed;
-        match mbps {
-            0 => None,
-            1..=4999 => Some(CableSpeed::Usb20),
-            5000..=9999 => Some(CableSpeed::Usb32Gen1),
-            10000..=19999 => Some(CableSpeed::Usb32Gen2),
-            20000..=39999 => Some(CableSpeed::Usb4Gen3),
-            _ => Some(CableSpeed::Usb4Gen4),
-        }
-    }
-
     /// Build a summary for a [`TypeCPort`], optionally enriched with the
     /// companion PD port, cable view, and the correlated USB device (matched
     /// via the partner's USB child node).
@@ -260,11 +242,11 @@ impl DeviceSummary {
         }
 
         // Cross-reference to the correlated USB device using the stable-id
-        // form `usb:<bus_port>` (matches the daemon id convention in
-        // src/dbus.rs: `usb:<bus_port>`), so a UI can resolve the linked
-        // entry by id. Reverse link (a `typec_port` property on the USB
-        // entry) is omitted — `from_usb_device` has no port context, and
-        // threading it is not cheap; the forward cross-ref is sufficient.
+        // form `usb:<bus_port>` (see [`DeviceSummary::id`]), so a UI can
+        // resolve the linked entry by id. Reverse link (a `typec_port`
+        // property on the USB entry) is omitted — `from_usb_device` has no
+        // port context, and threading it is not cheap; the forward cross-ref
+        // is sufficient.
         if let Some(d) = usb {
             s.properties
                 .push(("usb_device".into(), format!("usb:{}", d.bus_port)));
@@ -393,22 +375,10 @@ impl DeviceSummary {
         // Capability property only — ChargingDiagnostic and
         // CapabilityDegraded stay charging-only.
         //
-        // Two triggers (either fires the property, deduped):
-        //   (a) VDO trigger: partner_speed is Some(ps) AND cable_speed < ps.
-        //   (b) Negotiated-speed refinement: (a) is true AND negotiated <=
-        //       cable_speed — i.e. the link did not exceed the cable's rating,
-        //       confirming the cable is the observed bottleneck. Trigger (b)
-        //       is a confidence refinement of (a); both require cable_speed < ps.
-        //
-        // A negotiated speed alone is NOT a trigger: the link speed is the
-        // lesser of device + host-port capability, so without the partner's
-        // *advertised* capability there is no evidence the cable is implicated.
-        // Specifically this guards the Pixel-7 case (no identity VDO) from
-        // spuriously flagging the cable.
-        //
-        // A reserved cable speed is not a speed: the derived `Ord` puts it
-        // above USB4, so it is filtered out before any comparison and never
-        // named as the limit.
+        // A slow link alone does not implicate the cable: it is the lesser of
+        // what the device and the host port can do (the Pixel 7 case, no
+        // identity VDO). A reserved cable speed is not a speed and is
+        // filtered out.
         if let (Some(partner), Some(cable_speed)) = (
             &port.partner,
             s.cable
@@ -429,26 +399,7 @@ impl DeviceSummary {
                 })
                 .and_then(|id| id.vdos.get(3))
                 .and_then(|&vdo1| decode_ufp_vdo_highest_speed(vdo1));
-            // Trigger (a): VDO-based — cable rated below partner advertised speed.
-            // Trigger (b): negotiated-speed refinement — partner_speed Some(ps)
-            // AND cable_speed < ps AND negotiated <= cable_speed. The extra
-            // `negotiated <= cable_speed` clause confirms the link did not exceed
-            // the cable's rating; it guards against emitting on inconsistent data
-            // (e.g. a 10 Gbps negotiated link behind a USB 2.0 cable).
-            //
-            // Both triggers share the base condition `cable_speed < ps`, so (b)
-            // is always a strict subset of (a). Emitting on (a) covers both;
-            // (b) never independently fires. Negotiated-only is NOT a trigger:
-            // the link speed reflects the lesser of device + host-port capability;
-            // without the partner's *advertised* speed there is no evidence the
-            // cable is implicated. This guards the Pixel-7 no-identity case.
-            let negotiated = usb
-                .map(|d| d.speed)
-                .and_then(DeviceSummary::negotiated_cable_speed);
-            let vdo_trigger = partner_speed.is_some_and(|ps| cable_speed < ps);
-            // (b) adds a confidence check but does not suppress (a).
-            let negotiated_confirms = negotiated.is_some_and(|n| n <= cable_speed) && vdo_trigger;
-            if vdo_trigger || negotiated_confirms {
+            if partner_speed.is_some_and(|ps| cable_speed < ps) {
                 s.properties.push((
                     "cable.data_speed_limit".into(),
                     crate::pd::cable_speed_label(cable_speed).into(),
@@ -1333,52 +1284,10 @@ mod tests {
     // --- Task 3: negotiated-speed cable cross-check tests ---
 
     #[test]
-    fn negotiated_cable_speed_maps_thresholds() {
-        use crate::pd::CableSpeed;
-        assert_eq!(DeviceSummary::negotiated_cable_speed(0), None);
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(480),
-            Some(CableSpeed::Usb20)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(4999),
-            Some(CableSpeed::Usb20)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(5000),
-            Some(CableSpeed::Usb32Gen1)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(9999),
-            Some(CableSpeed::Usb32Gen1)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(10000),
-            Some(CableSpeed::Usb32Gen2)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(19999),
-            Some(CableSpeed::Usb32Gen2)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(20000),
-            Some(CableSpeed::Usb4Gen3)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(39999),
-            Some(CableSpeed::Usb4Gen3)
-        );
-        assert_eq!(
-            DeviceSummary::negotiated_cable_speed(40000),
-            Some(CableSpeed::Usb4Gen4)
-        );
-    }
-
-    #[test]
     fn cable_speed_limit_fires_with_vdo_gen2_partner_usb2_cable_negotiated_480() {
         use crate::pd::CableSpeed;
         // VDO Gen2 partner + USB 2.0 cable + negotiated 480 Mbps device.
-        // Both (a) and (b) agree → property present, value "USB 2.0".
+        // The link speed agrees with the cable → property present, value "USB 2.0".
         let gen2_ufp_vdo = (0b011u32 << 29) | 2; // Peripheral UFP, Gen 2
         let port = TypeCPort {
             port_number: 0,
@@ -1464,8 +1373,8 @@ mod tests {
     fn cable_speed_limit_present_via_vdo_even_when_negotiated_exceeds_cable() {
         use crate::pd::CableSpeed;
         // VDO Gen2 partner + USB 2.0 cable but negotiated 10000 Mbps (link
-        // exceeded the e-marker rating — inconsistent data). Trigger (b) does
-        // NOT fire but trigger (a) does; property must still be present.
+        // exceeded the e-marker rating — inconsistent data). The link speed
+        // is ignored; the property must still be present.
         let gen2_ufp_vdo = (0b011u32 << 29) | 2;
         let port = TypeCPort {
             port_number: 0,
@@ -1486,7 +1395,7 @@ mod tests {
             s.properties
                 .iter()
                 .any(|(k, v)| k == "cable.data_speed_limit" && v == "USB 2.0"),
-            "trigger (a) must still fire even when negotiated exceeds cable speed"
+            "must still fire even when negotiated exceeds cable speed"
         );
     }
 
