@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "batch_id": "261224-l8t",
+  "created_at": "2026-12-24T20:17:46.760Z",
+  "options": {},
+  "base_revision": "6bb00e5dc8bea28091f90d350345ff3bd2c0df28",
+  "head_revision": null,
+  "items": [
+    {
+      "quick_id": "261224-l8u",
+      "client_id": null,
+      "description": "Detection fixes: an MTP interface (FF/FF/00) bound to the usbfs driver must still classify a PHONE_VIDS device as Phone; usb4_active must be left out (None), never false, for ports that cannot be ruled out when a depth-1 USB4 router cannot be joined to a port through connector links; add a FIFO case to the regular-files-only attribute test so that removing the is_file check fails instead of hanging.",
+      "status": "complete",
+      "depends_on": [],
+      "planned_files": [
+        "src/summary/usb.rs",
+        "src/topology.rs",
+        "src/sysfs/reader.rs",
+        "tests/dbus_v6_interface.rs",
+        ".planning/specs/DBUS-V6-DESIGN-SPEC.md",
+        "CHANGELOG.md"
+      ],
+      "directory": null,
+      "worktree": null,
+      "dispatched_worktree": null,
+      "dispatched_branch": null,
+      "dispatched_base": null,
+      "wave": 0,
+      "commit": "8af97e9",
+      "failure_reason": null,
+      "planned": true,
+      "merged": false,
+      "merge_in_flight": null,
+      "verifier_status": null
+    },
+    {
+      "quick_id": "261224-l8v",
+      "client_id": null,
+      "description": "CLI output fixes: --json keeps the transport.usb4 property as before; a port the laptop powers must not head the partner's PDOs \"Charger profiles\" in --list and --report; watts read the same in the CLI and Devices6 verdict texts and the CLI's charger max line (7.5W, not 7W), Devices5 strings unchanged.",
+      "status": "complete",
+      "depends_on": [
+        "261224-l8u"
+      ],
+      "planned_files": [
+        "src/output.rs",
+        "src/report.rs",
+        "src/diagnostic.rs",
+        "src/trust.rs",
+        "src/summary/mod.rs",
+        "src/sysfs/manager.rs",
+        "tests/golden/dual_role_partner_sourcing.list.txt",
+        "tests/golden/cable_proven_by_contract.list.txt",
+        "tests/golden/cable_proven_by_contract.tree.txt",
+        "CHANGELOG.md"
+      ],
+      "directory": null,
+      "worktree": null,
+      "dispatched_worktree": null,
+      "dispatched_branch": null,
+      "dispatched_base": null,
+      "wave": 1,
+      "commit": "3cb8e34",
+      "failure_reason": null,
+      "planned": true,
+      "merged": false,
+      "merge_in_flight": null,
+      "verifier_status": null
+    }
+  ]
+}
