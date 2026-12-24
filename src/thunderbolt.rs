@@ -1,7 +1,8 @@
 //! Thunderbolt / USB4 router data model.
 //!
 //! Plain-data type corresponding to entries under
-//! `/sys/bus/thunderbolt/devices/`. Enumeration lives in `usbeehive-sysfs`.
+//! `/sys/bus/thunderbolt/devices/`. Enumeration lives in the
+//! `sysfs` module (feature `sysfs`).
 //!
 //! USB4 cannot be detected as a Type-C alternate mode — it's negotiated at
 //! the USB-PD enter-mode layer and surfaces through the `thunderbolt`

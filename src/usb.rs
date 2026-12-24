@@ -1,7 +1,8 @@
 //! USB device data model.
 //!
 //! Plain-data types shared by every backend that produces a snapshot of a
-//! Linux USB tree. The actual sysfs walk lives in `usbeehive-sysfs`.
+//! Linux USB tree. The actual sysfs walk lives in the `sysfs` module
+//! (feature `sysfs`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;

@@ -259,10 +259,10 @@ fn watch_and_signal(
         fault_notes: Some(notes),
     };
     run_loop_with(config, |reason| {
-        // The first pass (`RefreshReason::Initial`) is an ordinary refresh:
-        // it runs after the udev monitor opened and diffs against the primed
-        // snapshot, so it signals exactly what changed in between and
-        // nothing on an unchanged tree.
+        // The loop's first pass is an ordinary refresh: it runs after the
+        // udev monitor opened and diffs against the primed snapshot, so it
+        // signals exactly what changed in between and nothing on an
+        // unchanged tree.
         let origin = match reason {
             RefreshReason::Timer => emit::Origin::Timer,
             _ => emit::Origin::Hotplug,

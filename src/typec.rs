@@ -1,7 +1,7 @@
 //! USB Type-C port data model.
 //!
 //! Plain-data types corresponding to entries under `/sys/class/typec/`.
-//! Enumeration lives in `usbeehive-sysfs`.
+//! Enumeration lives in the `sysfs` module (feature `sysfs`).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

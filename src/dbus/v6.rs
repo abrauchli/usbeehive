@@ -134,10 +134,8 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
 /// `Features`): the populated sections, then one `verdict:<family>` name
 /// per verdict family with a producer (D-23), then the entry kinds beyond
 /// USB and Type-C (`thunderbolt`: `tb:` entries with Thunderbolt link and
-/// chain keys). Lists only what is populated; Phases 4, 5, 7 and 8 append
-/// their section (`battery`, `display`) and `verdict:<family>` names here,
-/// and Phase 9 lists `sources` (each labeled fact's origin, spec 4.21)
-/// right after `verdicts`.
+/// chain keys). Lists only what is populated. `sources` holds each labeled
+/// fact's origin (spec 4.21).
 ///
 /// Capability names sit between the sections and the verdict families.
 /// `ethtool` means the daemon was built with the `ethtool` feature, so

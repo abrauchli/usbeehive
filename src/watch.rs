@@ -1,7 +1,7 @@
 //! libudev hotplug monitor for usbeehive (originally inspired by
 //! [Zetaphor/whatcable-linux](https://github.com/Zetaphor/whatcable-linux)).
 //!
-//! This crate is a thin wrapper around the [`udev`] crate that watches the
+//! This module is a thin wrapper around the [`udev`] crate that watches the
 //! `usb` and `typec` subsystems and notifies the caller when devices come
 //! and go. The intended usage is:
 //!
@@ -9,8 +9,8 @@
 //! 2. Open a [`Watcher`] and treat it as a "did anything change?" signal.
 //! 3. Whenever the watcher fires, re-snapshot with `refresh()` and re-render.
 //!
-//! The crate does not pull in `usbeehive-sysfs` — you can use it with any
-//! re-enumeration strategy.
+//! The module does not call the `sysfs` module (feature `sysfs`) — you can
+//! use it with any re-enumeration strategy.
 //!
 //! # Quick start
 //!
@@ -197,6 +197,8 @@ impl Watcher {
             events: libc::POLLIN,
             revents: 0,
         };
+        // SAFETY: `pfd` is one valid, writable local `pollfd`, matching the
+        // count of 1, and `self` keeps its socket open for the whole call.
         let r = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
         if r < 0 {
             WaitResult::Interrupted
@@ -224,6 +226,9 @@ extern "C" fn on_signal(_: libc::c_int) {
         let byte: u8 = 1;
         // Single async-signal-safe write(2); ignore EAGAIN/EPIPE — the
         // pipe is non-blocking and one byte is enough to wake any poller.
+        // SAFETY: `byte` is a live local and the length is its size. The
+        // pipe is never closed, so `wfd` stays ours. The handler only calls
+        // `write`, which is async-signal-safe, and touches atomics.
         unsafe {
             libc::write(wfd, &byte as *const u8 as *const libc::c_void, 1);
         }
@@ -237,12 +242,16 @@ pub fn install_default_signal_handlers() {
     GLOBAL_RUNNING.store(true, Ordering::SeqCst);
     if SHUTDOWN_PIPE_READ.load(Ordering::SeqCst) < 0 {
         let mut fds: [libc::c_int; 2] = [-1, -1];
+        // SAFETY: `fds` is a valid, writable array of the two ints `pipe2`
+        // fills in; they are read only when it succeeded.
         let r = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) };
         if r == 0 {
             SHUTDOWN_PIPE_READ.store(fds[0], Ordering::SeqCst);
             SHUTDOWN_PIPE_WRITE.store(fds[1], Ordering::SeqCst);
         }
     }
+    // SAFETY: `on_signal` has the `extern "C" fn(c_int)` signature `signal`
+    // expects, lives for the whole program and is async-signal-safe.
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as usize);
         libc::signal(libc::SIGTERM, on_signal as *const () as usize);
@@ -512,6 +521,8 @@ where
             },
         ];
         let nfds: libc::nfds_t = if shutdown_fd >= 0 { 2 } else { 1 };
+        // SAFETY: `pfds` is a valid, writable array of 2 and `nfds` is at
+        // most 2; `watcher` and the never-closed pipe keep both fds open.
         let r = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms) };
         if r < 0 {
             // EINTR or other transient; loop and re-check GLOBAL_RUNNING.
@@ -522,6 +533,8 @@ where
             // non-blocking so this can't get stuck.
             let mut buf = [0u8; 64];
             loop {
+                // SAFETY: `buf` is a valid, writable local of `buf.len()`
+                // bytes, and the pipe behind `shutdown_fd` is never closed.
                 let n = unsafe {
                     libc::read(
                         shutdown_fd,
