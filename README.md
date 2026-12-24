@@ -113,10 +113,10 @@ no USB-IF data. If you have a list of known cables, save it as
 `name` is at most 128 characters. Rows that do not fit are skipped and a
 file over 4 MiB is ignored. `usbeehive` and `usbeehived` say so in one line
 on stderr when the file cannot be used, or when
-`$USBEEHIVE_CABLE_FINGERPRINTS` names a file that does not exist. A matching cable shows "Cable matches
-fingerprint: NAME (by the e-marker's own claims)" and Devices6
-`cable.fingerprint_name`. A match is never a trust signal: the VID, PID and
-XID are the cable's own claims.
+`$USBEEHIVE_CABLE_FINGERPRINTS` names a file that does not exist. A
+matching cable shows "Cable matches fingerprint: NAME (by the e-marker's
+own claims)" and Devices6 `cable.fingerprint_name`. A match is never a
+trust signal: the VID, PID and XID are the cable's own claims.
 
 ## Install
 
@@ -235,7 +235,7 @@ and edit it, then submit it yourself.
 
 ## Library usage
 
-The crate has three optional layers, each behind a Cargo feature so
+Everything beyond the data types and decoders is behind a Cargo feature, so
 consumers pull in only what they need.
 
 | Feature | Default | Adds |
@@ -246,18 +246,19 @@ consumers pull in only what they need.
 | `cli` | yes | The `usbeehive` binary (clap + JSON / text rendering). |
 | `ethtool` | no | Reads each USB Ethernet adapter's supported link modes over generic netlink, without root, adding `adapter_max_mbps` and the `below_adapter_maximum` finding (implies `sysfs`; skipped under `--sysfs-root`). |
 | `dbus` | no | `usbeehive::dbus` interface module + the `usbeehived` daemon binary publishing `org.usbeehive.Devices6` and the deprecated `org.usbeehive.Devices5` on the session bus (implies `watch`). |
+| `drm` | no | Reads the live display mode over KMS on `/dev/dri/cardN` for the display verdict: read-only ioctls, no root (implies `sysfs`). |
 
 Library-only consumers can drop the binary deps:
 
-```toml
+```bash
 # Pure decoders, no IO, no libudev:
-usbeehive = { version = "0.13", default-features = false }
+cargo add usbeehive --no-default-features
 
-# Add /sys enumeration:
-usbeehive = { version = "0.13", default-features = false, features = ["sysfs"] }
+# With /sys enumeration:
+cargo add usbeehive --no-default-features --features sysfs
 
-# Add hotplug too:
-usbeehive = { version = "0.13", default-features = false, features = ["watch"] }
+# With hotplug too:
+cargo add usbeehive --no-default-features --features watch
 ```
 
 ### Decode a Cable VDO

@@ -1,8 +1,8 @@
 //! usbeehive: USB / USB-C / USB Power Delivery diagnostics for Linux.
 //!
 //! This crate ships the [`usbeehive`](https://crates.io/crates/usbeehive) CLI
-//! plus a library API. The library has three layers, each toggled by a Cargo
-//! feature so consumers pull in only what they need:
+//! plus a library API. Everything beyond the data types and decoders is
+//! toggled by a Cargo feature, so consumers pull in only what they need:
 //!
 //! | Feature | Default | What it adds |
 //! |---|---|---|
@@ -10,14 +10,16 @@
 //! | `sysfs` | yes | [`Sysfs`] handle and [`DeviceManager`] — Linux `/sys` enumeration with an injectable root path. |
 //! | `watch` | yes | libudev hotplug monitor: [`watch::Watcher`] + [`watch::run_loop`]. |
 //! | `cli` | yes | The `usbeehive` binary (clap + JSON / text rendering). |
+//! | `ethtool` | no | Each USB Ethernet adapter's best supported link mode over generic netlink, without root. Live `/sys` only; implies `sysfs`. |
+//! | `dbus` | no | The `usbeehive::dbus` module and the `usbeehived` daemon, publishing `org.usbeehive.Devices6` and the deprecated `org.usbeehive.Devices5` on the session bus. Implies `watch`. |
+//! | `drm` | no | The live display mode over KMS on `/dev/dri/cardN` for the display verdict: read-only ioctls, no root. Implies `sysfs`. |
 //!
 //! Library-only consumers can drop the binary deps:
 //!
-//! ```toml
-//! [dependencies]
-//! usbeehive = { version = "0.3", default-features = false }
+//! ```sh
+//! cargo add usbeehive --no-default-features
 //! # for the sysfs backend without the bin / hotplug:
-//! usbeehive = { version = "0.3", default-features = false, features = ["sysfs"] }
+//! cargo add usbeehive --no-default-features --features sysfs
 //! ```
 //!
 //! # Example — decode a Cable VDO
