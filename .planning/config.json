@@ -15,7 +15,8 @@
     "auto_advance": false,
     "skip_discuss": false,
     "use_worktrees": true,
-    "research_before_questions": true
+    "research_before_questions": true,
+    "auto_prune_state": true
   },
   "intel": {
     "enabled": false
