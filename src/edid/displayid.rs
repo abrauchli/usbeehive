@@ -1,28 +1,12 @@
-//! DisplayID extension block (EDID extension tag 0x70) decoding.
-//!
-//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDDisplayIDParser.swift`
-//! at 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//! Byte layouts from edid-decode (v4l-utils,
-//! `utils/edid-decode/parse-displayid-block.cpp`, commit
-//! f341ed8e3742118a86619e5f499017db2de30d94), MIT; see
-//! THIRD_PARTY_NOTICES.md.
-//!
-//! Section header at block bytes 1-4 (version, length, product type,
-//! extension count). Data blocks (tag, revision, payload length, payload)
-//! start at block byte 5 and run until `5 + length` or a zero tag with zero
-//! length. The section length is capped at 121 (`parse_displayid_block`), so
-//! a corrupt length never reads a neighbouring block; a data block whose
-//! payload would run past the section is corrupt and stops the whole section
-//! rather than being skipped alone.
-//!
-//! A data block decodes by its own tag, whatever the section version says
-//! (edid-decode warns on a mismatch and decodes anyway). DisplayID 1.x and
-//! 2.0 tags are both handled.
-//!
-//! Not decoded (musk M-0007, nothing in this phase reads them): the video
-//! timing range limits (0x09) and dynamic range limits (0x25) blocks, the
-//! section checksum (the block's own checksum is recorded by the walker), and
-//! the tile location inside a tiled topology.
+//! DisplayID extension block (EDID extension tag 0x70) decoding, 1.x and 2.0 tags.
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDDisplayIDParser.swift` at 96c118e2),
+//! MIT, Copyright (c) 2026 Darryl Morley. Byte layouts from edid-decode (v4l-utils,
+//! `utils/edid-decode/parse-displayid-block.cpp`, commit f341ed8e3742118a86619e5f499017db2de30d94),
+//! MIT; see THIRD_PARTY_NOTICES.md.
+//! The section length is capped at 121 so a corrupt one never reads a neighboring block; a data
+//! block overrunning the section stops the whole section. A block decodes by its own tag whatever
+//! the section version says. Range limits (0x09, 0x25), the section checksum and the tile location
+//! are not decoded.
 
 use super::cta;
 use super::displayid_timing as timing;

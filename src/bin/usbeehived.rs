@@ -1,46 +1,10 @@
-//! `usbeehived` — D-Bus daemon exposing the usbeehive snapshot.
-//!
-//! Hosts `org.usbeehive.Devices5` and `org.usbeehive.Devices6` on one
-//! object path of the session bus (see [`usbeehive::dbus`]). The first
-//! enumeration runs before the bus name is requested, so a client that sees
-//! the name finds the complete list and `Generation` 1; it emits no signal.
-//! The name is exclusive: a second daemon exits with an error.
-//!
-//! A background thread runs the libudev hot-plug
-//! loop, refreshes the [`DeviceManager`] under a mutex, plans the
-//! Devices5 signals with [`usbeehive::dbus::emit::plan_v5`] and the
-//! Devices6 signals with [`usbeehive::dbus::emit::plan_v6`] and, after
-//! releasing the mutex, emits them in planning order across every
-//! refresher ([`usbeehive::dbus::emit::refresh_and_send`]): (`DeviceAdded` / `DeviceRemoved` /
-//! `DeviceChanged` / `CapabilityDegraded` / `CapabilityRestored` /
-//! `DataRateDegraded` / `DataRateRestored`, then `DevicesChanged` /
-//! `VerdictChanged`) as the snapshot changes. Its first pass runs once the
-//! udev monitor is open and signals what changed since the first
-//! enumeration. The daemon exits with status 0 only after SIGINT or SIGTERM;
-//! when the thread fails or panics, the status is 1.
-//!
-//! Connect and disconnect events are always logged to stderr.
-//!
-//! ```sh
-//! cargo run --no-default-features --features dbus --bin usbeehived
-//! gdbus call --session --dest org.usbeehive.Devices \
-//!     --object-path /org/usbeehive/Devices \
-//!     --method org.usbeehive.Devices5.ListDevices
-//! ```
-//!
-//! ## systemd user service
-//!
-//! `usbeehived --install-service` writes a unit to
-//! `$XDG_CONFIG_HOME/systemd/user/usbeehived.service` (default
-//! `~/.config/systemd/user/`) with `ExecStart` set to the current binary
-//! path, then runs `systemctl --user daemon-reload` and prints the next
-//! steps. A path systemd cannot run is refused. Symmetric
-//! `--uninstall-service` stops, disables, and removes it.
-//!
-//! The unit is wanted by both `default.target` and `graphical-session.target`:
-//! it starts with the user manager (headless logins included) and again at
-//! every graphical login, because a GNOME logout stops the daemon while the
-//! user manager and `default.target` stay up.
+//! D-Bus daemon serving `org.usbeehive.Devices5` and `org.usbeehive.Devices6` on one session-bus
+//! object path. The first enumeration precedes the name request (a client that sees the name finds
+//! the full list, `Generation` 1); a second daemon exits with an error.
+//! Signals are emitted after releasing the mutex, in planning order. Exit status is 0 only after
+//! SIGINT or SIGTERM, 1 when the hot-plug thread fails or panics.
+//! `--install-service` / `--uninstall-service` manage the systemd user unit, also wanted by
+//! `graphical-session.target`: a GNOME logout stops the daemon while `default.target` stays up.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

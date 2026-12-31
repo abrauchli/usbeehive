@@ -1,22 +1,11 @@
 //! Decodes the 128-byte EDID base block.
-//!
-//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDBaseBlockParser.swift`
-//! at 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//! Byte layouts from edid-decode (v4l-utils,
-//! `utils/edid-decode/parse-base-block.cpp`, commit
-//! f341ed8e3742118a86619e5f499017db2de30d94), MIT, Copyright 2006-2012 Red
-//! Hat, Inc., Copyright 2018-2020 Cisco Systems, Inc.; see
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDBaseBlockParser.swift` at 96c118e2),
+//! MIT, Copyright (c) 2026 Darryl Morley. Byte layouts from edid-decode (v4l-utils,
+//! `utils/edid-decode/parse-base-block.cpp`, commit f341ed8e3742118a86619e5f499017db2de30d94), MIT,
+//! Copyright 2006-2012 Red Hat, Inc., Copyright 2018-2020 Cisco Systems, Inc.; see
 //! THIRD_PARTY_NOTICES.md.
-//!
-//! Every mode the base block declares: Established Timings I, II and III,
-//! the 8 Standard Timing slots (plus the 6 more a 0xFA descriptor can add),
-//! the up to four Detailed Timing Descriptors and the CVT 3-byte codes of a
-//! 0xF8 descriptor, plus the 0xFD Display Range Limits descriptor in full and
-//! the 0xFC monitor name. Non-DMT standard timings and CVT codes compute
-//! through [`super::formulas`].
-//!
-//! Privacy (D-06): the ID serial number (bytes 12 to 15) is never read, and
-//! the 0xFF serial-string descriptor is skipped without decoding its payload.
+//! Privacy: the ID serial number (bytes 12 to 15) is never read, and the 0xFF serial-string
+//! descriptor is skipped without decoding its payload.
 
 use super::established;
 use super::formulas;

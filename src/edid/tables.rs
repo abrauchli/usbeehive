@@ -1,16 +1,9 @@
 //! VESA DMT and CTA-861 VIC timing tables.
-//!
-//! Generated from WhatCable `data/edid-timings/vesa-dmt.csv` and
-//! `cta-861-vic.csv` at 96c118e2 (MIT; transcribed from VESA DMT 1.13 and
-//! CTA-861-H, cross-checked against edid-decode, nothing copied). Do not edit
-//! by hand: regenerate the `DMT` and `VIC` rows from those CSVs (one row per
-//! CSV line, CSV order) and check them against upstream's
-//! `EDIDTimingTables.generated.swift`. The CSVs' `reduced_blanking`,
-//! `cvt_code`, `refresh_hz`, `v_freq_hz` and `source_page` columns are not
-//! carried: no decoder reads them.
-//!
-//! Lookups ported from WhatCable
-//! (`Sources/WhatCableCore/Display/EDIDTimingTables+Lookup.swift` at
+//! Generated from WhatCable `data/edid-timings/vesa-dmt.csv` and `cta-861-vic.csv` at 96c118e2
+//! (MIT; transcribed from VESA DMT 1.13 and CTA-861-H, cross-checked against edid-decode, nothing
+//! copied). Do not edit by hand: regenerate the `DMT` and `VIC` rows from those CSVs (CSV order)
+//! and check them against upstream's `EDIDTimingTables.generated.swift`.
+//! Lookups ported from WhatCable (`Sources/WhatCableCore/Display/EDIDTimingTables+Lookup.swift` at
 //! 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
 
 /// One VESA DMT timing (upstream `EDIDTimingTables.DMTTiming`).

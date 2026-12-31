@@ -1,14 +1,6 @@
-//! Build a synthetic [`TypeCCable`] from raw VDOs and print the decoded
-//! [`CableInfo`] — useful for verifying field interpretation against real
-//! captures.
-//!
-//! ```sh
-//! cargo run --example cable_info -- 0x180005AC 0x000005AC 0 0x00000642
-//! ```
-//!
-//! The four hex args are pushed in order as `id_header`, `cert_stat`,
-//! `product`, `product_type_vdo1`. (For the average passive cable, only
-//! the first and fourth are interesting.)
+//! Prints the decoded [`CableInfo`] of raw VDOs, in the order `id_header`, `cert_stat`, `product`,
+//! `product_type_vdo1` (a passive cable needs only the first and fourth).
+//! ```sh cargo run --example cable_info -- 0x180005AC 0x000005AC 0 0x00000642 ```
 
 use std::collections::BTreeMap;
 

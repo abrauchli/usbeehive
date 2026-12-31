@@ -1,26 +1,10 @@
-//! An optional, user-fetched cable fingerprints file (LINK-08).
-//!
-//! usbeehive bundles no cable database and no USB-IF data. A user who has
-//! one puts it at the path [`fingerprints_path`] finds; a cable whose
-//! e-marker VID and PID (and XID, when the row names one) match a row is
-//! then named from it (Devices6 `cable.fingerprint_name`, a CLI line). A
-//! match is a name only: the VID, PID and XID are the cable's own claims,
-//! so it never changes the cable's trust state, flags or vendor source.
-//!
-//! The file is a JSON list of objects:
-//!
-//! ```json
-//! [
-//!   { "vid": 4660, "pid": 22136, "name": "Example Cable" },
-//!   { "vid": "0x1234", "pid": "0x5679", "xid": 4096, "name": "Example Cable 2" }
-//! ]
-//! ```
-//!
-//! `vid` and `pid` (16 bit) and the optional `xid` (32 bit) are numbers or
-//! `"0x"` hex strings; `name` is a non-empty string of at most
-//! [`MAX_NAME_CHARS`] characters. Rows that do not fit are skipped, never
-//! failing the file. Parsing needs the `cli` or `dbus` feature (the JSON
-//! parser); without one, [`Fingerprints`] can still be built in code.
+//! An optional, user-fetched cable fingerprints file at [`fingerprints_path`]; usbeehive bundles no
+//! cable database and no USB-IF data. A match only names the cable: VID, PID and XID are its own
+//! claims, so trust state, flags and vendor source never change.
+//! JSON list, e.g. `[{"vid": "0x1234", "pid": 22136, "xid": 4096, "name": "Example Cable"}]`: `vid`
+//! and `pid` 16 bit, optional `xid` 32 bit, as numbers or `"0x"` hex strings; `name` non-empty, at
+//! most [`MAX_NAME_CHARS`] characters. Bad rows are skipped; parsing needs the `cli` or `dbus`
+//! feature.
 
 use std::path::PathBuf;
 

@@ -1,23 +1,13 @@
 //! VESA GTF 1.1 and CVT 1.2 / 2.0 timing formulas.
-//!
-//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDTimingFormulas.swift`
-//! at 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//! Formulas from edid-decode (v4l-utils, `utils/edid-decode/calc-gtf-cvt.cpp`,
-//! commit f341ed8e3742118a86619e5f499017db2de30d94), MIT, Copyright
-//! 2006-2012 Red Hat, Inc., Copyright 2018-2021 Cisco Systems, Inc. and/or
-//! its affiliates; see THIRD_PARTY_NOTICES.md.
-//!
-//! The port keeps edid-decode's constants, its choice of round / floor /
-//! ceil at each step (Swift `rounded()` is [`f64::round`], half away from
-//! zero) and its integer-versus-float arithmetic, so the numbers are the
-//! numbers `edid-decode --gtf` / `--cvt` print. Only the vertical-refresh
-//! input form is ported (`gtf_ip_vert_freq`), without margins.
-//!
-//! Every float-to-integer step goes through [`exact_int`]: an EDID can steer
-//! the formulas to NaN or infinity (a secondary GTF curve with K = 0 and
-//! J = 100% gives an infinite horizontal blank), and Rust's `as` would
-//! silently saturate where Swift traps. A formula with no finite answer
-//! returns `None`, never a substitute.
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDTimingFormulas.swift` at 96c118e2),
+//! MIT, Copyright (c) 2026 Darryl Morley. Formulas from edid-decode (v4l-utils,
+//! `utils/edid-decode/calc-gtf-cvt.cpp`, commit f341ed8e3742118a86619e5f499017db2de30d94), MIT,
+//! Copyright 2006-2012 Red Hat, Inc., Copyright 2018-2021 Cisco Systems, Inc. and/or its
+//! affiliates; see THIRD_PARTY_NOTICES.md.
+//! Constants, rounding and integer/float arithmetic match edid-decode, so results equal
+//! `edid-decode --gtf` / `--cvt` (vertical-refresh input only, no margins). Float-to-integer steps
+//! go through [`exact_int`]: an EDID can steer the formulas to NaN or infinity, which `as` would
+//! silently saturate.
 
 /// `v_total` is the frame total: interlaced, twice the field total plus one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

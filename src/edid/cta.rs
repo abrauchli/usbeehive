@@ -1,26 +1,12 @@
 //! CTA-861 extension block (EDID extension tag 0x02) decoding.
-//!
-//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDCTAParser.swift`
-//! at 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//! Byte layouts from edid-decode (v4l-utils,
-//! `utils/edid-decode/parse-cta-block.cpp`, commit
-//! f341ed8e3742118a86619e5f499017db2de30d94), MIT; see
-//! THIRD_PARTY_NOTICES.md.
-//!
-//! Block header (`parse_cta_block`): byte 1 revision, byte 2 `d` (offset of
-//! the first DTD from the block start; below 4 or above 127 means no data
-//! blocks and no DTDs), byte 3 flags. Data blocks run from byte 4 to `d - 1`
-//! and are walked only when the block's revision is 3 or higher (revision 1
-//! and 2 blocks carry DTDs only). Each data block's header byte is
-//! `tag = b >> 5`, `length = b & 0x1F`; tag 7 with `length > 0` is extended,
-//! and the next byte (counted in `length`) is the extended tag. DTDs run from
-//! byte `d` in 18-byte steps until an all-zero slot or byte 127 (the block's
-//! checksum, never walked into); a display descriptor in a slot is skipped,
-//! not a stop.
-//!
-//! Not decoded (musk M-0007, nothing in this phase reads them): the Video
-//! Format Preference block (extended tag 0x0D) and every data block that
-//! names no mode (audio, vendor, colorimetry, HDR, the 4:2:0 capability map).
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDCTAParser.swift` at 96c118e2), MIT,
+//! Copyright (c) 2026 Darryl Morley. Byte layouts from edid-decode (v4l-utils,
+//! `utils/edid-decode/parse-cta-block.cpp`, commit f341ed8e3742118a86619e5f499017db2de30d94), MIT;
+//! see THIRD_PARTY_NOTICES.md.
+//! Data blocks (byte 4 to `d - 1`, `d` = byte 2) are walked only from revision 3; `d` below 4 or
+//! above 127 means no data blocks and no DTDs. An extended tag (tag 7) is counted in `length`. DTDs
+//! stop at an all-zero slot or the checksum byte 127; a display descriptor is skipped, not a stop.
+//! Blocks naming no mode and Video Format Preference (0x0D) are not decoded.
 
 use std::ops::Range;
 

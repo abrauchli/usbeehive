@@ -1,23 +1,12 @@
-//! Decoders for the ten DisplayID timing record layouts.
-//!
-//! Ported from WhatCable
-//! (`Sources/WhatCableCore/Display/EDIDDisplayIDTimingDecoders.swift` at
-//! 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//! Byte layouts from edid-decode (v4l-utils,
-//! `utils/edid-decode/parse-displayid-block.cpp`, commit
-//! f341ed8e3742118a86619e5f499017db2de30d94), MIT; see
-//! THIRD_PARTY_NOTICES.md.
-//!
-//! Each decoder takes one record's own bytes (`x[0]` is byte 0 of the
-//! record) and returns the mode it declares, or `None` when the slice is
-//! too short or the record is invalid. No walking happens here: the
-//! DisplayID section walker and the CTA embedded-DisplayID walker both call
-//! these. Only fields that reach [`EdidMode`] are read.
-//!
-//! Interlaced records (Types I, II, VI carry a flag) keep `height` as the
-//! frame's active lines and `v_total` as `vact + vblank`, straight off the
-//! record; [`EdidMode::refresh_hz`] doubles the frame rate to the field
-//! rate edid-decode prints.
+//! Decoders for the ten DisplayID timing record layouts, shared by the DisplayID and CTA
+//! embedded-DisplayID walkers.
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDDisplayIDTimingDecoders.swift` at
+//! 96c118e2), MIT, Copyright (c) 2026 Darryl Morley. Byte layouts from edid-decode (v4l-utils,
+//! `utils/edid-decode/parse-displayid-block.cpp`, commit f341ed8e3742118a86619e5f499017db2de30d94),
+//! MIT; see THIRD_PARTY_NOTICES.md.
+//! `x[0]` is byte 0 of the record; `None` when too short or invalid. Interlaced records keep the
+//! frame's active lines as `height` and `vact + vblank` as `v_total`; [`EdidMode::refresh_hz`]
+//! doubles to the field rate edid-decode prints.
 
 use super::base_block;
 use super::formulas::{self, CvtBlanking};

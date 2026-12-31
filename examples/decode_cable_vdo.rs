@@ -1,16 +1,6 @@
-//! Decode a hex ID Header and Cable VDO from the command line and print the
-//! parsed view. When the ID Header names a VCONN-Powered Device, the second
-//! VDO is decoded as a VPD VDO instead.
-//!
-//! Run with:
-//!
-//! ```sh
-//! cargo run --example decode_cable_vdo -- 0x18000000 0x00082052 3.0
-//! ```
-//!
-//! The optional third argument is the cable's PD revision (as in
-//! `usb_power_delivery_revision`); without it the decoder picks the layout
-//! from the VDO itself.
+//! Decodes a hex ID Header and Cable VDO (a VPD VDO for a VCONN-Powered Device). The optional third
+//! argument is the cable's PD revision; without it the layout is picked from the VDO.
+//! ```sh cargo run --example decode_cable_vdo -- 0x18000000 0x00082052 3.0 ```
 
 use std::process::ExitCode;
 

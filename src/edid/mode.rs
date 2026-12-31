@@ -1,11 +1,6 @@
-//! One declared display mode and where the EDID declared it.
-//!
-//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDMode.swift` at
-//! 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//!
-//! A mode is a declared fact, not a decision: nothing here picks a "best"
-//! mode. [`EdidMode::source`] says which EDID structure declared it, with
-//! enough coordinates to trace it back to its bytes.
+//! One declared display mode and where the EDID declared it; nothing here picks a "best" mode.
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDMode.swift` at 96c118e2), MIT,
+//! Copyright (c) 2026 Darryl Morley.
 
 use serde::Serialize;
 

@@ -1,20 +1,7 @@
-//! Tiny D-Bus client for the `usbeehived` daemon.
-//!
-//! It shows the deprecated Devices5 interface; new clients use Devices6.
-//!
-//! ```sh
-//! # one terminal
-//! cargo run --no-default-features --features dbus --bin usbeehived
-//!
-//! # another terminal
-//! cargo run --no-default-features --features dbus --example dbus_client
-//! ```
-//!
-//! Lists every device the daemon knows about, exercising every
-//! structured field on the Devices5 wire (`device_class`, `usb_version`,
-//! `link_speed_mbps`, `power`, `charging_diag`, `properties`), then
-//! calls `Diagnose(0)` to show the per-port lookup still returns the
-//! same data on its own.
+//! Client for the deprecated Devices5 interface of `usbeehived` (new clients use Devices6); start
+//! the daemon first.
+//! ```sh cargo run --no-default-features --features dbus --bin usbeehived cargo run
+//! --no-default-features --features dbus --example dbus_client ```
 
 use usbeehive::dbus::{DeviceEntry, DiagnosticEntry, BUS_NAME, OBJECT_PATH};
 use zbus::{block_on, Connection, Proxy};

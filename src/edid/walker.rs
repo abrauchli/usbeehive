@@ -1,23 +1,10 @@
 //! Enumerates every 128-byte block an EDID buffer carries.
-//!
-//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDBlockWalker.swift`
-//! at 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//!
-//! Block count: `len.saturating_sub(128) / 128` complete extension blocks.
-//! Byte 126 of the base block is the EDID's own declared extension count,
-//! but it never bounds the walk: real EDIDs under-declare it, hiding a
-//! further real block. [`super::EdidInfo::declared_extension_count`] still
-//! records the byte as a fact, never as a limit. A trailing partial block is
-//! ignored.
-//!
-//! VTB-EXT (tag 0x10) is recorded as [`BlockKind::Unknown`]: upstream's
-//! `EDIDVTBParser` is not ported (D-03).
-//!
-//! After the walk: the base block's first DTD is the preferred mode, else
-//! the first DisplayID Type I / VII record flagged preferred; and a tiled
-//! topology adds the composite mode (see [`tiled_composite`]). Every flagged
-//! DisplayID record is also kept, and a topology of more than one tile
-//! records the tile's size (both feed [`super::EdidInfo::top_mode`]).
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDBlockWalker.swift` at 96c118e2), MIT,
+//! Copyright (c) 2026 Darryl Morley.
+//! Byte 126 (declared extension count) never bounds the walk, since real EDIDs under-declare it; a
+//! trailing partial block is ignored. VTB-EXT (tag 0x10) is recorded as [`BlockKind::Unknown`].
+//! Preferred mode: the base block's first DTD, else the first DisplayID Type I / VII record flagged
+//! preferred. A tiled topology adds the composite mode (see [`tiled_composite`]).
 
 use super::base_block::{self, BaseBlock};
 use super::cta;

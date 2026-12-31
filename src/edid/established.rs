@@ -1,18 +1,12 @@
-//! Established Timings I, II and III: the fixed bitmaps whose bit position
-//! alone names the mode.
-//!
-//! Ported from WhatCable
-//! (`Sources/WhatCableCore/Display/EDIDEstablishedTimings.swift` at
-//! 96c118e2), MIT, Copyright (c) 2026 Darryl Morley.
-//! Byte layouts and the `established_timings3_dmt_ids[]` table from
-//! edid-decode (v4l-utils, `utils/edid-decode/parse-base-block.cpp`, commit
-//! f341ed8e3742118a86619e5f499017db2de30d94), MIT, Copyright 2006-2012 Red
-//! Hat, Inc., Copyright 2018-2020 Cisco Systems, Inc.; see
+//! Established Timings I, II and III: fixed bitmaps whose bit position alone names the mode.
+//! Ported from WhatCable (`Sources/WhatCableCore/Display/EDIDEstablishedTimings.swift` at
+//! 96c118e2), MIT, Copyright (c) 2026 Darryl Morley. Byte layouts and the
+//! `established_timings3_dmt_ids[]` table from edid-decode (v4l-utils,
+//! `utils/edid-decode/parse-base-block.cpp`, commit f341ed8e3742118a86619e5f499017db2de30d94), MIT,
+//! Copyright 2006-2012 Red Hat, Inc., Copyright 2018-2020 Cisco Systems, Inc.; see
 //! THIRD_PARTY_NOTICES.md.
-//!
-//! The five non-DMT ("legacy") rows carry edid-decode's own totals for those
-//! named IBM and Apple modes (numeric cross-check against the kernel's
-//! `drm_edid.c` / `macmodes.c` only, nothing taken from the kernel).
+//! The five non-DMT rows carry edid-decode's totals; the kernel's `drm_edid.c` / `macmodes.c`
+//! served as numeric cross-check only, nothing taken.
 
 use super::tables;
 
