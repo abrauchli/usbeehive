@@ -7,17 +7,13 @@ use crate::topology::parse_tb_route;
 
 use super::reader::{self, Sysfs};
 
-/// Router attributes that identify one unit or hold a secret: `key` is the
-/// secure-connect key, `unique_id` the stable unit id, `boot_acl` a list of
-/// `unique_id`s. They are never read into `raw_attributes` and never copied
-/// by `--capture-sysfs` (one list for both).
+/// Identifying or secret: `key` (secure connect), `unique_id`, `boot_acl` (unique ids). Never read
+/// into `raw_attributes` nor captured.
 pub(crate) const PRIVATE_ATTRS: &[&str] = &["unique_id", "key", "boot_acl"];
 
 impl Sysfs {
-    /// Walk this sysfs root's Thunderbolt devices directory and return every
-    /// router (host adapters and connected devices) and XDomain peer
-    /// (`xdomain` set). XDomain services and retimers are skipped. Empty
-    /// `Vec` when the subsystem isn't loaded.
+    /// Routers and XDomain peers under this root (services and retimers skipped); empty without the
+    /// subsystem.
     pub fn thunderbolt_routers(&self) -> Vec<ThunderboltRouter> {
         enumerate_in(&self.thunderbolt_dir())
     }
@@ -27,15 +23,12 @@ impl Sysfs {
 const XDOMAIN_DEVTYPE: &str = "DEVTYPE=thunderbolt_xdomain";
 
 fn from_sysfs(path: &Path, name: &str) -> Option<ThunderboltRouter> {
-    // Name grammar first: `<domain>-<hex route>` (kernel `"%u-%llx"`). It
-    // rejects XDomain services (`0-1.1`) and retimers (`0-0:1.1`), which
-    // share the bus directory.
+    // `<domain>-<hex route>` (kernel `"%u-%llx"`) rejects XDomain services (`0-1.1`) and retimers
+    // (`0-0:1.1`).
     let (domain, hops) = parse_tb_route(name)?;
 
-    // A router has a non-zero `generation`. Without one, keep the entry
-    // (with `xdomain: true`) only when it is an XDomain peer: `maxhopid`
-    // exists, or its `uevent` names the xdomain device type. Anything else
-    // is skipped.
+    // Without a non-zero `generation` keep only XDomain peers (`maxhopid`, or the xdomain devtype
+    // in `uevent`).
     let generation = reader::read_int(path.join("generation"))
         .map(|v| v.clamp(0, 255) as u8)
         .unwrap_or(0);
@@ -79,9 +72,7 @@ fn from_sysfs(path: &Path, name: &str) -> Option<ThunderboltRouter> {
     })
 }
 
-/// The `usb4_port<N>` children of a router, in adapter order. `connector`
-/// is read with [`reader::resolve_link`] only: the basename of the link
-/// text, never followed (T-05-10).
+/// In adapter order; `connector` is read as link text only, never followed.
 fn read_usb4_ports(path: &Path) -> Vec<Usb4Port> {
     let mut ports: Vec<Usb4Port> = reader::subdirs(path)
         .into_iter()

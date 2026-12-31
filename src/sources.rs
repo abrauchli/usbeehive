@@ -1,17 +1,7 @@
-//! Where each labeled fact came from (OUT-01, DBUS-V6-DESIGN-SPEC table
-//! 4.21).
-//!
-//! This is the one place a fact's provenance is decided. The Devices6
-//! `sources` section, the CLI `--json` per-entry `sources` object and the
-//! CLI text tags (such as `[charger claim]`) all call [`sources_for`], so
-//! the three outputs cannot drift apart.
-//!
-//! Keys are Devices6 `section.key` names. A key is labeled exactly when the
-//! Devices6 builder of that section publishes it for the same summary: every
-//! guard below mirrors its builder's guard, and an integration test checks
-//! the two-way rule over every fixture. Nothing here is stored on
-//! [`DeviceSummary`]: the labels are computed on demand, so the Devices5
-//! payload and the model view never carry them.
+//! The one place a fact's provenance is decided (spec table 4.21), shared by Devices6, CLI JSON and
+//! CLI tags.
+//! A key is labeled exactly when its Devices6 builder publishes it (each guard mirrors the
+//! builder's); computed on demand, never stored on [`DeviceSummary`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -93,9 +83,7 @@ impl fmt::Display for Source {
     }
 }
 
-/// Every Devices6 `section.key` that can carry a source label. Any other
-/// key (`typec.*`, `topology.*`, `trust.*`, `verdicts`, roles, statuses,
-/// interface names) is never labeled.
+/// Every Devices6 `section.key` that can carry a source label.
 pub const LABELED_KEYS: &[&str] = &[
     "identity.vendor",
     "identity.product_db",
@@ -152,12 +140,7 @@ pub const LABELED_KEYS: &[&str] = &[
     "display.live_refresh_hz",
 ];
 
-/// The source of every labeled fact `s` publishes, keyed by Devices6
-/// `section.key` (every key is in [`LABELED_KEYS`]).
-///
-/// A key is present exactly when its Devices6 section publishes it: a
-/// distrusted UCSI reading is left out (never `negotiated`), as the `power`
-/// section leaves it out.
+/// Source of every labeled fact `s` publishes; a distrusted UCSI reading is left out.
 pub fn sources_for(s: &DeviceSummary) -> BTreeMap<&'static str, Source> {
     let mut m = BTreeMap::new();
     identity(s, &mut m);
@@ -173,7 +156,6 @@ pub fn sources_for(s: &DeviceSummary) -> BTreeMap<&'static str, Source> {
 
 type Map = BTreeMap<&'static str, Source>;
 
-/// Mirrors the Devices6 `identity` builder.
 fn identity(s: &DeviceSummary, m: &mut Map) {
     match &s.vendor_db {
         Some(v) if !v.name.is_empty() => {
@@ -210,7 +192,6 @@ fn identity(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `link` builder.
 fn link(s: &DeviceSummary, m: &mut Map) {
     if s.link_speed_mbps > 0 {
         m.insert("link.speed_mbps", Source::Negotiated);
@@ -244,7 +225,6 @@ fn link(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `power` builder, including its UCSI trust gate.
 fn power(s: &DeviceSummary, m: &mut Map) {
     if let Some(port) = &s.typec_port {
         let live = s.live_power();
@@ -291,7 +271,6 @@ fn power(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `cable` builder.
 fn cable(s: &DeviceSummary, m: &mut Map) {
     let Some(c) = &s.cable else {
         return;
@@ -353,7 +332,6 @@ fn cable(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `network` builder.
 fn network(s: &DeviceSummary, m: &mut Map) {
     let Some(n) = &s.network else {
         return;
@@ -378,7 +356,6 @@ fn network(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `kernel` builder.
 fn kernel(s: &DeviceSummary, m: &mut Map) {
     if s.usb_device.is_some() {
         m.insert("kernel.quirks", Source::Kernel);
@@ -390,7 +367,6 @@ fn kernel(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `battery` builder.
 fn battery(s: &DeviceSummary, m: &mut Map) {
     let Some(b) = &s.battery else {
         return;
@@ -406,7 +382,6 @@ fn battery(s: &DeviceSummary, m: &mut Map) {
     }
 }
 
-/// Mirrors the Devices6 `display` builder.
 fn display(s: &DeviceSummary, m: &mut Map) {
     let Some(d) = &s.display else {
         return;

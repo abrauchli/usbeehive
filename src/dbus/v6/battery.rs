@@ -1,26 +1,11 @@
-//! The Devices6 `battery` section (DBUS-V6-DESIGN-SPEC section 2.1 and the
-//! `battery.*` rows of section 5): the system battery, carried on every
-//! `typec_port` entry while one exists (CHG-01).
-//!
-//! Keys: `battery.name`, `battery.status` (table 4.26),
-//! `battery.capacity_pct`, `battery.charge_end_threshold_pct`,
-//! `battery.charge_start_threshold_pct`,
-//! `battery.charge_behaviour` (table 4.27), `battery.charge_type` (table
-//! 4.28) and `battery.ac_online`. An absent fact gives no key; an unmapped
-//! kernel value was already mapped to `unknown` by [`crate::battery`].
-//! `charge_start_threshold_pct` is published as the driver reads it,
-//! including 0, which thinkpad_acpi reads when the firmware default applies
-//! (charging starts anywhere below the end threshold). The `charging`
-//! verdict treats 0, like a start at or above the end threshold, as no
-//! start threshold and leaves it out of its facts.
-//! Several batteries arrive aggregated
-//! ([`crate::battery::PowerSupplies::battery_state`]).
+//! The `battery` section, on every `typec_port` entry while a battery exists.
+//! `charge_start_threshold_pct` is published as read, including 0 (thinkpad_acpi's firmware
+//! default), which the `charging` verdict ignores.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
 
-/// Build the `battery` section of `s`: Type-C port entries while a system
-/// battery exists, read from [`DeviceSummary::battery`].
+/// Build the `battery` section of `s`:
 pub(super) fn battery(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,

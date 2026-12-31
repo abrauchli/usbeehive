@@ -9,8 +9,7 @@
 
 use serde::Serialize;
 
-/// One mode a display has declared, from any format an EDID can carry it
-/// in (upstream `EDIDMode`).
+/// One mode a display declares, from any EDID format.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EdidMode {
     /// Active pixels per line.
@@ -19,8 +18,7 @@ pub struct EdidMode {
     pub height: u32,
     /// Horizontal total (active plus blanking), in pixels.
     pub h_total: u32,
-    /// Vertical frame total, in lines. For interlaced modes this is twice
-    /// the field total plus the half line each field carries (VIC 5: 1125).
+    /// Frame total in lines; interlaced, twice the field total plus one (VIC 5: 1125).
     pub v_total: u32,
     /// Pixel clock in hertz.
     pub pixel_clock_hz: u64,
@@ -33,9 +31,8 @@ pub struct EdidMode {
 }
 
 impl EdidMode {
-    /// Field rate for interlaced modes, frame rate otherwise: the number
-    /// people call "refresh" and the number edid-decode prints (upstream
-    /// `refreshHz`). `0.0` when either total is zero.
+    /// Field rate if interlaced, else frame rate, as edid-decode prints it; `0.0` when a total is
+    /// zero.
     pub fn refresh_hz(&self) -> f64 {
         if self.h_total == 0 || self.v_total == 0 {
             return 0.0;
@@ -99,14 +96,11 @@ pub enum DisplayIdTimingType {
     CtaVicBitmap,
 }
 
-/// Where a mode was declared: which EDID structure, and enough of its
-/// coordinates to trace it back to bytes (upstream `EDIDMode.Source`).
+/// Which EDID structure declared a mode, with coordinates back to its bytes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModeSource {
-    /// Base block bytes 35-37 (`byte` is the absolute base-block offset,
-    /// `bit` 7 to 0), or the 0xF7 descriptor (`byte` 6 to 11 within the
-    /// descriptor, offset by 1000 so the two never collide: 1006 to 1011).
+    /// Base bytes 35-37, or 0xF7 descriptor bytes 6-11 offset by 1000 so the two never collide.
     EstablishedTiming {
         /// Byte offset (35-37, or 1006-1011 for Established Timings III).
         byte: u16,
@@ -124,8 +118,7 @@ pub enum ModeSource {
         /// DMT id when the code is in the DMT table.
         dmt_id: Option<u8>,
     },
-    /// 18-byte detailed timing descriptor. `block` 0 is the base block;
-    /// `index` counts DTDs within that block from 0.
+    /// 18-byte descriptor; `block` 0 is the base block, `index` counts DTDs within it from 0.
     DetailedTiming {
         /// EDID block number.
         block: u32,
@@ -173,8 +166,7 @@ pub enum ModeSource {
         /// Carried inside a CTA-861 block.
         embedded_in_cta: bool,
     },
-    /// A multi-tile panel's composite: the tile's mode times the topology.
-    /// Derived from two declared facts, not declared itself.
+    /// A tiled panel's composite, derived from the tile mode and topology, not declared itself.
     TiledComposite {
         /// Number of tiles.
         tiles: u32,

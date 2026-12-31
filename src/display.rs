@@ -1,16 +1,6 @@
-//! External monitors on DRM connectors (DISP-02).
-//!
-//! The sysfs layer (`Sysfs::drm_connectors`, `sysfs` feature) reads each
-//! connected external connector under `/sys/class/drm` into a
-//! [`DrmConnector`]: the kernel facts plus the parsed [`EdidInfo`], never the
-//! raw EDID bytes (the bytes carry the monitor's serial number, D-06).
-//! Everything else here is pure: [`summaries`] turns those connectors into
-//! one [`DeviceSummary`] each, with category [`Category::Display`] and the
-//! id `drm:<connector name>` (`drm:card1-HDMI-A-1`).
-//!
-//! Only external connector types become entries ([`split_connector_name`]):
-//! internal panels (eDP, LVDS, DSI), virtual and writeback connectors, the
-//! card node, render nodes and the `version` file are skipped.
+//! External monitors on DRM connectors: pure mapping of [`DrmConnector`]s to `drm:<name>` entries,
+//! external connector types only.
+//! The raw EDID bytes are never kept, as they carry the serial number.
 
 use serde::Serialize;
 
@@ -38,8 +28,7 @@ pub enum LiveMode {
     NotDriven,
     /// Built without the `drm` feature.
     FeatureDisabled,
-    /// Read from a replayed sysfs tree (`--sysfs-root`): the live mode is
-    /// never read there, with or without the `drm` feature.
+    /// Replayed sysfs tree (`--sysfs-root`): the live mode is never read there.
     NotLive,
     /// Not determined.
     Unknown,
@@ -59,10 +48,8 @@ impl LiveMode {
     }
 }
 
-/// One connected external DRM connector, as the sysfs layer reads it.
-///
-/// Holds the parsed EDID only: the raw bytes, and with them the EDID serial
-/// number, are dropped by the reader (D-06).
+/// One connected external DRM connector; only the parsed EDID is kept, never the bytes with the
+/// serial.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrmConnector {
     /// Directory name under `class/drm`, e.g. `card1-HDMI-A-1`.
@@ -123,16 +110,14 @@ pub enum DisplayJoin {
 /// Typed display facts on a [`DeviceSummary`] of [`Category::Display`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DisplayInfo {
-    /// Directory name under `class/drm`, e.g. `card1-HDMI-A-1`; the entry
-    /// id is `drm:<drm_name>`.
+    /// Directory name under `class/drm`; the entry id is `drm:<drm_name>`.
     pub drm_name: String,
     /// Connector name without the card prefix, e.g. `HDMI-A-1`.
     pub connector: String,
     /// Kernel connector type, e.g. `HDMI-A` ([`connector_type_token`] maps
     /// it).
     pub connector_type: String,
-    /// An EDID was read and parsed. `false` when the `edid` file is
-    /// missing, empty or unparseable (common behind KVMs and some adapters).
+    /// `false` when `edid` is missing, empty or unparseable (common behind KVMs and some adapters).
     pub has_edid: bool,
     /// EDID three-letter manufacturer code, e.g. `SAM`.
     pub pnp_id: Option<String>,
@@ -142,20 +127,12 @@ pub struct DisplayInfo {
     pub monitor_name: Option<String>,
     /// The monitor's top mode ([`EdidInfo::top_mode`]).
     pub top_mode: Option<DisplayMode>,
-    /// One tile's picture, `(width, height)`, when the EDID declares a tiled
-    /// display of more than one tile ([`EdidInfo::tile_size`]). A tiled
-    /// monitor may be driven one tile per connector; a live mode of this size
-    /// counts as the top mode only when every tile is live
-    /// ([`Self::tiles_live`]). Serialized only when known.
+    /// One tile `(width, height)` of a tiled monitor; a live mode of this size counts as top only
+    /// when every tile is live.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tile_size_px: Option<(u32, u32)>,
-    /// Connectors, this one included, that run exactly one declared tile at
-    /// the top refresh (within 1 Hz) of a monitor with this EDID's maker,
-    /// name, tile and top mode; 0 without a declared tile. The display
-    /// verdict reads one tile as `fine` only when this reaches the number of
-    /// tiles the top mode spans (the top mode divided exactly by the tile).
-    /// The serial is never read (D-06),
-    /// so two identical tiled monitors count together. Never serialized.
+    /// Connectors (this one included) running one tile of an identical monitor; the serial is never
+    /// read, so two identical monitors count together. Not serialized.
     #[serde(skip)]
     pub tiles_live: u32,
     /// Live mode outcome.
@@ -168,16 +145,12 @@ pub struct DisplayInfo {
     /// How [`Self::typec_port_id`] was joined; `None` without a join.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typec_join: Option<DisplayJoin>,
-    /// The joined port's partner declares itself an Alternate Mode Adapter
-    /// (Discover Identity ID Header, UFP product type). `false` when it
-    /// declares anything else (a USB-C monitor usually says hub or
-    /// peripheral), no identity, or there is no join.
+    /// The port's partner declares itself an Alternate Mode Adapter; a USB-C monitor usually says
+    /// hub or peripheral.
     pub dp_partner_is_adapter: bool,
 }
 
-/// External connector types (spec table 4.36 minus eDP): every other
-/// kernel type is internal (eDP, LVDS, DSI, DPI, SPI), virtual (Virtual,
-/// Writeback) or a legacy TV output.
+/// Every other type is internal, virtual or legacy TV output (spec table 4.36 minus eDP).
 const EXTERNAL_TYPES: [&str; 7] = ["DP", "HDMI-A", "HDMI-B", "DVI-D", "DVI-I", "VGA", "USB"];
 
 /// Split a `class/drm` directory name into (connector type, connector name)
@@ -213,16 +186,12 @@ pub fn connector_type_token(kind: &str) -> &'static str {
     }
 }
 
-/// `{w}x{h}@{hz}` with the refresh to two decimals, the value of the
-/// `display.top_mode` and `display.live_mode` properties.
 fn mode_property(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
     format!("{width_px}x{height_px}@{refresh_hz:.2}")
 }
 
-/// How many tiles a tiled monitor's top mode spans: the top mode divided
-/// exactly by the declared tile, more than one. `None` when the tile does not
-/// divide the top mode, which then is not the tiled composite and proves
-/// nothing about the tiles (D-26, WR-02).
+/// `None` when the tile does not divide the top mode into more than one, which proves nothing about
+/// the tiles.
 pub(crate) fn tile_count(top: &DisplayMode, tile: (u32, u32)) -> Option<u32> {
     let (w, h) = tile;
     if w == 0 || h == 0 || !top.width_px.is_multiple_of(w) || !top.height_px.is_multiple_of(h) {
@@ -233,16 +202,12 @@ pub(crate) fn tile_count(top: &DisplayMode, tile: (u32, u32)) -> Option<u32> {
         .filter(|n| *n > 1)
 }
 
-/// `true` when the live mode is exactly `tile` at the top refresh, within
-/// 1 Hz.
+/// At the top refresh, within 1 Hz.
 pub(crate) fn runs_one_tile(live: LiveMode, top: &DisplayMode, tile: (u32, u32)) -> bool {
     matches!(live, LiveMode::Read { width_px, height_px, refresh_hz }
         if (width_px, height_px) == tile && refresh_hz >= top.refresh_hz - 1.0)
 }
 
-/// [`DisplayInfo::tiles_live`]: the connectors in `all` (`c` included) whose
-/// EDID names the same maker, monitor name, tile and top mode as `c`'s and
-/// that run one tile. 0 when `c` declares no tile or no top mode.
 fn tiles_live(c: &DrmConnector, all: &[DrmConnector]) -> u32 {
     let Some(edid) = c.edid.as_ref() else {
         return 0;
@@ -265,8 +230,6 @@ fn tiles_live(c: &DrmConnector, all: &[DrmConnector]) -> u32 {
     u32::try_from(live).unwrap_or(u32::MAX)
 }
 
-/// The typed facts of one connector, joined to its Type-C port when
-/// [`crate::topology::typec_port_for_display`] finds one.
 fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort]) -> DisplayInfo {
     let edid = c.edid.as_ref();
     let join = crate::topology::typec_join_for_display(c, all, typec_ports);
@@ -297,15 +260,8 @@ fn display_info(c: &DrmConnector, all: &[DrmConnector], typec_ports: &[TypeCPort
     }
 }
 
-/// One [`DeviceSummary`] per connector, in input order.
-///
-/// Headline and product are the EDID monitor name (untrusted text; the CLI
-/// escapes it), else `Display on <connector>`. Properties: `display.connector`,
-/// `display.pnp_id`, `display.edid_version`, `display.top_mode`
-/// (`3440x1440@99.98`), `display.live_mode` when the live mode was read, and
-/// `display.via` (`typec:port0`) when the monitor joins a Type-C port
-/// ([`crate::topology::typec_port_for_display`]), which also sets
-/// [`DisplayInfo::typec_port_id`] and that port's [`DisplayInfo::dp_lanes`].
+/// One entry per connector; headline and product are the untrusted EDID monitor name, else `Display
+/// on <connector>`.
 pub fn summaries(displays: &[DrmConnector], typec_ports: &[TypeCPort]) -> Vec<DeviceSummary> {
     displays
         .iter()

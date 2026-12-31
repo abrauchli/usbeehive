@@ -1,29 +1,9 @@
-//! The `ethtool` feature's socket shell: one unprivileged generic-netlink
-//! round trip per USB network adapter (NET-02).
-//!
-//! [`link_modes`] opens a `NETLINK_GENERIC` socket through `rustix`'s safe
-//! API (no unsafe code here), looks up the `ethtool` family id and asks for
-//! the interface's link modes. All bytes are built and parsed by the pure
-//! codec in [`crate::net::ethtool`].
-//!
-//! Bounds: the socket has a 200 ms send and receive timeout
-//! (`SO_SNDTIMEO`, `SO_RCVTIMEO`) and each request reads at most 4
-//! datagrams, so waiting for socket buffer space or for a reply that never
-//! comes ends after 200 ms. That does **not** bound the kernel's own work:
-//! a generic-netlink request is handled synchronously inside the sender's
-//! `send()`, which takes `rtnl_lock` and calls the driver's
-//! `get_link_ksettings`. On `r8152`, `ax88179` or `cdc_ether` that can mean
-//! a USB runtime resume and control transfers, whose USB-core timeout is
-//! seconds, so a wedged or just-unplugged adapter can block one probe for
-//! that long, and no socket option shortens it. The daemon refreshes under
-//! its state mutex, so such a stall delays its D-Bus replies too. Every
-//! failure, a missing family, a refused or unsupported request (`EPERM`,
-//! `EOPNOTSUPP`), a vanished interface (`ENODEV`), a timeout or an
-//! unparsable reply, gives `None` and no log line: the daemon may probe
-//! every 5 s.
-//!
-//! Callers run this only on a live root ([`super::reader::Sysfs::is_live`]):
-//! it asks the host kernel, not the sysfs tree.
+//! `ethtool` feature: one unprivileged generic-netlink link-mode query per USB network adapter,
+//! bytes coded by [`crate::net::ethtool`].
+//! The 200 ms socket timeouts don't bound the kernel's work: the request runs inside `send()` and
+//! may resume a USB device, blocking for seconds (and the daemon's D-Bus replies with it).
+//! Every failure gives `None` with no log line, since the daemon may probe every 5 s. Run only on a
+//! live root: it asks the host kernel.
 
 use std::os::fd::OwnedFd;
 use std::time::Duration;
@@ -39,8 +19,7 @@ use crate::net::ethtool::{
     LinkModes,
 };
 
-/// `SO_SNDTIMEO` and `SO_RCVTIMEO` of the probe socket. Neither bounds
-/// the request's handler, which runs inside `send()` (see the module docs).
+/// Neither timeout bounds the request handler, which runs inside `send()` (module docs).
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// Datagrams read per request before giving up.
@@ -110,15 +89,13 @@ mod tests {
     use super::*;
     use crate::sysfs::reader;
 
-    // No wall-clock bound here: a probe of a real device may legitimately
-    // block inside `send()` (module docs), and a load-dependent bound
-    // flakes on CI. A probe that hung for good would hang the test.
+    // No wall-clock bound: a real probe may block inside `send()`, and a load-dependent bound
+    // flakes on CI.
 
     #[test]
     fn the_ethtool_family_resolves() {
-        // Pins one full round trip, so the `None` tests below cannot pass
-        // because nothing ever reaches the kernel. Skipped where the host
-        // refuses a netlink socket (a sandbox).
+        // Proves a round trip reaches the kernel, so the `None` tests can't pass vacuously; skipped
+        // in a sandbox.
         let Some(fd) = open_socket() else {
             eprintln!("skipped: no NETLINK_GENERIC socket on this host");
             return;
@@ -160,9 +137,8 @@ mod tests {
             .collect()
     }
 
-    /// Needs a host with a wired Ethernet interface whose driver reports
-    /// link modes (`cargo test --features ethtool -- --ignored`); CI VMs
-    /// may have none.
+    /// Needs a wired Ethernet driver that reports link modes (`cargo test --features ethtool --
+    /// --ignored`); CI VMs may have none.
     #[test]
     #[ignore = "needs a wired Ethernet interface on the host"]
     fn a_wired_interface_has_link_modes() {

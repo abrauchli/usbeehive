@@ -7,10 +7,7 @@ use crate::power::{PdoType, PowerDataObject, PowerDeliveryPort};
 use super::reader::{self, Sysfs};
 
 impl Sysfs {
-    /// Walk this sysfs root's PD ports directory and return a snapshot.
-    ///
-    /// As with Type-C, this directory is published only when a controller
-    /// driver loads it; missing directory yields an empty `Vec`.
+    /// PD ports under this root; empty when no controller driver publishes the directory.
     pub fn pd_ports(&self) -> Vec<PowerDeliveryPort> {
         enumerate_in(&self.pd_dir())
     }
@@ -28,38 +25,24 @@ fn parse_pdo_type(raw: &str) -> PdoType {
     }
 }
 
-/// Parse the leading base-10 digits of a PDO attribute. The kernel's typec
-/// pd class formats these values with unit suffixes — `5000mV` / `3000mA`
-/// / `45000mW` (see `drivers/usb/typec/pd.c`) — unlike most integer sysfs
-/// attributes. Bare integers (the fixture convention) parse too.
+/// The kernel's typec pd class adds unit suffixes (`5000mV`, `drivers/usb/typec/pd.c`); bare
+/// integers parse too.
 fn read_pdo_int(path: PathBuf) -> Option<i64> {
     let s = reader::read_attr(path)?;
     let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     s[..end].parse().ok()
 }
 
-/// Parse one `*-capabilities` directory into its PDOs, in index order.
-///
-/// A source PDO states its `maximum_current` or `maximum_power`, a sink PDO
-/// the `operational_current` or `operational_power` it asks for; the maximum
-/// wins when both exist.
-///
-/// A PDO without a power file is rated from voltage × current. A fixed
-/// supply uses its one voltage; a PPS, variable or battery APDO uses its
-/// **maximum** voltage, since the source offers its maximum current across
-/// the whole range (a 3.3-21 V × 3.25 A APDO is 68 W, not the 11 W its
-/// minimum voltage gives). An APDO whose `pps_power_limited`
-/// reads `1` cannot exceed the source's power rating, so its computed
-/// figure is capped at the highest fixed-PDO power in the same set. An
-/// explicit power is never changed.
+/// PDOs of one `*-capabilities` directory in index order. Without a power file: voltage × current,
+/// a PPS/variable/battery APDO at its maximum voltage, capped at the highest fixed PDO when
+/// `pps_power_limited`.
 fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
     if !reader::path_exists(caps_path) {
         return Vec::new();
     }
     let mut entries = reader::subdirs(caps_path);
-    // Keep only PDO entries (named `<index>:<type>`) — the kernel also
-    // places a runtime-PM `power` directory inside `*-capabilities/`,
-    // which must not become a junk all-zero PDO.
+    // The kernel also puts a runtime-PM `power` directory here, which must not become an all-zero
+    // PDO.
     entries.retain(|p| {
         p.file_name()
             .and_then(|n| n.to_str())
@@ -78,9 +61,8 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
                 .into_owned();
             let (idx_part, type_part) = name.split_once(':').unwrap_or((name.as_str(), ""));
             let idx = idx_part.parse().unwrap_or(0);
-            // Real kernels publish no `type` attribute — the PDO type is
-            // encoded in the directory name (`5:programmable_supply`). The
-            // explicit attribute (fixture convention) wins when present.
+            // Real kernels publish no `type` attribute, the type is in the directory name
+            // (`5:programmable_supply`); an explicit one (fixtures) wins.
             let r#type = reader::read_attr(p.join("type"))
                 .map(|s| parse_pdo_type(&s))
                 .unwrap_or_else(|| parse_pdo_type(type_part));
@@ -90,9 +72,7 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
             let max_voltage_mv = read_pdo_int(p.join("maximum_voltage"))
                 .map(|v| v as u32)
                 .unwrap_or(0);
-            // PPS / variable-supply PDOs don't publish a single `voltage`
-            // file — they expose `minimum_voltage` + `maximum_voltage`. Use
-            // the minimum as the canonical low end of the range.
+            // PPS and variable supplies have no `voltage`; use `minimum_voltage` as the low end.
             if voltage.is_none() {
                 if let Some(v) = read_pdo_int(p.join("minimum_voltage")) {
                     voltage_mv = v as u32;
@@ -108,11 +88,8 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
             let explicit_power = read_pdo_int(p.join("maximum_power"))
                 .or_else(|| read_pdo_int(p.join("operational_power")))
                 .map(|v| v as u32);
-            // Range APDOs offer their maximum current up to the maximum
-            // voltage; `voltage_mv` stays the minimum, which range
-            // matching in `infer_active_source_pdo` relies on. Only the
-            // known range types: an unknown PDO type (an AVS directory name
-            // the parser does not know) keeps its low end.
+            // `voltage_mv` stays the minimum, which `infer_active_source_pdo` relies on; only known
+            // range types are rated at the maximum.
             let range = matches!(
                 r#type,
                 PdoType::Pps | PdoType::VariableSupply | PdoType::Battery
@@ -163,16 +140,8 @@ fn parse_pdos(caps_path: &Path) -> Vec<PowerDataObject> {
         .collect()
 }
 
-/// The charger's power rating in mW: its highest fixed PDO, or, without a
-/// fixed PDO, its highest PDO of any type.
-///
-/// The fixed PDOs carry the source's rated power. An APDO rated at its
-/// maximum voltage (see [`parse_pdos`]) can read above it when the charger
-/// leaves `pps_power_limited` at 0 (a 60 W charger's 3.3-21 V × 3 A APDO
-/// reads 63 W), and the cable comparison in
-/// [`crate::ChargingDiagnostic::evaluate`] rates a cable at 20 V: compared
-/// with that APDO figure, every 3 A cable on a 60 W charger would read as
-/// the bottleneck. The per-PDO figure stays in the profile list.
+/// Charger rating: the highest fixed PDO (else the highest of any). An APDO can read above it
+/// (3.3-21 V × 3 A on a 60 W charger reads 63 W), which would make every 3 A cable the bottleneck.
 fn charger_rating_mw(source_capabilities: &[PowerDataObject]) -> u32 {
     let highest = |fixed_only: bool| {
         source_capabilities
@@ -191,10 +160,8 @@ fn from_sysfs(path: &Path, name: &str) -> Option<PowerDeliveryPort> {
         return None;
     }
     let max_source_power_mw = charger_rating_mw(&source_capabilities);
-    // `parent_port_number` is the fixture convention for port linkage —
-    // real kernels publish no `parent_port*` attribute on `pdN` nodes
-    // (linkage flows through the partner's `usb_power_delivery` symlink
-    // instead). Default to -1 so an unlinked node never matches a port.
+    // `parent_port_number` is a fixture convention (real kernels link through the partner's
+    // symlink); -1 never matches a port.
     let parent_port_number = reader::read_int(path.join("parent_port_number"))
         .map(|v| v as i32)
         .unwrap_or(-1);
@@ -238,9 +205,7 @@ mod tests {
 
     #[test]
     fn parse_pdos_tolerates_unit_suffixes_and_skips_power_dir() {
-        // Real kernels format PDO values with unit suffixes (`5000mV`,
-        // `3000mA`) and place a runtime-PM `power` directory inside the
-        // capabilities directory; neither must derail parsing.
+        // Unit suffixes and the runtime-PM `power` directory must not derail parsing.
         let dir = std::env::temp_dir().join(format!("usbeehive-pdo-suffix-{}", std::process::id()));
         let caps = dir.join("source-capabilities");
         let pdo = caps.join("1:fixed_supply");
@@ -309,10 +274,8 @@ mod tests {
         }
     }
 
-    /// The source capabilities of the user's Lenovo 65 W charger (UCSI,
-    /// kernel 7.0): fixed 5/9/12/15 V at 3 A, fixed 20 V at 3.25 A and a
-    /// 3.3-21 V × 3.25 A PPS APDO without `maximum_power`, with
-    /// `pps_power_limited` set to `limited` (or absent when `None`).
+    /// A real Lenovo 65 W charger (UCSI, kernel 7.0), its PPS APDO without `maximum_power`;
+    /// `pps_power_limited` is `limited`, absent when `None`.
     fn lenovo_caps(label: &str, limited: Option<&str>) -> PdDir {
         let d = PdDir::new(label);
         for (i, v) in ["5000mV", "9000mV", "12000mV", "15000mV"]
@@ -432,8 +395,8 @@ mod tests {
 
     #[test]
     fn unknown_pdo_type_is_not_rated_at_its_maximum_voltage() {
-        // IN-04: only PPS, variable and battery APDOs are rated at their
-        // maximum voltage; an unknown type keeps its low end.
+        // Only known range types are rated at their maximum voltage; an unknown one keeps its low
+        // end.
         let d = PdDir::new("unknown");
         d.pdo(
             "1:adjustable_voltage_supply",
@@ -519,9 +482,8 @@ mod tests {
 
     #[test]
     fn charger_rating_is_the_highest_fixed_pdo_whatever_the_pps_flag() {
-        // CR-01: an unlimited 21 V x 3 A APDO reads 63 W, yet the charger
-        // is a 60 W charger; rating it at 63 W made every 3 A cable the
-        // bottleneck.
+        // An unlimited 21 V × 3 A APDO reads 63 W, yet the charger is 60 W: rated at 63 W, every 3
+        // A cable would be the bottleneck.
         for (label, limited) in [
             ("60-absent", None),
             ("60-zero", Some("0")),

@@ -1,8 +1,4 @@
-//! USB device data model.
-//!
-//! Plain-data types shared by every backend that produces a snapshot of a
-//! Linux USB tree. The actual sysfs walk lives in the `sysfs` module
-//! (feature `sysfs`).
+//! USB device data model shared by every backend; the sysfs walk is in the `sysfs` module.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
@@ -22,15 +18,12 @@ pub struct UsbInterface {
     pub sub_class: u8,
     /// `bInterfaceProtocol`.
     pub protocol: u8,
-    /// Driver name bound to this interface (`""` if none).
+    /// `""` if no driver is bound.
     pub driver: String,
 }
 
-/// Snapshot of a single USB device as observed in `/sys/bus/usb/devices/`.
-///
-/// Field naming mirrors common sysfs attribute names where possible. All
-/// fields are public so the type is usable as a builder for tests and for
-/// alternative backends.
+/// One device from `/sys/bus/usb/devices/`; fields are public so tests and other backends can build
+/// it.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct UsbDevice {
     /// Absolute sysfs path of the device directory.
@@ -51,8 +44,7 @@ pub struct UsbDevice {
 
     /// `version` string (e.g. `"2.10"`).
     pub version: String,
-    /// Negotiated link speed in whole **Mbps**. Low Speed (1.5 Mbps) is
-    /// stored as `2`; `0` means the speed was not reported.
+    /// Negotiated Mbps; Low Speed (1.5) is stored as `2`, `0` means not reported.
     pub speed: u32,
     /// `bMaxPower` × 2 (i.e. milliamps drawn from the upstream port).
     pub max_power_ma: u32,
@@ -90,118 +82,72 @@ pub struct UsbDevice {
     /// Sysfs name starts with `"usb"` (a kernel-synthesized root hub).
     pub is_root_hub: bool,
 
-    /// Decoded Binary Object Store (`bos_descriptors`), when the device
-    /// publishes one.
-    ///
-    /// `None` is the normal case for USB 2.0-only devices — the kernel does
-    /// not create the attribute at all. Where `speed` / `rx_lanes` /
-    /// `tx_lanes` report what this link **negotiated**, this reports what the
-    /// device is **capable of**; see [`crate::bos`].
+    /// Decoded `bos_descriptors`: what the device is capable of, not what was negotiated
+    /// ([`crate::bos`]). `None` is normal for USB 2.0-only devices.
     #[serde(default)]
     pub bos: Option<crate::bos::BosDescriptors>,
 
-    /// Kernel per-device quirk bitmask (sysfs `quirks`, hex). Zero when the
-    /// attribute is absent or no quirk applies. See [`USB_QUIRK_NO_BOS`].
+    /// sysfs `quirks` bitmask, 0 when absent; see [`USB_QUIRK_NO_BOS`].
     #[serde(default)]
     pub quirks: u32,
 
-    /// Basename of the hub-port object this device hangs off — the target of
-    /// the device's `port` symlink (e.g. `"usb5-port2"`, `"5-2.1-port1"`).
-    /// Empty when the kernel publishes no `port` link (root hubs, or a
-    /// backend that does not read it).
+    /// Target of the `port` symlink (e.g. `usb5-port2`), empty for root hubs or when unread.
     #[serde(default)]
     pub port_id: String,
 
-    /// Basename of the *companion* root-hub port that shares the same
-    /// physical connector — the USB 2.0 half of a USB 3.x receptacle, or
-    /// vice versa. Target of `<port>/peer`. Empty when there is none, which
-    /// is the normal case for hub-internal ports.
+    /// `<port>/peer`: the companion root-hub port (USB 2.0 or 3.x half) of the same connector.
+    /// Usually empty on hub-internal ports.
     #[serde(default)]
     pub port_peer_id: String,
 
-    /// The companion port's `state`, verbatim from the kernel
-    /// (`"not attached"`, `"configured"`, `"suspended"`, `"powered"`, …).
-    ///
-    /// This is the *why* behind a capability shortfall: a SuperSpeed-capable
-    /// device linked at 480 Mbps whose companion port reads `not attached`
-    /// never trained its SuperSpeed lanes — a USB 2.0-only cable or
-    /// receptacle. Empty when [`Self::port_peer_id`] is empty or the
-    /// attribute is unreadable.
+    /// The companion port's `state`, or empty.
+    /// A SuperSpeed device at 480 Mbps with `not attached` here never trained SuperSpeed: a USB
+    /// 2.0-only cable or receptacle.
     #[serde(default)]
     pub port_peer_state: String,
 
-    /// This device's own port `connect_type`, verbatim (`"hotplug"`,
-    /// `"hardwired"`, `"not used"`). Empty when unreadable **or** when the
-    /// kernel reports the literal `"unknown"`, which it does for every
-    /// hub-internal port.
+    /// Port `connect_type`; empty when unreadable or `unknown`, which every hub-internal port
+    /// reports.
     #[serde(default)]
     pub port_connect_type: String,
 
-    /// Lifetime `over_current_count` of the hub port this device hangs off
-    /// (`<dev>/port/over_current_count`): an unsigned 32-bit counter the
-    /// kernel bumps on every over-current change event of the port, which
-    /// wraps to 0. `None` without a port object or a readable file.
-    ///
-    /// A lifetime figure, not a per-device one: it may include events from
-    /// earlier devices on the same port. [`crate::fault::FaultTracker`] turns
-    /// it into a rise since the connection was first seen.
+    /// `port/over_current_count`: u32, wraps to 0. Counts the port's lifetime, so may include
+    /// earlier devices; [`crate::fault::FaultTracker`] tracks the rise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over_current_count: Option<u32>,
 
-    /// `maxchild` — number of downstream ports. Zero for non-hubs and when
-    /// the attribute is unreadable.
+    /// `maxchild`; 0 for non-hubs and when unreadable.
     #[serde(default)]
     pub max_child: u32,
 
-    /// Downstream ports of this hub whose `state` is `configured` or
-    /// `suspended` — i.e. occupied. `None` when this is not a hub or no
-    /// port objects were readable (which is not the same as "zero used").
+    /// Downstream ports `configured` or `suspended`. `None` (not a hub, or no port readable) is not
+    /// zero used.
     #[serde(default)]
     pub ports_used: Option<u32>,
 
-    /// Active configuration descriptor `bmAttributes`. Bit 6 = self-powered,
-    /// bit 5 = remote wakeup, bit 7 is reserved-and-always-set — so a value
-    /// of zero means "not read", never a valid descriptor.
+    /// Configuration `bmAttributes`: bit 6 self-powered, bit 5 remote wakeup. Bit 7 is always set,
+    /// so 0 means not read.
     #[serde(default)]
     pub bm_attributes: u32,
 
-    /// Model name from the udev hardware database (`ID_MODEL_FROM_DATABASE`,
-    /// which hwdb derives from the USB-IF `usb.ids` list). Empty when the
-    /// lookup missed, when the crate was built without the `watch` feature
-    /// (that is where the `udev` dependency lives), or when no udev database
-    /// is present.
-    ///
-    /// Advisory only: it frequently names the *silicon* rather than the
-    /// product (`"RTS5411 Hub"` for a device whose `iProduct` says
-    /// `"4-Port USB 2.0 Hub"`), which is a capability clue, but it can also
-    /// be stale for re-badged PIDs. Never overrides [`Self::product`].
+    /// udev hwdb model name (`watch` feature), else empty.
+    /// Advisory, often names the silicon or is stale; never overrides [`Self::product`].
     #[serde(default)]
     pub product_db: String,
 
-    /// Every regular file in the device's sysfs directory, captured for
-    /// `--raw` rendering. Optional: backends may leave this empty.
+    /// For `--raw`; backends may leave it empty.
     pub raw_attributes: BTreeMap<String, String>,
 }
 
-/// `USB_QUIRK_NO_BOS` — `BIT(17)` in `include/linux/usb/quirks.h`.
-///
-/// When the kernel applies this quirk it never reads the device's Binary
-/// Object Store, so `bos_descriptors` is absent **regardless of what the
-/// device can actually do**. A missing BOS therefore means "unknown", not
-/// "USB 2.0 only", whenever this bit is set.
+/// `BIT(17)` in `include/linux/usb/quirks.h`: the kernel never reads the BOS, so a missing one
+/// means unknown, not USB 2.0 only.
 pub const USB_QUIRK_NO_BOS: u32 = 1 << 17;
 
-/// `USB_QUIRK_NO_LPM` — `BIT(10)` in `include/linux/usb/quirks.h`. Present
-/// for completeness; it does not affect BOS visibility.
+/// `BIT(10)` in `include/linux/usb/quirks.h`; does not affect BOS visibility.
 pub const USB_QUIRK_NO_LPM: u32 = 1 << 10;
 
-/// `USB_QUIRK_*` bit names, index = bit position, snapshotted from
-/// `include/linux/usb/quirks.h` of Linux 7.0 (bits 0–18; the `USB_QUIRK_`
-/// prefix is stripped).
-///
-/// The kernel only ever appends here, so an older kernel is a prefix of this
-/// table and a newer one grows past it — bits beyond the end are rendered as
-/// `bit<N>` by [`quirk_names`] rather than dropped.
+/// `USB_QUIRK_*` names by bit, from Linux 7.0 `include/linux/usb/quirks.h` (0-18). The kernel only
+/// appends; later bits render as `bit<N>`.
 const QUIRK_BIT_NAMES: [&str; 19] = [
     "STRING_FETCH_255",
     "RESET_RESUME",
@@ -249,19 +195,12 @@ pub fn quirk_names(quirks: u32) -> Vec<String> {
 
 impl UsbDevice {
     /// Names of the kernel quirks applied to this device, ascending by bit.
-    /// Empty when the kernel applied none — see [`quirk_names`].
     pub fn quirk_names(&self) -> Vec<String> {
         quirk_names(self.quirks)
     }
 
-    /// Names of what the device does, for a subtitle or a synthesized name:
-    /// the name of its device class, or the distinct class names of its
-    /// interfaces, in order, when the device class names no function.
-    ///
-    /// That is so for `0x00` (each interface says it), `0xFF` (vendor
-    /// specific) and `0xEF`: 0xEF/02/01 only means that the interfaces are
-    /// grouped by association descriptors, as on nearly every webcam.
-    /// Interface classes without a name are left out.
+    /// Device class name, else the distinct interface class names when the class is `0x00`, `0xFF`
+    /// or `0xEF` (only grouping, as on nearly every webcam).
     pub fn function_class_names(&self) -> Vec<String> {
         if !matches!(self.device_class, 0x00 | 0xEF | 0xFF) {
             return vec![usbclass::class_name(self.device_class)];
@@ -276,11 +215,7 @@ impl UsbDevice {
         names
     }
 
-    /// `true` when the active configuration declares itself **self-powered**
-    /// (`bmAttributes` bit 6), `false` when it declares itself bus-powered.
-    ///
-    /// `None` when `bmAttributes` was not read — bit 7 is reserved and
-    /// always set in a valid descriptor, so zero can only mean "absent".
+    /// `None` when `bmAttributes` was not read.
     pub fn self_powered(&self) -> Option<bool> {
         if self.bm_attributes == 0 {
             return None;
@@ -288,12 +223,8 @@ impl UsbDevice {
         Some(self.bm_attributes & 0x40 != 0)
     }
 
-    /// Current this hub can offer downstream, in mA, when it is bus-powered:
-    /// 500 mA on a USB 2.0 link, 900 mA on a SuperSpeed one.
-    ///
-    /// `None` for non-hubs, for self-powered hubs (which draw from their own
-    /// supply and have no bus-derived ceiling worth quoting), and when
-    /// `bmAttributes` was not read.
+    /// 500 mA on USB 2.0, 900 mA on SuperSpeed; `None` unless a bus-powered hub with `bmAttributes`
+    /// read.
     pub fn hub_power_budget_ma(&self) -> Option<u32> {
         if !self.is_hub || self.self_powered()? {
             return None;
@@ -301,12 +232,8 @@ impl UsbDevice {
         Some(if self.speed >= 5000 { 900 } else { 500 })
     }
 
-    /// Sum of the `bMaxPower` **declared** by this hub's direct children,
-    /// counting self-powered children as zero (they draw from their own
-    /// supply, not from this hub's budget).
-    ///
-    /// `None` when the hub has no enumerated children. This is a declared
-    /// maximum, not a measured draw — never word it as "draws".
+    /// Sum of the children's declared `bMaxPower`, self-powered ones as 0. A declared maximum,
+    /// never word it as "draws".
     pub fn hub_power_committed_ma(&self) -> Option<u32> {
         if self.children.is_empty() {
             return None;
@@ -320,26 +247,11 @@ impl UsbDevice {
         )
     }
 
-    /// Whether a data rate below the device's capability costs it any
-    /// function, judged from its interface classes.
-    ///
-    /// The classes come from the active configuration's interfaces already
-    /// read from sysfs ([`Self::interfaces`]); nothing new is read.
-    ///
-    /// - `Some(false)`: every interface is audio (`0x01`) or HID (`0x03`).
-    ///   Such a device loses no function at the lower rate (a USB 3 audio
-    ///   interface runs the same at 480 Mb/s).
-    /// - `Some(true)`: at least one interface has another class (video,
-    ///   mass storage, CDC / network, vendor-specific, hub, ...), so the
-    ///   lower rate may cost throughput.
-    /// - `None`: the classes cannot be determined, either because no
-    ///   interface was read or because every read interface is audio / HID
-    ///   while fewer were read than [`Self::num_interfaces`] declares (an
-    ///   unread interface could be any class).
+    /// Whether a rate below capability costs function: false for audio/HID only, true for any other
+    /// class.
+    /// `None` without interfaces, or when only audio/HID were read and some are unread.
     pub fn bandwidth_sensitive(&self) -> Option<bool> {
-        /// `bInterfaceClass` of USB audio.
         const CLASS_AUDIO: u8 = 0x01;
-        /// `bInterfaceClass` of HID.
         const CLASS_HID: u8 = 0x03;
 
         if self.interfaces.is_empty() {
@@ -361,25 +273,14 @@ impl UsbDevice {
 }
 
 impl UsbDevice {
-    /// `true` when the kernel is deliberately suppressing this device's BOS
-    /// (`USB_QUIRK_NO_BOS`).
-    ///
-    /// Callers MUST NOT infer "USB 2.0 only" — or any capability shortfall —
-    /// from a missing [`Self::bos`] while this is `true`. The device's
-    /// capability is simply unknown.
+    /// The kernel suppressed the BOS (`USB_QUIRK_NO_BOS`): capability is unknown, never infer "USB
+    /// 2.0 only" or any shortfall.
     pub fn bos_suppressed_by_quirk(&self) -> bool {
         self.quirks & USB_QUIRK_NO_BOS != 0
     }
 
-    /// Compare the negotiated link speed against the device's advertised
-    /// capability, if it published a BOS.
-    ///
-    /// `None` when the device publishes no BOS — which is normal (USB
-    /// 2.0-only devices have none) and must never be rendered as a fault.
-    /// It is also `None`, for a different reason, when the kernel suppressed
-    /// the BOS via `USB_QUIRK_NO_BOS`; use [`Self::bos_suppressed_by_quirk`]
-    /// to tell the two apart. Either way no verdict is produced, so a
-    /// quirked device can never be reported as degraded.
+    /// `None` without a BOS: normal on USB 2.0 devices (never a fault), or suppressed by quirk
+    /// ([`Self::bos_suppressed_by_quirk`]).
     pub fn data_rate(&self) -> Option<crate::bos::DataRateAssessment> {
         self.bos
             .as_ref()
@@ -387,12 +288,8 @@ impl UsbDevice {
     }
 }
 
-/// USB link-speed tier negotiated for a device's upstream connection.
-///
-/// Bucketing matches the historical thresholds used by [`speed_label`]; the
-/// Mbps figure is mapped to whichever variant covers it. Low Speed (1.5 Mbps,
-/// sysfs `1.5`) is stored as `2`, because [`UsbDevice::speed`] holds whole
-/// Mbps. `0` means the speed was not reported and gives [`Self::Unknown`].
+/// Negotiated link-speed tier; Low Speed (1.5 Mbps) is stored as `2` in [`UsbDevice::speed`], `0`
+/// gives [`Self::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum LinkSpeed {
     /// Speed not reported by sysfs.
@@ -414,8 +311,7 @@ pub enum LinkSpeed {
 }
 
 impl LinkSpeed {
-    /// Pretty-printed label, identical to the value previously returned by
-    /// [`speed_label`].
+    /// Pretty-printed label, identical to the value previously returned by [`speed_label`].
     pub fn label(self) -> &'static str {
         match self {
             LinkSpeed::Usb4 => "USB4 40 Gbps",
@@ -445,7 +341,7 @@ pub fn link_speed_tier(mbps: u32) -> LinkSpeed {
 }
 
 impl UsbDevice {
-    /// Friendly name — `product` if present, else the `vid:pid` hex string.
+    /// `product`, else `vid:pid`.
     pub fn display_name(&self) -> String {
         if !self.product.is_empty() {
             self.product.clone()
@@ -454,7 +350,7 @@ impl UsbDevice {
         }
     }
 
-    /// Pretty-printed link speed (e.g. `"SuperSpeed+ 10 Gbps"`).
+    /// Pretty-printed link speed (e.g.
     pub fn speed_label(&self) -> &'static str {
         speed_label(self.speed)
     }
@@ -464,8 +360,7 @@ impl UsbDevice {
         link_speed_tier(self.speed)
     }
 
-    /// Declared current label (`"500 mA"` or `"1.5 A"`), or `None` if the
-    /// device draws no recorded current.
+    /// `500 mA` or `1.5 A`; `None` when no current is recorded.
     pub fn power_label(&self) -> Option<String> {
         if self.max_power_ma == 0 {
             return None;
@@ -477,12 +372,8 @@ impl UsbDevice {
         })
     }
 
-    /// Sysfs `bus_port` of this device's parent (`"5-2.4"` for `"5-2.4.1"`,
-    /// `"usb1"` for `"1-1"`), or `None` if the device is a kernel root hub
-    /// (no parent in the USB tree).
-    ///
-    /// The result is a sysfs identifier, not a path — pair with
-    /// [`tree_roots`] when walking [`UsbDevice::children`].
+    /// Parent's `bus_port` (`5-2.4` for `5-2.4.1`, `usb1` for `1-1`); `None` for root hubs. A sysfs
+    /// name, not a path.
     pub fn parent_bus_port(&self) -> Option<String> {
         if self.is_root_hub {
             return None;
@@ -497,16 +388,12 @@ impl UsbDevice {
     }
 }
 
-/// Translate a Mbps figure to a USB speed-tier label. Equivalent to
-/// `link_speed_tier(speed).label()`.
+/// Translate a Mbps figure to a USB speed-tier label.
 pub fn speed_label(speed: u32) -> &'static str {
     link_speed_tier(speed).label()
 }
 
-/// Devices in `devs` with no parent inside the same slice — kernel root hubs
-/// (`is_root_hub == true`) plus orphans whose `parent_bus_port()` is not
-/// enumerated. Use as the entry points for a topology walk over
-/// [`UsbDevice::children`].
+/// Root hubs plus orphans whose parent is not in `devs`: the entry points of a topology walk.
 pub fn tree_roots(devs: &[UsbDevice]) -> Vec<&UsbDevice> {
     let names: HashSet<&str> = devs.iter().map(|d| d.bus_port.as_str()).collect();
     devs.iter()
@@ -521,8 +408,6 @@ pub fn tree_roots(devs: &[UsbDevice]) -> Vec<&UsbDevice> {
 mod tests {
     use super::*;
 
-    /// A device with one read interface per class in `classes` and
-    /// `bNumInterfaces` = `declared`.
     fn with_classes(classes: &[u8], declared: u32) -> UsbDevice {
         UsbDevice {
             interfaces: classes
@@ -555,7 +440,6 @@ mod tests {
                 ["Video", "Audio", "HID"],
                 "{device_class:#04x}"
             );
-            // Unnamed classes are left out, and no interface gives no name.
             assert_eq!(
                 names(device_class, &[0xAA, 0x00, 0xFF]),
                 ["Vendor Specific"]
@@ -568,7 +452,6 @@ mod tests {
 
     #[test]
     fn bandwidth_sensitive_true_for_other_classes() {
-        // Mass storage, CDC network (control + data), vendor-specific.
         assert_eq!(with_classes(&[0x08], 1).bandwidth_sensitive(), Some(true));
         assert_eq!(
             with_classes(&[0x02, 0x0A], 2).bandwidth_sensitive(),
@@ -585,10 +468,8 @@ mod tests {
 
     #[test]
     fn bandwidth_sensitive_partial_read() {
-        // One audio interface read out of two declared: the unread one could
-        // be any class, so `false` cannot be claimed.
+        // The unread interface could be any class.
         assert_eq!(with_classes(&[0x01], 2).bandwidth_sensitive(), None);
-        // A read video interface proves sensitivity regardless.
         assert_eq!(with_classes(&[0x0E], 2).bandwidth_sensitive(), Some(true));
         // `bNumInterfaces` unread (0): the read interfaces decide.
         assert_eq!(with_classes(&[0x03], 0).bandwidth_sensitive(), Some(false));
@@ -687,7 +568,7 @@ mod tests {
     #[test]
     fn quirk_names_are_ascending_and_prefix_stripped() {
         assert!(quirk_names(0).is_empty());
-        // 0x400 is the live value on this project's reference RTL8153.
+        // 0x400 is a live RTL8153 value.
         assert_eq!(quirk_names(USB_QUIRK_NO_LPM), vec!["NO_LPM"]);
         assert_eq!(quirk_names(USB_QUIRK_NO_BOS), vec!["NO_BOS"]);
         assert_eq!(
@@ -698,8 +579,7 @@ mod tests {
 
     #[test]
     fn quirk_names_render_unknown_bits_rather_than_dropping_them() {
-        // Bit 19 does not exist in the 7.0 header snapshot; a newer kernel
-        // must still be reported, not silently swallowed.
+        // A newer kernel's bit must still be reported.
         assert_eq!(quirk_names(1 << 19), vec!["bit19"]);
         assert_eq!(quirk_names(1 << 31), vec!["bit31"]);
         assert_eq!(
@@ -714,11 +594,10 @@ mod tests {
             bm_attributes: bm,
             ..Default::default()
         };
-        // Live values from the reference machine.
-        assert_eq!(mk(0xe0).self_powered(), Some(true)); // 3-6, 5-2
-        assert_eq!(mk(0xc0).self_powered(), Some(true)); // 5-2.1.2
-        assert_eq!(mk(0xa0).self_powered(), Some(false)); // 5-2.4
-        assert_eq!(mk(0x80).self_powered(), Some(false)); // 3-5
+        assert_eq!(mk(0xe0).self_powered(), Some(true));
+        assert_eq!(mk(0xc0).self_powered(), Some(true));
+        assert_eq!(mk(0xa0).self_powered(), Some(false));
+        assert_eq!(mk(0x80).self_powered(), Some(false));
         assert_eq!(mk(0).self_powered(), None); // attribute absent
     }
 
@@ -732,9 +611,7 @@ mod tests {
         };
         assert_eq!(mk(true, 0xa0, 12).hub_power_budget_ma(), Some(500));
         assert_eq!(mk(true, 0xa0, 5000).hub_power_budget_ma(), Some(900));
-        // Self-powered hub: no bus-derived ceiling worth quoting.
         assert_eq!(mk(true, 0xe0, 480).hub_power_budget_ma(), None);
-        // Not a hub, and unread bmAttributes.
         assert_eq!(mk(false, 0xa0, 480).hub_power_budget_ma(), None);
         assert_eq!(mk(true, 0, 480).hub_power_budget_ma(), None);
     }
@@ -753,7 +630,6 @@ mod tests {
         };
         assert_eq!(hub.hub_power_committed_ma(), None);
 
-        // Reference machine's 5-2.4: keyboard 90 mA + mouse 98 mA.
         hub.children = vec![child(90, 0xa0), child(98, 0xa0)];
         assert_eq!(hub.hub_power_committed_ma(), Some(188));
 
@@ -761,8 +637,7 @@ mod tests {
         hub.children.push(child(500, 0xe0));
         assert_eq!(hub.hub_power_committed_ma(), Some(188));
 
-        // A child whose bmAttributes could not be read is counted — the
-        // conservative direction for a budget.
+        // An unreadable child is counted: conservative for a budget.
         hub.children.push(child(100, 0));
         assert_eq!(hub.hub_power_committed_ma(), Some(288));
     }

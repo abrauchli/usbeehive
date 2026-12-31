@@ -8,16 +8,14 @@
 //! (D-06). The Samsung fixture is
 //! this project's own capture (07-RESEARCH "Real-hardware sanity").
 
-/// This host's Samsung LS34A650U, serial bytes and the 0xFF descriptor
-/// zeroed, both checksums fixed (sha256 `0ee70962...`).
+/// A real Samsung LS34A650U, serial bytes and 0xFF descriptor zeroed, checksums fixed (sha256
+/// `0ee70962...`).
 pub(crate) const SAMSUNG: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/edid/samsung-ls34a650u.bin"
 ));
 
-/// The Lenovo G34w-10 base block from upstream `EDIDInfoTests.g34wBaseBlock`
-/// (EDID 1.3, default-GTF 0xFD), 0xFF serial descriptor zeroed and the
-/// checksum fixed.
+/// Lenovo G34w-10 base block (upstream `g34wBaseBlock`), serial zeroed, checksum fixed.
 pub(crate) const G34W_BASE: &str = concat!(
     "00ffffffffffff0030aea16600000000341d010380502178b6ee95a3544c9926",
     "0f5054afef0081c081809500a9c0b300d1c0714f818af57c70a0d0a029503020",
@@ -73,9 +71,8 @@ pub(crate) const M1MAX_CORPUS: &str = concat!(
     "baa84200001e000000000000000000d1",
 );
 
-/// edid-decode-data `elo-4600l-hdmi` (MIT): a CTA DTD declared after two
-/// display descriptors (upstream `elo4600LHex`). Serial bytes zeroed, base
-/// checksum fixed (D-06).
+/// edid-decode-data `elo-4600l-hdmi` (MIT): a CTA DTD after two display descriptors; serial zeroed,
+/// checksum fixed.
 pub(crate) const ELO_4600L: &str = concat!(
     "00ffffffffffff00158f0046000000001e170103806639782a609da154499b260f474a23080081c0814081809500b300",
     "d1c08bc00101023a801871382d40582c4500fa3d3200001e662156aa51001e30468f3300fa3d3200001e000000fd0030",
@@ -85,9 +82,8 @@ pub(crate) const ELO_4600L: &str = concat!(
     "000000000000000000000000000000c1",
 );
 
-/// MSI MAG274Q QD E2, 384 bytes: base, CTA and a DisplayID 1.2 block with
-/// four Type I timings (upstream `mag274qHex`). Serial bytes zeroed, base
-/// checksum fixed (D-06).
+/// MSI MAG274Q, DisplayID 1.2 with four Type I timings (upstream `mag274qHex`); serial zeroed,
+/// checksum fixed.
 pub(crate) const MAG274Q: &str = concat!(
     "00ffffffffffff003669c2ac000000000f220104b53c2178f957a5af4f3db727085054bfcf0081809500b300d1c0714f",
     "a9c0b33cd1fc386100a0a0a055503020350055502100001a000000fd0c30b4ffff48010a202020202020000000fc004d",
@@ -99,8 +95,7 @@ pub(crate) const MAG274Q: &str = concat!(
     "9f0554000200040000000000000000000000000000000000000000000000000000000000000000000000000000000a90",
 );
 
-/// HG573T42, 384 bytes: base, CTA (VIC 118) and a DisplayID 2.0 block with
-/// four Type VII data blocks (upstream `hg573t42Hex`).
+/// HG573T42: CTA (VIC 118) and DisplayID 2.0 with four Type VII blocks (upstream `hg573t42Hex`).
 pub(crate) const HG573T42: &str = concat!(
     "00ffffffffffff004a8b42730000000015230104a5000078fe6435a5544f9e27125054210800d1c0a9c081c001010101",
     "01010101010150d000a0f0703e803020350061632100001a50d000a0f0703e803020350061632100001a000000fc0048",
@@ -112,8 +107,7 @@ pub(crate) const HG573T42: &str = concat!(
     "04ff0e9f002f801f006f083d000200040000000000000000000000000000000000000000000000000000000000001490",
 );
 
-/// DELL S2725QC, 384 bytes: byte 126 declares one extension, the buffer
-/// carries a CTA and a DisplayID 1.2 block (upstream `s2725qcHex`).
+/// Dell S2725QC: byte 126 declares one extension, the buffer carries two (upstream `s2725qcHex`).
 pub(crate) const S2725QC: &str = concat!(
     "00ffffffffffff0010ac73a2000000001b230103803c2278eae1b5ac524d9d230e5054a54b00714f8180a9c0a940d1c0",
     "e1000101010108e80030f2705a80b0588a0055502100001e000000ff0000000000000000000000000000000000fc0044",
@@ -125,9 +119,7 @@ pub(crate) const S2725QC: &str = concat!(
     "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000090",
 );
 
-/// Dell UP2715K tile 1, from edid-decode-data `dell-up2715k-dp1-tile1`
-/// (MIT): a 2x1 tiled topology (upstream `dellUP2715KTileHex`). Serial
-/// bytes zeroed, base checksum fixed (D-06).
+/// edid-decode-data `dell-up2715k-dp1-tile1` (MIT), 2x1 tiled; serial zeroed, checksum fixed.
 pub(crate) const DELL_UP2715K_TILE: &str = concat!(
     "00ffffffffffff0010acb6400000000012190104b53c22783a7225ac5033b7260b50542108008100b300d100a9408180",
     "d1c001010101565e00a0a0a029503020350055502100001a000000ff0000000000000000000000000000000000fc0044",
@@ -139,8 +131,8 @@ pub(crate) const DELL_UP2715K_TILE: &str = concat!(
     "002f801f003f0b51000200090007000a088100080400040210000000000000000000000000000000000000000000c990",
 );
 
-/// LG UltraFine 5K, 384 bytes: two DisplayID 1.2 blocks, the second with
-/// the tiled topology and the tile's only mode (upstream `lgUltraFine5KHex`).
+/// LG UltraFine 5K with the tiled topology in its second DisplayID block (upstream
+/// `lgUltraFine5KHex`).
 pub(crate) const LG_ULTRAFINE_5K: &str = concat!(
     "00ffffffffffff001e6d745b0000000003200104b53c2278800f91ae5243b0260f505420000001010101010101010101",
     "01010101010125cc0050f0703e800820180058542100001aa35b0050a0a029500820180058542100001a000000ff0000",
@@ -152,9 +144,7 @@ pub(crate) const LG_ULTRAFINE_5K: &str = concat!(
     "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001290",
 );
 
-/// Planar IX2790, from edid-decode-data `planar-ix2790` (MIT): a DisplayID
-/// 1.2 block with a VESA DMT bitmap (upstream `planarIX2790Hex`). Serial
-/// bytes zeroed, base checksum fixed (D-06).
+/// edid-decode-data `planar-ix2790` (MIT), VESA DMT bitmap; serial zeroed, checksum fixed.
 pub(crate) const PLANAR_IX2790: &str = concat!(
     "00ffffffffffff00418e902700000000001b0104a53c21783ad7f5ad5143b1260d5054bfef80e1c0d100d1c0b300a940",
     "a9c0818081004dd000a0f0703e8030203500534f2100001a565e00a0a0a0295030203500534f2100001a000000fd0017",
@@ -166,8 +156,7 @@ pub(crate) const PLANAR_IX2790: &str = concat!(
     "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000090",
 );
 
-/// Apple Studio Display, 512 bytes: base, CTA and two DisplayID 1.2 blocks,
-/// a tiled topology in the first (upstream `studioDisplayHex`).
+/// Apple Studio Display, tiled topology in its first DisplayID block (upstream `studioDisplayHex`).
 pub(crate) const STUDIO_DISPLAY: &str = concat!(
     "00ffffffffffff0006103aae0000000007200104c53c2178000f91ae5243b0260f505400000001010101010101010101",
     "010101010101b7ce0050f0705a800820c800534f2100001ad05c0050a0a03c500820e808534f2100001abc3480507038",
@@ -199,10 +188,8 @@ pub(crate) const DISPLAYID_V2_BLOCK: &str = concat!(
     "015223400161238001018e000000000000000000000000000000000000000090",
 );
 
-/// edid-decode-data `lg-ultrafine-5k-v2-thunderbolt-dp2-tile1` (MIT): no
-/// base DTD, one DisplayID block with the tile mode (upstream
-/// `lgUltraFine5KV2Tile1Hex`). Serial bytes zeroed, base checksum fixed
-/// (D-06).
+/// edid-decode-data `lg-ultrafine-5k-v2-thunderbolt-dp2-tile1` (MIT), no base DTD; serial zeroed,
+/// checksum fixed.
 pub(crate) const LG_ULTRAFINE_5K_V2_TILE1: &str = concat!(
     "00ffffffffffff001e6d745b00000000061d0104b53c2278800f91ae5243b0260f505400000001010101010101010101",
     "010101010101000000100000000000000000000000000000000000100000000000000000000000000000000000ff0000",

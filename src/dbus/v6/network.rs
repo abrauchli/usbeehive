@@ -1,24 +1,11 @@
-//! The Devices6 `network` section (DBUS-V6-DESIGN-SPEC section 2.2 and
-//! the `network.*` rows of section 5): the netdev of a USB Ethernet
-//! adapter, on the adapter's existing `usb:` entry (NET-01).
-//!
-//! The builder reads [`DeviceSummary::network`] only. [`super::entries`]
-//! hands every builder a topology-only [`BuildContext`], so the adapter list
-//! on the context is empty on the wire; the summary already carries the
-//! adapter the manager joined to this USB device.
-//!
-//! Every fact the kernel could not report is left out (absence means
-//! unknown). `duplex` and `operstate` go through explicit `match` arms to
-//! spec tables 4.33 and 4.34: an empty value or the kernel's own `unknown`
-//! publishes no key, any other value outside the table publishes `unknown`,
-//! never the raw kernel string. Speeds and error counters are `u`; the
-//! counters already saturate at `u32::MAX` in the model.
+//! The `network` section of a USB Ethernet adapter's `usb:` entry; unknown facts and the kernel's
+//! own `unknown` publish no key, never the raw string.
 
 use super::{put, SectionMap};
 use crate::net::duplex_token;
 use crate::summary::{BuildContext, DeviceSummary};
 
-/// Build the `network` section of `s`: a USB entry with a joined netdev.
+/// Build the `network` section of `s`:
 pub(super) fn network(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -50,8 +37,7 @@ pub(super) fn network(
     Some(("network", map))
 }
 
-/// Spec table 4.34, from the kernel `operstate` (RFC 2863 names); the
-/// kernel's own `unknown` publishes no key.
+/// Table 4.34 (RFC 2863 names); the kernel's `unknown` gives no key.
 pub(super) fn operstate_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "up" => Some("up"),

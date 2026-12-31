@@ -1,52 +1,8 @@
-//! Pure encode / decode of the two generic-netlink messages behind the
-//! `ethtool` feature's link-mode probe (NET-02).
-//!
-//! The probe asks the kernel's `ethtool` generic-netlink family for an
-//! interface's link modes, the same query `ethtool <ifname>` makes, and
-//! needs no privileges: the kernel ethtool-netlink documentation states
-//! "Most 'get' type requests are allowed for anyone", while every `set`
-//! and `action` request needs `CAP_NET_ADMIN`. Only two GET messages are
-//! ever encoded here:
-//!
-//! 1. [`encode_family_request`]: `CTRL_CMD_GETFAMILY` for the family name
-//!    `"ethtool"`, answered with its numeric id ([`parse_family_id`]).
-//! 2. [`encode_linkmodes_request`]: `ETHTOOL_MSG_LINKMODES_GET` for one
-//!    interface name with compact bitsets, answered with the interface's
-//!    `OURS` bitset ([`parse_link_modes`]).
-//!
-//! # Wire format
-//!
-//! Sources: the uapi headers `linux/netlink.h` (`struct nlmsghdr`, the
-//! `NLM_F_*` flags, `NLMSG_ERROR`, `struct nlattr`, `NLA_F_NESTED`,
-//! 4-byte alignment), `linux/genetlink.h` (`struct genlmsghdr`,
-//! `GENL_ID_CTRL`, the `CTRL_CMD_*` and `CTRL_ATTR_*` enums),
-//! `linux/ethtool.h` (`enum ethtool_link_mode_bit_indices`) and
-//! `linux/ethtool_netlink_generated.h` (message, header, bitset and
-//! link-modes attribute numbers), plus the kernel's
-//! `Documentation/networking/ethtool-netlink.rst`.
-//!
-//! A message is a 16-byte `nlmsghdr` (`len` u32, `type` u16, `flags` u16,
-//! `seq` u32, `pid` u32), a 4-byte `genlmsghdr` (`cmd`, `version`,
-//! reserved u16) and a run of attributes, each a 4-byte `nlattr` (`len`
-//! u16 counting the header, `type` u16) followed by its payload, padded to
-//! 4 bytes. Every multi-byte field is in host byte order. Replies set
-//! `NLA_F_NESTED` on nested attribute types, so every type is masked with
-//! `0x3fff` before it is compared.
-//!
-//! Requests carry `NLM_F_REQUEST` only, never `NLM_F_ACK`: the ACK would
-//! arrive as a second datagram and could be read in place of the next
-//! reply. An error still comes back as an `NLMSG_ERROR` message.
-//!
-//! For `ETHTOOL_A_LINKMODES_OURS` the documentation says "value represents
-//! advertised modes and mask represents supported modes". In the compact
-//! form a bitset carries `SIZE` (u32, the number of valid bits), `VALUE`
-//! and `MASK` (u32 words, bit `n` in word `n / 32`).
-//!
-//! Every parser here bounds-checks each length before it slices and
-//! returns `None` for anything unexpected: an error reply, a truncated or
-//! garbage buffer, a reply to another sequence number or a bitset with no
-//! speed bit. Nothing here panics or touches a socket; the socket shell is
-//! `sysfs/ethtool.rs` (feature `ethtool`).
+//! Pure encode / decode of the generic-netlink `ethtool` link-mode query; only GET messages, which
+//! need no privileges ("Most 'get' type requests are allowed for anyone").
+//! Requests never set `NLM_F_ACK`: the ACK could be read in place of the next reply. In `OURS`,
+//! VALUE is advertised and MASK supported.
+//! Host byte order; parsers return `None` for anything unexpected and never panic.
 
 /// `NLM_F_REQUEST` (`linux/netlink.h`): the message is a request.
 pub const NLM_F_REQUEST: u16 = 0x01;
@@ -109,27 +65,17 @@ pub const ETHTOOL_A_BITSET_MASK: u16 = 5;
 /// its NUL.
 pub const IFNAMSIZ: usize = 16;
 
-/// The best link modes of one interface, from its `OURS` bitset.
-///
-/// Each value is the highest speed among the set mode bits that
-/// [`link_mode_mbps`] knows; `None` when no set bit carries a speed.
+/// The best link modes from one interface's `OURS` bitset.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkModes {
-    /// Highest **supported** mode (the bitset's `MASK`) in Mbps: what the
-    /// adapter can do.
+    /// Highest supported mode (`MASK`) in Mbps.
     pub supported_max_mbps: Option<u32>,
-    /// Highest **advertised** mode (the bitset's `VALUE`) in Mbps: what
-    /// the adapter currently offers its link partner.
+    /// Highest advertised mode (`VALUE`) in Mbps.
     pub advertised_max_mbps: Option<u32>,
 }
 
-/// Speed in Mbps of one `enum ethtool_link_mode_bit_indices` bit
-/// (`linux/ethtool.h`, bits 0 to 124); `None` for the special bits (port,
-/// pause, FEC, autoneg) and for every bit this table does not know.
-///
-/// The speeds are each mode name's numeric prefix. Bit 20
-/// (`10000baseR_FEC`) counts as 10000, as in the kernel's own
-/// `link_mode_params[]` (`net/ethtool/common.c`).
+/// Mbps of an `ethtool_link_mode_bit_indices` bit; `None` for non-speed and unknown bits. Bit 20
+/// (`10000baseR_FEC`) counts as 10000, as in the kernel.
 pub fn link_mode_mbps(bit: u32) -> Option<u32> {
     Some(match bit {
         0 | 1 | 92 | 99..=102 => 10,
@@ -148,9 +94,7 @@ pub fn link_mode_mbps(bit: u32) -> Option<u32> {
         69..=73 | 85..=89 | 109..=114 => 400_000,
         93..=98 | 115..=120 => 800_000,
         121..=124 => 1_600_000,
-        // 6..=11, 13, 14, 16, 49..=51, 74: Autoneg, TP, AUI, MII, FIBRE,
-        // BNC, Pause, Asym_Pause, Backplane, FEC_NONE, FEC_RS, FEC_BASER,
-        // FEC_LLRS. Anything above 124 is newer than this table.
+        // Autoneg, port, pause and FEC bits carry no speed; above 124 is newer than this table.
         _ => return None,
     })
 }
@@ -165,10 +109,6 @@ pub fn encode_family_request(seq: u32) -> Vec<u8> {
     encode_message(GENL_ID_CTRL, seq, CTRL_CMD_GETFAMILY, CTRL_VERSION, &attrs)
 }
 
-/// The `ETHTOOL_MSG_LINKMODES_GET` request for interface `ifname` on the
-/// `ethtool` family id `family`, with sequence number `seq` and compact
-/// bitsets.
-///
 /// `None` when `ifname` is empty, longer than 15 bytes or holds a NUL.
 pub fn encode_linkmodes_request(family: u16, seq: u32, ifname: &str) -> Option<Vec<u8>> {
     if ifname.is_empty() || ifname.len() >= IFNAMSIZ || ifname.as_bytes().contains(&0) {
@@ -198,21 +138,13 @@ pub fn encode_linkmodes_request(family: u16, seq: u32, ifname: &str) -> Option<V
     ))
 }
 
-/// Whether the datagram `reply` answers sequence number `seq`: it holds a
-/// well-formed message with that `nlmsg_seq`, a reply or an error.
-///
-/// A receive loop stops on the first answer and parses it, so an error
-/// reply ends the probe at once instead of waiting for the receive
-/// timeout.
+/// Whether `reply` answers `seq`, errors included, so an error ends the probe without waiting for
+/// the timeout.
 pub fn is_answer(reply: &[u8], seq: u32) -> bool {
     messages(reply).is_some_and(|msgs| msgs.iter().any(|m| m.seq == seq))
 }
 
-/// The `ethtool` family id from the controller's reply to
-/// [`encode_family_request`] with sequence number `seq`.
-///
-/// `None` for an error reply, a reply to another sequence number and any
-/// truncated or malformed buffer.
+/// `None` for an error, another sequence number or a malformed reply.
 pub fn parse_family_id(reply: &[u8], seq: u32) -> Option<u16> {
     let msg = answer(reply, seq, GENL_ID_CTRL, CTRL_CMD_NEWFAMILY)?;
     let id = attrs(msg)?
@@ -224,16 +156,8 @@ pub fn parse_family_id(reply: &[u8], seq: u32) -> Option<u16> {
     (id >= GENL_ID_CTRL).then_some(id)
 }
 
-/// The supported and advertised maxima from the `ethtool` family's reply
-/// to [`encode_linkmodes_request`] (family id `family`, sequence number
-/// `seq`).
-///
-/// `None` for an error reply (`EOPNOTSUPP` from a device without link
-/// modes, `ENODEV` from a missing interface), a reply to another sequence
-/// number, any truncated or malformed buffer and a bitset with no speed
-/// bit in either `VALUE` or `MASK` (a bridge or veth reports empty ones).
-/// Bits at or above the bitset's `SIZE` and bits [`link_mode_mbps`] does
-/// not know are ignored.
+/// `None` for an error reply (`EOPNOTSUPP`, `ENODEV`), a malformed one, or empty bitsets (bridge,
+/// veth).
 pub fn parse_link_modes(reply: &[u8], family: u16, seq: u32) -> Option<LinkModes> {
     let msg = answer(reply, seq, family, ETHTOOL_MSG_LINKMODES_GET_REPLY)?;
     let ours = attrs(msg)?
@@ -258,7 +182,6 @@ pub fn parse_link_modes(reply: &[u8], family: u16, seq: u32) -> Option<LinkModes
     (modes != LinkModes::default()).then_some(modes)
 }
 
-/// One netlink message of a datagram.
 struct Message<'a> {
     ty: u16,
     seq: u32,
@@ -266,8 +189,6 @@ struct Message<'a> {
     payload: &'a [u8],
 }
 
-/// Split a datagram into its messages; `None` when any header is short,
-/// claims less than its own size or runs past the end.
 fn messages(buf: &[u8]) -> Option<Vec<Message<'_>>> {
     let mut out = Vec::new();
     let mut rest = buf;
@@ -288,10 +209,6 @@ fn messages(buf: &[u8]) -> Option<Vec<Message<'_>>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The attribute bytes of the message answering `seq` in `reply`, when it
-/// has type `ty` and genetlink command `cmd`. An `NLMSG_ERROR` (or
-/// `NLMSG_DONE`) answer, or an answer of another type or command, gives
-/// `None`.
 fn answer(reply: &[u8], seq: u32, ty: u16, cmd: u8) -> Option<&[u8]> {
     let msg = messages(reply)?.into_iter().find(|m| m.seq == seq)?;
     if msg.ty != ty || msg.ty == NLMSG_ERROR || msg.ty == NLMSG_DONE {
@@ -301,8 +218,6 @@ fn answer(reply: &[u8], seq: u32, ty: u16, cmd: u8) -> Option<&[u8]> {
     msg.payload.get(GENL_HDRLEN..)
 }
 
-/// Split a run of attributes into `(type & NLA_TYPE_MASK, payload)`
-/// pairs; `None` when any attribute is short or runs past the end.
 fn attrs(buf: &[u8]) -> Option<Vec<(u16, &[u8])>> {
     let mut out = Vec::new();
     let mut rest = buf;
@@ -318,8 +233,6 @@ fn attrs(buf: &[u8]) -> Option<Vec<(u16, &[u8])>> {
     Some(out)
 }
 
-/// The highest [`link_mode_mbps`] over the bits set in the u32 words
-/// `words`, counting only bits below `size`.
 fn max_mbps(words: &[u8], size: u32) -> Option<u32> {
     words
         .as_chunks::<4>()
@@ -337,12 +250,10 @@ fn max_mbps(words: &[u8], size: u32) -> Option<u32> {
         .max()
 }
 
-/// Round `len` up to the 4-byte netlink alignment.
 fn align4(len: usize) -> usize {
     len.saturating_add(3) & !3
 }
 
-/// Append attribute `ty` with `payload`, padded to 4 bytes.
 fn put_attr(buf: &mut Vec<u8>, ty: u16, payload: &[u8]) {
     let len = NLA_HDRLEN + payload.len();
     buf.extend_from_slice(&u16::try_from(len).unwrap_or(u16::MAX).to_ne_bytes());
@@ -351,8 +262,6 @@ fn put_attr(buf: &mut Vec<u8>, ty: u16, payload: &[u8]) {
     buf.resize(buf.len() + (align4(len) - len), 0);
 }
 
-/// A complete request: `nlmsghdr` (`NLM_F_REQUEST`, pid 0), `genlmsghdr`
-/// and `attrs`.
 fn encode_message(ty: u16, seq: u32, cmd: u8, version: u8, attrs: &[u8]) -> Vec<u8> {
     let len = NLMSG_HDRLEN + GENL_HDRLEN + attrs.len();
     let mut out = Vec::with_capacity(len);
@@ -370,15 +279,14 @@ fn encode_message(ty: u16, seq: u32, cmd: u8, version: u8, attrs: &[u8]) -> Vec<
 mod tests {
     use super::*;
 
-    /// The dev box's PCIe `enp38s0` (igb, link down), captured unprivileged
-    /// in 06-RESEARCH.md: family 0x17, seq 2.
+    /// A PCIe igb NIC with its link down, captured unprivileged: family 0x17, seq 2.
     const LIVE_ENP38S0: &str = "\
 8000000017000000020000006ab13700040100001800018008000100020000000c000200656e703338733000\
 050002000100000034000380080002007d00000014000400ef200000000000000000000000000000140005\
 00ef20000000000000000000000000000008000500ffffffff05000600ff00000005000a0000000000";
 
-    /// The kernel's EOPNOTSUPP answer for `wlo1` (06-RESEARCH.md): an
-    /// `NLMSG_ERROR` with -95 and the echoed request.
+    /// The kernel's EOPNOTSUPP answer for a Wi-Fi interface: `NLMSG_ERROR` -95 with the echoed
+    /// request.
     const ERROR_WLO1: &str = "\
 400000000200000002000000c3b13700a1ffffff2c000000170001000200000000000000040100001800018009000200776c6f31000000000800030001000000";
 

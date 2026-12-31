@@ -48,8 +48,7 @@ pub(crate) fn dmt_by_id(id: u8) -> Option<&'static DmtTiming> {
     DMT.iter().find(|t| t.id == id)
 }
 
-/// Look up a DMT timing by its EDID 2-byte standard timing code (upstream
-/// `dmt(standardCode:)`).
+/// Look up a DMT timing by its EDID 2-byte standard timing code (upstream `dmt(standardCode:)`).
 pub(crate) fn dmt_by_std_code(code: u16) -> Option<&'static DmtTiming> {
     DMT.iter().find(|t| t.std_code == Some(code))
 }

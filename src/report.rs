@@ -1,20 +1,7 @@
-//! Cable reports for the usbeehive issue tracker (OUT-02).
-//!
-//! [`cable_report`] turns a snapshot's summaries into a Markdown report of
-//! every USB-C port with a partner or a cable, plus a link that opens a
-//! pre-filled GitHub issue form for it. This module only builds the text: it
-//! never opens a browser and never sends anything. The person filing the
-//! report opens the link, reviews the form and submits it.
-//!
-//! Every device-supplied string (names from descriptors, `usb.ids`, the
-//! fingerprints file) is escaped with [`crate::text::escape_controls`] and
-//! placed inside a fenced code block whose fence is longer than any backtick
-//! run in it, so a string can neither leave its block nor forge a table row.
-//! Tables hold fixed vocabulary and numbers only.
-//!
-//! Never included: USB serial numbers, BOS Container IDs, Thunderbolt unique
-//! ids and keys, and raw sysfs attribute maps. The report reads none of
-//! them, so none can reach the Markdown or the link.
+//! Markdown cable report plus a pre-filled GitHub issue link; only builds text, never opens or
+//! sends.
+//! Device strings are escaped and fenced so they cannot forge rows; serials, Container IDs,
+//! Thunderbolt ids and raw attributes are never read.
 
 use std::fmt::Write as _;
 
@@ -25,11 +12,8 @@ use crate::summary::{cable_identity, DeviceSummary};
 use crate::text::escape_controls;
 use crate::vendor;
 
-/// The longest issue link [`cable_report`] produces, in bytes.
-///
-/// GitHub rejects URLs near 8 KB (`414 URI Too Long`); the exact limit is
-/// undocumented, so this keeps a margin. A longer report is cut at a line
-/// boundary in the link only, never in [`Report::markdown`].
+/// GitHub rejects URLs near 8 KB (`414 URI Too Long`); only the link is cut, never
+/// [`Report::markdown`].
 pub const MAX_URL_LEN: usize = 7500;
 
 /// The issue form the link opens (`.github/ISSUE_TEMPLATE/cable-report.yml`).
@@ -38,10 +22,8 @@ const ISSUE_BASE: &str = concat!(
     "/issues/new?template=cable-report.yml"
 );
 
-/// The last line of a report cut to fit [`MAX_URL_LEN`].
 const TRUNCATED: &str = "(report truncated; paste the full Markdown above)";
 
-/// The sentence of a report with no USB-C port to describe.
 const NO_PORT: &str = "No USB-C port with a partner or cable was found.";
 
 /// A cable report: the Markdown and the issue link that carries it.
@@ -49,19 +31,11 @@ const NO_PORT: &str = "No USB-C port with a partner or cable was found.";
 pub struct Report {
     /// The full Markdown report.
     pub markdown: String,
-    /// A `/issues/new` link to the cable-report form with the title and the
-    /// report pre-filled, percent-encoded, at most [`MAX_URL_LEN`] bytes.
-    /// Opening it sends nothing; the form still has to be submitted.
+    /// Pre-filled `/issues/new` link, at most [`MAX_URL_LEN`] bytes; opening it sends nothing.
     pub issue_url: String,
 }
 
-/// Build the cable report of `devices` (as from `DeviceManager::devices`).
-///
-/// One section per USB-C port with a partner or a cable: the device names
-/// (escaped, fenced), a facts table with each fact's source, the raw
-/// identity VDOs in hex, the cable trust state and flags, the charger
-/// profiles and the verdict summaries. With no such port the report says so,
-/// and the link still opens the form.
+/// One section per USB-C port with a partner or cable; without one the report says so.
 pub fn cable_report(devices: &[DeviceSummary]) -> Report {
     let ports: Vec<&DeviceSummary> = devices
         .iter()
@@ -92,10 +66,8 @@ pub fn cable_report(devices: &[DeviceSummary]) -> Report {
     }
 }
 
-/// The issue title, from fixed vocabulary only: the first cable's VID and
-/// speed. A cable without a read SOP' identity has no VID (its `vendor_id`
-/// is a 0 placeholder, not the `zero_vid` trust fact), so the title says
-/// so instead.
+/// Fixed vocabulary only. An unread SOP' identity leaves `vendor_id` a 0 placeholder, not
+/// `zero_vid`, so the title says so.
 fn title(ports: &[&DeviceSummary]) -> String {
     let Some((dev, c)) = ports.iter().find_map(|d| d.cable.as_ref().map(|c| (*d, c))) else {
         return "[Cable report] no USB-C cable found".into();
@@ -107,7 +79,6 @@ fn title(ports: &[&DeviceSummary]) -> String {
     format!("[Cable report] VID 0x{:04X}, {speed}", c.vendor_id)
 }
 
-/// One `## USB-C port <n>` section.
 fn write_port(md: &mut String, dev: &DeviceSummary) {
     let Some(port) = &dev.typec_port else {
         return;
@@ -121,7 +92,6 @@ fn write_port(md: &mut String, dev: &DeviceSummary) {
     write_verdicts(md, dev);
 }
 
-/// The device-supplied names, escaped, in one fenced block.
 fn write_names(md: &mut String, dev: &DeviceSummary) {
     let mut lines: Vec<String> = Vec::new();
     let mut push = |label: &str, value: &str| {
@@ -162,7 +132,6 @@ fn write_names(md: &mut String, dev: &DeviceSummary) {
     );
 }
 
-/// The facts table: fixed vocabulary and numbers, each with its source.
 fn write_facts(md: &mut String, dev: &DeviceSummary) {
     let sources = sources_for(dev);
     let mut rows: Vec<(&str, String, &str)> = Vec::new();
@@ -243,8 +212,7 @@ fn write_facts(md: &mut String, dev: &DeviceSummary) {
             );
         }
     }
-    // Only a reading the `power` section would publish (a distrusted UCSI
-    // reading is left out).
+    // A distrusted UCSI reading is left out, as in the `power` section.
     if sources.contains_key("power.requested_mw") {
         if let Some(mw) = port
             .and_then(|p| p.power_supply.as_ref())
@@ -263,7 +231,6 @@ fn write_facts(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// The raw identity VDOs of the cable and the partner, in USB-PD spec order.
 fn write_vdos(md: &mut String, dev: &DeviceSummary) {
     let partner = dev
         .typec_port
@@ -294,8 +261,7 @@ fn write_vdos(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// The USB-PD role of identity VDO `i` (spec order: ID Header, Cert Stat,
-/// Product, then the product type VDOs).
+/// USB-PD order: ID Header, Cert Stat, Product, product type VDOs.
 fn vdo_role(i: usize, is_cable: bool, is_vpd: bool) -> &'static str {
     match (i, is_cable) {
         (0, _) => "ID Header",
@@ -310,7 +276,6 @@ fn vdo_role(i: usize, is_cable: bool, is_vpd: bool) -> &'static str {
     }
 }
 
-/// The cable trust state and one bullet per flag.
 fn write_trust(md: &mut String, dev: &DeviceSummary) {
     let Some(r) = &dev.trust else {
         return;
@@ -329,9 +294,7 @@ fn write_trust(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// One bullet per source profile of the partner, the active one marked. The
-/// heading calls the partner a charger only when this machine does not power
-/// it.
+/// "Charger" only when this machine does not power the partner.
 fn write_profiles(md: &mut String, dev: &DeviceSummary) {
     let Some(pd) = dev
         .power_delivery
@@ -361,7 +324,6 @@ fn write_profiles(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// One bullet per verdict summary.
 fn write_verdicts(md: &mut String, dev: &DeviceSummary) {
     let verdicts = dev.verdicts();
     if verdicts.is_empty() {
@@ -379,7 +341,6 @@ fn write_verdicts(md: &mut String, dev: &DeviceSummary) {
     }
 }
 
-/// The issue link for `title` and `body`, cut to [`MAX_URL_LEN`].
 fn issue_url(title: &str, body: &str) -> String {
     let head = format!("{ISSUE_BASE}&title={}&report=", percent_encode(title));
     let full = percent_encode(body);
@@ -389,8 +350,7 @@ fn issue_url(title: &str, body: &str) -> String {
     head.clone() + &percent_encode(&truncated_body(body, MAX_URL_LEN - head.len()))
 }
 
-/// The longest prefix of `body`'s lines, outside any fenced block, whose
-/// encoding plus the [`TRUNCATED`] line fits `budget` bytes.
+/// Cuts only outside fenced blocks, so every fence stays closed.
 fn truncated_body(body: &str, budget: usize) -> String {
     let tail = percent_encode(TRUNCATED).len();
     let mut used = 0;
@@ -422,8 +382,7 @@ fn truncated_body(body: &str, budget: usize) -> String {
     out
 }
 
-/// Percent-encode every byte of `s` outside the RFC 3986 unreserved set
-/// (`A-Z a-z 0-9 - . _ ~`), uppercase hex.
+/// Unreserved per RFC 3986, uppercase hex.
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
@@ -485,7 +444,6 @@ mod tests {
         assert!(md.contains("- 5.0-20.0V = 45W\n"), "{md}");
     }
 
-    /// Decode a percent-encoded value (test helper).
     fn percent_decode(s: &str) -> String {
         let b = s.as_bytes();
         let mut out = Vec::new();
@@ -502,7 +460,6 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
-    /// The decoded value of query parameter `name` in `url`.
     fn param(url: &str, name: &str) -> String {
         let query = url.split_once('?').unwrap().1;
         let raw = query
@@ -512,9 +469,8 @@ mod tests {
         percent_decode(raw)
     }
 
-    /// A Type-C port with a partner and a passive 240 W EPR cable
-    /// (Apple VID, 10 Gbps, 5 A, 50 V), as the `epr_charger_epr_cable`
-    /// golden scenario builds it.
+    /// Port with a partner and a passive 240 W EPR cable (Apple VID), as the
+    /// `epr_charger_epr_cable` golden.
     fn emarked_port(n: i32) -> DeviceSummary {
         let cable = TypeCCable {
             r#type: "passive".into(),
@@ -623,8 +579,7 @@ mod tests {
 
     #[test]
     fn a_cable_without_an_emarker_has_no_vid_in_the_title() {
-        // IN-03: the kernel saw a cable but no SOP' identity was read, so
-        // `CableInfo::vendor_id` is a 0 placeholder, not a VID.
+        // No SOP' identity read: `vendor_id` 0 is a placeholder, not a VID.
         let cable = TypeCCable {
             r#type: "passive".into(),
             plug_type: "type-c".into(),

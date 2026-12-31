@@ -1,39 +1,25 @@
-//! Thunderbolt / USB4 router data model.
-//!
-//! Plain-data type corresponding to entries under
-//! `/sys/bus/thunderbolt/devices/`. Enumeration lives in the
-//! `sysfs` module (feature `sysfs`).
-//!
-//! USB4 cannot be detected as a Type-C alternate mode — it's negotiated at
-//! the USB-PD enter-mode layer and surfaces through the `thunderbolt`
-//! subsystem instead. A router with `generation == 4` is the kernel's
-//! signal that the link speaks the USB4 protocol (TBT4 is USB4 with Intel
-//! branding); `generation == 3` is TBT3-only.
+//! Thunderbolt / USB4 router data model; enumeration is in `sysfs`.
+//! USB4 is no Type-C altmode: it shows only in the `thunderbolt` subsystem, as `generation` 4 (TBT4
+//! too); 3 is TBT3-only.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Serialize;
 
-/// One entry under `/sys/bus/thunderbolt/devices/`.
-///
-/// The kernel publishes every router on every Thunderbolt / USB4 domain
-/// here. Host adapters carry a `-0` route suffix (`0-0`, `1-0`, …) and
-/// represent the local controller; non-host routers are devices reachable
-/// through the host (`0-1`, `0-301`, …).
+/// One `/sys/bus/thunderbolt/devices/` entry; host adapters have route `<domain>-0`.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct ThunderboltRouter {
     /// Absolute sysfs path of the router directory.
     pub sysfs_path: PathBuf,
-    /// Kernel-assigned device name `"<domain>-<route>"`, the route in hex
-    /// (kernel `"%u-%llx"`): `"0-0"` host, `"0-1"`, `"0-301"` behind it.
+    /// `"<domain>-<route>"`, route in hex (kernel `"%u-%llx"`): `"0-0"` host, `"0-1"`, `"0-301"`
+    /// behind it.
     pub route: String,
     /// Numeric domain index parsed from the route prefix.
     pub domain: u32,
     /// `true` when this router is a host adapter (route ends with `-0`).
     pub is_host: bool,
-    /// Router generation. `1` = original Thunderbolt, `2` = TBT2, `3` = TBT3,
-    /// `4` = USB4 (Intel markets this as Thunderbolt 4). `0` when unreadable.
+    /// `1`-`3` Thunderbolt 1-3, `4` USB4 (Thunderbolt 4), `0` when unreadable.
     pub generation: u8,
     /// Vendor ID from the `vendor` attribute.
     pub vendor_id: u16,
@@ -48,8 +34,7 @@ pub struct ThunderboltRouter {
     /// Regular files under the router directory, without the private ones
     /// (`key`, `unique_id`, `boot_acl`), which are never read into it.
     pub raw_attributes: BTreeMap<String, String>,
-    /// Receive lane speed in Mbps per lane, from `rx_speed` (`"20.0 Gb/s"`).
-    /// `None` when absent or unreadable: the host router has none.
+    /// Receive speed per lane in Mbps (`rx_speed`); `None` when absent, as on the host router.
     pub rx_lane_speed_mbps: Option<u32>,
     /// Transmit lane speed in Mbps per lane, from `tx_speed`.
     pub tx_lane_speed_mbps: Option<u32>,
@@ -57,18 +42,15 @@ pub struct ThunderboltRouter {
     pub rx_lanes: Option<u32>,
     /// Transmit lanes in use, from `tx_lanes`.
     pub tx_lanes: Option<u32>,
-    /// `authorized` attribute. `None` when absent, which is not `false`: the
-    /// kernel hides it at the `nopcie` and `dponly` security levels, and an
-    /// XDomain peer never has it.
+    /// `None` when absent, which is not `false`: hidden at the `nopcie` and `dponly` security
+    /// levels and on XDomain peers.
     pub authorized: Option<bool>,
-    /// `true` when the router has a `key` file (secure-connect level). Only
-    /// its presence is checked; its content is never read.
+    /// `true` when a `key` file exists; its content is never read.
     pub key_present: bool,
     /// `true` for an XDomain (host-to-host) peer rather than a router.
     pub xdomain: bool,
-    /// The router's `usb4_port<N>` children, in adapter order. On a host
-    /// router their `connector` link names the Type-C port behind lane
-    /// adapter N.
+    /// `usb4_port<N>` children; on a host router `connector` names the Type-C port behind adapter
+    /// N.
     pub usb4_ports: Vec<Usb4Port>,
 }
 
@@ -83,11 +65,8 @@ pub struct Usb4Port {
     pub connector: Option<String>,
 }
 
-/// Ceiling in Mbps of a router of `generation` (D-10): generation 1 gives
-/// 10000, 2 gives 20000, 3 gives 40000. Generation 4 covers both USB4 v1
-/// (40 Gbps) and v2 (80 Gbps), so it maps to 80000 only when a link in the
-/// domain was seen at 40 Gb/s per lane (`lane_40g_seen`), and to `None`
-/// otherwise (Pitfall 7: never 40000 blindly). Anything else is `None`.
+/// Ceiling in Mbps by generation (1: 10000, 2: 20000, 3: 40000); generation 4 gives 80000 only if
+/// 40 Gb/s lanes were seen, else `None`, never a guessed 40000.
 pub fn tb_generation_ceiling_mbps(generation: u8, lane_40g_seen: bool) -> Option<u32> {
     match generation {
         1 => Some(10_000),
@@ -124,10 +103,8 @@ impl ThunderboltRouter {
     }
 }
 
-/// Per-lane Mbps from a kernel `rx_speed` / `tx_speed` value
-/// (`"20.0 Gb/s\n"` gives `20000`). Anything else gives `None`, never a
-/// panic: a missing unit, a non-number, a non-finite, zero, negative or
-/// implausibly large (>= 1000 Gb/s) value.
+/// Per-lane Mbps from `rx_speed` / `tx_speed` (`"20.0 Gb/s"` is 20000); `None` for garbled or
+/// implausible values.
 pub fn parse_tb_lane_speed_mbps(raw: &str) -> Option<u32> {
     let num = raw.trim().strip_suffix("Gb/s")?.trim();
     let gbps: f64 = num.parse().ok()?;
@@ -137,10 +114,8 @@ pub fn parse_tb_lane_speed_mbps(raw: &str) -> Option<u32> {
     Some((gbps * 1000.0).round() as u32)
 }
 
-/// Thunderbolt / USB4 link class (DBUS-V6-DESIGN-SPEC 4.37).
-///
-/// A class, never a brand: USB4 at 40 Gbps is "Thunderbolt 4 class", but
-/// only Intel certification makes a product Thunderbolt 4.
+/// Link class (DBUS-V6-DESIGN-SPEC 4.37); a class, never a brand: only Intel certifies Thunderbolt
+/// 4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TbClass {
     /// Thunderbolt 1 or 2 (router generation 1 or 2).
@@ -168,12 +143,8 @@ impl TbClass {
         }
     }
 
-    /// [`Self::label`] for a router of `generation`. A generation 3 router
-    /// is Thunderbolt 3 only, not USB4 (the module docs): it reads
-    /// "Thunderbolt 3 (40 Gbps) class", never "USB4" or "Thunderbolt 4". The
-    /// token ([`TbClass`] itself) stays the lane speed's class; only the
-    /// English changes. Generation 4 and a peer (generation 0) keep the USB4
-    /// labels, and so do legacy and unknown classes.
+    /// [`Self::label`] by router generation: generation 3 reads Thunderbolt 3, never USB4 or
+    /// "Thunderbolt 4".
     pub fn label_for_generation(self, generation: u8) -> &'static str {
         match (generation, self) {
             (3, TbClass::Gen2) => "Thunderbolt 3 (20 Gbps) class",
@@ -185,13 +156,8 @@ impl TbClass {
     }
 }
 
-/// Link class from a router `generation` and its per-lane speed in Mbps.
-///
-/// Generation 1 or 2 is [`TbClass::Legacy`] whatever the speed. Otherwise
-/// the lane speed decides (generation 4 covers both USB4 v1 and v2, so it
-/// never implies a speed): 10000, 20000 and 40000 map to Gen2, Gen3 and
-/// Gen4, any other readable speed to [`TbClass::Unknown`], and no speed to
-/// `None`. An XDomain peer (generation 0) is classed by speed alone.
+/// Generation 1 or 2 is [`TbClass::Legacy`]; otherwise the lane speed decides (10/20/40 Gbps are
+/// Gen2-4), since generation 4 implies none. `None` without a speed.
 pub fn tb_class(generation: u8, lane_mbps: Option<u32>) -> Option<TbClass> {
     if matches!(generation, 1 | 2) {
         return Some(TbClass::Legacy);
@@ -204,15 +170,9 @@ pub fn tb_class(generation: u8, lane_mbps: Option<u32>) -> Option<TbClass> {
     })
 }
 
-/// Sentinel for "the local system has at least one USB4-capable host
-/// adapter AND at least one non-host router has negotiated USB4."
-///
-/// USB4 is link-local, and the kernel can tie a router to a Type-C port
-/// through the host's `usb4_port<N>/connector`:
-/// [`Topology::usb4_active`](crate::topology::Topology::usb4_active) answers
-/// for one port that way. This is the system-wide signal it falls back on
-/// for kernels that publish no such link, and what the frozen Devices5
-/// property `transport.usb4` states.
+/// Whether a USB4 host and a USB4 device router both exist: the frozen, system-wide
+/// `transport.usb4`, and the fallback of
+/// [`Topology::usb4_active`](crate::topology::Topology::usb4_active) without `connector` links.
 pub fn system_has_usb4_link(routers: &[ThunderboltRouter]) -> bool {
     let host_supports = routers.iter().any(|r| r.is_host && r.supports_usb4());
     if !host_supports {

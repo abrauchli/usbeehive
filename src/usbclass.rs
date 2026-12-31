@@ -1,7 +1,4 @@
-//! USB base-class code → human-readable label.
-//!
-//! Mapping follows the USB-IF "Defined Class Codes" registry. Unknown codes
-//! return their hex representation (`"0xaa"`) so log output stays readable.
+//! USB base-class code to label (USB-IF Defined Class Codes); unknown codes give hex (`0xaa`).
 
 /// Return a label for the USB base class `code`. Unknown values fall back to
 /// a `"0x..."` hex string.

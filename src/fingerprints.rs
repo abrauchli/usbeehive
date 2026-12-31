@@ -24,8 +24,7 @@
 
 use std::path::PathBuf;
 
-/// The largest fingerprints file [`load`] reads (4 MiB). A bigger file is
-/// ignored.
+/// Largest fingerprints file [`load`] reads; a bigger one is ignored.
 pub const MAX_FINGERPRINT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The longest name a row may carry, in characters.
@@ -64,10 +63,7 @@ impl Fingerprints {
         &self.rows
     }
 
-    /// The name for a cable claiming `vid`, `pid` and `xid` (`None` when its
-    /// e-marker declares no XID). A row naming an XID matches only that
-    /// XID and wins over a row without one; otherwise the first match in
-    /// file order wins.
+    /// A row naming the XID wins over one without; otherwise the first match in file order.
     pub fn lookup(&self, vid: u16, pid: u16, xid: Option<u32>) -> Option<&str> {
         let mut candidates = self.rows.iter().filter(|r| r.vid == vid && r.pid == pid);
         let exact = xid.and_then(|x| {
@@ -81,9 +77,7 @@ impl Fingerprints {
     }
 }
 
-/// Parse a fingerprints file: a JSON list of `{vid, pid, xid?, name}`
-/// objects. Anything else (bad JSON, not a list) gives an empty table; a
-/// row that does not fit is skipped.
+/// A JSON list of `{vid, pid, xid?, name}`; anything else is empty, a bad row is skipped.
 #[cfg(any(feature = "cli", feature = "dbus"))]
 pub fn parse(text: &str) -> Fingerprints {
     use serde_json::Value;
@@ -93,8 +87,7 @@ pub fn parse(text: &str) -> Fingerprints {
             Value::Number(n) => n.as_u64()?,
             Value::String(s) => {
                 let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
-                // `from_str_radix` also accepts a leading `+`; the grammar is
-                // "0x" and hex digits only.
+                // `from_str_radix` also accepts a leading `+`; the grammar does not.
                 if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return None;
                 }
@@ -138,7 +131,6 @@ pub fn parse(text: &str) -> Fingerprints {
     }
 }
 
-/// The elements of the JSON list in `text`, or why there are none.
 #[cfg(any(feature = "cli", feature = "dbus"))]
 fn json_rows(text: &str) -> Result<Vec<serde_json::Value>, String> {
     match serde_json::from_str(text) {
@@ -148,23 +140,15 @@ fn json_rows(text: &str) -> Result<Vec<serde_json::Value>, String> {
     }
 }
 
-/// Read and parse the fingerprints file at `path`. `None` when it is not a
-/// regular file, is larger than [`MAX_FINGERPRINT_BYTES`] or cannot be
-/// read.
+/// `None` unless a readable regular file of at most [`MAX_FINGERPRINT_BYTES`].
 #[cfg(any(feature = "cli", feature = "dbus"))]
 pub fn load(path: &std::path::Path) -> Option<Fingerprints> {
     let text = crate::usbids::read_capped(path, MAX_FINGERPRINT_BYTES)?;
     Some(parse(&text))
 }
 
-/// Why the fingerprints file that [`fingerprints_path`] finds gives no
-/// names, as one line naming the file; `None` when nothing is wrong.
-///
-/// [`parse`] and [`load`] are silent about a bad file, so a program calls
-/// this to tell its user. It reports a file that cannot be read, is larger
-/// than [`MAX_FINGERPRINT_BYTES`] or is not a JSON list, and a path named by
-/// [`FINGERPRINTS_ENV`] that is not a regular file. A default path without a
-/// regular file is the normal case, and skipped rows are not a problem.
+/// Why the file gives no names ([`parse`] and [`load`] are silent), or `None`; a missing default
+/// file and skipped rows are not problems.
 #[cfg(any(feature = "cli", feature = "dbus"))]
 pub fn check(env: impl Fn(&str) -> Option<String>) -> Option<String> {
     let explicit = env(FINGERPRINTS_ENV).is_some_and(|p| !p.is_empty());
@@ -193,16 +177,8 @@ pub fn check(env: impl Fn(&str) -> Option<String>) -> Option<String> {
     ))
 }
 
-/// Where the fingerprints file is looked for, in this order:
-///
-/// 1. `$USBEEHIVE_CABLE_FINGERPRINTS` when set and non-empty.
-/// 2. `$XDG_DATA_HOME/usbeehive/cable-fingerprints.json` when
-///    `XDG_DATA_HOME` is an absolute path.
-/// 3. `$HOME/.local/share/usbeehive/cable-fingerprints.json` (the XDG
-///    default) when `HOME` is set.
-///
-/// The path need not exist; the caller checks. `env` is injected so the
-/// order is testable without touching the process environment.
+/// `$USBEEHIVE_CABLE_FINGERPRINTS`, else an absolute `$XDG_DATA_HOME`, else `$HOME/.local/share`;
+/// the file need not exist.
 pub fn fingerprints_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(p) = env(FINGERPRINTS_ENV).filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
@@ -307,7 +283,7 @@ mod tests {
         );
         assert_eq!(f.lookup(3, 4, None), Some("zero xid"));
 
-        // A sign or any non-hex character is no hex number (IN-04).
+        // A sign or any non-hex character is no hex number.
         let signed = parse(
             r#"[{"vid":"0x+ff","pid":1,"name":"plus"},
                 {"vid":"0x-1","pid":1,"name":"minus"},
@@ -331,7 +307,7 @@ mod tests {
     #[cfg(any(feature = "cli", feature = "dbus"))]
     #[test]
     fn names_with_control_or_bidi_characters_are_skipped() {
-        // JSON escapes decode to the characters themselves (WR-03).
+        // JSON escapes decode to the characters themselves.
         let f = parse(
             r#"[{"vid":1,"pid":1,"name":"Evil\u0000Cable"},
                 {"vid":1,"pid":2,"name":"Esc\u001b[31m"},

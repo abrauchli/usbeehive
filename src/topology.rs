@@ -1,28 +1,6 @@
-//! Pure topology index over one snapshot's raw device lists.
-//!
-//! [`Topology`] is built once per refresh from the flat lists a backend
-//! collected ([`UsbDevice`], [`TypeCPort`], [`PowerDeliveryPort`],
-//! [`ThunderboltRouter`]) and answers the relational questions the summary
-//! builders need: who is a device's parent hub, how many hubs sit above it,
-//! which root hub it hangs off. It does no I/O and owns no data: every
-//! accessor borrows from the slices handed to [`Topology::build`].
-//!
-//! Summaries are built in two passes: first the backend collects the raw
-//! structs and builds one `Topology`, then every summary is built from the
-//! raw struct plus a [`crate::summary::BuildContext`] that points at it. No
-//! summary constructor reads sysfs.
-//!
-//! # Facts, not culprits
-//!
-//! Some joins come from firmware rather than from the kernel's own device
-//! tree: the USB `port/peer` companion link (`port_peer_id`) and, later,
-//! ACPI `_PLD` connector locations. Firmware tables are routinely wrong, so
-//! such a join only ever attaches a fact to a device. It never, on its own,
-//! names the culprit of a verdict. Culprit rules use the kernel's
-//! `parent_bus_port` chain and the device's own descriptors (BOS) instead.
-//!
-//! Later phases append their accessors under a section header of their own
-//! instead of adding new types.
+//! Pure index over one snapshot's raw device lists, built once per refresh: no I/O, no owned data.
+//! Firmware joins (USB `port/peer`, ACPI `_PLD`) are often wrong: they only attach facts and never
+//! alone name a verdict's culprit; that takes `parent_bus_port` and BOS.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -33,22 +11,13 @@ use crate::thunderbolt::ThunderboltRouter;
 use crate::typec::TypeCPort;
 use crate::usb::UsbDevice;
 
-/// Hub depth of one USB device.
-///
-/// Both counts exclude the root hub. A device plugged straight into a root
-/// port has `raw == 0` and `external == 0`.
+/// Hub depth of one USB device; the root hub is not counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HubDepth {
     /// Number of hubs between this device and its root hub.
     pub raw: u32,
-    /// Hubs counted in `raw` that are not built into the host.
-    ///
-    /// Walking from the root down, a hub counts as host-internal only while
-    /// it and every hub above it are `removable == "fixed"` or have a
-    /// `port_connect_type` of `hardwired`. The first hub that is removable,
-    /// hotplug or of unknown mounting, and every hub below it, counts as
-    /// external. A hub built into a dock is fixed relative to the dock,
-    /// which is why the rule is a prefix and not a per-hub test.
+    /// Hubs not built into the host: from the root down, the first hub neither `fixed` nor
+    /// `hardwired` and all below it (a dock's built-in hub is fixed only to the dock).
     pub external: u32,
 }
 
@@ -68,9 +37,8 @@ fn is_root_hub_name(name: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The bus and port numbers of a `bus_port` name, so that names compare as
-/// numbers: `2-9` before `2-10`, bus 9 before bus 10. A number that does not
-/// fit sorts last.
+/// Compares bus and port numbers as numbers (`2-9` before `2-10`); one that does not fit sorts
+/// last.
 fn bus_port_key(bus_port: &str) -> Vec<u32> {
     bus_port
         .split(['-', '.'])
@@ -85,10 +53,8 @@ fn is_fixed_hub(hub: &UsbDevice) -> bool {
 }
 
 impl<'a> Topology<'a> {
-    /// Index one snapshot. `usb` is the flat device list (every device once,
-    /// root hubs included), not the `children` tree.
-    ///
-    /// When two devices share a `bus_port`, the first one wins.
+    /// Index one snapshot; `usb` is the flat list, root hubs included, and the first of a duplicate
+    /// `bus_port` wins.
     pub fn build(
         usb: &'a [UsbDevice],
         ports: &'a [TypeCPort],
@@ -107,8 +73,6 @@ impl<'a> Topology<'a> {
         }
     }
 
-    // USB tree
-
     /// The USB device with this `bus_port`, if enumerated.
     pub fn usb(&self, bus_port: &str) -> Option<&'a UsbDevice> {
         self.usb_by_id.get(bus_port).copied()
@@ -119,19 +83,8 @@ impl<'a> Topology<'a> {
         self.usb_by_id.values().copied()
     }
 
-    /// The non-root hubs above `bus_port`, ordered from the root side down
-    /// (the hub on the root port first, the device's own parent last).
-    ///
-    /// Empty for a device on a root port. A parent named `usb<N>` ends the
-    /// chain whether or not that root hub is enumerated. `None` for a root
-    /// hub, for a device not in the index, and when any other parent is
-    /// missing from the index (an orphan), because the depth is then
-    /// unknown.
-    ///
-    /// The walk follows `parent_bus_port`: every step either drops the part
-    /// after the last `.` or reaches a `usb<bus>` name, which has no parent,
-    /// so a crafted name cannot make it loop. (A step can lengthen the name:
-    /// `1-1` becomes `usb1`.)
+    /// Non-root hubs above `bus_port`, root side first; `None` for a root hub, unknown device or
+    /// orphan (depth unknown).
     pub fn hub_chain(&self, bus_port: &str) -> Option<Vec<&'a UsbDevice>> {
         let dev = self.usb(bus_port)?;
         if dev.is_root_hub || is_root_hub_name(&dev.bus_port) {
@@ -179,9 +132,7 @@ impl<'a> Topology<'a> {
         })
     }
 
-    /// Summary id (`usb:<bus_port>`) of the non-root hub `bus_port` hangs
-    /// off. `None` under a root hub, for a root hub, and when the parent is
-    /// not enumerated.
+    /// Summary id of the non-root hub `bus_port` hangs off, if enumerated.
     pub fn parent_id(&self, bus_port: &str) -> Option<String> {
         let dev = self.usb(bus_port)?;
         let parent = dev.parent_bus_port()?;
@@ -195,22 +146,8 @@ impl<'a> Topology<'a> {
         Some(format!("usb:{}", hub.bus_port))
     }
 
-    // Type-C, PD and USB joins
-
-    /// The USB-PD port that belongs to `port`.
-    ///
-    /// Pairing precedence:
-    ///   1. The partner's `usb_power_delivery` symlink — the kernel's
-    ///      canonical linkage; real `pdN` nodes carry no `parent_port*`
-    ///      attribute, so this is the only signal on live hardware.
-    ///   2. `parent_port_number` — the fixture convention; -1 ("not
-    ///      linked") never matches a real port number.
-    ///
-    /// There is no fallback for a node that neither rule pairs, not even
-    /// with one port and one node: UCSI kernels also register a node for the
-    /// port's own capabilities, and the kernel always links a partner's
-    /// node. Pairing an unlinked one would show what this machine offers as
-    /// a charger.
+    /// The PD port of `port`: the partner's `usb_power_delivery` symlink, else `parent_port_number`
+    /// (fixtures). No other fallback: an unlinked node may hold this machine's own offer.
     pub fn pd_for_typec(&self, port: &TypeCPort) -> Option<&'a PowerDeliveryPort> {
         let pd = self.pd;
         pd.iter()
@@ -225,15 +162,8 @@ impl<'a> Topology<'a> {
             })
     }
 
-    /// The USB device enumerated through `port`'s partner: the one that
-    /// carries the port's data link.
-    ///
-    /// Resolved via the partner's USB child directories (e.g. `2-2`) — the
-    /// kernel's canonical port↔USB-device linkage, same shape as the
-    /// `usb_power_delivery` symlink pairing. A USB 3 hub or dock has two of
-    /// them, its USB 2 half and its SuperSpeed half, so the fastest
-    /// enumerated one counts; at equal speed the lower bus and port does.
-    /// Chargers enumerate no USB device and give `None`.
+    /// The USB device behind `port`'s partner, the fastest of a dock's two halves (then lowest bus
+    /// and port); `None` for chargers.
     pub fn usb_for_typec(&self, port: &TypeCPort) -> Option<&'a UsbDevice> {
         let partner = port.partner.as_ref()?;
         partner
@@ -245,11 +175,8 @@ impl<'a> Topology<'a> {
             .max_by_key(|d| (d.speed, Reverse(bus_port_key(&d.bus_port))))
     }
 
-    /// The Type-C port whose partner enumerated as the USB device
-    /// `bus_port`: the reverse of [`Self::usb_for_typec`]. `None` for a
-    /// device that is not directly behind a Type-C partner (most devices,
-    /// and everything behind a hub on the partner), and for the slower half
-    /// of a dock whose SuperSpeed half is up.
+    /// Reverse of [`Self::usb_for_typec`]; `None` for anything not directly behind a partner,
+    /// including a dock's slower half.
     pub fn typec_port_for_usb(&self, bus_port: &str) -> Option<&'a TypeCPort> {
         if bus_port.is_empty() {
             return None;
@@ -266,17 +193,8 @@ impl<'a> Topology<'a> {
         crate::thunderbolt::system_has_usb4_link(self.tb)
     }
 
-    // Companion root hub
-
-    /// The root hub of the companion bus of `bus_port`'s port: an xHCI
-    /// controller exposes its USB 2 and SuperSpeed halves as two root hubs,
-    /// and a device's port `peer` (`port_peer_id`, e.g. `"usb2-port1"` or
-    /// `"2-1-port3"`) names the port on the other half. `None` when the
-    /// device has no peer, the peer name has no `-port<N>` suffix, or that
-    /// bus's root hub is not enumerated.
-    ///
-    /// The peer is a firmware join: it only widens the host's known
-    /// ceiling (Pitfall 5) and never names a culprit on its own.
+    /// Root hub of the companion (USB 2 / SuperSpeed) bus of this device's port `peer`. A firmware
+    /// join: it only widens the known ceiling, never names a culprit.
     pub fn companion_root_hub(&self, bus_port: &str) -> Option<&'a UsbDevice> {
         let dev = self.usb(bus_port)?;
         let (owner, n) = dev.port_peer_id.rsplit_once("-port")?;
@@ -286,16 +204,8 @@ impl<'a> Topology<'a> {
         self.root_hub(owner)
     }
 
-    // Thunderbolt route tree
-
-    /// Route of the router one hop closer to the host than `route`
-    /// (`"0-301"` -> `"0-1"`, `"0-1"` -> `"0-0"`), or `None` for a host
-    /// router (`"<domain>-0"`) and for a name that is not
-    /// `<domain>-<hex route>`.
-    ///
-    /// \[ASSUMED: kernel route encoding\] The route is a hex number with one
-    /// byte per hop, the hop nearest the host in the lowest byte, so the
-    /// parent drops the highest non-zero byte.
+    /// The route one hop closer to the host (`"0-301"` to `"0-1"`), `None` for a host router or bad
+    /// name. Assumed encoding: one hex byte per hop, nearest the host lowest.
     pub fn tb_parent_route(route: &str) -> Option<String> {
         let (domain, hops) = parse_tb_route(route)?;
         let depth = route_depth(hops);
@@ -306,26 +216,14 @@ impl<'a> Topology<'a> {
         Some(format!("{domain}-{parent:x}"))
     }
 
-    /// Hops between the host router and `route`: `0` for the host
-    /// (`"0-0"`), `1` for a router on a host port (`"0-1"`), `2` for one
-    /// behind it (`"0-301"`). `None` for an unparseable name. Same encoding
-    /// as [`Self::tb_parent_route`].
+    /// Hops from the host router: `0` for `"0-0"`, `2` for `"0-301"`; `None` for a bad name.
     pub fn tb_depth(route: &str) -> Option<u32> {
         parse_tb_route(route).map(|(_, hops)| route_depth(hops))
     }
 
-    // Thunderbolt joins
-
-    /// The router (or XDomain peer) on the far end of Type-C `port`: the
-    /// non-host entry at depth 1 behind the host adapter whose
-    /// `usb4_port<N>/connector` names `port` (D-07). `None` when no host
-    /// router links a `usb4_port` to the port, or nothing is attached there.
-    ///
-    /// Two independent joins (Pitfall 4): the host router's `usb4_portN`
-    /// gives the adapter N, and the depth-1 router whose route low byte is N
-    /// sits behind it. \[ASSUMED: a route byte is the downstream adapter
-    /// number of that hop, and `connector` names the Type-C port; hardware
-    /// UAT pending.\]
+    /// The router or XDomain peer behind Type-C `port`: the depth-1 route whose low byte is the
+    /// host adapter whose `usb4_port<N>/connector` names the port. Route-byte meaning is assumed,
+    /// unconfirmed on hardware.
     pub fn router_for_typec(&self, port: &TypeCPort) -> Option<&'a ThunderboltRouter> {
         if port.port_name.is_empty() {
             return None;
@@ -346,19 +244,9 @@ impl<'a> Topology<'a> {
         })
     }
 
-    /// Whether the link of `port` runs USB4. `None` when nothing is attached
-    /// there and when it cannot be told.
-    ///
-    /// A USB4 link needs a USB4 router on both ends: a generation 3 host
-    /// cannot drive one, and a generation 3 dock on a USB4 host links as
-    /// Thunderbolt 3. Without such a pair on the system the answer is a
-    /// certain `false`. With one, the kernel's `usb4_port<N>/connector` links
-    /// say which port carries it ([`Self::router_for_typec`]). When the kernel
-    /// links some ports but not the one with the USB4 router, a port without
-    /// a link of its own may carry it and is unknown; a linked port stays a
-    /// certain `false`. A kernel that publishes no such link leaves only a
-    /// count: the one port with a partner carries it, and with several it is
-    /// unknown.
+    /// Whether `port`'s link runs USB4; `None` when nothing is attached or it cannot be told. Needs
+    /// a USB4 router on both ends; `connector` links say which port has it, or, without any, only a
+    /// single partnered port can.
     pub fn usb4_active(&self, port: &TypeCPort) -> Option<bool> {
         port.partner.as_ref()?;
         if !self.system_has_usb4_link() {
@@ -396,10 +284,7 @@ impl<'a> Topology<'a> {
         (attached == 1).then_some(true)
     }
 
-    /// The Type-C port a depth-1 router (`"0-1"`) is attached through: the
-    /// reverse of [`Self::router_for_typec`]. `None` for any other depth, a
-    /// name that is not a route, and when the host router of its domain has
-    /// no `usb4_port` with a `connector` for its adapter.
+    /// Reverse of [`Self::router_for_typec`], for depth-1 routers only.
     pub fn typec_port_for_router(&self, route: &str) -> Option<&'a TypeCPort> {
         let (domain, hops) = parse_tb_route(route)?;
         if route_depth(hops) != 1 {
@@ -420,13 +305,6 @@ impl<'a> Topology<'a> {
     pub fn tb_routers_in(&self, domain: u32) -> impl Iterator<Item = &'a ThunderboltRouter> + '_ {
         self.tb.iter().filter(move |r| r.domain == domain)
     }
-
-    // DRM joins
-    //
-    // The DRM connector join (a DisplayPort connector to the Type-C port
-    // carrying it) is the free function `typec_port_for_display` in the
-    // "Display joins" section below: display summaries are built outside
-    // `build_summaries` (D-09), so the join takes the connector list itself.
 }
 
 /// Split a Thunderbolt router name `<domain>-<hex route>` into its domain
@@ -450,30 +328,9 @@ fn route_depth(hops: u64) -> u32 {
     (64 - hops.leading_zeros()).div_ceil(8)
 }
 
-// ---------------------------------------------------------------------
-// Display joins (Phase 7, DISP-02)
-// ---------------------------------------------------------------------
-
-/// The Type-C port an external monitor hangs off, when that is known
-/// (D-10, D-10a).
-///
-/// 1. The kernel's `typec_connector` link in the connector directory
-///    ([`crate::display::DrmConnector::typec_link`]) names the port; `None` when no port of
-///    that name exists.
-/// 2. Without a link on `connector`, a link on any other connector in `all`
-///    means the firmware pairs connectors and this one is not paired:
-///    `None`.
-/// 3. Otherwise a heuristic joins only the unambiguous case: `connector` is
-///    the only `DP` connector in `all`, and exactly one port's partner has
-///    an entered DisplayPort altmode (SVID 0xFF01, active, configuration
-///    present and not `USB`, `hpd` not low when the kernel exposes it).
-///
-/// The heuristic can still mis-join a native DisplayPort monitor to a
-/// USB-C DisplayPort partner whose monitor is off when the kernel exposes
-/// no `hpd`. A heuristic join therefore only adds `topology.via` and the
-/// lane count to the display; the `display` verdict's `adapter_limit` needs
-/// a kernel link ([`typec_join_for_display`] says which join it was), and no
-/// verdict names the port as a culprit.
+/// The Type-C port of an external monitor: by the kernel's `typec_connector` link, else (when no
+/// connector has one) the only `DP` connector with the only entered DisplayPort partner. That
+/// heuristic can mis-join, so it never names the port as culprit.
 pub fn typec_port_for_display<'a>(
     connector: &crate::display::DrmConnector,
     all: &[crate::display::DrmConnector],
@@ -513,8 +370,7 @@ pub fn typec_join_for_display<'a>(
     }
 }
 
-/// An entered, configured DisplayPort altmode whose hot-plug detect is not
-/// low (07-RESEARCH Pitfall 5).
+/// An entered, configured DisplayPort altmode whose hot-plug detect is not low.
 fn dp_entered_with_sink(a: &crate::typec::TypeCAltMode) -> bool {
     a.svid == 0xFF01
         && a.active
@@ -677,8 +533,7 @@ mod tests {
 
     #[test]
     fn hub_chain_terminates_on_names_that_grow() {
-        // IN-05: `usb1-2` has the parent `usbusb1`, longer than itself and
-        // not a root-hub name; it has no parent, so the walk still ends.
+        // `usb1-2` has the parent `usbusb1`, which has no parent, so the walk still ends.
         let usb = [
             hub("usb1-2", "", ""),
             hub("usbusb1", "", ""),

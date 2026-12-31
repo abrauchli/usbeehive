@@ -1,15 +1,10 @@
-//! The Devices6 `sources` section (DBUS-V6-DESIGN-SPEC sections 2.2 and
-//! 4.21): where each labeled fact of the entry came from, as `section.key`
-//! to a table 4.21 token.
-//!
-//! Built from [`crate::sources::sources_for`], the same map the CLI JSON
-//! `sources` object and the CLI text tags use, so the three cannot drift.
-//! An entry without a labeled fact carries no `sources` section.
+//! The `sources` section (table 4.21), from the same `sources_for` map as the CLI so they cannot
+//! drift.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
 
-/// Build the `sources` section of `s`; `None` when no fact is labeled.
+/// Build the `sources` section of `s`;
 pub(super) fn sources(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,

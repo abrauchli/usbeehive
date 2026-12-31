@@ -4,61 +4,28 @@ use crate::battery::BatteryState;
 use crate::topology::Topology;
 use crate::usbids::NameDb;
 
-/// Context for [`super::DeviceSummary::from_usb_device_in`] and
-/// [`super::DeviceSummary::from_typec_port_in`].
-///
-/// Built once per refresh, after every raw device list has been collected,
-/// so a builder can look at other devices (its parent hub, its Type-C port)
-/// without reading sysfs itself.
-///
-/// Every field has an empty default: [`BuildContext::default()`] builds a
-/// summary from the device alone, which is what the context-free
-/// constructors ([`super::DeviceSummary::from_usb_device`],
-/// [`super::DeviceSummary::from_typec_port`]) do. Later phases add fields
-/// the same way (power supplies, vendor tables, displays), each
-/// `Default`-able, so the empty context stays a one-liner. The struct
-/// is `#[non_exhaustive]` for that reason: outside this crate, start from
-/// [`BuildContext::default()`] or [`BuildContext::with_topology`] and set
-/// fields on it.
+/// Shared, read-only input of the summary builders, built once per refresh after all raw lists are
+/// collected. `#[non_exhaustive]`: outside this crate, start from [`BuildContext::default()`] or
+/// [`BuildContext::with_topology`].
 #[derive(Debug, Default, Clone, Copy)]
 #[non_exhaustive]
 pub struct BuildContext<'a> {
-    /// Index over the whole snapshot. `None` builds without any
-    /// cross-device facts (no hub depth, for one).
+    /// `None` builds without any cross-device facts (no hub depth, for one).
     pub topology: Option<&'a Topology<'a>>,
-    /// USB Ethernet interfaces of the snapshot
-    /// (`Sysfs::usb_net_adapters`). Empty builds no `network` section.
+    /// USB Ethernet interfaces of the snapshot; empty builds no `network` section.
     pub net_adapters: &'a [crate::net::NetAdapter],
-    /// The system battery state (several batteries aggregated), read from
-    /// `class/power_supply`. `None` without a system battery; Type-C port
-    /// summaries copy it into [`super::DeviceSummary::battery`].
+    /// Aggregated system battery; `None` without one.
     pub battery: Option<&'a BatteryState>,
-    /// `true` while the daemon or `--watch` on-battery hold has not yet
-    /// elapsed, so the `on_battery_with_charger` charging verdict is held
-    /// back. `false`, the default, answers at once, as one-shot `usbeehive`
-    /// does (D-11).
+    /// `true` while the on-battery hold has not elapsed, holding back the `on_battery_with_charger`
+    /// verdict; `false` answers at once.
     pub on_battery_pending: bool,
-    /// (Type-C port number, UCSI voltage in mV) pairs whose UCSI voltage was
-    /// distrusted on the previous refresh: a charging battery proved it
-    /// wrong, or it was an unconfirmed vSafe5V reading (5 V while the
-    /// charger offers 9 V or more to a battery-powered sink). While the
-    /// port reads the same voltage, it stays distrusted for active-PDO
-    /// inference even after the battery's charge power drops below that
-    /// PDO's power, so the contract does not flip back and forth. Empty,
-    /// the default, judges each refresh on its own.
+    /// (port number, mV) UCSI readings distrusted on the previous refresh; they stay distrusted at
+    /// the same voltage, so the contract does not flip.
     pub ucsi_distrusted: &'a [(i32, u32)],
-    /// Names of the online external supplies other than `Mains`
-    /// ([`crate::battery::PowerSupplies::online_feeds`]). A battery proves
-    /// a port's UCSI reading wrong only while no supply besides that
-    /// port's own UCSI supply is in this list. Empty, the default, knows of
-    /// no other feed.
+    /// Online supplies other than `Mains`; a battery proves a port's UCSI reading wrong only while
+    /// none besides that port's own is listed.
     pub online_feeds: &'a [String],
-    /// Whether a `Mains` supply (the ACPI AC adapter) reads online
-    /// ([`crate::battery::PowerSupplies::mains_online`]): `Some(false)` when
-    /// Mains supplies are published and none is online, `None`, the
-    /// default, when none is published. A Type-C port whose own UCSI supply
-    /// is online while this reads `Some(false)` feeds a charger the firmware
-    /// does not count as AC power.
+    /// `Some(false)`: `Mains` supplies are published and none is online; `None`: none is published.
     pub mains_online: Option<bool>,
     /// Name databases (system `usb.ids`). `None` names vendors from the
     /// built-in table only.
@@ -103,22 +70,20 @@ impl<'a> BuildContext<'a> {
         self
     }
 
-    /// This context with `distrusted` as the UCSI readings proven wrong on
-    /// the previous refresh ([`Self::ucsi_distrusted`]).
+    /// This context with the UCSI readings distrusted on the previous refresh
+    /// ([`Self::ucsi_distrusted`]).
     pub fn with_ucsi_distrusted(mut self, distrusted: &'a [(i32, u32)]) -> Self {
         self.ucsi_distrusted = distrusted;
         self
     }
 
-    /// This context with `feeds` as the online supplies other than `Mains`
-    /// ([`Self::online_feeds`]).
+    /// This context with the online supplies other than `Mains` ([`Self::online_feeds`]).
     pub fn with_online_feeds(mut self, feeds: &'a [String]) -> Self {
         self.online_feeds = feeds;
         self
     }
 
-    /// This context with `mains` as the `Mains` supply state
-    /// ([`Self::mains_online`]).
+    /// This context with the `Mains` supply state ([`Self::mains_online`]).
     pub fn with_mains_online(mut self, mains: Option<bool>) -> Self {
         self.mains_online = mains;
         self

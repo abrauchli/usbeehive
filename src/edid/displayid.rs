@@ -60,13 +60,11 @@ pub(crate) struct DisplayIdResult {
     pub(crate) preferred_all: Vec<EdidMode>,
 }
 
-/// Record index as the mode source carries it.
 fn idx(i: usize) -> u32 {
     u32::try_from(i).unwrap_or(u32::MAX)
 }
 
-/// Walk one DisplayID block whose 0x70 tag byte is at `base` (upstream
-/// `EDIDDisplayIDParser.parse`).
+/// Walk one DisplayID block whose 0x70 tag is at `base`.
 pub(crate) fn parse(bytes: &[u8], base: usize, block: u32) -> DisplayIdResult {
     let mut out = DisplayIdResult::default();
     let Some(&declared) = bytes.get(base.saturating_add(2)) else {
@@ -100,7 +98,6 @@ pub(crate) fn parse(bytes: &[u8], base: usize, block: u32) -> DisplayIdResult {
     out
 }
 
-/// Decode one data block's payload by tag (upstream `decodeDataBlock`).
 /// `payload_start` is the payload's offset in `bytes`, for the 0x81 CTA run.
 fn data_block(
     bytes: &[u8],
@@ -134,9 +131,7 @@ fn data_block(
                 out.modes.push(mode);
             }
         }
-        // Type II, 11-byte records.
         0x04 => push_records(p, 11, out, |r, i| timing::type_ii(r, block, i)),
-        // Type III, 3-byte records.
         0x05 => push_records(p, 3, out, |r, i| timing::type_iii(r, block, i)),
         // Type IV: one id byte each; code type from revision bits 7-6.
         0x06 => {
@@ -196,7 +191,6 @@ fn data_block(
                 }
             }
         }
-        // Type V, 7-byte records.
         0x11 => push_records(p, 7, out, |r, i| timing::type_v(r, block, i)),
         // Tiled display topology, 22-byte record (x3 to x24).
         0x12 | 0x28 => {
@@ -227,7 +221,6 @@ fn data_block(
                 index += 1;
             }
         }
-        // Type IX, 6-byte records.
         0x24 => push_records(p, 6, out, |r, i| timing::type_ix(r, block, i)),
         // Type X, 6 to 8 bytes (6 + revision bits 6-4).
         0x2A => {
@@ -238,8 +231,7 @@ fn data_block(
                 });
             }
         }
-        // CTA-861 DisplayID Data Block: a bare run of CTA data blocks
-        // (`parse_displayid_cta_data_block`).
+        // CTA-861 data blocks without the CTA header.
         0x81 => {
             let mut run = cta::CtaResult::default();
             cta::data_blocks(
@@ -250,14 +242,12 @@ fn data_block(
             );
             out.modes.extend(run.modes);
         }
-        // Every other tag (range limits included, see the module doc) is
-        // skipped by its payload length alone.
+        // Range limits and other tags are skipped by length.
         _ => {}
     }
 }
 
-/// Decode back-to-back fixed-size records; a trailing partial record is
-/// ignored.
+/// A trailing partial record is ignored.
 fn push_records(
     p: &[u8],
     size: usize,

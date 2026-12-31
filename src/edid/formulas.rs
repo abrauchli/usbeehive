@@ -19,9 +19,7 @@
 //! silently saturate where Swift traps. A formula with no finite answer
 //! returns `None`, never a substitute.
 
-/// Totals for one computed mode (upstream `EDIDTimingFormulas.Timing`).
-/// `v_total` is the frame total: for interlaced modes twice the field total
-/// plus one (the half line each field carries).
+/// `v_total` is the frame total: interlaced, twice the field total plus one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Timing {
     pub(crate) h_total: i64,
@@ -29,20 +27,16 @@ pub(crate) struct Timing {
     pub(crate) pixel_clock_khz: i64,
 }
 
-/// Which CVT blanking variant to compute (edid-decode's `rb` argument plus
-/// its modifiers; upstream `CVTBlanking`).
+/// CVT blanking variant (edid-decode's `rb` plus modifiers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CvtBlanking {
     /// Standard blanking (`RB_NONE`).
     Standard,
     /// Reduced blanking v1 (`RB_CVT_V1`).
     ReducedV1,
-    /// Reduced blanking v2 (`RB_CVT_V2`); `video_optimised` is edid-decode's
-    /// `alt`: the 1000/1001 rate.
+    /// `video_optimised` is edid-decode's `alt`: the 1000/1001 rate.
     ReducedV2 { video_optimised: bool },
-    /// Reduced blanking v3 (`RB_CVT_V3`). `h_blank` is `rb_h_blank` (0 =
-    /// not given); `v_blank_min` is `rb_v_blank` in microseconds;
-    /// `early_vsync` is `early_vsync_rqd`; `alternate` picks a 160 pixel
+    /// `h_blank` 0 = not given; `v_blank_min` in microseconds; `alternate` picks a 160 px
     /// horizontal blank.
     ReducedV3 {
         h_blank: i64,
@@ -52,9 +46,7 @@ pub(crate) enum CvtBlanking {
     },
 }
 
-/// The secondary GTF curve from a 0xFD descriptor (byte 10 = 0x02).
-/// `c` and `j` are already halved from their bytes (upstream
-/// `GTFSecondaryCurve`).
+/// Secondary GTF curve (0xFD byte 10 = 0x02); `c` and `j` are already halved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GtfSecondaryCurve {
     pub(crate) c: f64,
@@ -70,27 +62,19 @@ const GTF_V_SYNC_RQD: f64 = 3.0;
 const GTF_H_SYNC_PERC: f64 = 8.0;
 const GTF_MIN_V_SYNC_BP: f64 = 550.0;
 
-/// `Int(d)` without the trap (upstream `exactInt`): `None` when `d` is not
-/// finite or its magnitude is 2^53 or more (the last integer an `f64` holds
-/// exactly, which also keeps the few additions [`timing`] makes inside
-/// `i64`). Truncates toward zero, as Swift's `Int(_:)` does.
+/// `None` when not finite or at least 2^53 in magnitude (keeps [`timing`]'s sums inside `i64`);
+/// truncates toward zero.
 pub(crate) fn exact_int(d: f64) -> Option<i64> {
     (d.is_finite() && d.abs() < 9_007_199_254_740_992.0).then_some(d as i64)
 }
 
-/// Refresh inputs every formula accepts. Not in upstream: a non-finite or
-/// non-positive rate has no timing, and refusing it up front keeps garbage
-/// (an infinite rate gives a negative clock) out of the result.
+/// Not in upstream: an infinite rate would give a negative clock.
 fn valid_refresh(refresh_hz: f64) -> bool {
     refresh_hz.is_finite() && refresh_hz > 0.0
 }
 
-/// GTF timing for the given active size and frame rate (upstream `gtf`).
-///
-/// With `secondary`, the default curve is computed first; if its horizontal
-/// frequency is at or above the curve's start frequency the mode is
-/// recomputed with the secondary parameters (VESA GTF 1.1 section 4.3, and
-/// edid-decode's `--gtf ...,secondary`).
+/// With `secondary`, recompute with its parameters when the default curve's line rate reaches its
+/// start frequency (VESA GTF 1.1 section 4.3).
 pub(crate) fn gtf(
     width: u32,
     height: u32,
@@ -116,8 +100,7 @@ pub(crate) fn gtf(
     )
 }
 
-/// edid-decode `calc_gtf_mode` for `ip_parm == gtf_ip_vert_freq`,
-/// `margins_rqd == false` (upstream `calcGTFMode`).
+/// edid-decode `calc_gtf_mode` (vertical-frequency input, no margins).
 #[allow(clippy::too_many_arguments)]
 fn calc_gtf_mode(
     h_pixels: u32,
@@ -129,7 +112,6 @@ fn calc_gtf_mode(
     k: f64,
     j: f64,
 ) -> Option<Timing> {
-    // C' and M' are part of the Blanking Duty Cycle computation.
     let c_prime = ((c - j) * k / 256.0) + j;
     let m_prime = k / 256.0 * m;
 
@@ -144,7 +126,6 @@ fn calc_gtf_mode(
     let interlace = if int_rqd { 0.5 } else { 0.0 };
     let total_active_pixels = h_pixels_rnd + hor_margin * 2.0;
 
-    // Vertical field rate.
     let v_field_rate_rqd = if int_rqd {
         ip_freq_rqd * 2.0
     } else {
@@ -209,8 +190,7 @@ enum Rb {
     CvtV3,
 }
 
-/// CVT timing for the given active size, frame rate and blanking variant
-/// (upstream `cvt`).
+/// CVT timing for the given active size, frame rate and blanking variant (upstream `cvt`).
 pub(crate) fn cvt(
     width: u32,
     height: u32,
@@ -245,9 +225,8 @@ pub(crate) fn cvt(
     )
 }
 
-/// edid-decode `calc_cvt_mode` with `margins_rqd == false` (upstream
-/// `calcCVTMode`). For RBv2 `alt` means video-optimised (59.94 instead of
-/// 60 Hz); for RBv3 it means a 160 pixel horizontal blank instead of 80.
+/// edid-decode `calc_cvt_mode` without margins; `alt` is video-optimised (RBv2) or a 160 px hblank
+/// (RBv3).
 #[allow(clippy::too_many_arguments)]
 fn calc_cvt_mode(
     h_pixels: u32,
@@ -315,8 +294,8 @@ fn calc_cvt_mode(
         h_blank = ((rb_h_blank & !7) as f64).clamp(80.0, 200.0);
     }
 
-    // VSync width from the aspect ratio (integer division, as in C). 5:4
-    // (lines a multiple of 4) and 15:9 are two branches upstream, both 7.
+    // VSync width from the aspect ratio (integer division, as in C); upstream's 5:4 and 15:9 are
+    // both 7.
     let mut v_sync = if vact * 4 / 3 == hact {
         4.0
     } else if vact * 16 / 9 == hact {
@@ -421,11 +400,7 @@ fn calc_cvt_mode(
     ))
 }
 
-/// Folds edid-decode's per-field porches into totals (upstream `timing`):
-/// `h_total = hact + hfp + hsync + hbp + 2 * hborder`; progressive
-/// `v_total = vact + vblank`; interlaced `v_total = 2 * (vact_field +
-/// vblank) + 1`. Every input is bounded by [`exact_int`] (or is a `u32`),
-/// so the sums stay inside `i64`.
+/// Inputs are bounded by [`exact_int`] or are `u32`, so the sums stay inside `i64`.
 #[allow(clippy::too_many_arguments)]
 fn timing(
     hact: i64,
@@ -457,8 +432,8 @@ fn timing(
 
 #[cfg(test)]
 mod tests {
-    //! Vectors from upstream `EDIDTimingFormulasTests.swift` (MIT); each was
-    //! produced by edid-decode at f341ed8e (the command is in the comment).
+    //! Vectors from upstream `EDIDTimingFormulasTests.swift` (MIT), produced by edid-decode at
+    //! f341ed8e.
     use super::*;
 
     fn check(t: Option<Timing>, pixel_clock_khz: i64, h_total: i64, v_total: i64) {
@@ -715,8 +690,7 @@ mod tests {
                 }
             }
         }
-        // A secondary curve with K = 0 and J = 100% has an infinite blank
-        // (upstream `edidInfoDegenerateSecondaryGTFCurveDoesNotTrap`).
+        // K = 0 with J = 100% gives an infinite blank.
         let degenerate = GtfSecondaryCurve {
             c: 40.0,
             m: 600.0,

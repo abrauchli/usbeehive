@@ -1,19 +1,11 @@
-//! The Devices6 `trust` section (DBUS-V6-DESIGN-SPEC section 5, trust
-//! rows): `trust.state` and the graded `trust.flags` of the cable on a
-//! Type-C port, both from the one grader in [`crate::trust`] (D-15).
-//!
-//! The section exists whenever a cable is attached. With no identity VDOs
-//! read the state is `not_read` and `flags` is absent: no flag is possible
-//! then (LINK-04), so "not read" is never shown as "clean". With VDOs read
-//! and nothing to flag, `flags` is an empty list. Every token comes from the
-//! explicit matches in [`crate::trust`] (`wire_token`, tables 4.29-4.32),
-//! which the CLI JSON uses too.
+//! The `trust` section, graded by [`crate::trust`].
+//! With no VDOs read the state is `not_read` and `flags` absent, so "not read" never looks clean.
 
 use super::{dict_list, put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
 use crate::trust::{TrustReport, TrustState};
 
-/// Build the `trust` section of `s`: Type-C port entries with a cable.
+/// Build the `trust` section of `s`:
 pub(super) fn trust(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,

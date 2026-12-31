@@ -1,8 +1,4 @@
-//! USB Implementers Forum vendor ID lookup.
-//!
-//! A small static table covering vendors most commonly seen in a typical
-//! Linux USB tree. Unknown VIDs return a hex fallback string ([`is_hex_fallback`]
-//! identifies these so callers can suppress vendor labelling for them).
+//! Static table of common USB vendor IDs; unknown ones give a hex fallback ([`is_hex_fallback`]).
 
 /// Look up a USB Vendor ID. Returns the canonical vendor name, or a
 /// `"0x...."` hex string if the VID isn't in the bundled table.
@@ -72,8 +68,7 @@ pub fn lookup(vid: u16) -> String {
     .to_string()
 }
 
-/// `true` when [`lookup`]'s output is the synthetic hex fallback rather than
-/// a real vendor name.
+/// `true` when [`lookup`]'s output is the synthetic hex fallback rather than a real vendor name.
 pub fn is_hex_fallback(name: &str) -> bool {
     let b = name.as_bytes();
     b.len() >= 2 && b[0] == b'0' && (b[1] == b'x' || b[1] == b'X')

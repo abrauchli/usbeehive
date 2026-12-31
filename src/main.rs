@@ -141,7 +141,7 @@ fn run() -> io::Result<()> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
     if cli.report {
-        // Prints only: no browser, no network (D-05).
+        // Prints only: no browser, no network.
         let report = usbeehive::report::cable_report(mgr.devices());
         out.write_all(report.markdown.as_bytes())?;
         writeln!(out)?;

@@ -1,19 +1,11 @@
-//! The Devices6 `display` section (DBUS-V6-DESIGN-SPEC section 5, display
-//! rows): an external monitor's connector, EDID facts, top mode and live
-//! mode (DISP-01..03).
-//!
-//! Keys: `connector` (`s`), `connector_type` (`s`, table 4.36), `pnp_id`
-//! (`s`), `edid_version` (`s`), `max_width_px`, `max_height_px` (`u`) and
-//! `max_refresh_hz` (`d`) from the EDID top mode, `live_width_px`,
-//! `live_height_px` (`u`) and `live_refresh_hz` (`d`) only when the live
-//! mode was read, and `live_mode_status` (`s`, table 4.35). An absent fact
-//! publishes no key. The monitor name travels in `identity.product`.
+//! The `display` section: an external monitor's connector, EDID facts, top and live mode; the name
+//! travels in `identity.product`.
 
 use super::{put, SectionMap};
 use crate::display::{connector_type_token, LiveMode};
 use crate::summary::{BuildContext, DeviceSummary};
 
-/// Build the `display` section of `s`: display entries only.
+/// Build the `display` section of `s`:
 pub(super) fn display(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,

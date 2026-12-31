@@ -1,22 +1,8 @@
-//! Charging-bottleneck diagnostic.
-//!
-//! Looks at a [`PowerDeliveryPort`] (charger advertisement + active contract)
-//! plus the optional cable view, and produces a [`ChargingDiagnostic`] that
-//! identifies the limiting factor.
-//!
-//! Two entry points: [`ChargingDiagnostic::evaluate`] is the frozen
-//! classifier whose text Devices5 publishes (`charging_diag`), and
-//! [`ChargingDiagnostic::evaluate_with_battery`] is its battery-aware sibling
-//! for the CLI and Devices6 (`charging`). Both share one classification;
-//! the sibling words it without the battery-charge-limit hedge and then runs
-//! an ordered rule list over it (`CHARGING_RULES`), where the first rule
-//! that answers wins. A battery that discharges while the port's UCSI supply
-//! is online and every `Mains` supply reads offline
-//! ([`ChargingInputs::mains_offline`]) gets the on-battery warning ahead of
-//! the limit and paused texts, which explain a discharge only while on AC.
-//!
-//! UCSI figures are the negotiated contract and the sink's request, never a
-//! metered flow: the text says "offers", "negotiated" and "requests".
+//! Charging-bottleneck diagnostic: [`ChargingDiagnostic::evaluate`] is the frozen Devices5
+//! classifier; [`ChargingDiagnostic::evaluate_with_battery`] adds ordered battery rules for the CLI
+//! and Devices6.
+//! UCSI figures are the negotiated contract and request, never metered: the text says "offers",
+//! "negotiated" and "requests".
 
 use serde::Serialize;
 
@@ -33,67 +19,44 @@ pub enum Bottleneck {
     ChargerLimit,
     /// Cable e-marker advertises lower wattage than the charger offers.
     CableLimit,
-    /// Contract current pinned at 3A while the selected PDO offers more
-    /// and no cable e-marker is visible — cables without an e-marker are
-    /// limited to 3A by spec.
+    /// Contract pinned at 3A below a larger PDO with no e-marker visible: such cables are limited
+    /// to 3A by spec.
     CableNoEMarker,
     /// The negotiated contract is well below what the charger offers.
     DeviceLimit,
-    /// The contract is healthy but the sink is requesting much less than
-    /// it allows — typically a battery charge limit or thermal policy on
-    /// the sink side, not a cable or charger problem.
+    /// Healthy contract but the sink requests much less: a charge limit or thermal policy, not
+    /// cable or charger.
     SinkLimit,
     /// Charging is at the charger's maximum.
     Fine,
-    /// The system battery is full and the charger keeps it topped up. Only
-    /// from [`ChargingDiagnostic::evaluate_with_battery`].
+    /// Full battery kept topped up; battery-aware only.
     BatteryFull,
-    /// The battery is at or above its numeric charge end threshold, which is
-    /// below 100 %, and not charging. Only from
-    /// [`ChargingDiagnostic::evaluate_with_battery`].
+    /// At or above a charge end threshold below 100 % and not charging; battery-aware only.
     ChargeLimitReached,
-    /// The battery sits below its numeric charge end threshold (below
-    /// 100 %) and not charging, at or above the start threshold where the
-    /// firmware resumes charging; without a usable start threshold, within
-    /// [`AT_LIMIT_TOLERANCE_PCT`] points below the end threshold (hedged).
-    /// Only from [`ChargingDiagnostic::evaluate_with_battery`].
+    /// Not charging below the end threshold, at or above the start threshold (without one, within
+    /// [`AT_LIMIT_TOLERANCE_PCT`] points); battery-aware only.
     ChargePaused,
-    /// The battery is not charging, reports the Long Life charge type and
-    /// publishes no numeric threshold: likely a battery-saver limit set by
-    /// firmware (hedged). Only from
-    /// [`ChargingDiagnostic::evaluate_with_battery`].
+    /// Long Life charge type without a numeric threshold: likely a firmware battery-saver (hedged);
+    /// battery-aware only.
     FirmwareChargeLimit,
-    /// The battery charge behaviour inhibits or reverses charging
-    /// (`inhibit-charge`, `inhibit-charge-awake`, `force-discharge`). Only
-    /// from [`ChargingDiagnostic::evaluate_with_battery`].
+    /// The charge behaviour inhibits or reverses charging; battery-aware only.
     ChargingOnHold,
-    /// On a charger the battery is not charging and no limit or hold
-    /// setting explains it (hedged). Only from
-    /// [`ChargingDiagnostic::evaluate_with_battery`].
+    /// Not charging on a charger with no limit or hold to explain it (hedged); battery-aware only.
     NotCharging,
-    /// A charger is connected but the system runs on battery. Only from
-    /// [`ChargingDiagnostic::evaluate_with_battery`], and held back while
-    /// [`ChargingInputs::on_battery_pending`] is set.
+    /// Charger connected but running on battery; held back while `on_battery_pending`.
+    /// Battery-aware only.
     OnBatteryWithCharger,
 }
 
-/// Capacity points below the numeric charge end threshold that count as
-/// "charging paused" when the battery publishes no usable start threshold:
-/// firmware stops charging at the end threshold and usually resumes only a
-/// few points below it (D-19, D-29). With a start threshold below the end
-/// threshold, that threshold bounds the band instead.
+/// Points below the end threshold still read as "charging paused" without a usable start threshold.
 pub const AT_LIMIT_TOLERANCE_PCT: u8 = 5;
 
-/// Everything [`ChargingDiagnostic::evaluate_with_battery`] looks at.
-///
-/// `#[non_exhaustive]` so a later rule can add an input without reshaping
-/// the callers: outside this crate, start from [`ChargingInputs::default()`]
-/// and set fields on it.
+/// Inputs of [`ChargingDiagnostic::evaluate_with_battery`]; `#[non_exhaustive]`, so start from
+/// `default()` and set fields.
 #[derive(Debug, Default, Clone, Copy)]
 #[non_exhaustive]
 pub struct ChargingInputs<'a> {
-    /// The port's USB PD view (charger advertisement and active contract).
-    /// `None` without a PD port: then only the battery rules can answer.
+    /// The port's USB PD view; without one only the battery rules can answer.
     pub pd_port: Option<&'a PowerDeliveryPort>,
     /// The decoded cable, if its e-marker was read.
     pub cable: Option<&'a CableInfo>,
@@ -104,68 +67,35 @@ pub struct ChargingInputs<'a> {
     pub requested_ma: u32,
     /// The system battery state, `None` without a system battery.
     pub battery: Option<&'a BatteryState>,
-    /// `true` when this port itself has a charger: the summary status is
-    /// charging and the port's power role is not `source`. The battery
-    /// rules only speak for a charger port.
+    /// This port itself has a charger (charging status, role not `source`); battery rules apply
+    /// only then.
     pub port_has_charger: bool,
-    /// `true` while the daemon or `--watch` on-battery hold has not yet
-    /// elapsed: `on_battery_with_charger` is held back meanwhile. One-shot
-    /// callers leave it `false` and get the answer at once.
+    /// The on-battery hold has not elapsed yet; one-shot callers leave it `false`.
     pub on_battery_pending: bool,
-    /// `true` when the system publishes a `Mains` supply (the ACPI AC
-    /// adapter) and none reads online while this port's own UCSI supply is
-    /// online: the firmware does not count this port's charger as AC power.
-    /// A discharging battery then gets the on-battery warning ahead of
-    /// "Charge limit reached" and "Charging paused". `false`, the default,
-    /// keeps D-19.
+    /// A `Mains` supply exists and none is online although this port's UCSI supply is; a discharge
+    /// then warns ahead of any limit or pause.
     pub mains_offline: bool,
 }
 
-/// One battery-aware charging rule: given the inputs and the base
-/// classification, return the verdict it decides on, or `None` to pass.
 type ChargingRule =
     fn(&ChargingInputs<'_>, Option<&ChargingDiagnostic>) -> Option<ChargingDiagnostic>;
 
-/// The battery-aware charging rules, in precedence order (spec 7.2, D-07).
-/// The first rule that returns `Some` decides; when none does, the base
-/// classification (`cable_limit`, `cable_no_emarker`, `device_limit`,
-/// `sink_limit`, `fine`) stands.
-///
-/// 1. [`cable_warning_wins`]: a cable warning is the actionable fact.
-/// 2. [`on_battery_with_charger`]: discharging on a charger port with
-///    nothing that explains it (warning). A reached limit or the hold band
-///    explains a discharge only while on AC (D-19): with
-///    [`ChargingInputs::mains_offline`] the warning comes first.
-/// 3. [`battery_explains`]: a hold, a reached limit, a paused charge, a
-///    full battery or a firmware battery-saver explains the charging state
-///    (a reached limit or a paused charge never for a battery discharging
-///    while [`ChargingInputs::mains_offline`]).
-/// 4. Reserved, no code: the CHG-05 charger hold-back rule goes here, below
-///    the battery codes and above `not_charging` and the base codes (D-15,
-///    D-16). It adds one entry to this list and, if it needs one, one field
-///    to [`ChargingInputs`].
-/// 5. [`not_charging`]: not charging on a charger with nothing that
-///    explains it (hedged).
+/// In precedence order (spec 7.2): the first `Some` decides, else the base classification stands.
 const CHARGING_RULES: &[ChargingRule] = &[
     cable_warning_wins,
     on_battery_with_charger,
     battery_explains,
-    // (4) the CHG-05 charger hold-back slot, see above.
     not_charging,
 ];
 
-/// The numeric end threshold when it is a limit: below 100 %. Many drivers
-/// (thinkpad_acpi, asus-wmi, huawei-wmi) publish 100 when none is set, and
-/// a battery at 97 % discharging on a charger is then on battery, not at
-/// its limit (WR-03).
+/// An end threshold below 100 % is a limit; many drivers (thinkpad_acpi, asus-wmi, huawei-wmi)
+/// publish 100 when none is set.
 fn end_limit(battery: &BatteryState) -> Option<u8> {
     battery.charge_end_threshold_pct.filter(|end| *end < 100)
 }
 
-/// The start threshold the hold band uses: known, above 0 and below the
-/// end threshold. A start threshold at or above the end threshold cannot
-/// bound a band below it, and 0 is what thinkpad_acpi reads when the
-/// firmware default applies, so both count as unknown.
+/// A start threshold of 0 (thinkpad_acpi's firmware default) or not below the end threshold is
+/// unusable.
 pub(crate) fn usable_start_threshold(battery: &BatteryState) -> Option<u8> {
     let end = end_limit(battery)?;
     battery
@@ -173,8 +103,6 @@ pub(crate) fn usable_start_threshold(battery: &BatteryState) -> Option<u8> {
         .filter(|start| *start > 0 && *start < end)
 }
 
-/// `true` when capacity and a limiting end threshold are known and the
-/// capacity is at or above that threshold.
 fn at_limit(battery: &BatteryState) -> bool {
     match (battery.capacity_pct, end_limit(battery)) {
         (Some(capacity), Some(end)) => capacity >= end,
@@ -182,16 +110,8 @@ fn at_limit(battery: &BatteryState) -> bool {
     }
 }
 
-/// `true` when the capacity sits in the hold band below a limiting end
-/// threshold (D-14, D-29).
-///
-/// Not charging, the band runs from the usable start threshold up, or
-/// without one from the end threshold minus [`AT_LIMIT_TOLERANCE_PCT`] up.
-/// Discharging, it never reaches below those five points, nor below a
-/// usable start threshold: firmware that paused charging runs the system
-/// from AC and reads `Not charging`, so a battery discharging further down
-/// on a charger port is the on-battery warning, not a pause (D-19 keeps
-/// only the firmware that discharges on AC right at the limit).
+/// Discharging never reaches below [`AT_LIMIT_TOLERANCE_PCT`] points under the limit: firmware that
+/// paused runs from AC and reads `Not charging`.
 fn in_hold_band(battery: &BatteryState) -> bool {
     let (Some(capacity), Some(end)) = (battery.capacity_pct, end_limit(battery)) else {
         return false;
@@ -205,24 +125,18 @@ fn in_hold_band(battery: &BatteryState) -> bool {
     capacity < end && capacity >= low
 }
 
-/// `true` when the battery discharges behind this port's charger while the
-/// firmware reports no AC power ([`ChargingInputs::mains_offline`]). D-19
-/// counts discharging at the limit as the limit only "while on AC", so
-/// neither the limit nor the hold band explains this discharge.
+/// Without AC power neither the limit nor the hold band explains a discharge.
 fn on_battery_without_ac(battery: &BatteryState, inputs: &ChargingInputs<'_>) -> bool {
     battery.status == BatteryStatus::Discharging && inputs.mains_offline
 }
 
-/// `true` when the battery's charge behaviour keeps it from charging.
 fn holds_charge(battery: &BatteryState) -> bool {
     battery
         .charge_behaviour
         .is_some_and(ChargeBehaviour::holds_charge)
 }
 
-/// The battery the battery codes may speak about: present, on a port with
-/// a charger, and with a status that is neither `Unknown` (never a fault)
-/// nor `Charging` (nothing to explain).
+/// `Unknown` is never a fault and `Charging` needs no explanation.
 fn battery_on_charger<'a>(inputs: &ChargingInputs<'a>) -> Option<&'a BatteryState> {
     let battery = inputs.battery?;
     let explainable = !matches!(
@@ -232,8 +146,7 @@ fn battery_on_charger<'a>(inputs: &ChargingInputs<'a>) -> Option<&'a BatteryStat
     (inputs.port_has_charger && explainable).then_some(battery)
 }
 
-/// Rule 1: a `cable_limit` or `cable_no_emarker` base wins over every
-/// battery code.
+/// A cable warning wins over every battery code.
 fn cable_warning_wins(
     _inputs: &ChargingInputs<'_>,
     base: Option<&ChargingDiagnostic>,
@@ -247,15 +160,8 @@ fn cable_warning_wins(
     .cloned()
 }
 
-/// Rule 2: the battery discharges on a charger port while no hold setting,
-/// no reached limit and no hold band explains it, and the on-battery hold
-/// has elapsed
-/// (or the caller does not hold, like one-shot `usbeehive`).
-///
-/// A reached limit or the hold band explains the discharge only while on AC
-/// (D-19): when the firmware reports no AC power for this port's charger
-/// ([`ChargingInputs::mains_offline`]) they are no exemption. A hold setting
-/// and the pending hold still are.
+/// A reached limit or hold band explains a discharge only while on AC; a hold setting and the
+/// pending hold always do.
 fn on_battery_with_charger(
     inputs: &ChargingInputs<'_>,
     _base: Option<&ChargingDiagnostic>,
@@ -287,15 +193,8 @@ fn on_battery_with_charger(
     })
 }
 
-/// Rule 3: the battery state explains why the port is not charging. In
-/// order: a charge behaviour that holds charge, a reached limit while
-/// discharging on AC or not charging (D-19), a paused charge in the hold
-/// band below the limit (D-14, D-29), a full battery, and a Long Life
-/// charge type without a numeric threshold.
-///
-/// A battery discharging while the firmware reports no AC power
-/// ([`ChargingInputs::mains_offline`]) never reads limit or paused, not
-/// even while the on-battery hold is pending.
+/// Order: hold setting, reached limit, paused band, full, Long Life without threshold. Without AC,
+/// a discharge never reads limit or paused.
 fn battery_explains(
     inputs: &ChargingInputs<'_>,
     _base: Option<&ChargingDiagnostic>,
@@ -348,7 +247,6 @@ fn battery_explains(
     }
 }
 
-/// `ChargeLimitReached` text; capacity and threshold are known (`at_limit`).
 fn charge_limit_reached(battery: &BatteryState) -> ChargingDiagnostic {
     let capacity = battery.capacity_pct.unwrap_or_default();
     let end = battery.charge_end_threshold_pct.unwrap_or_default();
@@ -362,9 +260,6 @@ fn charge_limit_reached(battery: &BatteryState) -> ChargingDiagnostic {
     }
 }
 
-/// `ChargePaused` text; capacity and end threshold are known
-/// (`in_hold_band`). Names the start threshold when one bounds the band,
-/// else hedges.
 fn charge_paused(battery: &BatteryState) -> ChargingDiagnostic {
     let capacity = battery.capacity_pct.unwrap_or_default();
     let end = battery.charge_end_threshold_pct.unwrap_or_default();
@@ -385,7 +280,6 @@ fn charge_paused(battery: &BatteryState) -> ChargingDiagnostic {
     }
 }
 
-/// `ChargingOnHold` text, naming the setting in words.
 fn charging_on_hold(behaviour: ChargeBehaviour) -> ChargingDiagnostic {
     let setting = match behaviour {
         ChargeBehaviour::InhibitCharge => "inhibit charge",
@@ -403,7 +297,6 @@ fn charging_on_hold(behaviour: ChargeBehaviour) -> ChargingDiagnostic {
     }
 }
 
-/// Rule 5: not charging on a charger port and nothing above explained it.
 fn not_charging(
     inputs: &ChargingInputs<'_>,
     _base: Option<&ChargingDiagnostic>,
@@ -426,7 +319,6 @@ fn not_charging(
     })
 }
 
-/// The classifier's decision plus the figures its text quotes.
 #[derive(Debug, Clone, Copy)]
 struct Classification {
     bottleneck: Bottleneck,
@@ -437,12 +329,7 @@ struct Classification {
     requested_mw: u32,
 }
 
-/// The shared classification behind [`ChargingDiagnostic::evaluate`] and
-/// [`ChargingDiagnostic::evaluate_with_battery`]; see `evaluate` for the
-/// inputs. `None` without source capabilities.
-///
-/// The comparisons run on whole watts, so that `charging_diag` and `charging`
-/// always name the same bottleneck; the figures keep the mW for [`text`].
+/// Compares whole watts, so `charging_diag` and `charging` always name the same bottleneck.
 fn classify(
     pd_port: &PowerDeliveryPort,
     cable: Option<&CableInfo>,
@@ -474,18 +361,12 @@ fn classify(
         && active_ma > 3_100
         && (2_900..=3_100).contains(&requested_ma)
     {
-        // Request pinned at 3A against a >3A PDO with no e-marker
-        // rating in sight (covers cable-absent too). Phrase as "not
-        // visible", never "missing" — some UCSI firmwares simply
-        // don't populate cable nodes.
-        // Sitting after CableLimit is safe: cable.rs sets max_watts and
-        // current_rating together, so max_watts > 0 implies a rating is
-        // present. Pinned by cable.rs::max_watts_implies_current_rating_is_set.
+        // Say "not visible", never "missing": some UCSI firmwares omit cable nodes. After
+        // `CableLimit` this is safe, as `max_watts > 0` implies a rating.
         Bottleneck::CableNoEMarker
     } else if active_w > 0 && (active_w as f64) < (charger_max_w as f64) * 0.8 {
         Bottleneck::DeviceLimit
     } else if requested_w > 0 && (requested_w as f64) < (active_w as f64) * 0.8 {
-        // Contract is healthy — the sink itself is asking for less.
         Bottleneck::SinkLimit
     } else {
         Bottleneck::Fine
@@ -500,9 +381,7 @@ fn classify(
     })
 }
 
-/// The frozen Devices5 text of a classification, byte for byte what
-/// `charging_diag` has always published: watts are cut to whole ones. Never
-/// reword it.
+/// The frozen Devices5 text, byte for byte (whole watts): never reword it.
 fn legacy_text(c: &Classification) -> ChargingDiagnostic {
     let Classification {
         bottleneck,
@@ -551,10 +430,7 @@ fn legacy_text(c: &Classification) -> ChargingDiagnostic {
     }
 }
 
-/// The CLI and Devices6 text of a classification: "the charger offers"
-/// instead of "can deliver", "requests" instead of "draws", and no
-/// battery-charge-limit hedge (the battery rules state that as a fact when
-/// it is one). Watts read exactly ([`watts_label`]).
+/// CLI and Devices6 wording: "offers" and "requests", no charge-limit hedge, exact watts.
 fn text(c: &Classification) -> ChargingDiagnostic {
     let Classification {
         bottleneck,
@@ -603,7 +479,6 @@ fn text(c: &Classification) -> ChargingDiagnostic {
     }
 }
 
-/// The classifier's two warnings: both point at the cable.
 fn is_cable_warning(bottleneck: Bottleneck) -> bool {
     matches!(
         bottleneck,
@@ -626,28 +501,8 @@ pub struct ChargingDiagnostic {
 }
 
 impl ChargingDiagnostic {
-    /// Compute a diagnostic for `pd_port`, optionally informed by `cable`
-    /// and the sink's requested operating power.
-    ///
-    /// `requested_mw` is the RDO operating power (`voltage_now ×
-    /// current_now` off the UCSI power-supply) — the draw ceiling the sink
-    /// asked for, **not** a measured flow. Pass `0` when unavailable.
-    /// It distinguishes "the negotiation came out low" (cable/charger
-    /// problem — what this app exists to catch) from "the contract is
-    /// fine but the sink is asking for less" (benign sink policy, e.g. a
-    /// battery charge limit).
-    ///
-    /// `requested_ma` is the RDO operating current in mA (`current_now`
-    /// off the UCSI power-supply), `0` = unknown. A request pinned right
-    /// at 3A while the selected PDO offers more — with no cable e-marker
-    /// visible — is the signature of a non-e-marked cable, which the spec
-    /// caps at 3A.
-    ///
-    /// Returns `None` when no source capabilities are advertised — without
-    /// that we have no charger reference to compare against.
-    ///
-    /// The text is the frozen Devices5 wording; the CLI and Devices6 use
-    /// [`Self::evaluate_with_battery`].
+    /// The frozen Devices5 diagnostic; `requested_mw` and `requested_ma` are the RDO request from
+    /// UCSI (0 = unknown), not a measured flow. `None` without source capabilities.
     pub fn evaluate(
         pd_port: &PowerDeliveryPort,
         cable: Option<&CableInfo>,
@@ -657,18 +512,8 @@ impl ChargingDiagnostic {
         classify(pd_port, cable, requested_mw, requested_ma).map(|c| legacy_text(&c))
     }
 
-    /// The battery-aware sibling of [`Self::evaluate`], for the CLI and
-    /// Devices6.
-    ///
-    /// The base is the same classification as [`Self::evaluate`] on
-    /// `inputs.pd_port` (`None` without a PD port), worded with "offers"
-    /// and without the battery-charge-limit hedge. Then the ordered battery
-    /// rules run and the first that answers replaces the base: a cable
-    /// warning wins, then `on_battery_with_charger`, then the codes the
-    /// battery state explains (on hold, limit reached, full, firmware
-    /// limit), then `not_charging`. Without a battery, on a port without a
-    /// charger, or with a battery status of `Unknown` or `Charging`, the
-    /// result is the base.
+    /// Battery-aware sibling of [`Self::evaluate`] for the CLI and Devices6: the same base
+    /// classification, replaced by the first battery rule that answers.
     pub fn evaluate_with_battery(inputs: &ChargingInputs<'_>) -> Option<ChargingDiagnostic> {
         let base = inputs
             .pd_port
@@ -759,9 +604,7 @@ mod tests {
 
     #[test]
     fn sink_limit_when_request_far_below_healthy_contract() {
-        // 65W charger, full 65W contract negotiated, but the sink only
-        // requests 15W in its RDO (e.g. a laptop with an 80% battery
-        // charge limit). Benign — must not raise is_warning.
+        // A benign sink-side limit (e.g. an 80 % charge limit) must not warn.
         let port = pd(vec![pdo(65_000, true)]);
         let d = ChargingDiagnostic::evaluate(&port, None, 15_000, 0).unwrap();
         assert_eq!(d.bottleneck, Bottleneck::SinkLimit);
@@ -780,8 +623,7 @@ mod tests {
 
     #[test]
     fn cable_limit_wins_over_sink_limit() {
-        // A bad cable is the actionable fact even when the sink also
-        // happens to be requesting little.
+        // A bad cable wins even when the sink also requests little.
         let port = pd(vec![pdo(100_000, true)]);
         let cable = CableInfo {
             max_watts: 60,
@@ -794,8 +636,7 @@ mod tests {
 
     #[test]
     fn device_limit_wins_over_sink_limit() {
-        // Contract itself is low (15W of 100W) — that's the dominant
-        // story even if the request is lower still.
+        // A low contract dominates a lower request.
         let port = pd(vec![pdo(100_000, false), pdo(15_000, true)]);
         let d = ChargingDiagnostic::evaluate(&port, None, 5_000, 0).unwrap();
         assert_eq!(d.bottleneck, Bottleneck::DeviceLimit);
@@ -813,8 +654,7 @@ mod tests {
 
     #[test]
     fn cable_no_emarker_flagged_when_request_pinned_at_3a() {
-        // 20V/5A active PDO, no cable e-marker visible, sink draws exactly
-        // 3.0A — the signature of a non-e-marked cable (3A by spec).
+        // Sink draws exactly 3.0A on a 5A PDO with no e-marker: the non-e-marked signature.
         let port = pd(vec![pdo_with_current(100_000, 5_000, true)]);
         let d = ChargingDiagnostic::evaluate(&port, None, 60_000, 3_000).unwrap();
         assert_eq!(d.bottleneck, Bottleneck::CableNoEMarker);
@@ -825,8 +665,7 @@ mod tests {
 
     #[test]
     fn cable_no_emarker_not_raised_when_emarker_rating_present() {
-        // Same pinned-3A picture but the cable carries a (low) e-marker
-        // rating — the existing CableLimit rule owns this case.
+        // With a low e-marker rating the CableLimit rule owns this case.
         use crate::pd::CableCurrent;
         let port = pd(vec![pdo_with_current(100_000, 5_000, true)]);
         let cable = CableInfo {
@@ -856,18 +695,14 @@ mod tests {
 
     #[test]
     fn device_limit_detail_carries_benign_hint() {
-        // On the live laptop a 5V/3A contract of a 65W advertisement is
-        // diagnosed DeviceLimit — it must not read as a cable accusation.
+        // A 5V/3A contract of a 65W charger is DeviceLimit, not a cable accusation.
         let port = pd(vec![pdo(65_000, false), pdo(15_000, true)]);
         let d = ChargingDiagnostic::evaluate(&port, None, 0, 0).unwrap();
         assert_eq!(d.bottleneck, Bottleneck::DeviceLimit);
         assert!(d.detail.contains("battery charge limit or thermal"));
     }
 
-    // ---- evaluate_with_battery -------------------------------------------
-
-    /// The golden 140 W EPR charger: 5/9/15 V at 3 A, 20/28 V at 5 A, no
-    /// PDO active.
+    /// 140 W EPR charger: 5/9/15 V at 3 A, 20/28 V at 5 A, no PDO active.
     fn charger_140w() -> PowerDeliveryPort {
         pd(vec![
             pdo_with_current(15_000, 3_000, false),
@@ -924,9 +759,7 @@ mod tests {
 
     #[test]
     fn no_battery_gives_the_legacy_classification() {
-        // Without a battery the verdict is the one `evaluate` gives:
-        // same bottleneck, summary and warning flag; only the detail is
-        // reworded ("offers", no hedge).
+        // Without a battery only the detail is reworded.
         let charger = charger_140w();
         let spr = CableInfo {
             max_watts: 100,
@@ -975,8 +808,7 @@ mod tests {
         ChargingDiagnostic::evaluate_with_battery(&inputs(&port, None, Some(b))).unwrap()
     }
 
-    /// [`with_battery`] with `mains_offline` and `on_battery_pending` set:
-    /// the port's UCSI supply online while the firmware reports no AC.
+    /// With `mains_offline` and `on_battery_pending` set.
     fn with_mains(b: &BatteryState, mains_offline: bool, pending: bool) -> Option<Bottleneck> {
         let port = charger_140w();
         let mut i = inputs(&port, None, Some(b));
@@ -985,7 +817,7 @@ mod tests {
         ChargingDiagnostic::evaluate_with_battery(&i).map(|d| d.bottleneck)
     }
 
-    /// A battery with the 75-80 % thresholds of the user's Lenovo.
+    /// A battery with 75-80 % thresholds (Lenovo).
     fn lenovo_bat(status: BatteryStatus, capacity: u8) -> BatteryState {
         BatteryState {
             charge_start_threshold_pct: Some(75),
@@ -1015,8 +847,7 @@ mod tests {
 
     #[test]
     fn discharging_on_ac_keeps_limit_and_paused() {
-        // D-19 and WR-01: on AC (or with no Mains fact) the limit and the
-        // hold band still explain a discharge.
+        // On AC (or with no Mains fact) the limit and the hold band explain a discharge.
         assert_eq!(
             with_mains(&lenovo_bat(BatteryStatus::Discharging, 81), false, false),
             Some(Bottleneck::ChargeLimitReached)
@@ -1065,8 +896,7 @@ mod tests {
 
     #[test]
     fn five_points_below_the_threshold_without_a_start_is_charge_paused() {
-        // D-19, D-29: without a start threshold, firmware usually resumes a
-        // few points below the end threshold; the band is hedged.
+        // Without a start threshold the band is hedged.
         let d = with_battery(&bat(BatteryStatus::NotCharging, 75, Some(80)));
         assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
         let d = with_battery(&bat(BatteryStatus::NotCharging, 74, Some(80)));
@@ -1074,7 +904,6 @@ mod tests {
         assert!(!d.is_warning);
     }
 
-    /// A battery with a start and an end threshold.
     fn bat_band(status: BatteryStatus, capacity: u8, start: u8, end: u8) -> BatteryState {
         BatteryState {
             charge_start_threshold_pct: Some(start),
@@ -1091,7 +920,7 @@ mod tests {
 
     #[test]
     fn between_start_and_end_not_charging_is_charge_paused() {
-        // F2: the ThinkPad UAT case, 78 % with a 75 % start and an 80 % end.
+        // ThinkPad case: 78 % with a 75 % start and an 80 % end.
         let d = with_battery(&bat_band(BatteryStatus::NotCharging, 78, 75, 80));
         assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
         assert_eq!(d.summary, "Charging paused");
@@ -1125,14 +954,13 @@ mod tests {
 
     #[test]
     fn a_wide_band_does_not_hide_discharging_on_a_charger() {
-        // WR-01: a 40/80 longevity setting widens the band only for a paused
-        // charge. Discharging at 60 % on a charger is on battery.
+        // A wide 40/80 band covers only a paused charge: discharging at 60 % is on battery.
         let d = with_battery(&bat_band(BatteryStatus::Discharging, 60, 40, 80));
         assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
         assert!(d.is_warning);
         let d = with_battery(&bat_band(BatteryStatus::NotCharging, 60, 40, 80));
         assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
-        // Right under the limit the hedged D-19 band still holds.
+        // Right under the limit the hedged band still holds.
         let d = with_battery(&bat_band(BatteryStatus::Discharging, 76, 40, 80));
         assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
         // A start threshold inside the five points narrows the discharging
@@ -1155,7 +983,7 @@ mod tests {
                  charging usually resumes a few points lower"
             );
         }
-        // Outside the five points the on-battery warning stands as before.
+        // Outside the five points the on-battery warning stands.
         let d = with_battery(&bat(BatteryStatus::Discharging, 70, Some(80)));
         assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
     }
@@ -1170,7 +998,7 @@ mod tests {
             let d = with_battery(&bat_band(BatteryStatus::Discharging, 70, start, 80));
             assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger, "{start}");
         }
-        // End 100 stays no limit, whatever the start threshold says (WR-03).
+        // End 100 is no limit, whatever the start threshold.
         let d = with_battery(&bat_band(BatteryStatus::Discharging, 97, 95, 100));
         assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
         let d = with_battery(&bat_band(BatteryStatus::NotCharging, 97, 95, 100));
@@ -1179,8 +1007,7 @@ mod tests {
 
     #[test]
     fn a_100_percent_end_threshold_is_no_limit() {
-        // WR-03: 100 is what many drivers publish when no limit is set. A
-        // battery at 97 % discharging on a charger is on battery.
+        // Many drivers publish 100 with no limit set, so 97 % discharging is on battery.
         let d = with_battery(&bat(BatteryStatus::Discharging, 97, Some(100)));
         assert_eq!(d.bottleneck, Bottleneck::OnBatteryWithCharger);
         assert!(d.is_warning);
@@ -1196,7 +1023,7 @@ mod tests {
 
     #[test]
     fn discharging_just_under_the_limit_is_charge_paused() {
-        // D-19: some firmware discharges on AC while sitting at the limit.
+        // Some firmware discharges on AC while at the limit.
         let d = with_battery(&bat(BatteryStatus::Discharging, 79, Some(80)));
         assert_eq!(d.bottleneck, Bottleneck::ChargePaused);
         assert!(!d.is_warning);
@@ -1382,8 +1209,7 @@ mod tests {
         assert!(d.detail.contains("requests 3.0A"), "{}", d.detail);
     }
 
-    /// The battery-aware text prints fractions of a watt, the frozen
-    /// Devices5 text cuts them; both reach the same bottleneck.
+    /// The battery-aware text prints fractions of a watt, the frozen text cuts them.
     #[test]
     fn new_texts_print_exact_watts_and_the_frozen_ones_whole_watts() {
         let small = pd(vec![pdo(7_500, true)]);
@@ -1393,8 +1219,7 @@ mod tests {
             max_watts: 15,
             ..Default::default()
         };
-        // Port, cable, requested mW; then the bottleneck, what the new
-        // summary and detail hold, and what the frozen ones hold.
+        // Port, cable, requested mW, bottleneck, then what the new and the frozen texts hold.
         type Texts = (&'static str, &'static [&'static str]);
         let cases: [(_, Option<&CableInfo>, u32, _, Texts, Texts); 4] = [
             (

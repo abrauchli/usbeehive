@@ -1,8 +1,5 @@
-//! Decoded cable e-marker information.
-//!
-//! [`CableInfo::from_typec_cable`] is the bridge from the raw [`TypeCCable`]
-//! sysfs snapshot to a strongly-typed cable view, applying the VDO decoders
-//! from [`crate::pd`].
+//! Decoded cable e-marker information, built from the raw [`TypeCCable`] by
+//! [`CableInfo::from_typec_cable`].
 
 use std::collections::BTreeMap;
 
@@ -16,24 +13,15 @@ use crate::pd::{
 use crate::typec::TypeCCable;
 use crate::vendor;
 
-/// Cable trust signals.
-///
-/// Three heuristics that, taken together, hint at a counterfeit or buggy
-/// e-marker. None is conclusive — UI consumers should render these with a
-/// hedged tone (e.g. *"this cable's identity looks unusual"*).
+/// Heuristics hinting at a counterfeit or buggy e-marker; none is conclusive, so render them
+/// hedged.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct CableTrust {
-    /// `true` when the cable's ID Header VDO reports a vendor ID of zero.
-    /// That usually means an unprogrammed or generic e-marker; it is not
-    /// proof the cable is fake, so render it as a note, not an accusation.
+    /// Vendor ID zero: usually an unprogrammed e-marker, a note rather than an accusation.
     pub zero_vid: bool,
-    /// `true` when the vendor ID is non-zero but isn't in the bundled
-    /// USB-IF vendor database (i.e. [`vendor::lookup`] fell back to a hex
-    /// string).
+    /// Non-zero vendor ID missing from the bundled USB-IF database.
     pub vid_unknown: bool,
-    /// `true` when a PD 3.x passive Cable VDO sets reserved bits 8..7
-    /// (see [`crate::pd::cable_vdo_reserved_bits_set`]). Never fires for
-    /// active or PD 2.0 cables, where those bits carry meaning.
+    /// A PD 3.x passive Cable VDO sets reserved bits 8..7; never for active or PD 2.0 cables.
     pub reserved_bits_set: bool,
 }
 
@@ -44,24 +32,16 @@ impl CableTrust {
     }
 }
 
-/// Where a cable's active / passive classification came from.
-///
-/// The rules port upstream WhatCable `Cable/CableClassification.swift`
-/// (`resolve`, Darryl Morley), with one Linux deviation: the bit-3
-/// contradiction only counts under the PD 3.x layout, because PD 2.0 defines
-/// bit 3 as "SOP'' controller present" on passive cables too.
+/// Where the active / passive call came from; ported from WhatCable `CableClassification.swift`,
+/// except bit 3 counts only under the PD 3.x layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub enum CableClassification {
-    /// The e-marker's ID Header product type (active or passive cable)
-    /// decided.
+    /// The e-marker's ID Header product type decided.
     Emarker,
-    /// The kernel `type` attribute decided: it reports the cable active
-    /// while the e-marker claims passive (the kernel is never downgraded),
-    /// or the e-marker does not identify as a cable at all.
+    /// The kernel `type` decided: it says active (never downgraded), or the e-marker is no cable.
     Kernel,
-    /// The e-marker claims passive, but its PD 3.x Cable VDO sets bit 3,
-    /// which only active cables define, so the cable counts as active.
+    /// Claims passive, but its PD 3.x VDO sets the active-only bit 3: counts as active.
     LayoutContradiction,
 }
 
@@ -81,34 +61,27 @@ pub struct CableInfo {
     pub speed: Option<CableSpeed>,
     /// Decoded VBUS current rating.
     pub current_rating: Option<CableCurrent>,
-    /// Rated cable power in watts, from [`crate::pd::cable_max_watts`]
-    /// (48 V delivery cap, 240 W only with the EPR bit); 0 when unknown.
+    /// Rated watts (48 V delivery cap, 240 W only with the EPR bit); 0 when unknown.
     pub max_watts: u32,
-    /// Maximum VBUS voltage the cable is rated for, in volts; `None` when
-    /// there is no Cable VDO or the PD 2.0 layout was inferred without a
-    /// cable revision.
+    /// Rated VBUS volts; `None` without a Cable VDO or for a PD 2.0 layout inferred without a cable
+    /// revision.
     pub max_vbus_volts: Option<u32>,
     /// `true` when the PD 3.x Cable VDO sets the EPR-capable bit.
     pub epr_capable: bool,
     /// The Cable VDO layout used for decoding, when a Cable VDO is present.
     pub vdo_layout: Option<CableVdoLayout>,
-    /// Reserved encodings found in the Cable VDO (empty for a clean VDO).
-    /// The Devices5 `cable.decode_warning` source: never gains the PD 3.x
-    /// conformance warnings, which live in [`Self::conformance_warnings`].
+    /// Reserved encodings in the Cable VDO, the Devices5 `cable.decode_warning` source; never gains
+    /// [`Self::conformance_warnings`].
     pub decode_warnings: Vec<CableDecodeWarning>,
-    /// PD 3.x conformance warnings of the Cable VDO
-    /// ([`crate::pd::cable_conformance_warnings`]): invalid VDO version or
-    /// termination, EPR with a 20 V maximum, reserved latency. Empty for
-    /// the PD 2.0 layout. Not serialized (Devices5 stays byte-identical).
+    /// PD 3.x Cable VDO conformance warnings; empty for PD 2.0; not serialized (Devices5 stays
+    /// byte-identical).
     #[serde(skip)]
     pub conformance_warnings: Vec<CableDecodeWarning>,
-    /// The far-end plug from the PD 3.x Cable VDO; `None` without one.
-    /// Not serialized.
+    /// Far-end plug from the PD 3.x Cable VDO; not serialized.
     #[serde(skip)]
     pub vdo_plug: Option<CablePlug>,
-    /// Upper bound of the PD 3.x cable latency bucket in ns; `None` without
-    /// a PD 3.x Cable VDO, for a reserved encoding, or for the open-ended
-    /// top bucket. Not serialized.
+    /// Upper bound of the PD 3.x latency bucket in ns; `None` if reserved or open-ended; not
+    /// serialized.
     #[serde(skip)]
     pub latency_max_ns: Option<u32>,
     /// Where [`Self::is_active`] / [`Self::is_passive`] came from; set by
@@ -122,25 +95,16 @@ pub struct CableInfo {
     pub vendor_id: u16,
     /// Friendly vendor name (or hex fallback) for `vendor_id`.
     pub vendor_name: String,
-    /// The e-marker chip maker when `vendor_id` is one's own VID
-    /// ([`crate::emarker_silicon::chip_vendor`]): the cable was never
-    /// reprogrammed, so the VID names the silicon, not the cable brand. A
-    /// presentation hint, never a trust signal. Not serialized.
+    /// Chip maker when the VID is its own (never reprogrammed, so no brand): a presentation hint,
+    /// not trust; not serialized.
     #[serde(skip)]
     pub emarker_chip_vendor: Option<&'static str>,
-    /// The cable vendor's name with its source ([`crate::usbids`]): the
-    /// system `usb.ids` first, then the built-in table. Set by
-    /// [`crate::DeviceSummary::from_typec_port_in`] from its context;
-    /// `None` from [`Self::from_typec_cable`] alone, for a zero VID and for
-    /// a VID no database knows. Devices6 `cable.vendor` /
-    /// `cable.vendor_source` read it; [`Self::vendor_name`] keeps the
-    /// Devices5 string. Not serialized.
+    /// Vendor name with source (system `usb.ids`, then built-in), set by `from_typec_port_in`;
+    /// Devices6 only, not serialized.
     #[serde(skip)]
     pub vendor_db: Option<crate::usbids::VendorName>,
-    /// The cable's name from the user's fingerprints file
-    /// ([`crate::fingerprints`]), matched on the e-marker's VID, PID and
-    /// XID claims. A name only, never a trust signal. Set by
-    /// [`crate::DeviceSummary::from_typec_port_in`]. Not serialized.
+    /// Name from the user's fingerprints file, matched on e-marker VID, PID, XID; never a trust
+    /// signal; not serialized.
     #[serde(skip)]
     pub fingerprint_name: Option<String>,
 
@@ -152,28 +116,8 @@ pub struct CableInfo {
 }
 
 impl CableInfo {
-    /// Decode a [`TypeCCable`] snapshot into a [`CableInfo`].
-    ///
-    /// The SOP' ID Header's UFP product type decides what the 4th VDO is
-    /// (rules ported from upstream WhatCable `Cable/CableClassification.swift`):
-    ///
-    /// - **Active cable:** Cable VDO decoded with the active layout; the
-    ///   cable is active ([`CableClassification::Emarker`]), even when the
-    ///   kernel says passive.
-    /// - **Passive cable:** Cable VDO decoded with the passive layout. The
-    ///   cable is active when the kernel `type` says so
-    ///   ([`CableClassification::Kernel`]: e-marker data never downgrades
-    ///   the kernel) or when a PD 3.x VDO sets bit 3
-    ///   ([`CableClassification::LayoutContradiction`]); otherwise passive
-    ///   ([`CableClassification::Emarker`]).
-    /// - **VPD:** the 4th VDO is decoded as a VPD VDO into [`Self::vpd`]; no
-    ///   cable speed, current or power; active / passive from the kernel.
-    /// - **Anything else** (hub, peripheral, AMA, undefined) or no identity:
-    ///   nothing is decoded; active / passive from the kernel.
-    ///
-    /// The reserved-bits trust flag is kept only when the resolved kind
-    /// matches the header's: a promoted cable keeps its passive-layout
-    /// decode without raising a false trust flag.
+    /// Decode per the SOP' product type (rules from WhatCable): the kernel's `active` is never
+    /// downgraded, and a VPD or non-cable gets no speed or current.
     pub fn from_typec_cable(cable: &TypeCCable) -> CableInfo {
         let kernel_active = cable.r#type == "active";
         let mut info = CableInfo {
@@ -229,9 +173,8 @@ impl CableInfo {
             info.vdo_layout = Some(v.layout);
             info.decode_warnings = v.warnings();
             info.trust.reserved_bits_set = kind == header_kind && v.reserved_bits_set;
-            // Conformance is judged against the layout the e-marker claims
-            // (its header kind), like the decode itself: a cable the kernel
-            // promotes to active keeps its passive VDO valid.
+            // Judge conformance by the header's layout: a cable promoted to active keeps a valid
+            // passive VDO.
             if v.layout == CableVdoLayout::Pd3 {
                 if let Some(&raw) = id.vdos.get(3) {
                     info.conformance_warnings = cable_conformance_warnings(raw, header_kind);
@@ -629,12 +572,8 @@ mod tests {
         assert_eq!(info.max_watts, 0);
     }
 
-    /// `max_watts` and `current_rating` are populated together from the Cable
-    /// VDO, so `max_watts > 0` implies `current_rating.is_some()`. The
-    /// `Bottleneck::CableNoEMarker` branch in `diagnostic.rs` sits after
-    /// `Bottleneck::CableLimit` and is only unmaskable because of that — if a
-    /// future change sets `max_watts` from another source without a rating,
-    /// this test fails before the diagnostic silently disappears.
+    /// `max_watts > 0` must imply a `current_rating`: the `CableNoEMarker` diagnostic follows
+    /// `CableLimit` and would otherwise be silently masked.
     #[test]
     fn max_watts_implies_current_rating_is_set() {
         // With a Cable VDO: both fields land together.

@@ -62,16 +62,12 @@ use serde::Serialize;
 
 pub use mode::{Derivation, DisplayIdTimingType, EdidMode, ModeSource};
 
-/// The fixed 8-byte header every EDID base block starts with.
 const HEADER: [u8; 8] = [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
 
-/// Parsed facts from a monitor's EDID (upstream `EDIDInfo`).
-///
-/// Holds no raw bytes and no serial number (D-06).
+/// Parsed facts from a monitor's EDID; holds no raw bytes and no serial number.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EdidInfo {
-    /// Three-letter PnP manufacturer id from bytes 8-9, e.g. `SAM`. `None`
-    /// unless all three 5-bit letters are in `A..=Z`.
+    /// Three-letter PnP id (bytes 8-9); `None` unless all letters are `A..=Z`.
     pub pnp_id: Option<String>,
     /// EDID structure version and revision from bytes 18-19, e.g. `1.3`.
     pub edid_version: Option<String>,
@@ -80,26 +76,19 @@ pub struct EdidInfo {
     /// Every declared mode, in block order then descriptor order.
     /// Duplicates across formats are kept.
     pub modes: Vec<EdidMode>,
-    /// The mode the EDID declares preferred: the base block's first
-    /// detailed timing, else the first DisplayID Type I or VII record with
-    /// its preferred flag set; `None` when it declares neither.
+    /// The base block's first detailed timing, else the first DisplayID Type I or VII record
+    /// flagged preferred.
     pub preferred: Option<EdidMode>,
-    /// Every DisplayID Type I or VII record with its preferred flag set, in
-    /// block order then record order, whether or not a base DTD took
-    /// [`Self::preferred`]. Their sizes count as native in
+    /// Every DisplayID Type I or VII record flagged preferred; their sizes count as native in
     /// [`Self::top_mode`].
     pub displayid_preferred: Vec<EdidMode>,
-    /// One tile's picture, `(width, height)`, of a tiled display (the first
-    /// DisplayID Tiled Display Topology block); `None` for a single-tile or
-    /// untiled display.
+    /// One tile `(width, height)` from the first Tiled Display Topology block; `None` when untiled.
     pub tile_size: Option<(u32, u32)>,
     /// The base block's own checksum holds.
     pub base_checksum_ok: bool,
-    /// One fact per complete extension block present in the buffer, in
-    /// order (the base block is [`Self::base_checksum_ok`]).
+    /// One fact per complete extension block in the buffer, in order.
     pub blocks: Vec<BlockFact>,
-    /// Byte 126: the extension count the EDID declares. A fact only; the
-    /// walk covers the blocks actually present.
+    /// Byte 126 as declared; the walk covers the blocks actually present.
     pub declared_extension_count: u8,
     /// The base block's 0xFD descriptor.
     pub range_limits: Option<RangeLimits>,
@@ -161,9 +150,7 @@ pub enum BlockKind {
     },
 }
 
-/// The 0xFD Display Range Limits descriptor (upstream
-/// `EDIDInfo.RangeLimits`): the range of signals the panel accepts, not a
-/// mode it has.
+/// The 0xFD descriptor: the signal range the panel accepts, not a mode it has.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RangeLimits {
     /// Minimum vertical rate, Hz.
@@ -238,36 +225,9 @@ pub struct StandardTimingId {
 }
 
 impl EdidInfo {
-    /// The mode the display's own picture tops out at (D-05a, which
-    /// supersedes D-05): the mode a "below the monitor's maximum" check
-    /// compares against.
-    ///
-    /// Candidates are modes with width, height, horizontal and vertical
-    /// totals above zero that are not YCbCr 4:2:0-only. The native sizes are
-    /// the [`Self::preferred`] mode's width and height plus those of every
-    /// [`Self::displayid_preferred`] record (D-26); when the EDID names any,
-    /// only candidates of a native size count, and if none has one, every
-    /// candidate does. The winner is the first candidate no later one beats
-    /// on upstream WhatCable's `isHigherPriority` chain: picture pixels per
-    /// second at the refresh rounded to whole hertz (halved for interlaced),
-    /// then picture area, rounded refresh, pixel clock and exact refresh.
-    ///
-    /// Why not the whole list, as upstream ranks it: a CTA Video Data Block
-    /// lists TV formats the monitor's scaler accepts. A 3440x1440 ultrawide
-    /// declares VIC 97 (3840x2160 at 60 Hz), whose pixel rate edges out its
-    /// native 3440x1440 at 100 Hz, so a user at native 100 Hz would read as
-    /// below maximum. macOS drops such modes with the display node's own list;
-    /// Linux has none, so the native picture is the filter (07-RESEARCH
-    /// Pitfall 1). A CTA VIC never carries a preferred flag of DisplayID's
-    /// kind, so it never widens the native set.
-    ///
-    /// Why DisplayID-preferred sizes count: a monitor may keep a smaller
-    /// base-block DTD for older sources and flag its real picture in
-    /// DisplayID. The Apple Studio Display's base DTD is 3840x2160, its
-    /// DisplayID Type I record 5120x2880 flagged preferred; its top is
-    /// 5120x2880. A tiled display whose live mode is one tile
-    /// ([`Self::tile_size`]) is at its top only while its other tiles are
-    /// live on other connectors: the display verdict checks that case.
+    /// The mode "below maximum" checks against: the best non-4:2:0 mode of a native (preferred)
+    /// size, else of all, since a scaler's TV formats (VIC 97 on a 3440x1440 ultrawide) are not the
+    /// native picture.
     pub fn top_mode(&self) -> Option<&EdidMode> {
         let candidates = || {
             self.modes.iter().filter(|m| {
@@ -284,8 +244,7 @@ impl EdidInfo {
     }
 }
 
-/// The first mode no later one beats on [`is_higher_priority`]: a full tie
-/// keeps the earlier mode.
+/// A full tie keeps the earlier mode.
 fn rank<'a>(modes: impl Iterator<Item = &'a EdidMode>) -> Option<&'a EdidMode> {
     modes.fold(None, |best, m| match best {
         Some(b) if !is_higher_priority(m, b) => Some(b),
@@ -293,15 +252,8 @@ fn rank<'a>(modes: impl Iterator<Item = &'a EdidMode>) -> Option<&'a EdidMode> {
     })
 }
 
-/// `a` beats `b` on upstream's top-mode chain (WhatCable
-/// `EDIDInfo.isHigherPriority`), field by field: picture pixels per second
-/// at the refresh rounded to whole hertz (width x height x rounded refresh,
-/// halved for interlaced; blanking left out), picture area, rounded refresh,
-/// pixel clock, exact refresh. Not the clock first: it counts blanking, so
-/// the same picture at a lower refresh can carry the higher clock (CTA 4K50
-/// at 594 MHz against CVT-RB 4K60 at 533.25 MHz). Refresh is rounded so
-/// that two entries for one mode are told apart by clock, and rounding keeps
-/// the chain a strict ordering. A full tie is `false`.
+/// Pixels per second at whole-hertz refresh first, not the clock, which counts blanking (4K50 at
+/// 594 MHz against CVT-RB 4K60 at 533.25 MHz). A full tie is `false`.
 pub(crate) fn is_higher_priority(a: &EdidMode, b: &EdidMode) -> bool {
     let a_refresh = a.refresh_hz().round();
     let b_refresh = b.refresh_hz().round();
@@ -328,13 +280,8 @@ pub(crate) fn is_higher_priority(a: &EdidMode, b: &EdidMode) -> bool {
     a.refresh_hz() > b.refresh_hz()
 }
 
-/// Parse a whole EDID buffer: the base block plus every complete extension
-/// block present (upstream `EDIDInfo.init?(_:)`).
-///
-/// Under 128 bytes gives [`EdidError::TooShort`], a wrong header
-/// [`EdidError::BadHeader`]. Anything else is a best-effort `Ok`, even with
-/// no mode or a bad checksum (upstream returns nil when no mode is found;
-/// a display entry still wants the name and version).
+/// Under 128 bytes or a wrong header is an error; anything else is a best-effort `Ok`, even with no
+/// mode or a bad checksum.
 pub fn parse(bytes: &[u8]) -> Result<EdidInfo, EdidError> {
     let base = bytes.get(..walker::BLOCK_LEN).ok_or(EdidError::TooShort)?;
     if base.get(..8) != Some(&HEADER[..]) {
@@ -377,9 +324,7 @@ pub(crate) mod testutil {
 
     pub(crate) use super::test_vectors::{hex, G34W_BASE};
 
-    /// A 128-byte base block: header, version, established bytes 35-37,
-    /// standard timings (unused slots `01 01`), the four descriptors (empty
-    /// slots zero). Checksum not set; see [`with_checksum`].
+    /// Checksum not set (see [`with_checksum`]); unused standard timing slots are `01 01`.
     pub(crate) fn base_block(
         version: (u8, u8),
         established: (u8, u8, u8),
@@ -415,11 +360,7 @@ pub(crate) mod testutil {
         d
     }
 
-    /// A 128-byte DisplayID extension block (upstream
-    /// `EDIDTestBuilder.displayIDBlock`): tag 0x70, `version`, the section
-    /// length, product type 1, extension count 0, the data blocks
-    /// `(tag, revision, payload)` from byte 5, the section checksum, then
-    /// the block checksum at byte 127.
+    /// Upstream `EDIDTestBuilder.displayIDBlock`; sets both the section and the block checksum.
     pub(crate) fn displayid_block(version: u8, data_blocks: &[(u8, u8, Vec<u8>)]) -> Vec<u8> {
         let mut b = vec![0u8; 128];
         b[0] = 0x70;
@@ -499,8 +440,7 @@ mod tests {
         assert_eq!(r.timing_support, TimingSupport::DefaultGtf);
     }
 
-    /// D-06: an injected ID serial and serial-string descriptor never reach
-    /// the model.
+    /// An injected ID serial and serial-string descriptor never reach the model.
     #[test]
     fn serial_bytes_never_reach_the_model() {
         let mut bytes = SAMSUNG.to_vec();
@@ -515,7 +455,7 @@ mod tests {
         assert!(!dbg.contains("SECRET"), "{dbg}");
     }
 
-    /// D-04: no prefix of the fixture panics.
+    /// No prefix of the fixture panics.
     #[test]
     fn every_prefix_returns_without_panic() {
         for len in 0..=SAMSUNG.len() {
@@ -599,10 +539,7 @@ mod tests {
         parse(&bytes).unwrap().range_limits.expect("0xFD")
     }
 
-    /// Upstream `baseBlockSyntheticCVTRangeLimitsStandardTiming`,
-    /// `baseBlockSyntheticSecondaryGTFStandardTiming`,
-    /// `baseBlockSyntheticZeroedSecondaryGTFCurveUsesDefaultCurve` and
-    /// `baseBlockUnknownRangeLimitsFromCorpus` (timing-support decode only).
+    /// Upstream range-limits tests (timing-support decode only).
     #[test]
     fn range_limits_timing_support() {
         let cvt = range_limits_of(
@@ -739,7 +676,7 @@ mod tests {
         .concat()
     }
 
-    /// 07-RESEARCH "Real-hardware sanity": the CTA block's VICs and DTDs.
+    /// A real Samsung CTA block's VICs and DTDs.
     #[test]
     fn samsung_modes_include_the_cta_vics_and_dtds() {
         let info = parse(SAMSUNG).unwrap();
@@ -775,8 +712,7 @@ mod tests {
         assert_eq!((first.h_total, first.v_total), (3600, 1510));
     }
 
-    /// D-05a: the Samsung top mode is its native 3440x1440 at 100 Hz, not
-    /// VIC 97's scaled 3840x2160, which upstream's whole-list chain picks.
+    /// The Samsung top mode is its native 3440x1440 at 100 Hz, not VIC 97's scaled 3840x2160.
     #[test]
     fn samsung_top_mode_is_the_native_100_hz_picture() {
         let info = parse(SAMSUNG).unwrap();
@@ -805,8 +741,7 @@ mod tests {
     /// pixels; upstream's whole-list chain would pick it.
     #[test]
     fn a_ycbcr420_only_vic_is_never_the_top() {
-        // No DTD (so no preferred mode), Established Timing 640x480@60, and a
-        // CTA block whose only data block is a Y420VDB naming VIC 97.
+        // No preferred mode, 640x480@60 and a Y420VDB naming VIC 97.
         let mut base = testutil::base_block((1, 4), (0x20, 0, 0), &[], &[]);
         base[126] = 1;
         let mut cta = vec![0u8; 128];
@@ -829,9 +764,8 @@ mod tests {
         assert_eq!((top.width, top.height), (640, 480));
     }
 
-    /// D-05a fallback: with no preferred mode every non-4:2:0 mode with a
-    /// picture and totals ranks; a 128x0 detailed timing stays in `modes`
-    /// but is never the top.
+    /// Without a preferred mode every non-4:2:0 mode with totals ranks; a 128x0 timing is never
+    /// top.
     #[test]
     fn without_a_preferred_mode_all_whole_modes_rank() {
         let p1080 = mode(1920, 1080, (2200, 1125), 148_500_000, dtd(0));
@@ -842,8 +776,7 @@ mod tests {
         assert_eq!(info.top_mode(), Some(&p1080));
     }
 
-    /// D-05a fallback: a preferred picture no candidate shares (a 4:2:0-only
-    /// preferred, here) falls back to every candidate.
+    /// A preferred picture no candidate shares falls back to every candidate.
     #[test]
     fn a_preferred_picture_no_candidate_has_falls_back_to_all() {
         let mut preferred = mode(3840, 2160, (4400, 2250), 594_000_000, dtd(0));
@@ -853,8 +786,8 @@ mod tests {
         assert_eq!(info.top_mode(), Some(&p1080));
     }
 
-    /// Upstream `topModePrefersRefreshOverClock` (#677): the same picture at
-    /// a higher refresh beats a higher clock that only carries blanking.
+    /// Upstream `topModePrefersRefreshOverClock`: higher refresh beats a clock that only carries
+    /// blanking.
     #[test]
     fn ranking_prefers_refresh_over_clock() {
         let rb60 = mode(3840, 2160, (4000, 2222), 533_250_000, dtd(0));
@@ -983,8 +916,7 @@ mod tests {
         assert_eq!(info.top_mode(), Some(up));
     }
 
-    /// Upstream `extensionModeBecomesTopTiming`: a 640 MHz 128x64 CTA DTD
-    /// tops the whole list, while D-05a keeps the native 3440x1440 picture.
+    /// A 640 MHz 128x64 CTA DTD tops the whole list; the native-size filter keeps 3440x1440.
     #[test]
     fn a_tiny_fast_cta_dtd_tops_upstream_but_not_the_native_rank() {
         let mut bytes = test_vectors::hex(test_vectors::G34W_BASE);
@@ -1165,11 +1097,7 @@ mod tests {
         assert_eq!(upstream_top(&i.modes).unwrap().pixel_clock_hz, 746_640_000);
     }
 
-    /// Upstream `nonTimingDisplayIDBlockSkipped`,
-    /// `misalignedDisplayIDTimingBlockSkipped`,
-    /// `sectionLengthPastBlockEndClamped`,
-    /// `extensionCountLargerThanBufferWalksOnlyPresentBytes` and
-    /// `dataBlockPayloadOverrunsSectionEndRejected`.
+    /// Upstream skip, clamp and overrun tests for DisplayID sections.
     #[test]
     fn malformed_displayid_sections() {
         let base_top = 319_890_000;
@@ -1217,10 +1145,7 @@ mod tests {
             .all(|m| displayid_source(m).is_none()));
     }
 
-    /// Upstream `edidInfoPreferredFlagMasksRevisionByte` and
-    /// `edidInfoPreferredModeFromDisplayIDTypeIFlag`: with no base DTD the
-    /// preferred mode is the first DisplayID Type I / VII record flagged
-    /// preferred in a data block of revision below 2.
+    /// With no base DTD, the first flagged Type I or VII record below revision 2 is preferred.
     #[test]
     fn preferred_falls_back_to_a_flagged_displayid_record() {
         let record = hexv("d0bc0088ff099f0007801f003f0b510000000700");
@@ -1372,14 +1297,8 @@ mod tests {
         );
     }
 
-    /// Upstream `displayIDTiledTopologyStudioDisplay`: the 5120x2880 Type I
-    /// record tops the whole list, under upstream's ranking and under D-05a
-    /// as D-26 amends it. The base DTD 0 (3840x2160) stays `preferred`, but
-    /// the DisplayID Type I record flagged preferred puts 5120x2880 in the
-    /// native set. Two 5120x2880 at 60 Hz candidates qualify: the Type I
-    /// record (936 MHz) and the tiled composite (two 2560x2880 CTA DTD tiles,
-    /// 2 x 482.4 MHz). They tie on picture rate, area and rounded refresh, so
-    /// the chain's pixel-clock step picks the composite's higher 964.8 MHz.
+    /// Studio Display: the Type I record and the tiled composite tie at 5120x2880@60 but for the
+    /// clock, so the composite's 964.8 MHz wins; the 3840x2160 base DTD stays `preferred`.
     #[test]
     fn studio_display_top_is_the_5k_picture() {
         let info = parse(&hexv(test_vectors::STUDIO_DISPLAY)).unwrap();
@@ -1400,9 +1319,7 @@ mod tests {
         );
     }
 
-    /// Every DisplayID Type I / VII record flagged preferred is listed, in
-    /// record order, whether or not a base DTD took `preferred`; unflagged
-    /// records are not.
+    /// Every flagged Type I or VII record is listed, with or without a base DTD.
     #[test]
     fn displayid_preferred_lists_every_flagged_record() {
         let info = parse(&hexv(test_vectors::STUDIO_DISPLAY)).unwrap();
@@ -1443,9 +1360,7 @@ mod tests {
         assert_eq!(info.tile_size, Some((2560, 2880)));
     }
 
-    /// No DisplayID block: nothing DisplayID-preferred, no tile, and the
-    /// G34w top stays its native 3440x1440 (VIC 97 is never
-    /// DisplayID-preferred).
+    /// No DisplayID block: no tile, and the G34w top stays 3440x1440.
     #[test]
     fn no_displayid_block_leaves_the_new_fields_empty() {
         let info = parse(&g34w_full()).unwrap();
@@ -1500,9 +1415,8 @@ mod tests {
         assert!(bitmap.contains(&(1920, 1200, 2592, 1245, 193_250_000)));
     }
 
-    /// DISP-01: every ported file names its WhatCable lineage in its header
-    /// (`no_panic.rs` is this project's own), and the notices name the CTA
-    /// and DisplayID edid-decode sources.
+    /// Every ported file names its WhatCable lineage in its header (`no_panic.rs` is ours), and the
+    /// notices name the edid-decode sources.
     #[test]
     fn every_edid_file_has_an_attribution_header() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/edid");

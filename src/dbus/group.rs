@@ -1,82 +1,22 @@
-//! Pure grouping of changed entries under their topmost changed ancestor.
-//!
-//! Devices6 folds the entries one refresh added, removed or changed into
-//! one `DevicesChanged` event per group (DBUS-V6-DESIGN-SPEC 8.2): a dock
-//! plugged in arrives as one event rooted at the dock, not one per device
-//! inside it. [`entry_parents`] builds the child-to-parent map over one
-//! snapshot's summaries and [`group_ids`] folds a list of changed ids along
-//! it.
-//!
-//! [`pair_groups`] then pairs a removed group with an added group that is
-//! the same tree under new ids, a dock whose own controller came back on new
-//! bus numbers, so the planner reports one `reconnected` event with
-//! `previous_ids` instead of a `removed` and an `added`. It pairs only on a
-//! full match: equal root headline and [`location_key`] (the location with
-//! the bus number dropped), a one to one member match by location key,
-//! headline and SuperSpeed-ness, and an old bus that is gone (no root hub
-//! and no entries any more). Anything ambiguous stays unpaired, so a client
-//! never maps a different device onto an old id.
-//!
-//! Known limitation: [`location_key`] exists only for USB and Type-C
-//! entries, so [`pair_groups`] never pairs an all-`tb:` or all-`drm:` group,
-//! and a Thunderbolt domain, DRM card or MST connector that comes back
-//! renumbered reads as `removed` plus `added`. The ids already name their
-//! location, so a key keeping the domain or card would equal the id and
-//! still never pair; USB dock pairing is unaffected, because `tb:` and
-//! `drm:` entries are never parents of USB entries.
-//!
-//! Like [`crate::topology`], this module does no I/O and owns no data
-//! beyond the id strings it returns: it reads the summary slices it is
-//! handed. A parent link here is a grouping fact only. It never names the
-//! culprit of a verdict, even where it comes from a firmware-described join
-//! such as the USB `port/peer` companion link.
+//! Pure grouping of changed entries under their topmost changed ancestor, and pairing of a tree
+//! that returns under new ids (spec 8.2); anything ambiguous stays unpaired.
+//! `tb:` and `drm:` groups never pair (no location key). A parent link is a grouping fact only,
+//! never a culprit.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::summary::DeviceSummary;
 use crate::topology::Topology;
 
-/// Child entry id to parent entry id over `summaries`.
-///
-/// A link exists only when both ids are entries of `summaries`:
-///
-/// 1. USB bus chain: a USB entry hangs under the entry whose `bus_port` is
-///    its [`crate::usb::UsbDevice::parent_bus_port`]. Kernel root hubs are
-///    not entries, so a device directly under `usbN` gets no USB parent.
-/// 2. USB 2 companion (a USB 3 hub or dock is two USB trees): a USB entry
-///    with no bus-chain parent whose `port_peer_id` names the `port_id` of
-///    a SuperSpeed entry (`speed >= 5000`) hangs under that entry when it
-///    is itself slower. Only the USB 2 half moves; the SuperSpeed half
-///    never hangs under it.
-/// 3. Type-C: the top of the tree a port's partner enumerated hangs under
-///    the Type-C entry, so a dock folds under the port it is plugged into.
-///    The top is the partner's own device (`partner.usb_name`, whichever
-///    half the kernel linked), or its SuperSpeed twin when link 2 hung it
-///    there; it never climbs the bus chain, so an internal hub the partner
-///    sits behind (and its other devices) stays out of the port's group.
-///    A top that already has a parent gets no port link, and the first
-///    port in `summaries` wins a tree two ports claim.
-/// 4. Thunderbolt: a router or XDomain peer entry (`tb:`) hangs under its
-///    parent router's entry (the route minus its last hop); a router whose
-///    parent is the host (not an entry) hangs under the Type-C entry whose
-///    `tb_route` names it, so a Thunderbolt dock's router folds under the
-///    port as its USB tree does.
-/// 5. Display: a monitor entry (`drm:`) hangs under the Type-C entry it is
-///    joined to (`display.typec_port_id`), so a monitor plugged in through
-///    a USB-C port or dock groups with that port.
-///
-/// USB network adapters are no entries of their own: the `network` section
-/// rides on the adapter's USB entry, which link 1 already hangs under the
-/// dock's hub. Links are applied in that order. No link depends on an id's kind or
-/// prefix beyond reading the struct it describes: a future entry kind
-/// folds in by adding a link here, [`group_ids`] stays as it is.
+/// Child to parent among entries, linked in order: USB bus chain, USB 2 half under its SuperSpeed
+/// twin, partner tree under its Type-C port, Thunderbolt routers, monitors.
+/// The Type-C link never climbs the bus chain, so an internal hub stays out of the port's group.
 pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, String> {
     let usb_entries = || {
         summaries
             .iter()
             .filter_map(|s| s.usb_device.as_ref().map(|d| (s.id(), d)))
     };
-    // USB `bus_port` and `port_id` to entry, built once.
     let by_bus_port: BTreeMap<&str, String> = usb_entries()
         .map(|(id, d)| (d.bus_port.as_str(), id))
         .collect();
@@ -86,7 +26,6 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
         .collect();
 
     let mut parents = BTreeMap::new();
-    // 1. Bus chain.
     for (id, dev) in usb_entries() {
         if let Some(parent) = dev
             .parent_bus_port()
@@ -95,7 +34,6 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
             parents.insert(id, parent.clone());
         }
     }
-    // 2. Companion: the USB 2 half under its SuperSpeed twin.
     let mut companions = BTreeMap::new();
     for (id, dev) in usb_entries() {
         if parents.contains_key(&id) || dev.port_peer_id.is_empty() || dev.speed >= 5000 {
@@ -108,8 +46,7 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
             }
         }
     }
-    // 3. Type-C: the partner's device, or its SuperSpeed twin, under the
-    // port. A tree an earlier port already claimed keeps that port.
+    // A tree an earlier port claimed keeps that port.
     for s in summaries {
         let Some(usb_name) = s
             .typec_port
@@ -129,7 +66,6 @@ pub(super) fn entry_parents(summaries: &[DeviceSummary]) -> BTreeMap<String, Str
             parents.insert(top.to_string(), port_id);
         }
     }
-    // 4 and 5. Thunderbolt and display entries under their router or port.
     let ids: BTreeSet<String> = summaries.iter().map(DeviceSummary::id).collect();
     let port_for_route = |route: &str| {
         summaries
@@ -165,16 +101,8 @@ pub(super) struct Group {
     pub(super) members: Vec<String>,
 }
 
-/// Fold `ids` (the ids of one change kind) into groups along `parents`.
-///
-/// Each id joins the group of its topmost ancestor that is itself in `ids`.
-/// The walk passes through every entry of `summaries`: an unchanged
-/// ancestor is skipped, it does not stop the walk. Every walk is bounded by
-/// `parents.len() + 1` steps, so a malformed (cyclic) map cannot loop.
-///
-/// Groups follow the root's position in `summaries`; members are the root
-/// first, then the others in `summaries` order. An id missing from
-/// `summaries` forms its own group after the others, in input order.
+/// Group each id under its topmost ancestor also in `ids`, skipping unchanged ones; bounded, so a
+/// cyclic map cannot loop. Ids unknown to `summaries` go last.
 pub(super) fn group_ids(
     ids: &[String],
     summaries: &[DeviceSummary],
@@ -205,8 +133,6 @@ pub(super) fn group_ids(
         root.to_string()
     };
 
-    // Root id to its members; roots in snapshot order, members in snapshot
-    // order with the root moved to the front.
     let mut known: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();
     let mut unknown: Vec<Group> = Vec::new();
     for id in ids {
@@ -243,10 +169,8 @@ pub(super) fn group_ids(
     groups
 }
 
-/// Where an entry sits, independent of its bus number: a Type-C entry's
-/// `port_name`, a USB entry's `bus_port` after its first `-` (`2-1.1`
-/// gives `1.1`). `None` for anything else, a kernel root hub (`usb2`)
-/// included.
+/// Position independent of the bus number: `port_name`, or `bus_port` after the first `-`; `None`
+/// for root hubs.
 pub(super) fn location_key(s: &DeviceSummary) -> Option<String> {
     if let Some(p) = &s.typec_port {
         return Some(p.port_name.clone()).filter(|n| !n.is_empty());
@@ -266,44 +190,23 @@ pub(super) struct Pair {
     pub(super) removed: Group,
     /// The group as the current snapshot has it.
     pub(super) added: Group,
-    /// The id each member of `added` had before, parallel to
-    /// `added.members`.
+    /// Old id of each member, parallel to `added.members`.
     pub(super) previous_ids: Vec<String>,
 }
 
-/// What two members must share to match: location key, headline and
-/// SuperSpeed-ness (`speed >= 5000`, `false` for non-USB entries).
+/// (location key, headline, SuperSpeed).
 fn match_key(s: &DeviceSummary) -> Option<(String, &str, bool)> {
     let superspeed = s.usb_device.as_ref().is_some_and(|d| d.speed >= 5000);
     location_key(s).map(|loc| (loc, s.headline.as_str(), superspeed))
 }
 
-/// The USB bus of an entry, `None` for non-USB entries.
 fn usb_bus(s: &DeviceSummary) -> Option<u32> {
     s.usb_device.as_ref().map(|d| d.bus_num)
 }
 
-/// Pair `removed` groups (ids of `prior`) with `added` groups (ids of
-/// `current`) that are the same tree under new ids, such as a Thunderbolt
-/// dock whose own xHCI came back on new bus numbers (D-07).
-///
-/// A removed group pairs with the first unused added group when:
-///
-/// 1. both roots have the same headline and the same [`location_key`];
-/// 2. both groups have the same member count and every added member
-///    matches a distinct removed member with equal location key, headline
-///    and SuperSpeed-ness (so the two halves of a USB 3 hub, which share a
-///    location and often a name, map SuperSpeed to SuperSpeed);
-/// 3. the bus of every removed USB member is gone: no root hub of
-///    `live_root_buses` (the bus numbers of the current snapshot's kernel
-///    root hubs `usbN`) and no USB entry of `current` is on it. Root hubs
-///    are not entries, so a bus that is merely idle (its only device just
-///    moved to another controller's port of the same number) has no entry
-///    left but still has its root hub, and must not pair.
-///
-/// Anything ambiguous or partial stays unpaired, a plain `removed` plus
-/// `added`. Each group is used at most once; pairs follow `removed` order.
-/// Pure, linear scans over the groups of one diff, no recursion.
+/// Pairs only on a full match: equal root headline and location, one-to-one members (location,
+/// headline, SuperSpeed) and every old USB bus gone, root hub included (an idle bus keeps its root
+/// hub).
 pub(super) fn pair_groups(
     removed: &[Group],
     prior: &[DeviceSummary],
@@ -431,9 +334,8 @@ mod tests {
         ]
     }
 
-    /// IN-05: grouping (and the fault tracker) read a summary's
-    /// `usb_device` alone, because no summary carries both a USB device
-    /// and a Type-C port.
+    /// Grouping and the fault tracker read `usb_device` alone: no summary has both a USB device and
+    /// a Type-C port.
     #[test]
     fn no_summary_is_both_usb_and_type_c() {
         let port = typec("port0", "2-1");
@@ -487,8 +389,7 @@ mod tests {
         }
     }
 
-    /// IN-03: a partner behind an internal hub (`1-3.2`) used to pull the
-    /// internal hub `1-3` and its webcam `1-3.1` under the port.
+    /// A partner behind an internal hub must not pull the hub and its webcam under the port.
     #[test]
     fn a_partner_behind_an_internal_hub_never_claims_the_hub() {
         let s = vec![
@@ -586,8 +487,6 @@ mod tests {
         );
     }
 
-    // --- pairing ----------------------------------------------------------
-
     fn usb_at(bus_port: &str, speed: u32, product: &str) -> DeviceSummary {
         let bus_num = bus_port
             .split('-')
@@ -655,15 +554,12 @@ mod tests {
         assert!(pair_groups(&removed, &hub_tree(2), &added, &current, &no_roots()).is_empty());
     }
 
-    /// No kernel root hub in the current snapshot.
     fn no_roots() -> BTreeSet<u32> {
         BTreeSet::new()
     }
 
-    /// WR-06: a USB 3 stick moved from PCH port `2-1` to TCSS port `4-1`
-    /// inside one window. Bus 2 has no entry left but its root hub is still
-    /// there: the stick is a new device on a different port, not a
-    /// `reconnected` one.
+    /// A stick moved from port `2-1` to `4-1` while bus 2's root hub stays is a new device, not
+    /// `reconnected`.
     #[test]
     fn no_pair_while_the_old_bus_root_hub_is_present() {
         let prior = vec![usb_at("2-1", 5000, "Flash Disk")];
@@ -784,10 +680,7 @@ mod tests {
         )
     }
 
-    /// Known limitation (spec 8.2): `tb:` and `drm:` ids already name their
-    /// location, so they have no location key and never pair. A Thunderbolt
-    /// domain or DRM card that comes back renumbered reads as `removed` plus
-    /// `added`.
+    /// `tb:` and `drm:` ids have no location key and never pair.
     #[test]
     fn tb_and_drm_groups_never_pair() {
         assert_eq!(location_key(&tb("0-1")), None);
@@ -808,9 +701,7 @@ mod tests {
         assert!(pair_groups(&removed, &prior, &added, &current, &no_roots()).is_empty());
     }
 
-    /// A USB Ethernet adapter behind the dock's hub is a plain USB entry
-    /// (its `network` section rides on it), so it folds into the dock's
-    /// group with the rest of the dock.
+    /// A USB Ethernet adapter is a plain USB entry and folds into the dock's group.
     #[test]
     fn a_usb_ethernet_adapter_behind_a_dock_groups_under_the_dock() {
         let mut nic = usb("2-1.2", 5000, "2-1-port2", "");

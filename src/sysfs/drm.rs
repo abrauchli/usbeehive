@@ -1,4 +1,4 @@
-//! Connected external DRM connectors from `/sys/class/drm/` (DISP-02).
+//! Connected external DRM connectors from `/sys/class/drm/`.
 
 use crate::display::{split_connector_name, DrmConnector, LiveMode};
 use crate::edid;
@@ -6,15 +6,8 @@ use crate::edid;
 use super::reader::{self, Sysfs};
 
 impl Sysfs {
-    /// Every connected external connector under `class/drm`, sorted by
-    /// directory name.
-    ///
-    /// Skips the card and render nodes, `version`, internal panels and every
-    /// connector whose `status` is not `connected`
-    /// ([`split_connector_name`]). The EDID is parsed here and its bytes are
-    /// dropped at once: [`DrmConnector`] keeps only the parsed facts, never
-    /// the serial number (D-06). `live` is [`LiveMode::Unknown`]; the device
-    /// manager sets it.
+    /// Connected external connectors under `class/drm`, sorted; the EDID serial is never kept, and
+    /// `live` is left [`LiveMode::Unknown`] for the device manager.
     pub fn drm_connectors(&self) -> Vec<DrmConnector> {
         reader::subdirs(self.drm_dir())
             .into_iter()
@@ -118,8 +111,7 @@ mod tests {
         assert!(Sysfs::with_root(tmp.path()).drm_connectors().is_empty());
     }
 
-    /// D-06: a serial injected into the EDID leaves no trace in the
-    /// snapshot the manager builds from it.
+    /// A serial injected into the EDID leaves no trace in the snapshot.
     #[test]
     fn injected_serial_never_reaches_the_snapshot() {
         let tmp = TmpDir::new("drm-serial");

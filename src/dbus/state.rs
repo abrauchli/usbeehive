@@ -1,11 +1,5 @@
-//! Mutable daemon state shared between the hot-plug loop and D-Bus dispatch.
-//!
-//! [`State`] owns the [`DeviceManager`] and the previous [`Snapshot`], so a
-//! refresh yields the [`SnapshotDiff`] the daemon turns into signals. It
-//! also holds the Devices6 `Generation` counter, which belongs to the one
-//! snapshot both interfaces read (DBUS-V6-DESIGN-SPEC section 10), and the
-//! `since_generation` of every current verdict (spec 7.1), and the
-//! on-battery [`BatteryHold`] with the timer wake it asks for (D-11).
+//! Daemon state shared by the hot-plug loop and D-Bus dispatch: one snapshot, `Generation` and
+//! `since_generation` for both interfaces.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
@@ -24,35 +18,21 @@ pub struct State {
     pub manager: DeviceManager,
     /// Snapshot captured at the previous refresh — diff baseline.
     pub previous: Snapshot,
-    /// Devices6 `Generation` (spec 2.3): `0` before the first refresh, `1`
-    /// after it, then one more for every refresh whose diff
-    /// [`SnapshotDiff::has_generation_events`]. Wraps to `1` after
-    /// `u32::MAX`.
+    /// Devices6 `Generation`: 0 before the first refresh, then +1 per diff with generation events;
+    /// wraps to 1.
     pub generation: u32,
-    /// The `Generation` in which each current verdict's code and severity
-    /// began (spec 7.1 `since_generation`), keyed by (entry id, family).
-    /// Verdicts present after the first refresh carry `1`.
+    /// `since_generation` per (entry id, family); verdicts of the first refresh carry 1.
     pub verdict_since: BTreeMap<(String, Family), u32>,
-    /// The snapshot before the last refresh: `previous` as it was when
-    /// [`Self::refresh`] started. Devices6 reads removed headlines and
-    /// cleared verdicts from it.
+    /// `previous` as it was before the last refresh, for removed headlines and cleared verdicts.
     pub prior: Snapshot,
-    /// `verdict_since` as it was before the last refresh, so a cleared
-    /// verdict can be published with its last `since_generation`.
+    /// `verdict_since` as it was before the last refresh.
     pub prior_since: BTreeMap<(String, Family), u32>,
-    /// The 5 s hold in front of the `on_battery_with_charger` charging
-    /// verdict (D-11), fed by every [`Self::refresh`].
+    /// Hold in front of the `on_battery_with_charger` verdict.
     pub battery_hold: BatteryHold,
-    /// The instant the last [`Self::refresh`] wants the next one, while the
-    /// on-battery hold runs; `None` otherwise. The hot-plug loop hands it to
-    /// `run_loop_with` as its timer wake.
+    /// Timer wake wanted while the on-battery hold runs.
     pub battery_wake: Option<Instant>,
-    /// Whether the last refresh fell inside the suspend and resume window
-    /// (LIVE-02, D-13). [`crate::dbus::emit::plan_v6`] then reports every
-    /// Devices6 `DevicesChanged` with `reason` `resume` and `notable`
-    /// false. [`Self::refresh_at`] (and so every [`Self::refresh`]) sets it
-    /// from the clocks, `false` when they cannot be read; tests may also set
-    /// it directly. `false` from [`Self::new`].
+    /// Last refresh fell in the resume window (`false` if the clocks are unreadable); tests may set
+    /// it.
     pub resumed: bool,
     /// Suspend detection over the clock samples of successive refreshes.
     resume: ResumeDetector,
@@ -61,13 +41,8 @@ pub struct State {
 }
 
 impl State {
-    /// Build a fresh state around `manager`. The first [`Self::refresh`]
-    /// call will treat every device as `added`.
-    ///
-    /// Turns on the manager's fault tracking
-    /// ([`DeviceManager::enable_fault_tracking`], LIVE-02): the daemon's
-    /// state shows mid-session fault hints, while a `DeviceManager` used
-    /// alone (the one-shot CLI) never does.
+    /// The first refresh reports every device as `added`; enables fault tracking, which the
+    /// one-shot CLI never does.
     pub fn new(mut manager: DeviceManager) -> Self {
         manager.enable_fault_tracking();
         State {
@@ -85,20 +60,14 @@ impl State {
         }
     }
 
-    /// Take the receiving end of the watcher's fault notes
-    /// ([`crate::watch::WatchConfig::fault_notes`]). From then on every
-    /// refresh applies the notes waiting in it first, whoever asks for the
-    /// refresh, so a D-Bus `Refresh` that runs ahead of the hot-plug loop
-    /// does not take a replugged dock for a re-enumeration. Replaces an
-    /// earlier receiver.
+    /// Receiver of watcher fault notes (replaces any earlier); every refresh drains it first, so a
+    /// D-Bus `Refresh` cannot mistake a replugged dock for a re-enumeration.
     pub fn set_fault_notes(&mut self, notes: Receiver<FaultNote>) {
         self.fault_notes = Some(notes);
     }
 
-    /// Queue fault uevent notes (over-current and Type-C partner, see
-    /// [`DeviceManager::note_fault`]) for the fault tracker. Call it before
-    /// [`Self::refresh`]: the notes apply on the next refresh. Notes from a
-    /// watcher need no call: see [`Self::set_fault_notes`].
+    /// Queue fault uevent notes for the next refresh; watcher notes arrive via
+    /// [`Self::set_fault_notes`].
     pub fn note_faults<N>(&mut self, notes: impl IntoIterator<Item = N>)
     where
         N: Into<crate::fault::FaultNote>,
@@ -108,23 +77,13 @@ impl State {
         }
     }
 
-    /// Re-enumerate `/sys` through the on-battery hold
-    /// ([`DeviceManager::refresh_with_hold_and_resume`], storing its wake in
-    /// `battery_wake`), advance `previous`, `generation` and
-    /// `verdict_since`, and return the diff.
-    ///
-    /// Samples `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` ([`crate::resume::sample`])
-    /// and refreshes through [`Self::refresh_at`], so every refresher (the
-    /// hot-plug loop, its timer, both `Refresh` methods) feeds suspend and
-    /// resume detection (D-13). When the clocks cannot be read, the refresh
-    /// counts as not resumed and the detector keeps its last good sample.
+    /// Re-enumerate and return the diff, sampling `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` for resume
+    /// detection; unreadable clocks count as not resumed.
     pub fn refresh(&mut self) -> SnapshotDiff {
         self.refresh_sampled(crate::resume::sample())
     }
 
-    /// [`Self::refresh_at`] with `clocks`, or, when the sample failed
-    /// (`None`), a refresh that skips the [`ResumeDetector`] and is not
-    /// resumed.
+    /// A failed clock sample skips the [`ResumeDetector`], which keeps its last good one.
     fn refresh_sampled(&mut self, clocks: Option<(Duration, Duration)>) -> SnapshotDiff {
         match clocks {
             Some(clocks) => self.refresh_at(clocks),
@@ -132,24 +91,14 @@ impl State {
         }
     }
 
-    /// [`Self::refresh`] at the given clock sample: `clocks` is
-    /// `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)`.
-    ///
-    /// Sets [`Self::resumed`] from the [`ResumeDetector`], and inside the
-    /// resume window the fault tracker rebases instead of counting
-    /// ([`DeviceManager::refresh_with_hold_and_resume`]). The old `previous` moves
-    /// to `prior` and the old `verdict_since` to `prior_since`, so the
-    /// Devices6 signal planner sees both sides of the transition.
-    ///
-    /// Only [`Self::refresh`] feeds it real clocks; tests pass synthetic
-    /// ones.
+    /// [`Self::refresh`] at a given `(BOOTTIME, MONOTONIC)` sample, for tests; moves the old state
+    /// to `prior` and `prior_since`.
     pub fn refresh_at(&mut self, clocks: (Duration, Duration)) -> SnapshotDiff {
         let resumed = self.resume.observe(clocks.0, clocks.1);
         self.refresh_resumed(resumed)
     }
 
-    /// Refresh with [`Self::resumed`] set to `resumed`, after applying the
-    /// waiting fault notes. Every refresh goes through here.
+    /// Every refresh goes through here.
     fn refresh_resumed(&mut self, resumed: bool) -> SnapshotDiff {
         for note in self.fault_notes.iter().flat_map(|rx| rx.try_iter()) {
             self.manager.note_fault(note);
@@ -169,8 +118,6 @@ impl State {
     }
 }
 
-/// The generation after a refresh that produced `diff`, starting from
-/// `current`.
 fn next_generation(current: u32, diff: &SnapshotDiff) -> u32 {
     match current {
         0 => 1,
@@ -180,9 +127,6 @@ fn next_generation(current: u32, diff: &SnapshotDiff) -> u32 {
     }
 }
 
-/// Apply `diff`'s verdict transitions to `since`: a raised or updated
-/// verdict begins at `generation`, a cleared one leaves the map, and so does
-/// every verdict of a removed entry. An unchanged verdict keeps its value.
 fn advance_since(
     since: &mut BTreeMap<(String, Family), u32>,
     diff: &SnapshotDiff,
@@ -294,8 +238,7 @@ mod tests {
         }
     }
 
-    /// IN-02: a failed clock read used to yield a zero BOOTTIME, and the
-    /// next good sample then read the whole uptime as a suspend.
+    /// A failed clock read must not count the whole uptime as a suspend at the next good one.
     #[test]
     fn a_failed_clock_sample_never_reads_as_resume() {
         let sysfs = crate::Sysfs::with_root("/nonexistent-usbeehive-root");
@@ -307,8 +250,7 @@ mod tests {
         assert!(!state.resumed);
         state.refresh_at(at(1001.5, 1001.5));
         assert!(!state.resumed);
-        // A suspend across the failed sample is still seen at the next good
-        // one, measured from the last good one.
+        // A suspend across the failed sample is still seen, measured from the last good one.
         state.refresh_sampled(None);
         state.refresh_at(at(1063.0, 1003.0));
         assert!(state.resumed);

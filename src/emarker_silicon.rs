@@ -1,16 +1,9 @@
-//! E-marker silicon makers (LINK-06): vendor IDs that belong to the
-//! companies that make e-marker chips, not to cable brands.
-//!
-//! Ported from upstream WhatCable
-//! `Sources/WhatCableCore/Database/EmarkerSilicon.swift` (Darryl Morley,
-//! MIT). An e-marker that was never reprogrammed answers Discover Identity
-//! with its chip maker's default VID, so naming that VID as the cable brand
-//! would be wrong. A hit reads "e-marker chip by X" instead. It is a
-//! presentation hint only: a factory-default VID is ordinary on genuine
-//! cables, so it is never a trust signal and never changes a verdict.
+//! Vendor IDs of e-marker chip makers (ported from WhatCable `EmarkerSilicon.swift`, Darryl Morley,
+//! MIT).
+//! An unreprogrammed e-marker answers with its chip maker's VID: a presentation hint, never a trust
+//! signal.
 
-/// Short name of the e-marker chip maker whose own vendor ID is `vid`, or
-/// `None` for any other VID. Short because it reads inside a sentence.
+/// Short chip maker name (it reads inside a sentence) for its own vendor ID.
 pub fn chip_vendor(vid: u16) -> Option<&'static str> {
     match vid {
         // Chengdu Convenientpower Semiconductor.

@@ -1,38 +1,7 @@
-//! Signal emission for the `usbeehived` daemon.
-//!
-//! Emission is split in two so the daemon never holds the state lock while
-//! it talks to the bus:
-//!
-//! 1. [`plan_v5`] is pure: it turns a [`SnapshotDiff`] plus the current
-//!    summaries into an ordered list of [`Signal`]s, copying every argument
-//!    (headline, diagnostic text) out of the snapshot. The daemon calls it
-//!    under the lock, right after `State::refresh`.
-//! 2. [`send`] is async I/O: it logs and emits each planned signal. The
-//!    daemon calls it after the lock guard has dropped.
-//!
-//! [`refresh_and_send`] runs both steps for every refresher (the hot-plug
-//! thread and both `Refresh` methods) under one process-wide emission
-//! order, so signals reach the bus in the order their refreshes were
-//! planned.
-//!
-//! Signal order is the Devices5 order the daemon has always used:
-//! `DeviceAdded`, `DeviceRemoved`, `DeviceChanged`, `CapabilityDegraded`,
-//! `CapabilityRestored`, `DataRateDegraded`, `DataRateRestored`.
-//!
-//! [`plan_v6`] plans the Devices6 signals of the same refresh
-//! (DBUS-V6-DESIGN-SPEC 8.1, 8.2): `DevicesChanged` `removed`, then
-//! `reconnected`, then `added`, then `changed`, then one `VerdictChanged`
-//! per raised, updated or cleared verdict in snapshot order. Each
-//! `DevicesChanged` carries one group: the changed entries of one kind that
-//! share a topmost changed ancestor, so a dock plugged in is one event, not
-//! one per device. The root is that ancestor (a hub, the SuperSpeed half of
-//! a USB 3 dock, or the Type-C port the dock's partner enumerated on); the
-//! members are the root first, then the others in snapshot order. Unrelated
-//! entries form separate groups. A replug inside one refresh (one settle
-//! window) that keeps the location and the name is one `reconnected` group
-//! instead of a `removed` and an `added`; every id lands in at most one
-//! event of a refresh. The daemon sends the Devices5 plan first, then the
-//! Devices6 plan.
+//! Signal emission: plan under the state lock (`plan_v5`, `plan_v6`, pure), send after it drops;
+//! [`refresh_and_send`] keeps bus order equal to planning order.
+//! Devices6 (spec 8.1, 8.2): one `DevicesChanged` per topmost changed ancestor, as `removed`,
+//! `reconnected`, `added`, `changed`, then `VerdictChanged`. Devices5 goes out first.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,8 +73,7 @@ pub enum Signal {
         family: String,
         /// `raised`, `updated` or `cleared` (spec 4.44).
         change: String,
-        /// The verdict envelope (spec 7.1); for `cleared`, the last verdict
-        /// with its last `since_generation`.
+        /// Verdict envelope (spec 7.1); for `cleared` the last verdict and its `since_generation`.
         verdict: SectionMap,
     },
     /// Devices6 `DevicesChanged (ussa(ss)a{sv})` (spec 8.2).
@@ -116,13 +84,10 @@ pub enum Signal {
         kind: String,
         /// The group root: the topmost changed ancestor of every member.
         root_id: String,
-        /// `(id, headline)` of every member: the root first, then the
-        /// others in snapshot order.
+        /// `(id, headline)` per member, root first.
         members: Vec<(String, String)>,
-        /// `notable` (`b`) and `reason` (`s`, spec 4.46); for `reconnected`
-        /// also `previous_ids` (`as`): the id each member had before,
-        /// parallel to `members` (spec 8.2). Other kinds carry no
-        /// `previous_ids`.
+        /// `notable` and `reason` (spec 4.46); `reconnected` adds `previous_ids`, parallel to
+        /// `members`.
         detail: SectionMap,
     },
 }
@@ -140,7 +105,6 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// `reason` of an `added`, `removed` or `reconnected` event.
     fn membership_reason(self) -> &'static str {
         match self {
             Origin::Hotplug => "hotplug",
@@ -149,7 +113,6 @@ impl Origin {
         }
     }
 
-    /// `reason` of a `changed` event.
     fn change_reason(self) -> &'static str {
         match self {
             Origin::Hotplug | Origin::Timer => "state_change",
@@ -165,26 +128,14 @@ struct V6View<'a> {
     generation: u32,
     since: &'a BTreeMap<(String, Family), u32>,
     prior_since: &'a BTreeMap<(String, Family), u32>,
-    /// The refresh fell inside the suspend and resume window
-    /// (`State::resumed`).
+    /// The refresh fell inside the suspend and resume window (`State::resumed`).
     resumed: bool,
-    /// Bus numbers of the kernel root hubs (`usbN`) in the current snapshot.
-    /// Root hubs are not entries, so this is how pairing tells an idle bus
-    /// from a gone one.
+    /// Root hubs are not entries; this is how pairing tells an idle bus from a gone one.
     live_root_buses: BTreeSet<u32>,
 }
 
-/// Plan the Devices6 signals for `diff`, the diff `state.refresh()` just
-/// returned.
-///
-/// Pure: no locking, no I/O. Reads the current summaries, `state.prior`
-/// (removed headlines, cleared verdicts), `state.generation`,
-/// `state.verdict_since`, `state.prior_since` and `state.resumed`: inside
-/// the resume window every `DevicesChanged` carries `reason` `resume` and
-/// `notable` false (D-04), whatever `origin` says. A diff without
-/// [`SnapshotDiff::has_generation_events`] plans nothing. The initial
-/// enumeration emits nothing either (spec 8.2, no replay): callers skip
-/// the plan of the refresh that set the generation to `1`.
+/// Plan the Devices6 signals of the last refresh (pure); inside the resume window all are `resume`
+/// and not notable. Skip the initial enumeration.
 pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
     plan_v6_view(
         &V6View {
@@ -207,26 +158,9 @@ pub fn plan_v6(state: &State, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal
     )
 }
 
-/// The Devices6 plan over `view`.
-///
-/// `DevicesChanged` events go out as `removed`, `reconnected`, `added`,
-/// `changed` (spec 8.2), and every id is placed once, in the first of
-/// those kinds that claims it (a `consumed` set): an id both re-enumerated
-/// and state-changed is a `reconnected` only.
-///
-/// `diff.reenumerated` (same id, new USB address) splits by headline: ids
-/// whose headline is the same before and after group into `reconnected`
-/// events whose `previous_ids` equal the member ids (the location kept its
-/// id); ids whose headline changed join `diff.state_changed` as `changed`
-/// (D-07). Removed and added groups that [`group::pair_groups`] pairs (the
-/// same tree back under new bus numbers) follow as `reconnected` events
-/// whose `previous_ids` name the old ids, and leave `removed` and `added`.
-///
-/// Verdicts of a paired new id compare with its previous self (spec 12(c),
-/// Pitfall 6): a `raised` change is skipped when the paired previous id
-/// carried a verdict of the same family with an equal
-/// [`VerdictRef::key`] in `view.prior`. Any other verdict of the new id is
-/// published as usual.
+/// Each id is placed once, in the first of `removed`, `reconnected`, `added`, `changed` that claims
+/// it.
+/// A paired id raises no verdict its previous id already carried with an equal key.
 fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<Signal> {
     if !diff.has_generation_events() {
         return Vec::new();
@@ -255,8 +189,6 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
                 (id.clone(), headline)
             })
             .collect();
-        // `changed` and `reconnected` are never notable, and nothing is
-        // inside the resume window (D-03).
         let notable =
             !view.resumed && matches!(kind, "added" | "removed") && is_notable(summary_of(&g.root));
         let mut detail = SectionMap::new();
@@ -278,17 +210,15 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         }
     };
 
-    // Same-id re-enumerations: an unchanged headline is a reconnect, a
-    // changed one a rename reported as `changed` (D-07).
+    // Same id, new USB address: a changed headline is a rename (`changed`), else a reconnect.
     let (reconnects, renamed): (Vec<String>, Vec<String>) =
         diff.reenumerated.iter().cloned().partition(|id| {
             let before = headline(view.prior, id);
             before.is_some() && before == headline(view.current, id)
         });
 
-    // A removed group and an added group that are one tree under new ids
-    // (a dock back on new bus numbers) pair into one `reconnected` event;
-    // their ids are placed there, never in `removed` or `added` (D-07).
+    // The same tree under new ids (a dock on new bus numbers) is one `reconnected`, never `removed`
+    // plus `added`.
     let pairs = group::pair_groups(
         &group::group_ids(&diff.removed, view.prior, &prior_parents),
         view.prior,
@@ -351,8 +281,6 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
         consumed.extend(g.members);
     }
 
-    // A paired new id compares with its previous self (Pitfall 6): its
-    // previous id carried a verdict of the same family with an equal key.
     let carried_before = |id: &str, v: &VerdictRef| -> bool {
         previous_of
             .get(id)
@@ -365,8 +293,7 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
             })
     };
 
-    // Verdict transitions, re-ordered into snapshot order, then family
-    // order. A removed entry is not in `current`, so it gets no `cleared`.
+    // Snapshot order, then family order; a removed entry gets no `cleared`.
     let mut transitions: BTreeMap<(&str, Family), &'static str> = BTreeMap::new();
     for (list, change) in [
         (&diff.verdict_raised, "raised"),
@@ -418,9 +345,7 @@ fn plan_v6_view(view: &V6View<'_>, diff: &SnapshotDiff, origin: Origin) -> Vec<S
     signals
 }
 
-/// `reason` of membership events (`added`, `removed`, `reconnected`) and of
-/// `changed` events: `resume` for every kind inside the resume window
-/// (D-04, D-13), else the [`Origin`] reasons.
+/// The resume window overrides the [`Origin`] reasons for every kind.
 fn reasons(origin: Origin, resumed: bool) -> (&'static str, &'static str) {
     if resumed {
         ("resume", "resume")
@@ -429,19 +354,13 @@ fn reasons(origin: Origin, resumed: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// `notable` of an added or removed entry: `false` when its port is
-/// hardwired (a hub or device built into the host or a dock), `true`
-/// otherwise.
+/// Hardwired ports (built into the host or a dock) are not notable.
 fn is_notable(s: Option<&DeviceSummary>) -> bool {
     !s.and_then(|s| s.usb_device.as_ref())
         .is_some_and(|d| d.port_connect_type == "hardwired")
 }
 
-/// Plan the Devices5 signals for `diff`, reading argument text from
-/// `current` (the summaries of the snapshot the diff ends at).
-///
-/// Pure: no locking, no I/O. An empty diff plans no signal. Ids that are
-/// not on Devices5 ([`is_devices5_id`]: the `tb:` and `drm:` entries) plan
+/// Plan the Devices5 signals for `diff` (pure); `tb:` and `drm:` ids are not on Devices5 and plan
 /// nothing.
 pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
     let by_id = |id: &str| current.iter().find(|s| s.id() == id);
@@ -482,8 +401,7 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
     for &port in &diff.resolved {
         signals.push(Signal::CapabilityRestored { port });
     }
-    // Data-rate warnings are keyed on the summary id, not a port number:
-    // the device is typically a plain USB device behind a hub.
+    // Keyed on the summary id: the device usually sits behind a hub and has no port number.
     for id in diff.newly_rate_degraded.iter().filter(on_v5) {
         let (summary, detail) = by_id(id)
             .and_then(|s| {
@@ -504,13 +422,8 @@ pub fn plan_v5(current: &[DeviceSummary], diff: &SnapshotDiff) -> Vec<Signal> {
     signals
 }
 
-/// Log and emit `signals` in order on `emitter`.
-///
-/// The emitter is bound to the connection and the object path, not to an
-/// interface, so one emitter sends both the Devices5 and the Devices6
-/// signals. A failed emission is logged and does not stop the remaining
-/// signals. Device-supplied text is escaped in the log, which may be a
-/// terminal; the signals carry it raw.
+/// Emit `signals` in order (one emitter serves both interfaces); a failure does not stop the rest,
+/// and device text is escaped only in the log.
 pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
     for signal in signals {
         let (name, result) = match signal {
@@ -636,24 +549,12 @@ pub async fn send(emitter: &SignalEmitter<'_>, signals: &[Signal]) {
     }
 }
 
-/// Serializes every refresh-plan-send sequence in the process (WR-01).
-///
-/// Every refresher (the hot-plug thread, Devices5 `Refresh` and Devices6
-/// `Refresh`) takes it before the state lock and holds it through
-/// [`send`], so signals reach the bus in the order their refreshes were
-/// planned. It is an async mutex: holding it across the `.await` of
-/// [`send`] never blocks the zbus executor, and the `std` state lock is
-/// never held across an `.await`.
+/// Taken before the state lock and held through [`send`], so signals go out in planning order;
+/// async, so holding it across `.await` is safe.
 static EMISSION: async_lock::Mutex<()> = async_lock::Mutex::new(());
 
-/// Refresh and plan under `state`'s lock, then send the planned signals
-/// on `emitter` after that lock has dropped, in planning order across
-/// every refresher.
-///
-/// `plan` runs with the state locked and returns the signals to send and
-/// the caller's result. While one refresher sends, the next one waits
-/// before it refreshes, so a later generation's signals can never overtake
-/// an earlier one's.
+/// Refresh and plan under `state`'s lock, send after it drops, in planning order across all
+/// refreshers.
 pub async fn refresh_and_send<R>(
     state: &std::sync::Mutex<State>,
     emitter: &SignalEmitter<'_>,
@@ -665,8 +566,7 @@ pub async fn refresh_and_send<R>(
     .await
 }
 
-/// [`refresh_and_send`] with the send step injected, so the ordering can
-/// be tested without a bus.
+/// The send step is injected so ordering is testable without a bus.
 async fn in_emission_order<T, R, F, Fut>(
     state: &std::sync::Mutex<T>,
     plan: impl FnOnce(&mut T) -> (Vec<Signal>, R),
@@ -696,9 +596,8 @@ mod tests {
 
     use crate::bos::{DataRateAssessment, DataRateVerdict};
 
-    /// WR-01: a refresh planned while an earlier refresh is still sending
-    /// waits for that send, so its signals can never overtake the earlier
-    /// ones on the bus.
+    /// A refresh planned while an earlier one is still sending must wait, so its signals cannot
+    /// overtake.
     #[test]
     fn sends_follow_planning_order_across_refreshers() {
         let state = Arc::new(Mutex::new(0u32));
@@ -806,8 +705,7 @@ mod tests {
         }
     }
 
-    /// D-08: Devices5 never hears of a display entry, added, removed or
-    /// changed.
+    /// Devices5 never hears of a display entry.
     #[test]
     fn plan_v5_skips_display_ids() {
         let diff = SnapshotDiff {
@@ -961,8 +859,6 @@ mod tests {
         assert!(plan_v5(&[usb("1-1", "Webcam")], &SnapshotDiff::default()).is_empty());
     }
 
-    // --- Devices6 ---------------------------------------------------------
-
     use crate::verdict::{VerdictChange, VerdictRef};
     use zbus::Variant;
 
@@ -981,10 +877,8 @@ mod tests {
             .expect("verdict")
     }
 
-    /// Current: a webcam with a degraded data rate (added), port 0
-    /// (state changed) and port 1, whose charging warning cleared. Prior:
-    /// a removed device with its own verdict, port 0, and port 1 still
-    /// warning.
+    /// Current: a degraded webcam (added), port 0 (state changed), port 1 (warning cleared). Prior:
+    /// a removed device, port 0, port 1 still warning.
     struct Fixture {
         current: Vec<DeviceSummary>,
         prior: Vec<DeviceSummary>,
@@ -1159,8 +1053,7 @@ mod tests {
     #[test]
     fn v6_removed_entry_gets_no_verdict_signal() {
         let mut f = fixture();
-        // Even a (malformed) cleared transition for the removed id is not
-        // published: removal is its only signal.
+        // Even a malformed cleared transition for the removed id is not published.
         let old_rate = verdict(&f.prior[0], Family::DataRate);
         f.diff
             .verdict_cleared
@@ -1226,9 +1119,8 @@ mod tests {
         assert!(plan(&f, Origin::Hotplug).is_empty());
     }
 
-    /// D-04, D-13: a refresh inside the resume window reports every
-    /// `DevicesChanged` with `reason` `resume` and `notable` false, whatever
-    /// the origin; the signals are otherwise the same, in the same order.
+    /// Inside the resume window every event is `resume` and not notable; signals and order are
+    /// otherwise unchanged.
     #[test]
     fn v6_resumed_refresh_reports_reason_resume_and_nothing_notable() {
         let f = fixture();

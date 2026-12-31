@@ -1,34 +1,11 @@
-//! The Devices6 `link` section (DBUS-V6-DESIGN-SPEC section 5, link rows):
-//! the negotiated USB link and what the device's BOS says it could do.
-//!
-//! Every enum goes through an explicit `match` to its section 4 token
-//! (table 4.22). A key whose value is unknown is left out, never sent as
-//! `""`, `0` or a sentinel (spec section 3, rule 4). Thunderbolt entries
-//! carry the Thunderbolt link keys (`rx_lanes`, `tx_lanes`,
-//! `rx_lane_speed_mbps`, `tx_lane_speed_mbps`, `tb_generation`, `tb_class`,
-//! `xdomain`, table 4.37, and `authorized` when the kernel publishes it,
-//! spec row 1000). The path ceilings `host_max_mbps` and `cable_max_mbps`
-//! come from the data link ([`crate::datalink`]) on the entry attached to a
-//! Type-C port.
+//! The `link` section: negotiated link and BOS capability; unknown keys are left out.
+//! Path ceilings sit on the entry attached to a Type-C port, not on the port.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, Category, DeviceSummary};
 use crate::thunderbolt::{TbClass, ThunderboltRouter};
 
 /// Build the `link` section of `s`.
-///
-/// Keys published today: `speed_mbps`, `usb_version`,
-/// `capable_speed_mbps`, `capable_gen`, `capable_rx_lanes`,
-/// `capable_tx_lanes`, `functional_floor_mbps`, `bos_suppressed` (every USB
-/// entry, `false` when the kernel reads the BOS). Thunderbolt entries add
-/// `rx_lanes`, `tx_lanes`, `rx_lane_speed_mbps`, `tx_lane_speed_mbps` (each
-/// when the kernel publishes it), `tb_generation` (not on an XDomain peer),
-/// `tb_class` (when a lane speed or a legacy generation classes it),
-/// `xdomain` (always) and `authorized` (only when the kernel publishes the
-/// attribute). The entry attached to a Type-C port adds
-/// `host_max_mbps` and `cable_max_mbps` from its data link, each when
-/// known. Type-C port entries carry no link facts, so their section is
-/// empty (D-04: the data link lives on the attached entry).
 pub(super) fn link(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -63,8 +40,7 @@ pub(super) fn link(
                 put(&mut map, "capable_tx_lanes", u32::from(tx));
             }
         }
-        // Same condition as the Devices5 `usb_bos_suppressed` flag, but a
-        // known `false` is published (spec 3, rule 5).
+        // Unlike the Devices5 flag, a known `false` is published.
         put(
             &mut map,
             "bos_suppressed",
@@ -92,7 +68,6 @@ pub(super) fn link(
     Some(("link", map))
 }
 
-/// The Thunderbolt link keys of a router or XDomain peer entry.
 fn put_tb_link(map: &mut SectionMap, r: &ThunderboltRouter) {
     for (key, value) in [
         ("rx_lanes", r.rx_lanes),
@@ -112,7 +87,7 @@ fn put_tb_link(map: &mut SectionMap, r: &ThunderboltRouter) {
         put(map, "tb_class", tb_class_token(c));
     }
     put(map, "xdomain", r.xdomain);
-    // Only when the kernel publishes it: absent is not `false` (Pitfall 3).
+    // Absent is not `false`.
     if let Some(a) = r.authorized {
         put(map, "authorized", a);
     }
@@ -129,9 +104,7 @@ pub(super) fn tb_class_token(c: TbClass) -> &'static str {
     }
 }
 
-/// Spec table 4.22, from the SuperSpeedPlus sublink rollup
-/// ([`crate::bos::BosDescriptors::gen_label`]). `None` for no capability;
-/// a rollup outside the table is the table's `unknown` row.
+/// SuperSpeedPlus rollup: `None` without the capability, `unknown` outside the table.
 pub(super) fn capable_gen_token(label: &str) -> Option<&'static str> {
     match label {
         "" => None,

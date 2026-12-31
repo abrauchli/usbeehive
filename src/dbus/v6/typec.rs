@@ -1,16 +1,5 @@
-//! The Devices6 `typec` section (DBUS-V6-DESIGN-SPEC section 5, typec
-//! rows): the Type-C port's roles, mode and alternate modes, and on USB
-//! device and hub entries the Billboard facts that explain why an
-//! alternate mode is (not) up.
-//!
-//! Every enum goes through an explicit `match` to its section 4 token
-//! (tables 4.15-4.20, 4.25). An empty kernel string (and the kernel's own
-//! `unknown` orientation, or an undefined product type) publishes no key;
-//! any other value outside a table is that table's `unknown` row (spec
-//! section 4).
-//! Flags known to be `false` are published (spec section 3, rule 5).
-//! `dp_lanes` and `dp_pin_assignment` come from the entered, configured
-//! DisplayPort altmode only (absent when none is entered).
+//! The `typec` section: port roles and alternate modes, and Billboard facts on USB entries; known
+//! `false` flags are published.
 
 use super::{dict_list, put, SectionMap};
 use crate::bos::{AltModeState, BillboardCapability};
@@ -24,14 +13,6 @@ const SVID_DP: u16 = 0xFF01;
 const SVID_TB: u16 = 0x8087;
 
 /// Build the `typec` section of `s`.
-///
-/// Type-C port entries: `port_number`, `data_role`, `power_role`,
-/// `port_type`, `power_op_mode`, `orientation`, `pd_revision` (only with
-/// USB PD in use, [`TypeCPort::uses_usb_pd`]), and with a partner `dp_active`, `dp_advertised`, `tb_active`, `tb_advertised`,
-/// `dp_pin_assignment` and `dp_lanes` (entered DisplayPort mode only),
-/// `usb4_active`, `altmodes`, `partner_ufp_type`, `partner_dfp_type`. USB
-/// device and hub entries with a Billboard capability: `billboard_altmodes`,
-/// `billboard_state`, `billboard_failures`. Anything else has no section.
 pub(super) fn typec(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -63,8 +44,7 @@ fn port_keys(port: &TypeCPort, usb4_active: Option<bool>) -> SectionMap {
     if let Some(t) = orientation_token(&port.orientation) {
         put(&mut map, "orientation", t);
     }
-    // A port on Type-C current whose partner shows no PD evidence runs no
-    // USB PD: its PD revision would imply a PD link that does not exist.
+    // Type-C current without PD evidence: a PD revision would imply a link that does not exist.
     if !port.pd_revision.is_empty() && port.uses_usb_pd() {
         put(&mut map, "pd_revision", port.pd_revision.clone());
     }
@@ -74,11 +54,8 @@ fn port_keys(port: &TypeCPort, usb4_active: Option<bool>) -> SectionMap {
     map
 }
 
-/// The keys that exist only with a partner attached.
 fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, usb4_active: Option<bool>) {
-    // `*_active`: the kernel reports the mode entered. `*_advertised`: the
-    // partner offers the mode at all, entered or not (spec row: "partner
-    // advertises DisplayPort").
+    // `*_active`: mode entered; `*_advertised`: offered, entered or not.
     for (svid, active_key, advertised_key) in [
         (SVID_DP, "dp_active", "dp_advertised"),
         (SVID_TB, "tb_active", "tb_advertised"),
@@ -88,9 +65,7 @@ fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, usb4_active: Optio
         put(map, active_key, modes.any(|a| a.active));
         put(map, advertised_key, advertised);
     }
-    // DisplayPort pin and lanes (spec rows typec.dp_pin_assignment,
-    // typec.dp_lanes): only for an entered DP mode whose configuration is
-    // not USB. The token is table 4.40; unmapped pins are `unknown`.
+    // Only for an entered DP mode whose configuration is not USB.
     let entered = partner
         .altmodes
         .iter()
@@ -101,9 +76,8 @@ fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, usb4_active: Optio
             put(map, "dp_lanes", lanes);
         }
     }
-    // USB4 is no altmode: whether this port carries a USB4 link comes from
-    // the Thunderbolt routers. Left out when it cannot be told; the Devices5
-    // `transport.usb4` is a system-wide signal instead.
+    // USB4 is no altmode: it comes from the Thunderbolt routers (Devices5 `transport.usb4` is
+    // system-wide).
     if let Some(active) = usb4_active {
         put(map, "usb4_active", active);
     }
@@ -134,7 +108,6 @@ fn partner_keys(map: &mut SectionMap, partner: &TypeCPartner, usb4_active: Optio
     }
 }
 
-/// The Billboard keys of a USB device or hub.
 fn billboard_keys(bb: &BillboardCapability) -> SectionMap {
     let mut map = SectionMap::new();
     let modes = bb
@@ -228,8 +201,7 @@ pub(super) fn billboard_state_token(s: AltModeState) -> &'static str {
     }
 }
 
-/// Spec table 4.20, from [`BillboardCapability::failure_reasons`]. An
-/// unmapped reason is the table's `unknown` row.
+/// Table 4.20; an unmapped reason is `unknown`.
 pub(super) fn billboard_failure_token(reason: &str) -> &'static str {
     match reason {
         "no_usb_pd" => "no_usb_pd",
@@ -238,11 +210,7 @@ pub(super) fn billboard_failure_token(reason: &str) -> &'static str {
     }
 }
 
-/// Spec table 4.25 for the partner's (SOP) UFP product type.
-///
-/// `t` is the type as `decode_id_header` reads it ([`partner_ufp_type`] maps
-/// it to its partner meaning). `None` for an undefined field; a DFP-only type
-/// in the UFP field (or a future variant) is the table's `unknown` row.
+/// `None` for undefined; a DFP-only type in the UFP field is `unknown`.
 pub(super) fn partner_ufp_type_token(t: ProductType) -> Option<&'static str> {
     match partner_ufp_type(t) {
         ProductType::Hub => Some("hub"),
@@ -256,8 +224,7 @@ pub(super) fn partner_ufp_type_token(t: ProductType) -> Option<&'static str> {
     }
 }
 
-/// Spec table 4.25 for the partner's DFP product type (FIX-05). `None` for
-/// an undefined field; a UFP-only type in the DFP field is `unknown`.
+/// `None` for undefined; a UFP-only type in the DFP field is `unknown`.
 pub(super) fn partner_dfp_type_token(t: ProductType) -> Option<&'static str> {
     match t {
         ProductType::Undefined => None,

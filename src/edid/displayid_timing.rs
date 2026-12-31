@@ -42,21 +42,16 @@ fn source(
     }
 }
 
-/// Little-endian 16-bit field at `x[i]`, `x[i + 1]`.
 fn le16(x: &[u8], i: usize) -> Option<u32> {
     Some(u32::from(u16::from_le_bytes([*x.get(i)?, *x.get(i + 1)?])))
 }
 
-/// Little-endian 24-bit field at `x[i]` to `x[i + 2]`.
 fn le24(x: &[u8], i: usize) -> Option<u64> {
     Some(u64::from(*x.get(i)?) | u64::from(*x.get(i + 1)?) << 8 | u64::from(*x.get(i + 2)?) << 16)
 }
 
-/// Type I (tag 0x03, DisplayID 1.x, 10 kHz clock units) and Type VII (tag
-/// 0x22, DisplayID 2.x, 1 kHz units): 20 bytes, plus 0 to 7 extra bytes for
-/// Type VII revision 2 records, which are not read
-/// (`parse_displayid_type_1_7_timing`, upstream `typeIorVII`). Byte 3 bit 4
-/// is the interlaced flag. Any other clock unit gives `None`.
+/// Type I (10 kHz units) and VII (1 kHz): 20 bytes; Type VII revision 2 extra bytes are not read.
+/// Byte 3 bit 4 is interlaced.
 pub(crate) fn type_i_or_vii(
     x: &[u8],
     clock_unit_hz: u64,
@@ -90,18 +85,12 @@ pub(crate) fn type_i_or_vii(
     })
 }
 
-/// Whether a Type I / VII record declares itself preferred: byte 3 bit 7,
-/// read only when the data block's revision (`revision_byte & 0x07`) is
-/// below 2; in revision 2 the bit means YCbCr 4:2:0 instead
-/// (`if (block_rev < 2 && (x[3] & 0x80))`, upstream
-/// `typeIorVIIPreferredFlag`).
+/// Byte 3 bit 7 means preferred only below block revision 2; in revision 2 it means YCbCr 4:2:0.
 pub(crate) fn type_i_or_vii_preferred_flag(x: &[u8], revision_byte: u8) -> bool {
     revision_byte & 0x07 < 2 && x.get(3).is_some_and(|b| b & 0x80 != 0)
 }
 
-/// Type II (tag 0x04), 11 bytes, 10 kHz units; horizontal values in 8-pixel
-/// steps with an 8 offset (`parse_displayid_type_2_timing`, upstream
-/// `typeII`).
+/// Type II: 11 bytes, 10 kHz units; horizontal values in 8-pixel steps with an 8 offset.
 pub(crate) fn type_ii(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     let x = x.get(..11)?;
     let clock_units = 1 + le24(x, 0)?;
@@ -121,10 +110,8 @@ pub(crate) fn type_ii(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     })
 }
 
-/// Type III (tag 0x05), 3 bytes, CVT: byte 0 bits 3-0 the aspect code the
-/// height comes from, bits 6-4 equal to 1 select reduced blanking v1; byte 1
-/// the width in 8-pixel steps plus 8; byte 2 bits 6-0 the refresh minus 1
-/// (`parse_displayid_type_3_timing`, upstream `typeIII`).
+/// Type III CVT: byte 0 bits 3-0 aspect, bits 6-4 == 1 RBv1; byte 1 width in 8-pixel steps plus 8;
+/// byte 2 bits 6-0 refresh minus 1.
 pub(crate) fn type_iii(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     let x = x.get(..3)?;
     let (h_ratio, v_ratio) = aspect_ratio(x[0] & 0x0F);
@@ -145,10 +132,8 @@ pub(crate) fn type_iii(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     )
 }
 
-/// Type IV (tag 0x06) and Type VIII (tag 0x23): a DMT id, a VIC or an HDMI
-/// VIC (`code_type` 0, 1, 2; `parse_displayid_type_4_8_timing`, upstream
-/// `typeIVorVIII`). HDMI VICs have no bundled table, and an id missing from
-/// the DMT or VIC table gives nothing.
+/// `code_type` 0 is a DMT id, 1 a VIC, 2 an HDMI VIC; HDMI VICs have no table and unknown ids give
+/// nothing.
 pub(crate) fn type_iv_or_viii(
     code_type: u8,
     id: u16,
@@ -195,8 +180,7 @@ pub(crate) fn type_iv_or_viii(
     })
 }
 
-/// Type V (tag 0x11), 7 bytes, always CVT reduced blanking v2
-/// (`parse_displayid_type_5_timing`, upstream `typeV`).
+/// Type V: 7 bytes, always CVT RBv2.
 pub(crate) fn type_v(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     let x = x.get(..7)?;
     cvt_mode(
@@ -210,9 +194,7 @@ pub(crate) fn type_v(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     )
 }
 
-/// Type VI (tag 0x13), 14 bytes (17 when byte 2 bit 6 adds the image-size
-/// bytes; only the first 14 carry timing), 1 kHz units
-/// (`parse_displayid_type_6_timing`, upstream `typeVI`).
+/// Type VI: 1 kHz units; the image-size bytes (byte 2 bit 6) carry no timing.
 pub(crate) fn type_vi(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     let x = x.get(..14)?;
     let pixel_clock_khz =
@@ -233,9 +215,7 @@ pub(crate) fn type_vi(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     })
 }
 
-/// Type IX (tag 0x24), 6 bytes, CVT; byte 0 bits 2-0: 1 reduced blanking
-/// v1, 2 v2, anything else standard (`parse_displayid_type_9_timing`,
-/// upstream `typeIX`).
+/// Type IX CVT: byte 0 bits 2-0: 1 RBv1, 2 RBv2, else standard.
 pub(crate) fn type_ix(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     let x = x.get(..6)?;
     let blanking = match x[0] & 0x07 {
@@ -254,20 +234,10 @@ pub(crate) fn type_ix(x: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     )
 }
 
-/// Type X (tag 0x2A), 6 to 8 bytes (`record_size` = 6 + the block revision
-/// bits 6-4), CVT (`parse_displayid_type_10_timing`, upstream `typeX`):
-///
-/// - byte 0 bits 2-0: 1 RBv1, 2 RBv2, 3 RBv3, else standard blanking;
-/// - byte 0 bit 4: with RBv2 the video-optimised rate, with RBv3 a 160
-///   pixel horizontal blank instead of 80;
-/// - byte 0 bit 3: with RBv3, early vsync;
-/// - refresh is 1 + byte 5, plus byte 6 bits 1-0 as bits 9-8 in longer
-///   records;
-/// - byte 7 bit 0 (8-byte records): the 300 us minimum vertical blank
-///   instead of 460 us;
-/// - with RBv3 and a longer record: byte 6 bits 4-2 adjust the horizontal
-///   blank by 8-pixel steps, bits 7-5 add 20 us (300 us base) or 35 us
-///   (460 us base) each to the minimum vertical blank.
+/// Type X CVT: byte 0 bits 2-0 pick RBv1/2/3 (else standard), bit 4 video-optimised (v2) or 160 px
+/// hblank (v3), bit 3 early vsync (v3); refresh 1 + byte 5 (+ byte 6 bits 1-0 as bits 9-8); byte 7
+/// bit 0: 300 us min vblank instead of 460; v3 long records: byte 6 bits 4-2 hblank in 8 px steps,
+/// bits 7-5 add 20 us (300 base) or 35 us (460 base) each to min vblank.
 pub(crate) fn type_x(
     x: &[u8],
     record_size: usize,
@@ -324,9 +294,7 @@ pub(crate) fn type_x(
     )
 }
 
-/// The DisplayID aspect-ratio code table (Types I, VII and III). Code 8 is
-/// undefined and 9 to 15 reserved; edid-decode's Type III derives the height
-/// from 1:1 for them, and so does this.
+/// Code 8 is undefined and 9-15 reserved: 1:1, as edid-decode's Type III does.
 fn aspect_ratio(code: u8) -> (u32, u32) {
     match code {
         1 => (5, 4),
@@ -340,8 +308,7 @@ fn aspect_ratio(code: u8) -> (u32, u32) {
     }
 }
 
-/// `None` when the CVT formula has no finite timing for the record's
-/// figures: the record yields no mode, and nothing is put in its place.
+/// A non-finite CVT result yields no mode, never a substitute.
 fn cvt_mode(
     width: u32,
     height: u32,

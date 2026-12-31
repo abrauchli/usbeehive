@@ -1,33 +1,10 @@
-//! USB Ethernet adapters from `/sys/class/net`.
-//!
-//! [`Sysfs::usb_net_adapters`] walks `class/net` and keeps only the
-//! interfaces that belong to a USB device (see [`crate::net`] for the join
-//! rule). Qualification reads link **text** only and never follows the
-//! interface's `device` link: its target's last component names the
-//! device (`2-1:1.0`), and the bus comes from the USB bus's own listing,
-//! `bus/usb/devices/<name>/subsystem` under this root. On `/sys` the
-//! `device` link is relative (`../../../2-1:1.0`); on a fixture it may be
-//! absolute or dangling. Either way only its text is read, so a
-//! `--sysfs-root` never reaches a host path through it. A
-//! `--capture-sysfs` capture has no `class/net` (D-20, see
-//! [`Sysfs::capture_into`]), so it lists no adapter.
-//!
-//! Exclusions: a `wireless/` directory or a `phy80211` link marks a Wi-Fi
-//! interface (a USB Wi-Fi dongle included); a `device` link to anything but
-//! a USB interface directory marks a PCIe, platform or Thunderbolt NIC; no
-//! `device` link at all marks a virtual one (bridge, veth, docker).
-//!
-//! With the `ethtool` feature, and only on a live root
-//! ([`Sysfs::is_live`]), each qualifying adapter's `adapter_max_mbps` and
-//! `advertised_max_mbps` come from an unprivileged generic-netlink
-//! link-mode query (`sysfs/ethtool.rs`). Without the feature, on a
-//! `--sysfs-root` or a fixture, both stay `None`, so fixture output never
-//! depends on the host.
-//!
-//! Assumption (A4): every USB network driver binds its netdev to a USB
-//! **interface** (`2-1:1.0`). A driver that binds it to the USB device
-//! directory (`2-1`) instead gets no `network` section. Only human UAT on
-//! real adapters confirms the assumption.
+//! USB Ethernet adapters from `/sys/class/net` (join rule: [`crate::net`]).
+//! Only the text of the `device` link is read, never followed, so a `--sysfs-root` cannot reach a
+//! host path. Captures have no `class/net`.
+//! Wi-Fi, PCIe, platform, Thunderbolt and virtual interfaces are excluded. Link maxima need
+//! `ethtool` and a live root.
+//! Assumed, unconfirmed on real adapters: drivers bind the netdev to a USB interface (`2-1:1.0`);
+//! one bound to the device directory gets no `network` section.
 
 use std::path::Path;
 
@@ -39,13 +16,8 @@ use super::reader::{self, Sysfs};
 const ARPHRD_ETHER: i64 = 1;
 
 impl Sysfs {
-    /// Every USB-backed Ethernet interface under this root's
-    /// `class/net`, sorted by interface name.
-    ///
-    /// Returns an empty `Vec` when the directory is missing. Never panics:
-    /// an unreadable value leaves its field `None`. With the `ethtool`
-    /// feature on a live root, each adapter's link-mode maxima are filled
-    /// too.
+    /// USB-backed Ethernet interfaces under `class/net`, sorted by name; empty without the
+    /// directory.
     pub fn usb_net_adapters(&self) -> Vec<NetAdapter> {
         let usb_devices = self.usb_devices_dir();
         let mut out: Vec<NetAdapter> = reader::subdirs(self.root().join("class/net"))
@@ -123,9 +95,8 @@ fn fold_token(raw: Option<String>) -> Option<String> {
     raw.filter(|s| s != "unknown")
 }
 
-/// `duplex`: only with a negotiated link. Without one, `r8152` still
-/// reports `half` from its PHY registers (seen on an RTL8153 with no cable),
-/// which describes no link at all.
+/// Only with a negotiated link: without one, `r8152` still reports `half` (seen on an RTL8153 with
+/// no cable).
 fn fold_duplex(speed_mbps: Option<u32>, raw: Option<String>) -> Option<String> {
     speed_mbps.and(fold_token(raw))
 }
@@ -154,7 +125,7 @@ mod tests {
         assert_eq!(usb_interface_parent("2-1:1.0"), Some("2-1"));
         assert_eq!(usb_interface_parent("3-2.4.1:2.13"), Some("3-2.4.1"));
         for name in [
-            "2-1",          // a USB device directory (A4)
+            "2-1",          // a USB device directory
             "0000:26:00.0", // PCIe
             "usb2",         // a root hub
             "2-1:1",        // no interface number

@@ -45,7 +45,6 @@ fn property_label(key: &str) -> String {
         "charger_max" => "Charger max".into(),
         "usb_max_power_ma" => "Max bus power (mA)".into(),
         "usb_device" => "USB device".into(),
-        // Capability (BOS) keys — see `crate::bos`.
         "usb_capable_speed" => "Device capable of".into(),
         "usb_capable_speed_mbps" => "Device capable of (Mbps)".into(),
         "usb_capable_gen" => "Device generation".into(),
@@ -57,27 +56,25 @@ fn property_label(key: &str) -> String {
         "usb_altmode_svids" => "Alt-mode SVIDs".into(),
         "usb_altmode_state" => "Alt-mode state".into(),
         "usb_altmode_failure" => "Alt-mode failure".into(),
-        // DisplayPort altmode lane count and pin assignment (LINK-09).
+        // DisplayPort altmode lane count and pin assignment.
         "transport.dp_lanes" => "DisplayPort lanes".into(),
         "transport.dp_pin_assignment" => "DisplayPort pin assignment".into(),
-        // Physical connector / port.
         "port.id" => "Port".into(),
         "port.peer_id" => "Companion port".into(),
         "port.peer_state" => "Companion port state".into(),
         "port.connect_type" => "Connector".into(),
-        // Hub depth, root hub excluded (crate::topology::HubDepth).
+        // Root hub excluded.
         "topology.hub_depth_raw" => "Hubs above".into(),
         "topology.hub_depth_external" => "External hubs above".into(),
         "hub.ports_total" => "Hub ports".into(),
         "hub.ports_used" => "Hub ports in use".into(),
-        // Power source / budget. Declared maxima, never measured draw.
+        // Declared maxima, never measured draw.
         "power.source" => "Powered by".into(),
         "hub.power_budget_ma" => "Hub budget (mA)".into(),
         "hub.power_committed_ma" => "Hub committed (mA)".into(),
-        // Kernel workarounds and hardware-database name.
         "kernel.quirks" => "Kernel workaround".into(),
         "product_db" => "Model (USB database)".into(),
-        // USB network adapter (crate::net). Kernel facts, not verdicts.
+        // Kernel facts, not verdicts.
         "net.ifname" => "Network interface".into(),
         "net.speed_mbps" => "Ethernet speed (Mbps)".into(),
         "net.duplex" => "Duplex".into(),
@@ -86,7 +83,6 @@ fn property_label(key: &str) -> String {
         "net.rx_errors" => "RX errors".into(),
         "net.tx_errors" => "TX errors".into(),
         "net.adapter_max_mbps" => "Adapter maximum (Mbps)".into(),
-        // External monitors (DISP-01, DISP-02).
         "display.connector" => "Connector".into(),
         "display.pnp_id" => "Manufacturer code".into(),
         "display.edid_version" => "EDID version".into(),
@@ -110,12 +106,10 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         "transport.usb4" => "USB4 link",
         "transport.dp_altmode" => "DisplayPort altmode",
         "transport.tb" => "Thunderbolt 3 altmode",
-        // Offered by the partner but not entered (the active keys above
-        // mean entered). Facts, not warnings — normal style.
+        // Offered but not entered: a fact, not a warning.
         "transport.dp_advertised" => "DisplayPort altmode advertised (not entered)",
         "transport.tb_advertised" => "Thunderbolt 3 altmode advertised (not entered)",
-        // A note, not a warning: a zero VID usually means an unprogrammed
-        // or generic e-marker, not a fake cable. Normal style.
+        // A zero VID usually means an unprogrammed e-marker: a note, not a warning.
         "cable.trust.zero_vid" => "Cable note: vendor ID is zero; the e-marker may be unprogrammed",
         "cable.trust.vid_unknown" => "Cable trust: unknown VID",
         "cable.trust.reserved_bits" => "Cable trust: reserved bits set",
@@ -123,8 +117,7 @@ fn property_flag_label(key: &str) -> Option<&'static str> {
         "cable.no_emarker" => "No cable e-marker visible (3A limit may apply)",
         // A fact, not a warning — renders in the normal style.
         "cable.vpd" => "VCONN-powered device on the cable path (not a cable)",
-        // The USB 2 half of a SuperSpeed hub came up without its twin: the
-        // SuperSpeed link is missing, not the hub (crate::bos::attribute).
+        // The SuperSpeed link is missing, not the hub.
         "usb_link_companion_missing" => {
             "Only the USB 2 half of the hub above came up; its SuperSpeed link (cable or host port) did not"
         }
@@ -193,9 +186,7 @@ fn write_property<W: Write>(
 ) -> io::Result<()> {
     if let Some(label) = property_flag_label(key) {
         if value == "true" {
-            // Cable-trust flags are warnings; color them yellow so they
-            // stand out against the routine transport / link bullets. The
-            // zero-VID flag is a hedged note, not a warning (normal style).
+            // Trust flags warn in yellow; zero VID is only a note.
             let warning = (key.starts_with("cable.trust.") && key != "cable.trust.zero_vid")
                 || key == "usb_link_companion_missing";
             let color = if warning { YELLOW } else { "" };
@@ -204,8 +195,7 @@ fn write_property<W: Write>(
         // Unexpected non-"true" value on a flag key — fall through to
         // the raw renderer so we don't silently swallow the data.
     }
-    // Value-bearing warning: a slow cable on a fast device is the app's
-    // headline use case — same yellow as the cable.trust.* flags.
+    // A slow cable on a fast device is the headline case: yellow.
     if key == "cable.data_speed_limit" {
         return writeln!(
             w,
@@ -222,8 +212,7 @@ fn write_property<W: Write>(
             term(value)
         );
     }
-    // Unknown keys fall through to their raw (device-reachable) form, so
-    // the label is escaped as well as the value.
+    // Unknown keys are device-reachable, so label and value are both escaped.
     writeln!(
         w,
         "  {DIM}• {RESET}{}: {}{}",
@@ -426,9 +415,6 @@ fn print_text_iter<W: Write>(
         }
         let sources = sources_for(dev);
         let tag = |key: &str| source_tag(sources.get(key).copied());
-        // Render the typed top-level fields first — link speed, version,
-        // VID:PID — then the looser properties bag. A Thunderbolt entry
-        // shows its lanes and class instead of a USB speed tier.
         if let Some(r) = &dev.tb_router {
             write_tb_lines(w, r)?;
         } else if dev.link_speed_mbps > 0 {
@@ -444,8 +430,7 @@ fn print_text_iter<W: Write>(
             )?;
         }
         if dev.vendor_id != 0 || dev.product_id != 0 {
-            // A usb.ids name (D-24) follows the IDs; the built-in table's
-            // name is already in the subtitle.
+            // A built-in table name is already in the subtitle.
             let db_name = match &dev.vendor_db {
                 Some(v) if v.source == VendorSource::UsbIds => {
                     format!(" ({}){}", term(&v.name), tag("identity.vendor"))
@@ -808,8 +793,7 @@ fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io:
     if let Some(chip) = dev.cable.as_ref().and_then(|c| c.emarker_chip_vendor) {
         writeln!(w, "  {DIM}• {RESET}e-marker chip by {chip}")?;
     }
-    // The e-marker's cert_stat VDO (vdos[1]): a USB-IF XID it claims,
-    // never verified (D-18, D-22: CLI text only).
+    // The cert_stat XID is claimed, never verified.
     if let Some(xid) = dev
         .typec_port
         .as_ref()
@@ -820,8 +804,7 @@ fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io:
     {
         writeln!(w, "  {DIM}• {RESET}Cable claimed XID 0x{xid:x}")?;
     }
-    // A name from the user's fingerprints file (LINK-08): a lookup on the
-    // e-marker's claims, not a trust signal (D-23).
+    // A fingerprints-file name is a lookup on e-marker claims, not a trust signal.
     if let Some(name) = dev
         .cable
         .as_ref()
@@ -833,9 +816,7 @@ fn write_trust<W: Write>(w: &mut W, r: &TrustReport, dev: &DeviceSummary) -> io:
             term(name)
         )?;
     }
-    // LINK-05: a green "proven"; a warned state, an EPR contradiction or a
-    // proven cable that still carries a warning is yellow (no red tier). The
-    // flags below keep their own colors.
+    // Green "proven", otherwise yellow (no red tier); flags keep their own colors.
     let (color, reset) = if r.epr_contradiction() || r.warnings() > 0 {
         (YELLOW, RESET)
     } else {
@@ -1378,12 +1359,8 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
             "powerRole": format!("{:?}", power.power_role),
         }),
     );
-    // Properties: array of [key, value] tuples — mirrors the D-Bus a(ss)
-    // wire shape so jq users can use the same key vocabulary. The legacy
-    // cable trust keys give way to the graded `trust` object, as in the text
-    // views (Devices5 still carries them). `transport.usb4` is the
-    // system-wide flag here, set on every port with a partner while any USB4
-    // link is up.
+    // Mirrors the D-Bus a(ss) keys; the legacy cable trust keys give way to `trust`.
+    // `transport.usb4` is system-wide here.
     obj.insert(
         "properties".into(),
         Value::Array(
@@ -1396,8 +1373,7 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
                 .collect(),
         ),
     );
-    // Where each labeled fact came from (OUT-01): the Devices6 `sources`
-    // keys and tokens, only when the entry has a labeled fact.
+    // The Devices6 `sources` keys and tokens.
     let sources = sources_for(dev);
     if !sources.is_empty() {
         obj.insert(
@@ -1460,16 +1436,14 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         obj.insert("usb".into(), usb);
     }
 
-    // Capability-vs-negotiated data rate. Absent (not null) when the device
-    // published no BOS — the normal USB 2.0-only case.
+    // Absent, not null, without a BOS.
     if let Some(a) = &dev.data_rate {
         if let Ok(v) = serde_json::to_value(a) {
             obj.insert("dataRate".into(), v);
         }
     }
 
-    // USB network adapter: kernel facts, each only when known, plus the
-    // network verdict. Absent (not null) without an adapter.
+    // Absent, not null, without an adapter.
     if let Some(n) = &dev.network {
         obj.insert("network".into(), network_json(dev, n));
     }
@@ -1483,8 +1457,7 @@ pub(crate) fn device_json(dev: &DeviceSummary, show_raw: bool) -> Value {
         obj.insert("thunderbolt".into(), tb_json(r, show_raw));
     }
 
-    // On the port only, like the CLI "Data link" line (D-13); the attached
-    // entry's copy is the same outcome.
+    // Port only; the attached entry's copy is the same outcome.
     if dev.category == Category::TypeCPort {
         if let Some(v) = &dev.data_link {
             obj.insert("dataLink".into(), data_link_json(v));
@@ -2141,8 +2114,6 @@ mod tests {
             .contains(&json!(["charger_max", "7W"])));
     }
 
-    // --- FIX-09: terminal escaping ---------------------------------------
-
     /// ESC, CR, LF and RLO: the hostile mix used by the sink tests.
     const HOSTILE: &str = "A\u{1b}[2J\r\nFAKE\u{202e}Z";
 
@@ -2164,8 +2135,6 @@ mod tests {
     fn strip_formatter_sgr(s: &str) -> String {
         String::from_utf8(strip_formatter_sgr_bytes(s.as_bytes())).expect("UTF-8 in, UTF-8 out")
     }
-
-    // --- color gating -----------------------------------------------------
 
     #[test]
     fn color_always_and_never_ignore_terminal_and_environment() {

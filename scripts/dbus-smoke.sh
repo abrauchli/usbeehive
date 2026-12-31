@@ -77,24 +77,20 @@ read_generation() {
     fi
 }
 
-# 1. Wait for the name to appear.
 gdbus wait --session --timeout 10 "$DEST" ||
     fail "timed out waiting for $DEST on the private bus"
 
-# 2. The first read after that, with no retry, already sees the initial
-#    enumeration.
+# No retry: the first read must already see the initial enumeration.
 generation=$(read_generation)
 ((${generation:-0} >= 1)) ||
     fail "Devices6 Generation was '$generation' when the name appeared, expected at least 1"
 
-# 3. Both interfaces on the one path.
 introspection=$(gdbus introspect --session --dest "$DEST" --object-path "$OBJ" 2>&1) ||
     fail "introspection failed: $introspection"
 for iface in org.usbeehive.Devices5 org.usbeehive.Devices6; do
     grep -q "interface $iface " <<<"$introspection" || fail "introspection lacks $iface"
 done
 
-# 4. Both ListDevices methods answer.
 gdbus call --session --dest "$DEST" --object-path "$OBJ" \
     --method org.usbeehive.Devices6.ListDevices >/dev/null ||
     fail "org.usbeehive.Devices6.ListDevices failed"
@@ -102,7 +98,7 @@ gdbus call --session --dest "$DEST" --object-path "$OBJ" \
     --method org.usbeehive.Devices5.ListDevices >/dev/null ||
     fail "org.usbeehive.Devices5.ListDevices failed"
 
-# 5. GetDevice on an unknown id is the typed error, not a generic failure.
+# An unknown id must give the typed error, not a generic failure.
 if err=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
     --method org.usbeehive.Devices6.GetDevice usb:no-such-device 2>&1); then
     fail "GetDevice usb:no-such-device succeeded: $err"
@@ -110,7 +106,6 @@ fi
 grep -q 'org.usbeehive.Error.NoSuchDevice' <<<"$err" ||
     fail "GetDevice error is not org.usbeehive.Error.NoSuchDevice: $err"
 
-# 6. The Devices6 Features property advertises the fault verdict family.
 features=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
     --method org.freedesktop.DBus.Properties.Get \
     org.usbeehive.Devices6 Features 2>&1) ||
@@ -118,8 +113,8 @@ features=$(gdbus call --session --dest "$DEST" --object-path "$OBJ" \
 grep -q "'verdict:fault'" <<<"$features" ||
     fail "Devices6 Features lacks verdict:fault: $features"
 
-# 7. A second daemon refuses to start (124 is `timeout` stopping one that
-#    did not), and the first one still owns the name.
+# A second daemon must refuse to start (124: `timeout` had to stop it), and the first keeps the
+# name.
 status=0
 second=$(timeout 5 "$bin" 2>&1) || status=$?
 [[ "$status" != 0 && "$status" != 124 ]] ||

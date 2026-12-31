@@ -1,25 +1,6 @@
-//! USB network adapters: the Linux netdev behind a USB Ethernet adapter.
-//!
-//! A [`NetAdapter`] holds what the kernel publishes under
-//! `/sys/class/net/<ifname>` for one USB-backed Ethernet interface: link
-//! speed, duplex, carrier, operational state and error counters. It is
-//! attached to its USB device's summary as
-//! [`crate::DeviceSummary::network`], which feeds the `network` verdict
-//! family (`usb_link_limits`: the Ethernet link is faster than the USB link
-//! carrying it).
-//!
-//! The join rule: an interface qualifies when its `type` is 1 (Ethernet),
-//! it has no `wireless/` directory and no `phy80211` link, and its `device`
-//! link names a USB **interface** directory (`<bus_port>:<config>.<iface>`,
-//! such as `2-1:1.0`) whose `subsystem` is `usb`. The adapter then belongs
-//! to the USB device `<bus_port>` (`2-1`). Wireless, PCIe, Thunderbolt,
-//! virtual (bridge, veth, docker) and non-Ethernet interfaces join nothing.
-//!
-//! This module is the pure model. Every sysfs read lives in
-//! `sysfs/net.rs` (`Sysfs::usb_net_adapters`, `sysfs` feature). The
-//! [`ethtool`] submodule encodes and decodes the generic-netlink link-mode
-//! query behind the `ethtool` feature; it is always built so its tests run
-//! on byte fixtures.
+//! The netdev behind a USB Ethernet adapter, feeding the `network` verdict family.
+//! Only Ethernet interfaces (`type` 1, not wireless) whose `device` is a USB interface directory
+//! join, to that USB device. Pure model; sysfs reads live in `sysfs/net.rs`.
 
 pub mod ethtool;
 
@@ -27,83 +8,52 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// How often the daemon re-reads the snapshot while a USB network adapter
-/// is present (D-13): about 5 s, so a carrier or Ethernet speed change
-/// reaches Devices6 within that time.
+/// Re-read interval while a USB network adapter is present.
 pub const NET_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
-/// The next timer refresh a watch loop should request, given the adapters
-/// of the latest snapshot: `now + NET_REFRESH_INTERVAL` when there is at
-/// least one, `None` otherwise.
-///
-/// The kernel sends no uevent when an Ethernet link's carrier or speed
-/// changes (only on add, remove and rename), so without this wake the
-/// `network` facts and the `usb_link_limits` verdict would stay stale until
-/// the next USB event. `adapters` is a snapshot's `net_adapters`, which
-/// holds only USB-qualified Ethernet interfaces: PCIe, wireless and virtual
-/// NICs never start the timer.
+/// The kernel sends no uevent for carrier or speed changes, so request a timer refresh while a USB
+/// adapter is present.
 pub fn next_refresh(adapters: &[NetAdapter], now: Instant) -> Option<Instant> {
     (!adapters.is_empty()).then(|| now + NET_REFRESH_INTERVAL)
 }
 
-/// One USB-backed Ethernet interface, as read from `/sys/class/net`.
-///
-/// Every value the kernel could not report is `None`, never `0` or `""`:
-/// an interface that is administratively down refuses to read `speed`,
-/// `duplex` and `carrier`.
+/// One USB-backed Ethernet interface; anything unreadable is `None` (a down interface refuses
+/// `speed`, `duplex`, `carrier`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct NetAdapter {
     /// Kernel interface name (`enp0s20f0u1`, `enx…`, `eth0`). User-settable,
     /// so renderers escape it.
     pub ifname: String,
-    /// Bus-port name of the USB device the interface belongs to (`2-1`,
-    /// `3-2.4`): the part before the `:` of its USB interface directory.
+    /// `bus_port` of the interface's USB device (`2-1`, `3-2.4`).
     pub usb_bus_port: String,
-    /// Negotiated Ethernet link speed in Mbps (`speed`). `None` when the
-    /// kernel reports `-1` or `0` (no link) or refuses the read.
+    /// `speed` in Mbps; `None` for `-1`, `0` (no link) or a refused read.
     pub speed_mbps: Option<u32>,
-    /// Negotiated duplex, the kernel token (`full`, `half`). The kernel's
-    /// `unknown`, an unreadable file and any value without a known
-    /// `speed_mbps` (no link) fold to `None`.
+    /// `full` or `half`; `None` for `unknown`, unreadable or no link.
     pub duplex: Option<String>,
-    /// Physical link present (`carrier`): `1` is `true`, `0` is `false`.
-    /// `None` when the read is refused (interface administratively down) or
-    /// the value is anything else.
+    /// `carrier`; `None` when refused (interface down).
     pub carrier: Option<bool>,
-    /// RFC 2863 operational state, the kernel token (`up`, `down`,
-    /// `dormant`, `lowerlayerdown`, …). The kernel's `unknown` folds to
-    /// `None`.
+    /// RFC 2863 operstate token; the kernel's `unknown` is `None`.
     pub operstate: Option<String>,
     /// Receive errors (`statistics/rx_errors`), saturating at `u32::MAX`.
     pub rx_errors: Option<u32>,
     /// Transmit errors (`statistics/tx_errors`), saturating at `u32::MAX`.
     pub tx_errors: Option<u32>,
-    /// The adapter's best **supported** link mode in Mbps. Only the NET-02
-    /// `ethtool` probe fills it; `None` otherwise. A `DeviceManager` keeps
-    /// the last probed value while the same adapter stays present, so one
-    /// failed probe does not clear it.
+    /// Best supported link mode in Mbps from the `ethtool` probe; the manager keeps the last value
+    /// across a failed probe.
     pub adapter_max_mbps: Option<u32>,
-    /// The adapter's best **advertised** link mode in Mbps. Only the NET-02
-    /// `ethtool` probe fills it; `None` otherwise. A `DeviceManager` keeps
-    /// the last probed value while the same adapter stays present, so one
-    /// failed probe does not clear it.
+    /// Best advertised link mode in Mbps, kept like `adapter_max_mbps`.
     pub advertised_max_mbps: Option<u32>,
 }
 
 impl NetAdapter {
-    /// The Ethernet link speed in the CLI and D-Bus prose style (`2.5 Gbps`,
-    /// `100 Mbps`); `None` when the speed is unknown.
+    /// Speed as `2.5 Gbps` or `100 Mbps`; `None` when unknown.
     pub fn speed_label(&self) -> Option<String> {
         self.speed_mbps.map(crate::bos::rate_str)
     }
 }
 
-/// The adapter that belongs to the USB device `bus_port`, if any.
-///
-/// A dual-port adapter, or a phone exposing two network functions, carries
-/// more than one interface on one USB device, but a summary holds one. The
-/// pick is deterministic so a refresh never flips between them: carrier up
-/// first, then the higher speed, then the lexically smaller ifname.
+/// The adapter of USB device `bus_port`; among several the pick is deterministic: carrier up, then
+/// speed, then ifname.
 pub fn pick_for_usb<'a>(adapters: &'a [NetAdapter], bus_port: &str) -> Option<&'a NetAdapter> {
     adapters
         .iter()
@@ -117,8 +67,7 @@ pub fn pick_for_usb<'a>(adapters: &'a [NetAdapter], bus_port: &str) -> Option<&'
         })
 }
 
-/// Devices6 `network.duplex`, spec table 4.33, from the kernel `duplex`; the kernel's own `unknown`
-/// publishes no key.
+/// Spec table 4.33; the kernel's `unknown` publishes no key.
 pub(crate) fn duplex_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "full" => Some("full"),

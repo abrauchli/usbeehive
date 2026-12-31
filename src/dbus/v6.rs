@@ -1,21 +1,7 @@
-//! The `org.usbeehive.Devices6` interface: a typed core plus sections.
-//!
-//! The wire contract is `.planning/specs/DBUS-V6-DESIGN-SPEC.md`: one entry
-//! is `(ssssssa{sv})` (spec 2.1), the `a{sv}` maps a section name to its
-//! value, a section is left out when it would be empty (2.2), and every enum
-//! is a token from the spec's section 4 tables, produced by an explicit
-//! `match` (never `Debug`). Methods, properties and their
-//! `EmitsChangedSignal` annotations follow spec 2.3 and 11.
-//!
-//! Devices6 is served next to the frozen Devices5 on the same object path
-//! (spec 10). Both read the one [`State`]: one snapshot, one refresh.
-//!
-//! # Adding a section
-//!
-//! A section is one file under `src/dbus/v6/` with one builder
-//! `fn(&DeviceSummary, &BuildContext<'_>) -> Option<(&'static str, SectionMap)>`
-//! and one line in `SECTION_BUILDERS`. Its name joins [`FEATURES`] once
-//! the daemon populates it.
+//! `org.usbeehive.Devices6` (DBUS-V6-DESIGN-SPEC): typed core plus `a{sv}` sections; empty sections
+//! are left out, enums are explicit tokens, never `Debug`.
+//! A new section is a builder under `v6/`, a line in `SECTION_BUILDERS`, and its name in
+//! [`FEATURES`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -48,8 +34,7 @@ pub use verdicts::verdict_map;
 /// section.
 pub type SectionMap = BTreeMap<String, OwnedVariant>;
 
-/// One Devices6 entry, signature `(ssssssa{sv})` (spec 2.1). The core never
-/// gains a field.
+/// One Devices6 entry `(ssssssa{sv})` (spec 2.1); the core never gains a field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct Entry {
     /// Stable identifier, unique within a snapshot (`usb:<bus_port>`,
@@ -69,25 +54,19 @@ pub struct Entry {
     pub sections: SectionMap,
 }
 
-/// Convert `v` to an [`OwnedVariant`], or `None` when it cannot be owned.
-///
-/// [`Variant::try_into_owned`] can only fail for a file descriptor the
-/// process cannot duplicate; the daemon never builds one, but a failure
-/// drops the key or section (absence means unknown) instead of panicking.
+/// `None` only when a file descriptor cannot be duplicated: dropped instead of panicking.
 pub(crate) fn ov<'a>(v: impl Into<Variant<'a>>) -> Option<OwnedVariant> {
     v.into().try_into_owned().ok()
 }
 
-/// Insert `value` under `key` in a section map; a value that cannot be
-/// owned leaves the key out (absence means unknown).
+/// A value that cannot be owned leaves the key out.
 pub(crate) fn put<'a>(map: &mut SectionMap, key: &str, value: impl Into<Variant<'a>>) {
     if let Some(v) = ov(value) {
         map.insert(key.to_string(), v);
     }
 }
 
-/// An `aa{sv}` list of `items`, in order. An empty list is a real value
-/// (spec `trust.flags`: "read, nothing to flag").
+/// An empty list is a real value (`trust.flags`: read, nothing to flag).
 pub(crate) fn dict_list(items: Vec<SectionMap>) -> Option<OwnedVariant> {
     let mut list = Array::new(<SectionMap as Type>::SIGNATURE);
     for item in items {
@@ -96,9 +75,7 @@ pub(crate) fn dict_list(items: Vec<SectionMap>) -> Option<OwnedVariant> {
     ov(Variant::Array(list))
 }
 
-/// Append `element` to `list`. The element signature matches by
-/// construction, so a mismatch is a bug: it panics in debug builds and is
-/// logged (the element dropped) in release builds, never silently lost.
+/// A signature mismatch is a bug: panics in debug, logs and drops in release.
 pub(crate) fn append_or_report<'a>(list: &mut Array<'a>, element: Variant<'a>, context: &str) {
     if let Err(e) = list.append(element) {
         if cfg!(debug_assertions) {
@@ -108,13 +85,10 @@ pub(crate) fn append_or_report<'a>(list: &mut Array<'a>, element: Variant<'a>, c
     }
 }
 
-/// A section builder: the section name and its map, or `None` when the
-/// entry has no such section. An empty map is dropped as well.
+/// `None` or an empty map leaves the section out.
 type SectionBuilder = fn(&DeviceSummary, &BuildContext<'_>) -> Option<(&'static str, SectionMap)>;
 
-/// Every `a{sv}` section builder, in publication order (D-13). The
-/// `verdicts` section is not listed: [`entries`] appends it to every entry
-/// from [`DeviceSummary::verdicts`].
+/// In publication order; `verdicts` is appended by [`entries`].
 pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     identity::identity,
     link::link,
@@ -130,19 +104,8 @@ pub(crate) const SECTION_BUILDERS: &[SectionBuilder] = &[
     sources::sources,
 ];
 
-/// Section and capability names this daemon populates (spec 2.3
-/// `Features`): the populated sections, then one `verdict:<family>` name
-/// per verdict family with a producer (D-23), then the entry kinds beyond
-/// USB and Type-C (`thunderbolt`: `tb:` entries with Thunderbolt link and
-/// chain keys). Lists only what is populated. `sources` holds each labeled
-/// fact's origin (spec 4.21).
-///
-/// Capability names sit between the sections and the verdict families.
-/// `ethtool` means the daemon was built with the `ethtool` feature, so
-/// `network.adapter_max_mbps` and `below_adapter_maximum` can appear.
-/// `Features` is constant, so it cannot say whether the probe works on
-/// this host (a kernel without the `ethtool` netlink family still leaves
-/// the maximum out).
+/// Populated section, capability and verdict-family names; `ethtool` only says the feature is built
+/// in, not that the host's probe works.
 pub const FEATURES: &[&str] = &[
     "identity",
     "link",
@@ -170,8 +133,7 @@ pub const FEATURES: &[&str] = &[
     "thunderbolt",
 ];
 
-/// The `Features` property: [`FEATURES`], plus the capability name `drm`
-/// when built with the `drm` feature (the live display mode is read).
+/// [`FEATURES`], plus `drm` when built with that feature.
 pub fn feature_names() -> Vec<&'static str> {
     let mut names = FEATURES.to_vec();
     if cfg!(feature = "drm") {
@@ -180,10 +142,7 @@ pub fn feature_names() -> Vec<&'static str> {
     names
 }
 
-/// The `Features` this daemon reports: [`feature_names`], then the name
-/// databases its manager loaded at start (D-25): `usb_ids` for a system
-/// `usb.ids` file, `cable_fingerprints` for a user's cable fingerprints
-/// file. Constant for the daemon's lifetime.
+/// [`feature_names`] plus the name databases loaded at start (`usb_ids`, `cable_fingerprints`).
 pub fn runtime_features(names: &crate::usbids::NameDb) -> Vec<String> {
     let mut out: Vec<String> = feature_names().into_iter().map(String::from).collect();
     if names.has_usb_ids() {
@@ -220,20 +179,16 @@ fn status_token(s: Status) -> &'static str {
     }
 }
 
-/// Insert `value` under `name`, or leave the section out when it could not
-/// be converted.
 fn insert_section(sections: &mut SectionMap, name: &str, value: Option<OwnedVariant>) {
     if let Some(v) = value {
         sections.insert(name.to_string(), v);
     }
 }
 
-/// The `a{sv}` value of a section map.
 fn dict_value(map: SectionMap) -> Option<OwnedVariant> {
     ov(Variant::Dict(Dict::from(map)))
 }
 
-/// Build one entry from `s`, running `builders` in order.
 fn build_entry(s: &DeviceSummary, ctx: &BuildContext<'_>, builders: &[SectionBuilder]) -> Entry {
     let mut sections = SectionMap::new();
     for builder in builders {
@@ -254,10 +209,7 @@ fn build_entry(s: &DeviceSummary, ctx: &BuildContext<'_>, builders: &[SectionBui
     }
 }
 
-/// Every entry of the latest snapshot, in snapshot order.
-///
-/// Builds [`Topology`] once from the snapshot's raw lists and hands the
-/// same [`BuildContext`] to every section builder.
+/// Every entry of the latest snapshot, sharing one [`Topology`].
 pub fn entries(state: &State) -> Vec<Entry> {
     let snap = state.manager.snapshot();
     let topo = Topology::build(
@@ -271,7 +223,7 @@ pub fn entries(state: &State) -> Vec<Entry> {
         .iter()
         .map(|s| {
             let mut entry = build_entry(s, &ctx, SECTION_BUILDERS);
-            // Always last (D-13): every family through the one envelope.
+            // `verdicts` is always last.
             insert_section(
                 &mut entry.sections,
                 "verdicts",
@@ -339,10 +291,8 @@ impl Devices6Iface {
     /// Force a re-enumeration. Returns the `Generation` after it.
     #[zbus(out_args("generation"))]
     async fn refresh(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
-        // Refresh and plan under the lock, send after it drops (T-03-14),
-        // in planning order across every refresher (WR-01). The
-        // transitions this call consumes would otherwise never reach either
-        // interface's subscribers, so it sends both plans.
+        // Send after the lock drops, in planning order; both plans, or these transitions would
+        // never reach subscribers.
         emit::refresh_and_send(&self.state, &emitter, |state| {
             let first = state.generation == 0;
             let diff = state.refresh();
@@ -445,8 +395,7 @@ mod tests {
         assert_eq!(list.len(), 1);
     }
 
-    /// IN-07: a signature mismatch is loud, never a silently missing
-    /// element (tests run with debug assertions).
+    /// A signature mismatch must be loud, never a silently missing element.
     #[test]
     #[should_panic(expected = "does not match the array signature")]
     fn append_or_report_is_loud_on_a_signature_mismatch() {

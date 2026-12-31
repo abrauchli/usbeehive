@@ -1,43 +1,12 @@
-//! Graded cable trust (LINK-04, LINK-05): one grader for the CLI, the CLI
-//! JSON and Devices6 (D-15).
-//!
-//! [`grade`] turns a cable's e-marker facts into a [`TrustReport`]: a
-//! [`TrustState`] plus every [`TrustFlag`] with its severity (`note` or
-//! `warning`) and kind (`trust`: who made the cable; `decode`: the VDO
-//! contradicts the spec). Every flag states what the e-marker claims; none
-//! is a counterfeit verdict, and vendors are "known", never "registered".
-//! There is no red tier (LINK-05): flags never lift the state above
-//! [`TrustState::Warned`].
-//!
-//! The grading rules are ported from upstream WhatCable
-//! `Sources/WhatCableCore/Cable/CableTrustReport.swift` (Darryl Morley, MIT):
-//! no identity VDOs or a non-cable identity raise no flags; a zero vendor ID
-//! is a note when the Cable VDO decodes clean or a known, non-power-brick
-//! partner vouches for the cable, else a warning; `0xFFFF` (opted out of
-//! USB-IF registration) raises nothing; any other VID no vendor table knows
-//! is a warning.
-//!
-//! [`TrustState::Proven`] needs evidence (LINK-05, D-15): the port's data
-//! link ran at the cable's rated speed with nothing else holding it back,
-//! or the PD contract reached the cable's rated power. Both are the
-//! controller's negotiated figures, never a measurement, so the text says
-//! "negotiated" or "contract". The power proof reads the selected source
-//! PDO (what the source agreed to offer), not the sink's requested current,
-//! so it does not follow the load. A link that contradicts the e-marker, or
-//! an EPR claim with a 20 V maximum, never proves a cable. Precedence
-//! (inferred, research A5): EPR contradiction, then proven, warned, noted,
-//! clean. The weaker contract proof never lifts a warned cable.
-//!
-//! Proven does not hide warnings (WR-05). A cable the link proved keeps
-//! `proven` over `warned` (D-15: the rate really ran), but its flags stay in
-//! `trust.flags`, the `cable_trust` verdict always carries `notes_count` and
-//! `warnings_count`, and with a warning-severity flag the verdict reads
-//! `notice` with culprit `cable` (still below `warning`, D-02) and the CLI
-//! line is yellow, not green.
-//!
-//! The `cable_trust` verdict (spec 7.2) is derived from the stored report by
-//! this module's producer in the verdict `PRODUCERS` table; it lives on the
-//! Type-C port entry ([`crate::DeviceSummary::verdicts`]).
+//! Graded cable trust, one grader for the CLI, its JSON and Devices6: flags state what the e-marker
+//! claims, never a counterfeit verdict, vendors are "known", never "registered", and nothing rises
+//! above [`TrustState::Warned`].
+//! Rules ported from upstream WhatCable `Sources/WhatCableCore/Cable/CableTrustReport.swift`
+//! (Darryl Morley, MIT).
+//! [`TrustState::Proven`] needs a negotiated link at the cable's rated speed or a source PDO
+//! contract at its rated power, never a measurement. Precedence: EPR contradiction, proven, warned,
+//! noted, clean; the contract proof never lifts a warned cable. A proven cable keeps its flags and
+//! reads `notice` with any warning.
 
 use crate::cable::CableInfo;
 use crate::datalink::{rate_label, same_tier, DataLinkCode, DataLinkVerdict};
@@ -59,8 +28,7 @@ pub enum TrustState {
     Noted,
     /// At least one warning-severity flag.
     Warned,
-    /// A cable is present but no identity VDOs were read: no flag is
-    /// possible, so this is never shown as clean.
+    /// No identity VDOs were read: no flag is possible, so never shown as clean.
     NotRead,
 }
 
@@ -197,8 +165,7 @@ impl TrustFlag {
         }
     }
 
-    /// One line of English stating what the e-marker claims. `vid` is the
-    /// cable's vendor ID (for [`FlagCode::VidUnknown`]).
+    /// One line of English on what the e-marker claims; `vid` is used by [`FlagCode::VidUnknown`].
     pub fn sentence(&self, vid: u16) -> String {
         if let Some(w) = self.warning {
             return match w {
@@ -269,9 +236,7 @@ impl TrustReport {
             .count()
     }
 
-    /// `true` when the cable claims EPR with a 20 V maximum (flag
-    /// [`FlagCode::EprWith20vMax`]): the one warning-level `cable_trust`
-    /// code (D-02).
+    /// EPR claimed with a 20 V maximum: the one warning-level `cable_trust` code.
     pub fn epr_contradiction(&self) -> bool {
         self.flags.iter().any(|f| f.code == FlagCode::EprWith20vMax)
     }
@@ -318,13 +283,8 @@ pub fn builtin_vendor_name(vid: u16) -> Option<String> {
     (!vendor::is_hex_fallback(&name)).then_some(name)
 }
 
-/// Grade the cable on `port` (decoded as `cable`).
-///
-/// `data_link` is the port's data-link outcome, `pd` the port's PD
-/// capabilities (the contract proof reads the selected source PDO from it)
-/// and `vendor_name` the vendor lookup (`None` for an unknown VID). The
-/// cable's identity VDOs come from `port.cable`; none read gives
-/// [`TrustState::NotRead`] and no flags.
+/// Grade the cable on `port`; without identity VDOs the state is [`TrustState::NotRead`] and there
+/// are no flags.
 pub fn grade(
     port: &TypeCPort,
     cable: &CableInfo,
@@ -380,18 +340,9 @@ pub fn grade(
     report
 }
 
-/// `(active, cable)` Mbps when the data link shows the cable at its rated
-/// speed: nothing else limits the link (`Fine`), the cable is the floor
-/// (`CableLimit`) or the device is (`DeviceLimit`, a tie with the cable
-/// names the device), and the active rate is in the cable ceiling's tier or
-/// above it. `CableContradictsActive` and every other code prove nothing.
-///
-/// `cable` is the e-marker's own figure, never floored to the link. The
-/// only way a link runs above it without a contradiction is a live
-/// Thunderbolt link over a cable the e-marker does not bind
-/// ([`crate::datalink::LinkPath::cable_may_exceed_emarker`]); there the link
-/// really carried the rate, so the proof stands with the e-marker figure
-/// reported next to it.
+/// `(active, cable)` Mbps when nothing but the cable or device limits the link and its rate is in
+/// the cable's tier or above. `cable` is the e-marker's figure: a Thunderbolt link may run above a
+/// non-binding e-marker and still proves it.
 fn proven_speed(v: &DataLinkVerdict) -> Option<(u32, u32)> {
     if !matches!(
         v.code,
@@ -404,14 +355,8 @@ fn proven_speed(v: &DataLinkVerdict) -> Option<(u32, u32)> {
     (active > 0 && (same_tier(active, rated) || active >= rated)).then_some((active, rated))
 }
 
-/// The PD contract's power in mW when it meets the cable's rated power
-/// (`max_watts`, which must be known): the maximum power of the source PDO
-/// the port's online UCSI supply sits on (`voltage_now` picks the PDO,
-/// [`PowerDeliveryPort::contract_power_mw`]). It is what the source agreed
-/// to offer, not the sink's requested current (`current_now`), so the grade
-/// does not follow the load or the battery state. A contract is no test of
-/// the cable: the source caps it to the cable's own e-marker. `None`
-/// without a PD port whose PDOs match the live voltage.
+/// PD contract power in mW when it meets the cable's rating: from the source PDO `voltage_now`
+/// selects, not the requested current, so the grade ignores load. `None` without matching PDOs.
 fn proven_power_mw(
     port: &TypeCPort,
     pd: Option<&PowerDeliveryPort>,
@@ -446,10 +391,8 @@ fn flags(
     }
     let mut out = Vec::new();
     if vid == 0 {
-        // A blank VID next to a well-formed Cable VDO is overwhelmingly a
-        // genuine cable that never had a VID burned in; so is one whose
-        // partner (not a power brick, whose maker says nothing about the
-        // cable) is a known vendor.
+        // A blank VID beside a well-formed Cable VDO, or with a known non-power-brick partner, is
+        // overwhelmingly a genuine cable that never got one.
         let vdo_clean = cable.speed.is_some()
             && cable.decode_warnings.is_empty()
             && cable.conformance_warnings.is_empty();
@@ -463,9 +406,8 @@ fn flags(
         && vendor_name(vid).is_none()
         && crate::emarker_silicon::chip_vendor(vid).is_none()
     {
-        // 0xFFFF is the spec's "opted out of USB-IF registration": no flag.
-        // An e-marker chip maker's VID counts as known (research A6), but
-        // the silicon hit is no trust signal of its own.
+        // 0xFFFF is the spec's "opted out of USB-IF registration": no flag. A known e-marker chip
+        // maker counts as known but is no trust signal.
         out.push(TrustFlag::trust(
             FlagCode::VidUnknown,
             FlagSeverity::Warning,
@@ -513,9 +455,8 @@ impl Verdict for TrustReport {
         Some(TrustReport::code(self))
     }
 
-    /// Spec 7.2: only `epr_contradiction` reaches `warning` (D-02). A
-    /// proven cable that still carries a warning-severity flag reads
-    /// `notice`, like a warned one, so the verdict alone never looks clean.
+    /// Spec 7.2: only `epr_contradiction` reaches `warning`; a proven cable with a warning flag
+    /// reads `notice`.
     fn severity(&self) -> Severity {
         if self.epr_contradiction() {
             return Severity::Warning;
@@ -577,8 +518,7 @@ pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
                 if let Some(c) = r.cable_max_mbps {
                     facts.push(("cable_max_mbps".into(), FactValue::UInt(c)));
                 }
-                // A proof does not hide the flags (WR-05): the counts stay
-                // in the facts.
+                // The counts stay in the facts even on a proof.
                 facts.push(("notes_count".into(), count(r.notes())));
                 facts.push(("warnings_count".into(), count(r.warnings())));
                 match (r.proven_speed_mbps, r.proven_power_mw) {
@@ -741,7 +681,7 @@ mod tests {
 
     #[test]
     fn a_vid_known_to_usb_ids_is_a_known_vendor() {
-        // D-14 with LINK-07: the system usb.ids makes a VID known.
+        // The system usb.ids makes a VID known.
         let names = crate::usbids::NameDb::with_usb_ids(crate::usbids::parse("1234  Example\n"));
         let (p, c) = port(Some(vec![PASSIVE_HDR | 0x1234, 0, 0, CLEAN_VDO]), None);
         let r = grade(&p, &c, None, None, |vid| {
@@ -933,8 +873,7 @@ mod tests {
         let r = graded_with_power(vdo, 20, 5, Some(&pd));
         assert_eq!(r.state, TrustState::Proven);
         assert_eq!(r.proven_power_mw, Some(100_000));
-        // WR-02: the grade follows the contract, not the load. A sink that
-        // asks for 1 A (battery topped off) holds the same 100 W contract.
+        // The grade follows the contract, not the load.
         for requested in [1, 3, 5] {
             let r = graded_with_power(vdo, 20, requested, Some(&pd));
             assert_eq!(r.state, TrustState::Proven, "requested {requested} A");
@@ -1067,15 +1006,14 @@ mod tests {
 
     #[test]
     fn proven_does_not_hide_warnings_from_the_verdict() {
-        // Zero VID with a reserved latency: two warnings (see above), and a
-        // link that carried the rated speed proves the cable anyway (D-15).
+        // Two warnings (see above), and a link at the rated speed still proves the cable.
         let r = graded_with_link(
             vec![PASSIVE_HDR, 0, 0, 2 | (1 << 5)],
             &link(DataLinkCode::Fine, 10_000, Some(10_000)),
         );
         assert_eq!(r.state, TrustState::Proven);
         let v = producer(&summary_with(r)).unwrap();
-        // Still below `warning` (D-02), but not a clean green verdict.
+        // Still below `warning`, but not a clean green verdict.
         assert_eq!(
             (v.code, v.severity, v.culprit),
             ("proven", Severity::Notice, Culprit::Cable)

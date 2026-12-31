@@ -37,9 +37,7 @@ pub(crate) struct CtaResult {
     pub(crate) modes: Vec<EdidMode>,
 }
 
-/// Walk one CTA-861 block whose tag byte is at `base` (upstream
-/// `EDIDCTAParser.parse`). A block cut short by the buffer is walked only
-/// as far as its bytes go.
+/// Walk one CTA-861 block at `base`; a truncated block is walked as far as its bytes go.
 pub(crate) fn parse(bytes: &[u8], base: usize, block: u32) -> CtaResult {
     let mut out = CtaResult::default();
     let Some(&[_, revision, d, _]) = bytes.get(base..base.saturating_add(4)) else {
@@ -61,9 +59,7 @@ pub(crate) fn parse(bytes: &[u8], base: usize, block: u32) -> CtaResult {
         }
     }
 
-    // The DTD loop stops only on an all-zero 18-byte slot (`if (memchk(detailed,
-    // 18)) break;`); a display descriptor (bytes 0-1 zero, the rest not)
-    // yields no mode and the walk continues past it.
+    // Only an all-zero slot ends the DTDs; a display descriptor is skipped (edid-decode).
     let mut off = base + d;
     let mut index = 0u32;
     while off + base_block::DESCRIPTOR_LEN <= block_end {
@@ -85,13 +81,8 @@ pub(crate) fn parse(bytes: &[u8], base: usize, block: u32) -> CtaResult {
     out
 }
 
-/// Walk a run of CTA data blocks (upstream `EDIDCTAParser.dataBlocks`): a
-/// CTA block's body from byte 4 to `d - 1`, or a DisplayID 0x81 payload,
-/// which is the same bare run without the 4-byte CTA header.
-///
-/// `cta_block`: `length = x[0] & 0x1f`, `tag = x[0] >> 5`; the step
-/// `off + 1 + length` is the same whether or not the block is extended. A
-/// data block running past `range` stops the walk.
+/// Walk CTA data blocks (a CTA body or a DisplayID 0x81 payload); a block running past `range`
+/// stops the walk.
 pub(crate) fn data_blocks(bytes: &[u8], range: Range<usize>, block: u32, into: &mut CtaResult) {
     let mut off = range.start;
     while off < range.end {
@@ -120,28 +111,21 @@ pub(crate) fn data_blocks(bytes: &[u8], range: Range<usize>, block: u32, into: &
         };
 
         match (tag, extended) {
-            // Video Data Block: `cta_svd(x, length, false)`.
+            // Video Data Block.
             (0x02, None) => svd(p, block, false, into),
-            // YCbCr 4:2:0 Video Data Block (extended tag 0x0E):
-            // `cta_svd(x, length, true)`.
+            // YCbCr 4:2:0 Video Data Block (extended tag 0x0E).
             (_, Some(0x0E)) => svd(p, block, true, into),
-            // DisplayID Type VII VTDB: `cta_displayid_type_7`.
             (_, Some(0x22)) => type_vii_vtdb(p, block, into),
-            // DisplayID Type VIII VTDB: `cta_displayid_type_8`.
             (_, Some(0x23)) => type_viii_vtdb(p, block, into),
-            // DisplayID Type X VTDB: `cta_displayid_type_10`.
             (_, Some(0x2A)) => type_x_vtdb(p, block, into),
-            // Every other block names no mode and is skipped by length alone.
             _ => {}
         }
         off = next;
     }
 }
 
-/// Short Video Descriptors (`cta_svd`, upstream `svd`). `(svd & 0x7f) == 0`
-/// is a filler entry. When `(svd - 1) & 0x40 != 0` (65 to 127, 193 to 255)
-/// the whole byte is the VIC with no native bit; otherwise `vic = svd &
-/// 0x7f`, `native = svd & 0x80`. A VIC missing from the table gives nothing.
+/// `(svd & 0x7f) == 0` is filler; 65-127 and 193-255 are whole-byte VICs without a native bit; else
+/// bit 7 is native.
 fn svd(p: &[u8], block: u32, ycbcr420_only: bool, into: &mut CtaResult) {
     for &byte in p {
         if byte & 0x7F == 0 {
@@ -174,10 +158,8 @@ fn svd(p: &[u8], block: u32, ycbcr420_only: bool, into: &mut CtaResult) {
     }
 }
 
-/// `cta_displayid_type_7`: byte 0 is the revision, then exactly one record
-/// of `20 + ((rev & 0x70) >> 4)` bytes in 1 kHz units. A payload shorter
-/// than the revision byte plus that record is an empty data block
-/// (`if (length < 21U + ((x[0] & 0x70) >> 4))`) and gives nothing.
+/// Revision byte, then one record of `20 + ((rev & 0x70) >> 4)` bytes in 1 kHz units; a shorter
+/// payload gives nothing.
 fn type_vii_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
     let Some((&revision, record)) = p.split_first() else {
         return;
@@ -190,10 +172,8 @@ fn type_vii_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
     }
 }
 
-/// `cta_displayid_type_8`: byte 0 is the revision; bit 3 selects 2-byte
-/// ids, bits 7-6 the code type. edid-decode decodes this CTA-embedded
-/// variant only for code type 0 (DMT); any other code type gives nothing
-/// for the whole block.
+/// Bit 3 selects 2-byte ids, bits 7-6 the code type; like edid-decode, only code type 0 (DMT)
+/// decodes here.
 fn type_viii_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
     let Some((&revision, ids)) = p.split_first() else {
         return;
@@ -222,8 +202,7 @@ fn type_viii_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
     }
 }
 
-/// `cta_displayid_type_10`: byte 0 is the revision, record size
-/// `6 + ((rev & 0x70) >> 4)` (6 to 8), then records back to back.
+/// Revision byte, then records of `6 + ((rev & 0x70) >> 4)` bytes.
 fn type_x_vtdb(p: &[u8], block: u32, into: &mut CtaResult) {
     let Some((&revision, records)) = p.split_first() else {
         return;
@@ -267,7 +246,7 @@ mod tests {
             .collect()
     }
 
-    /// 07-RESEARCH "Real-hardware sanity": the host's Samsung CTA block.
+    /// The CTA block of a real Samsung monitor.
     #[test]
     fn samsung_cta_block() {
         let r = parse(SAMSUNG, 128, 1);

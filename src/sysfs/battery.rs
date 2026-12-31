@@ -1,14 +1,6 @@
-//! System batteries and external supplies under `/sys/class/power_supply`.
-//!
-//! Supplies are chosen by `type` and `scope`, never by name (CHG-01). The
-//! `scope` attribute is read first: a `Device` supply (a HID mouse or
-//! keyboard battery, often named after a Bluetooth MAC address) is skipped
-//! before any other attribute is read. Every read goes through
-//! [`super::reader`]; a missing or unparsable attribute is `None`, never an
-//! error. This module never writes a charge attribute.
-//!
-//! The model lives in [`crate::battery`]; `supply_kind` is shared with
-//! the `--capture-sysfs` filter so both select the same supplies.
+//! System batteries and external supplies, chosen by `type` and `scope`, never by name. `scope` is
+//! read first, so a `Device` battery (often named after a Bluetooth MAC) is skipped before any
+//! other read. Never writes a charge attribute.
 
 use std::path::Path;
 
@@ -18,12 +10,8 @@ use crate::battery::{
     SupplyKind,
 };
 
-/// What the supply at `dir` is, or `None` when it is skipped.
-///
-/// Reads `scope` first: exactly `Device` gives `None` before `type` or any
-/// other attribute is read. An absent, `System` or `Unknown` scope keeps
-/// the supply, which is then classified by its `type`
-/// ([`SupplyKind::from_type`]).
+/// What the supply at `dir` is; `None` for `scope` `Device`, checked before any other attribute is
+/// read.
 pub(crate) fn supply_kind(dir: &Path) -> Option<SupplyKind> {
     if reader::read_attr(dir.join("scope")).as_deref() == Some("Device") {
         return None;
@@ -38,16 +26,14 @@ fn percent(dir: &Path, attr: &str) -> Option<u8> {
         .filter(|v| *v <= 100)
 }
 
-/// One system battery at `dir`. `ac_online` is left `None`; the aggregate
-/// fills it.
+/// `ac_online` stays `None`; the aggregate fills it.
 fn read_battery(dir: &Path, name: String) -> BatteryState {
     let status = reader::read_attr(dir.join("status"))
         .map_or(BatteryStatus::Unknown, |s| BatteryStatus::from_kernel(&s));
     let charge_behaviour = reader::read_bracketed(dir.join("charge_behaviour"))
         .map(|b| ChargeBehaviour::from_kernel(&b.selected));
-    // `charge_types` is bracketed (`Fast [Standard] Long_Life`); the older
-    // plain `charge_type` holds one value that may contain a space
-    // (`Long Life`), so it is read whole, never through `read_bracketed`.
+    // `charge_types` is bracketed; the older `charge_type` holds one value that may contain a space
+    // (`Long Life`), so read it whole.
     let charge_type = reader::read_bracketed(dir.join("charge_types"))
         .map(|b| b.selected)
         .or_else(|| reader::read_attr(dir.join("charge_type")))
@@ -77,9 +63,8 @@ fn charge_power_mw(dir: &Path) -> Option<u32> {
     let uw = reader::read_int(dir.join("power_now")).or_else(|| {
         let ua = reader::read_int(dir.join("current_now"))?;
         let uv = reader::read_int(dir.join("voltage_now"))?;
-        // µA × µV = pW; / 10^6 = µW. i128 so no reading overflows; an
-        // out-of-range product saturates toward its own sign, so a huge
-        // negative one stays negative and is dropped below.
+        // µA × µV = pW, hence / 10^6. i128 cannot overflow; saturation keeps the sign, so a
+        // negative reading is still dropped.
         let uw = (i128::from(ua) * i128::from(uv)) / 1_000_000;
         Some(i64::try_from(uw).unwrap_or(if uw < 0 { i64::MIN } else { i64::MAX }))
     });
@@ -87,11 +72,8 @@ fn charge_power_mw(dir: &Path) -> Option<u32> {
 }
 
 impl Sysfs {
-    /// System batteries and external supplies under `class/power_supply`,
-    /// sorted by name. A missing directory yields the empty default.
-    ///
-    /// `scope=Device` supplies are skipped before any other attribute is
-    /// read; see [`PowerSupplies`] for how `ac_online` is derived.
+    /// System batteries and external supplies under `class/power_supply`, sorted by name;
+    /// `scope=Device` ones are skipped.
     pub fn power_supplies(&self) -> PowerSupplies {
         let mut batteries = Vec::new();
         let mut external_online = Vec::new();

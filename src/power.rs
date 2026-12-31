@@ -1,7 +1,4 @@
-//! USB Power Delivery PDO data model.
-//!
-//! Each PDO advertised by a charger or sink corresponds to a numbered
-//! sub-directory under `/sys/class/usb_power_delivery/<port>/source-capabilities/`.
+//! USB Power Delivery PDO data model (`/sys/class/usb_power_delivery/`).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -37,8 +34,8 @@ impl PdoType {
     }
 }
 
-/// A positive micro-unit reading in milli-units, `None` when missing,
-/// non-positive or out of `u32` range.
+/// A positive micro-unit reading in milli-units, `None` when missing, non-positive or out of `u32`
+/// range.
 pub(crate) fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
     micro
         .filter(|&v| v > 0)
@@ -46,9 +43,7 @@ pub(crate) fn micro_to_milli(micro: Option<i64>) -> Option<u32> {
         .filter(|&v| v > 0)
 }
 
-/// A power figure in mW as watts: whole watts as an integer (`65W`), any
-/// other value with one decimal (`7.5W`, `0.5W`), so a small figure is not
-/// rounded down to `0W`.
+/// Whole watts as `65W`, else one decimal, so 0.5 W never reads `0W`.
 pub fn watts_label(mw: u32) -> String {
     if mw.is_multiple_of(1000) {
         format!("{}W", mw / 1000)
@@ -64,14 +59,11 @@ pub struct PowerDataObject {
     pub r#type: PdoType,
     /// Voltage in **mV** (or minimum voltage for PPS / variable / battery).
     pub voltage_mv: u32,
-    /// Maximum voltage in **mV**, only meaningful for PPS / variable / battery
-    /// supplies.
+    /// Maximum voltage in mV, for PPS, variable and battery supplies.
     pub max_voltage_mv: u32,
-    /// Maximum current in **mA**; for a sink PDO the operational current it
-    /// asks for.
+    /// Maximum mA; on a sink PDO the current it asks for.
     pub current_ma: u32,
-    /// Maximum power in **mW** (`voltage × current` if not provided); for a
-    /// sink PDO the operational power it asks for.
+    /// Maximum mW (`voltage × current` if absent); on a sink PDO the power it asks for.
     pub power_mw: u32,
     /// `true` if this PDO is the currently negotiated contract.
     pub is_active: bool,
@@ -80,8 +72,7 @@ pub struct PowerDataObject {
 }
 
 impl PowerDataObject {
-    /// Voltage label, with a `"3.3-21.0V"`-style range for a supply whose
-    /// maximum is above its minimum (PPS, variable, battery).
+    /// Voltage label, a range like `"3.3-21.0V"` when the maximum is above the minimum.
     pub fn voltage_label(&self) -> String {
         if self.max_voltage_mv > self.voltage_mv {
             format!(
@@ -121,9 +112,7 @@ pub struct PowerDeliveryPort {
     pub source_capabilities: Vec<PowerDataObject>,
     /// Sink PDOs (what the partner is willing to accept).
     pub sink_capabilities: Vec<PowerDataObject>,
-    /// The charger's power rating: the highest `power_mw` of the fixed
-    /// PDOs in `source_capabilities`, or of all of them when none is fixed.
-    /// An APDO rated at its maximum voltage can read higher than this.
+    /// Highest `power_mw` of the fixed source PDOs (of all without one); an APDO can read higher.
     pub max_source_power_mw: u32,
     /// Index of the active source PDO, if any.
     pub active_source_pdo_index: Option<u32>,
@@ -132,9 +121,7 @@ pub struct PowerDeliveryPort {
     pub raw_attributes: BTreeMap<String, String>,
 }
 
-/// Manual impl so `parent_port_number` defaults to `-1` ("not linked") —
-/// the derived `Default` would yield `0`, which is a valid port number and
-/// spuriously pairs every unlinked PD node with Type-C port 0.
+/// Manual so `parent_port_number` defaults to `-1`: 0 is a real port.
 impl Default for PowerDeliveryPort {
     fn default() -> Self {
         PowerDeliveryPort {
@@ -151,22 +138,15 @@ impl Default for PowerDeliveryPort {
     }
 }
 
-/// Voltage tolerance (mV) for matching a live measurement to an advertised
-/// PDO. Real USB-PD rails drop a few hundred millivolts under load — a
-/// 20V/5A fixed contract reads as anywhere from 19.5V to 20.0V depending
-/// on cable resistance and current draw.
+/// Rails sag a few hundred mV under load (a 20 V contract reads 19.5 to 20.0 V).
 pub const PDO_MATCH_TOLERANCE_MV: u32 = 500;
 
 impl PowerDeliveryPort {
-    /// The index in `source_capabilities` of the PDO a live voltage selects
-    /// (the matching rules of [`Self::infer_active_source_pdo`]), without
-    /// marking anything. `None` when no PDO matches.
     fn match_source_pdo(&self, live_voltage_mv: u32) -> Option<usize> {
         if self.source_capabilities.is_empty() {
             return None;
         }
 
-        // First pass: nearest fixed/battery PDO within tolerance.
         let fixed = self
             .source_capabilities
             .iter()
@@ -177,8 +157,6 @@ impl PowerDeliveryPort {
             .map(|(i, _)| i);
 
         fixed.or_else(|| {
-            // Second pass: PPS / Variable whose [min, max] window contains
-            // the live voltage (with tolerance on both ends).
             self.source_capabilities
                 .iter()
                 .enumerate()
@@ -197,11 +175,8 @@ impl PowerDeliveryPort {
         })
     }
 
-    /// The power in mW the contract offers: the maximum power of the source
-    /// PDO `live_voltage_mv` selects (a PPS or variable PDO is limited to the
-    /// live voltage times its current instead). This is what the source
-    /// agreed to deliver, not what the sink requests right now, so it holds
-    /// still while the load changes. `None` when no PDO matches.
+    /// Max mW of the PDO `live_voltage_mv` selects (PPS: live voltage times current): what the
+    /// source agreed to, not the current draw.
     pub fn contract_power_mw(&self, live_voltage_mv: u32) -> Option<u32> {
         let pdo = &self.source_capabilities[self.match_source_pdo(live_voltage_mv)?];
         Some(match pdo.r#type {
@@ -213,22 +188,8 @@ impl PowerDeliveryPort {
         })
     }
 
-    /// Mark the source PDO that matches `live_voltage_mv` as `is_active`.
-    /// Returns the matched index in `source_capabilities`, or `None` when
-    /// no PDO matches within [`PDO_MATCH_TOLERANCE_MV`].
-    ///
-    /// sysfs doesn't publish a per-PDO "active" flag — the kernel exposes
-    /// every advertised PDO but not the contracted one. This helper bridges
-    /// the gap by cross-referencing the live UCSI `voltage_now` reading
-    /// against each PDO's voltage range.
-    ///
-    /// Match precedence:
-    ///   1. Closest fixed-supply / battery PDO within tolerance.
-    ///   2. PPS / Variable PDO whose `[voltage_mv, max_voltage_mv]` window
-    ///      contains the live voltage.
-    ///
-    /// Re-runnable: any previously-active PDO is cleared before the new
-    /// match is set.
+    /// sysfs has no per-PDO active flag: marks the closest fixed or battery PDO within tolerance,
+    /// else a PPS or variable window, clearing earlier marks.
     pub fn infer_active_source_pdo(&mut self, live_voltage_mv: u32) -> Option<usize> {
         let idx = self.match_source_pdo(live_voltage_mv)?;
 
@@ -377,8 +338,7 @@ mod tests {
 
     #[test]
     fn infer_active_source_pdo_prefers_fixed_over_pps_when_both_match() {
-        // A 20V/5A live contract should match the fixed 20V PDO even if a
-        // PPS window also covers it — fixed beats PPS for charging contracts.
+        // Fixed beats a PPS window that also covers the voltage.
         let pps = PowerDataObject {
             r#type: PdoType::Pps,
             voltage_mv: 3_300,

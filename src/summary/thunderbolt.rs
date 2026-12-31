@@ -1,22 +1,13 @@
-//! Thunderbolt / USB4 entries: [`DeviceSummary::from_thunderbolt_router_in`].
-//!
-//! Every non-host router and every XDomain peer becomes its own `tb:<route>`
-//! entry (D-03). Host routers (`<domain>-0`) are the local controller and
-//! never become entries. Thunderbolt facts are typed (they live on
-//! [`DeviceSummary::tb_router`]) and never go into the Devices5 property bag.
+//! Thunderbolt / USB4 entries: each non-host router and XDomain peer gets a `tb:<route>` entry;
+//! their facts stay typed, out of the Devices5 property bag.
 
 use super::{BuildContext, Category, DeviceClass, DeviceSummary, PowerSummary, Status};
 use crate::thunderbolt::ThunderboltRouter;
 use crate::usbids::{VendorName, VendorSource};
 
 impl DeviceSummary {
-    /// Build the entry for a non-host Thunderbolt router or an XDomain peer.
-    ///
-    /// The category is [`Category::ThunderboltPeer`] for an XDomain peer and
-    /// [`Category::ThunderboltDevice`] otherwise. `link_speed_mbps` is the
-    /// aggregate rate (per-lane speed times lanes), zero when unknown. The
-    /// context's topology gives the Thunderbolt data link
-    /// ([`crate::datalink::assess_router`]).
+    /// Entry for a non-host router or XDomain peer; `link_speed_mbps` is per-lane speed times
+    /// lanes, zero when unknown.
     pub fn from_thunderbolt_router_in(
         r: &ThunderboltRouter,
         ctx: &BuildContext<'_>,
@@ -59,7 +50,7 @@ impl DeviceSummary {
             network: None,
             display: None,
             tb_router: Some(r.clone()),
-            // Only the router on a host port gets one (D-04).
+            // Only the router on a host port gets one.
             data_link: ctx
                 .topology
                 .and_then(|t| crate::datalink::assess_router(r, t)),

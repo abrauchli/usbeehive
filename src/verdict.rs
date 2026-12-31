@@ -1,23 +1,8 @@
-//! Generic verdict envelope (Devices6 design spec 7.1, MODEL-02).
-//!
-//! Every verdict family (charging, data rate, hub power, and the families
-//! later phases add) shares one shape, [`VerdictRef`]: `family`, `code`,
-//! `severity`, `culprit`, `summary`, `detail` and typed `facts`. A client
-//! renders, mutes and notifies on all of them with one code path, and a new
-//! family adds codes and one producer, never a new shape.
-//!
-//! The typed family values stay on [`DeviceSummary`]
-//! ([`DeviceSummary::charging_diag`], [`DeviceSummary::data_rate`], …). The
-//! envelope is derived from them on demand by [`DeviceSummary::verdicts`]
-//! and never stored, so a test or a caller that mutates a typed field can
-//! never leave a stale envelope behind.
-//!
-//! Wire tokens come from explicit `match` arms (`wire_token`), never from
-//! the Rust variant names, so renaming a variant cannot change the wire.
-//!
-//! `summary` and `detail` state the finding and leave remedies to the client
-//! (spec 7.1): "Linked at 480 Mbps", not "move it to a faster port". Facts
-//! the daemon could not read are left out, never sent as `0`.
+//! Verdict envelope shared by every family (spec 7.1), derived on demand from the typed
+//! [`DeviceSummary`] fields and never stored, so never stale.
+//! Wire tokens come from `wire_token` match arms, so renaming a variant cannot change the wire.
+//! `summary` and `detail` state findings, not remedies; unread facts are left out, never sent as
+//! `0`.
 
 use serde::Serialize;
 
@@ -26,37 +11,29 @@ use crate::diagnostic::{Bottleneck, ChargingDiagnostic};
 use crate::summary::DeviceSummary;
 use crate::usb::UsbDevice;
 
-/// Verdict family (spec table 4.41). Families are added by later phases,
-/// never renamed; [`Family::ALL`] fixes the publication order.
+/// Spec table 4.41. Families are never renamed; [`Family::ALL`] fixes the publication order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Family {
     /// Charging bottleneck on a Type-C port.
     Charging,
     /// BOS capability against negotiated speed on one USB device.
     DataRate,
-    /// Host, cable, hub and device ceilings against the active rate on one
-    /// port, published on the entry attached to the port
-    /// ([`crate::datalink`]).
+    /// Host, cable, hub and device ceilings against the active rate ([`crate::datalink`]).
     DataLink,
     /// Graded cable trust on a Type-C port ([`crate::trust`]).
     CableTrust,
-    /// USB network adapter throughput against its USB link, and against
-    /// the adapter's own maximum when built with `ethtool`.
+    /// Network adapter throughput against its USB link and (with `ethtool`) its own maximum.
     Network,
-    /// External monitor mode: the live KMS mode against the monitor's EDID
-    /// top mode, on `display` entries. Never names the cable.
+    /// Live KMS mode against the EDID top mode, on `display` entries; never names the cable.
     Display,
-    /// Mid-session fault hints (LIVE-02): hub-port over-current and
-    /// re-enumeration under an attached Type-C partner. Raised only: never
-    /// `cleared` ([`Family::is_raised_only`]).
+    /// Over-current and re-enumeration hints; raised only, never `cleared`.
     Fault,
     /// Bus-powered hub budget against the children's declared draw.
     HubPower,
 }
 
 impl Family {
-    /// Every family, in spec table 4.41 order. Verdicts are listed in this
-    /// order.
+    /// Verdicts are listed in this order.
     pub const ALL: [Family; 8] = [
         Family::Charging,
         Family::DataRate,
@@ -82,9 +59,7 @@ impl Family {
         }
     }
 
-    /// `true` for a raised-only family (spec 8.1): its verdict is raised
-    /// and updated, but disappears with its entry or its connection and
-    /// never fires `cleared`. Only [`Family::Fault`].
+    /// Raised and updated, but vanishes with its entry or connection and never fires `cleared`.
     pub fn is_raised_only(self) -> bool {
         matches!(self, Family::Fault)
     }
@@ -98,25 +73,21 @@ impl Family {
     }
 }
 
-/// Verdict severity (spec table 4.42). `warning` is the only severity that
-/// deserves a notification.
+/// Spec table 4.42; only `warning` deserves a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Severity {
-    /// Nothing worth publishing: a producer that returns this severity
-    /// publishes no verdict. Has no wire token.
+    /// A producer returning this publishes no verdict; it has no wire token.
     Fine,
     /// A finding with nothing to act on.
     Info,
-    /// Something holds the connection below what it could do; worth
-    /// showing, not worth interrupting for.
+    /// Limits the connection; worth showing, not interrupting for.
     Notice,
     /// Actionable now; badge and notification are appropriate.
     Warning,
 }
 
 impl Severity {
-    /// The severity's wire token (spec table 4.42); `None` for
-    /// [`Severity::Fine`], which is never published.
+    /// The severity's wire token (spec table 4.42);
     pub fn wire_token(self) -> Option<&'static str> {
         match self {
             Severity::Fine => None,
@@ -190,32 +161,28 @@ pub enum FactValue {
     Float(f64),
 }
 
-/// One verdict of one family on one entry: the envelope of spec 7.1,
-/// without `since_generation`, which the daemon tracks across refreshes.
+/// One family's verdict on one entry (spec 7.1), without `since_generation`, which the daemon
+/// tracks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VerdictRef {
     /// The verdict family.
     pub family: Family,
-    /// Code token from the family's code table (spec 4.7, 4.8, 4.47).
+    /// From the family's code table (spec 4.7, 4.8, 4.47).
     pub code: &'static str,
     /// Severity.
     pub severity: Severity,
     /// The party the verdict points at.
     pub culprit: Culprit,
-    /// One line of advisory English prose, free of remedies.
+    /// One line of English, no remedies.
     pub summary: String,
-    /// Second line of advisory English prose, `""` when there is nothing
-    /// more to say.
+    /// `""` when there is nothing more to say.
     pub detail: String,
-    /// The typed facts behind the verdict, in a fixed order. A fact the
-    /// daemon could not read is absent, never `0`.
+    /// Fixed order; an unread fact is absent, never `0`.
     pub facts: Vec<(String, FactValue)>,
 }
 
 impl VerdictRef {
-    /// The verdict's code, severity and culprit. Only a change of code or
-    /// severity is a transition ([`VerdictKey::is_transition_from`]); a
-    /// change of `culprit`, `summary`, `detail` or `facts` alone is not.
+    /// Only a change of code or severity is a transition ([`VerdictKey::is_transition_from`]).
     pub fn key(&self) -> VerdictKey {
         VerdictKey {
             code: self.code,
@@ -230,9 +197,7 @@ impl VerdictRef {
     }
 }
 
-/// The fingerprint of a verdict in a transition (D-10): code, severity and
-/// culprit. Only code and severity decide whether a change is a transition
-/// (spec 7.1 `since_generation`, 8.1 `updated`); the culprit rides along.
+/// Only code and severity decide a transition (spec 7.1, 8.1); the culprit rides along.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VerdictKey {
     /// Code token.
@@ -244,19 +209,14 @@ pub struct VerdictKey {
 }
 
 impl VerdictKey {
-    /// `true` when going from `old` to `self` is a verdict transition: the
-    /// code or the severity changed. A culprit-only change is not one, so it
-    /// neither fires `updated` nor moves `since_generation`.
+    /// A culprit-only change neither fires `updated` nor moves `since_generation`.
     pub fn is_transition_from(&self, old: &VerdictKey) -> bool {
         self.code != old.code || self.severity != old.severity
     }
 }
 
-/// One verdict transition in a snapshot diff, keyed by (`id`, `family`).
-///
-/// For a raised or updated verdict `key` is the new fingerprint; for a
-/// cleared one it is the last fingerprint before the verdict disappeared.
-/// The full envelope is re-derived from the snapshot at emit time.
+/// One transition in a snapshot diff; for a cleared verdict `key` is the last one before it
+/// vanished.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerdictChange {
     /// Entry id ([`DeviceSummary::id`]).
@@ -271,7 +231,7 @@ pub struct VerdictChange {
 pub trait Verdict {
     /// The family this value belongs to.
     fn family(&self) -> Family;
-    /// The code token, or `None` when the value publishes no verdict.
+    /// `None` publishes no verdict.
     fn code(&self) -> Option<&'static str>;
     /// The verdict severity.
     fn severity(&self) -> Severity;
@@ -311,8 +271,7 @@ impl Verdict for DataRateAssessment {
     }
 }
 
-/// Devices6 `detail` for a data-rate assessment: the finding with its
-/// figures, without the remedy the Devices5 `detail` carries.
+/// The Devices6 `detail`: figures without the remedy the Devices5 `detail` carries.
 pub fn data_rate_v6_detail(a: &DataRateAssessment) -> String {
     match a.verdict {
         DataRateVerdict::AtCapability | DataRateVerdict::Unknown => String::new(),
@@ -324,8 +283,7 @@ pub fn data_rate_v6_detail(a: &DataRateAssessment) -> String {
         {
             let capable = rate_str(a.capable_mbps);
             let hub = a.limiting_hub_id.as_deref().unwrap_or("above it");
-            // The hub's rate is stated only when known (spec 7.1: facts,
-            // not guesses); a full-speed hub is a USB 1.1 hub at 12 Mbps.
+            // Hub rate only when known; a full-speed hub is USB 1.1 at 12 Mbps.
             match a.limiting_hub_mbps {
                 Some(mbps) => format!(
                     "The device advertises up to {capable} but sits behind the {} hub {hub}, which carries at most {}",
@@ -364,8 +322,7 @@ impl Verdict for ChargingDiagnostic {
         Family::Charging
     }
 
-    /// `no_charger` and `charger_limit` are reserved by the spec (D-09) and
-    /// never produced: `evaluate` emits neither today.
+    /// `no_charger` and `charger_limit` are reserved by the spec; `evaluate` emits neither.
     fn code(&self) -> Option<&'static str> {
         match self.bottleneck {
             Bottleneck::NoCharger | Bottleneck::ChargerLimit => None,
@@ -421,9 +378,8 @@ impl Verdict for ChargingDiagnostic {
     }
 }
 
-/// Every verdict producer, one per produced family. Each feature phase
-/// appends one line here (and one arm to [`Family`] if the family is new);
-/// the snapshot diff needs no change.
+/// One producer per family; a new one needs a line here (and a [`Family`] arm), not a change to the
+/// diff.
 const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[
     charging,
     data_rate,
@@ -435,8 +391,7 @@ const PRODUCERS: &[fn(&DeviceSummary) -> Option<VerdictRef>] = &[
     fault,
 ];
 
-/// Build the envelope for a typed family value; `None` when it publishes no
-/// verdict.
+/// Build the envelope for a typed family value;
 pub(crate) fn envelope<V: Verdict>(
     v: &V,
     summary: String,
@@ -454,19 +409,15 @@ pub(crate) fn envelope<V: Verdict>(
     })
 }
 
-/// Push an unsigned fact whose `0` means unknown; unknown facts are left
-/// out (spec 7.1).
+/// `0` means unknown and is left out (spec 7.1).
 pub(crate) fn known_uint(facts: &mut Vec<(String, FactValue)>, key: &str, value: u32) {
     if value > 0 {
         facts.push((key.to_string(), FactValue::UInt(value)));
     }
 }
 
-/// `data_rate` producer (spec 7.2): from [`DeviceSummary::data_rate`].
-///
-/// `below_capability` and `degraded` verdicts on a USB entry also carry
-/// `bandwidth_sensitive` from [`UsbDevice::bandwidth_sensitive`] when the
-/// device's interface classes are known (true or false, absent otherwise).
+/// `below_capability` and `degraded` on USB also carry `bandwidth_sensitive` when the interface
+/// classes are known.
 fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     let a = s.data_rate.as_ref()?;
     let mut facts = Vec::new();
@@ -494,14 +445,11 @@ fn data_rate(s: &DeviceSummary) -> Option<VerdictRef> {
     envelope(a, a.summary.clone(), data_rate_v6_detail(a), facts)
 }
 
-/// `fault` producer (spec 7.2): from [`DeviceSummary::fault`], which only
-/// fault tracking fills (the daemon, never the one-shot CLI). Raised only
-/// ([`Family::is_raised_only`]). The wording is hedged (ROADMAP Phase 8
-/// SC3): it reports what the kernel counted during this session, names no
-/// cause, suggests no remedy and states no number (the count is a fact).
+/// Filled only by the daemon's fault tracking. Wording is hedged: what the kernel counted this
+/// session, no cause, remedy or number (the count is a fact).
 fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
     let hint = s.fault.as_ref()?;
-    // Over-current wins when both apply (D-11).
+    // Over-current wins when both apply.
     let (code, severity, summary, detail, fact) = match hint.over_current_count {
         Some(n) if n > 0 => (
             "over_current",
@@ -532,17 +480,9 @@ fn fault(s: &DeviceSummary) -> Option<VerdictRef> {
     })
 }
 
-/// `charging` producer (spec 7.2), from [`DeviceSummary::charging_verdict`]:
-/// none on a port that powers its partner.
-///
-/// [`ChargingDiagnostic`] carries no figures, so the facts are recomputed
-/// from the same summary inputs `from_typec_port_in` hands to
-/// [`ChargingDiagnostic::evaluate_with_battery`]: the cable's e-marker
-/// watts, the charger's highest source PDO, the active PDO (the contract),
-/// the UCSI power-supply request (none while the summary distrusts that
-/// UCSI reading) and [`DeviceSummary::battery`]. The
-/// diagnostic's own text states findings without remedies, so it is reused
-/// as is.
+/// None on a port that powers its partner. [`ChargingDiagnostic`] carries no figures, so facts are
+/// recomputed from the inputs `from_typec_port_in` gives
+/// [`ChargingDiagnostic::evaluate_with_battery`].
 fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
     let d = s.charging_verdict()?;
     let cable_max_mw = s
@@ -554,10 +494,8 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
     let contract_ma = pd
         .and_then(|p| p.source_capabilities.iter().find(|o| o.is_active))
         .map_or(0, |o| o.current_ma);
-    // A UCSI reading the summary distrusted (a charging battery proved it
-    // wrong, or an unconfirmed vSafe5V reading) gives no request figures
-    // either, as in `from_typec_port_in`; nor does a port without USB PD,
-    // which has no contract.
+    // A distrusted UCSI reading (contradicted by a charging battery, or unconfirmed vSafe5V) gives
+    // no request figures, nor does a port without PD.
     let psy = s
         .typec_port
         .as_ref()
@@ -610,9 +548,7 @@ fn charging(s: &DeviceSummary) -> Option<VerdictRef> {
     envelope(d, d.summary.clone(), d.detail.clone(), facts)
 }
 
-/// The battery facts of a battery charging code (spec 7.1, 7.2), in table
-/// order. Tokens come from the 4.26-4.28 `wire_token` maps; a percentage of
-/// `0` is a real value and kept, an unread one is left out.
+/// Table order (spec 7.1, 7.2); a percentage of `0` is a real value, an unread one is left out.
 fn battery_facts(
     facts: &mut Vec<(String, FactValue)>,
     bottleneck: Bottleneck,
@@ -636,8 +572,7 @@ fn battery_facts(
             FactValue::UInt(pct.into()),
         )
     });
-    // Only the start threshold the band used: an ignored one (at or above
-    // the end threshold, or 0) is not what the verdict is about.
+    // Only a start threshold the band used: one at or above the end threshold, or 0, is ignored.
     let start = crate::diagnostic::usable_start_threshold(b).map(|pct| {
         (
             "charge_start_threshold_pct".to_string(),
@@ -680,10 +615,8 @@ fn battery_facts(
     }
 }
 
-/// `hub_power` producer (spec 7.2): a bus-powered hub's budget against the
-/// `bMaxPower` its children declare. Published only when both figures are
-/// known; the committed figure is a declared maximum, not the actual
-/// draw, which is why over budget is a `notice`.
+/// Published only when both figures are known; committed is a declared maximum, not actual draw, so
+/// over budget is only a `notice`.
 fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
     let dev = s.usb_device.as_ref()?;
     let budget = dev.hub_power_budget_ma()?;
@@ -717,8 +650,7 @@ fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
         culprit,
         summary,
         detail,
-        // Both figures are known here; a committed 0 (only self-powered
-        // children) is a real value, not an unknown one.
+        // A committed 0 (only self-powered children) is a real value.
         facts: vec![
             ("budget_ma".to_string(), FactValue::UInt(budget)),
             ("committed_ma".to_string(), FactValue::UInt(committed)),
@@ -726,24 +658,10 @@ fn hub_power(s: &DeviceSummary) -> Option<VerdictRef> {
     })
 }
 
-/// `network` producer (spec 7.2), at most one verdict:
-///
-/// - `usb_link_limits` (D-06): the Ethernet link is faster than the USB
-///   link carrying it. Fires only with carrier up, both speeds known and
-///   the Ethernet speed strictly above the USB speed: the verdict comes
-///   from sysfs alone and must never blame USB on a guess. The culprit is
-///   `hub` (with `limiting_hub_id`) only when the entry's own `data_rate`
-///   attribution names a hub (D-07); otherwise `unknown`.
-/// - `below_adapter_maximum` (D-11, D-19, NET-02): otherwise, with carrier
-///   up, the Ethernet link is below the adapter's best **advertised** mode
-///   (`ethtool` feature). Notice, culprit `unknown`: the cable, the switch
-///   or router port and the link partner are named together, none blamed.
-///   A link equal to an advertised maximum that the local side capped
-///   below the supported one raises nothing (Pitfall 7). The
-///   `advertised_max_mbps` fact is the maximum the summary compares with,
-///   the `adapter_max_mbps` fact the supported maximum (spec 7.1).
-///
-/// The USB limit wins: when both hold, only `usb_link_limits` is raised.
+/// At most one: `usb_link_limits` (carrier up, Ethernet faster than USB; a hub is blamed only if
+/// `data_rate` names one), else `below_adapter_maximum` (link under the best advertised `ethtool`
+/// mode; blames no party).
+/// A link at a locally capped advertised maximum raises nothing.
 fn network(s: &DeviceSummary) -> Option<VerdictRef> {
     let n = s.network.as_ref()?;
     if n.carrier != Some(true) {
@@ -800,8 +718,7 @@ fn network(s: &DeviceSummary) -> Option<VerdictRef> {
     })
 }
 
-/// The `below_adapter_maximum` half of [`network`]: `n` has carrier up
-/// and a link at `net` Mbps that is not limited by USB.
+/// Expects carrier up and a link not limited by USB.
 fn below_adapter_maximum(n: &crate::net::NetAdapter, net: u32) -> Option<VerdictRef> {
     let advertised = n.advertised_max_mbps.filter(|&m| net < m)?;
     let mut facts = vec![
@@ -840,53 +757,21 @@ fn below_adapter_maximum(n: &crate::net::NetAdapter, net: u32) -> Option<Verdict
     })
 }
 
-/// Usable bandwidth of two DisplayPort HBR3 lanes, bits per second: 2 lanes
-/// x 8.1 Gbit/s x 0.8 (8b/10b coding).
-///
-/// `adapter_limit` compares the top mode's pixel clock at 24 bits per pixel
-/// (8 bits per color, RGB, uncompressed) against it. The rule is specific to
-/// Linux: pin assignment D (2 lanes, USB 3 alongside) is the partner's or
-/// adapter's choice, and the kernel reports it. Upstream WhatCable's
-/// `adapterLimit` means a DP-to-HDMI converter instead and is never derived
-/// from lanes.
+/// 2 HBR3 lanes x 8.1 Gbit/s x 0.8 (8b/10b), compared with the pixel clock at 24 bpp.
+/// Linux-specific: pin D is the partner's choice; upstream WhatCable's `adapterLimit` means a
+/// DP-to-HDMI converter.
 const TWO_LANE_HBR3_BPS: f64 = 2.0 * 8.1e9 * 0.8;
 
-/// `3440×1440 at 100 Hz`: the mode in words, refresh rounded to whole hertz
-/// (the facts keep the exact value).
+/// e.g. `3440×1440 at 100 Hz`; the facts keep the exact refresh.
 fn mode_words(width_px: u32, height_px: u32, refresh_hz: f64) -> String {
     format!("{width_px}×{height_px} at {refresh_hz:.0} Hz")
 }
 
-/// `display` producer (spec 7.2, DISP-03): the live mode against the
-/// monitor's EDID top mode ([`crate::display::DisplayInfo`]).
-///
-/// - `fine` (`info`, culprit `none`): the live mode has at least the top
-///   mode's pixels and its refresh within 1 Hz; or, on a tiled display
-///   ([`crate::display::DisplayInfo::tile_size_px`]), exactly one declared
-///   tile at that refresh, since such a monitor may be driven one tile per
-///   connector (D-26), but only while as many connectors run a tile of the
-///   same monitor model as the top mode spans tiles
-///   ([`crate::display::DisplayInfo::tiles_live`]). One tile with the
-///   others dark is half the picture: `below_monitor_maximum`.
-/// - `adapter_limit` (`notice`): below the top mode on a Type-C port the
-///   kernel's `typec_connector` link joins ([`crate::display::DisplayJoin`];
-///   a heuristic join never raises it), whose DisplayPort runs on 2 lanes,
-///   and the top mode needs more than 2 HBR3 lanes carry
-///   ([`TWO_LANE_HBR3_BPS`]). Culprit `adapter` only when the port's
-///   partner declares itself an Alternate Mode Adapter; otherwise the pin
-///   assignment may be the monitor's own choice (a USB-C monitor with a USB
-///   hub), so the culprit is `unknown`.
-/// - `below_monitor_maximum` (`notice`, culprit `unknown`): below the top
-///   mode for any other reason.
-/// - `unknown_mode` (`info`, culprit `unknown`): the live mode was not read
-///   (no `drm` feature, no access, no pipe driving the monitor, a replayed
-///   tree), or no EDID was read, or the EDID declares no usable mode. It
-///   carries the `max_*` facts when the top mode is known and the `live_*`
-///   facts when the live mode was read.
-///
-/// The cable is never named: link rate and DSC are not readable without
-/// root, so nothing here can prove it. The daemon refreshes the live mode on
-/// hotplug and `Refresh` only; a resolution change alone sends no uevent.
+/// `fine`: top pixels with refresh within 1 Hz, or one tile per connector with all tiles live.
+/// `adapter_limit`: kernel `typec_connector` join and a top mode 2 DP lanes cannot carry; adapter
+/// blamed only if the partner declares one.
+/// The cable is never named: link rate and DSC need root. The daemon rereads the live mode on
+/// hotplug and `Refresh` only (a resolution change sends no uevent).
 fn display(s: &DeviceSummary) -> Option<VerdictRef> {
     use crate::display::LiveMode;
 
@@ -915,10 +800,8 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
                 >= u64::from(t.width_px) * u64::from(t.height_px);
             let top_refresh = refresh_hz >= t.refresh_hz - 1.0;
             let at_top = top_pixels && top_refresh;
-            // D-26 tile guard: a tiled monitor driven one tile per connector
-            // runs exactly the declared tile on each. One tile alone is half
-            // the picture, so every tile the top mode spans must be live on
-            // some connector (WR-02).
+            // A tiled monitor driven one tile per connector shows half the picture unless every
+            // tile the top mode spans is live.
             let one_tile = !at_top
                 && d.tile_size_px.is_some_and(|tile| {
                     crate::display::runs_one_tile(d.live, t, tile)
@@ -950,8 +833,7 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
                 if let Some(lanes) = d.dp_lanes {
                     facts.push(("dp_lanes".to_string(), FactValue::UInt(lanes)));
                 }
-                // At least the top mode's pixels but a lower refresh: the
-                // shortfall is the refresh, and "up to" a smaller picture
+                // With at least the top pixels the shortfall is refresh; "up to" a smaller picture
                 // would be false.
                 let summary = if top_pixels {
                     format!(
@@ -1062,9 +944,7 @@ fn display(s: &DeviceSummary) -> Option<VerdictRef> {
 }
 
 impl DeviceSummary {
-    /// Every verdict this entry carries, at most one per family, in
-    /// [`Family::ALL`] order. Derived on demand from the typed fields and
-    /// never stored.
+    /// At most one per family, in [`Family::ALL`] order.
     pub fn verdicts(&self) -> Vec<VerdictRef> {
         let mut out: Vec<VerdictRef> = PRODUCERS
             .iter()
@@ -1232,8 +1112,7 @@ mod tests {
         assert!(v.fact("functional_floor_mbps").is_none());
     }
 
-    /// A USB summary whose device has one interface per class in `classes`
-    /// (all of them read: `bNumInterfaces` equals the count).
+    /// All interfaces are read (`bNumInterfaces` equals the count).
     fn summary_with_classes(classes: &[u8], verdict: DataRateVerdict) -> DeviceSummary {
         let interfaces = classes
             .iter()
@@ -1254,9 +1133,8 @@ mod tests {
         s
     }
 
-    /// The `data_rate` verdict of `classes` under `verdict`, after checking
-    /// that its code, severity and culprit match the interface-less summary
-    /// (the fact is additive).
+    /// Also checks code, severity and culprit match the interface-less summary: the fact is
+    /// additive.
     fn data_rate_verdict_with_classes(classes: &[u8], verdict: DataRateVerdict) -> VerdictRef {
         let mut bare = usb_summary();
         bare.data_rate = Some(assessment(verdict, 0));
@@ -1360,7 +1238,7 @@ mod tests {
             assert!(v.detail.contains("480 Mbps"), "{}", v.detail);
             assert_remedy_free(&v.detail);
 
-            // WR-03: a full-speed hub is a USB 1.1 hub carrying 12 Mbps.
+            // A full-speed hub is USB 1.1 at 12 Mbps.
             a.limiting_hub_mbps = Some(12);
             let detail = data_rate_v6_detail(&a);
             assert_eq!(
@@ -1369,7 +1247,6 @@ mod tests {
                  USB 1.1 hub usb:2-1, which carries at most 12 Mbps"
             );
 
-            // An unknown hub rate is not stated.
             a.limiting_hub_mbps = None;
             let detail = data_rate_v6_detail(&a);
             assert!(!detail.contains("Mbps"), "{detail}");
@@ -1396,8 +1273,6 @@ mod tests {
         let v = &s.verdicts()[0];
         assert!(v.fact("companion_missing").is_none());
     }
-
-    // ---- charging -------------------------------------------------------
 
     use crate::cable::CableInfo;
     use crate::power::{PdoType, PowerDataObject, PowerDeliveryPort};
@@ -1437,8 +1312,6 @@ mod tests {
         }
     }
 
-    /// The single charging verdict of a Type-C summary built the way
-    /// `summary/typec.rs` tests build one.
     fn charging_verdict(
         psy: Option<(i64, i64)>,
         pd: PowerDeliveryPort,
@@ -1541,8 +1414,7 @@ mod tests {
 
     #[test]
     fn charging_unknown_facts_are_omitted_not_zero() {
-        // No PDO is marked active and no power supply infers one: the
-        // contract is unknown, so `fine` carries no `contract_mw` at all.
+        // No active PDO and no supply to infer one: contract unknown, so no `contract_mw`.
         let v = charging_verdict(None, charger(vec![pdo(20_000, 5_000, false)]), None);
         assert_eq!(v.code, "fine");
         assert!(v.facts.is_empty());
@@ -1579,8 +1451,6 @@ mod tests {
         }
     }
 
-    // ---- charging, battery-aware ------------------------------------------
-
     use crate::battery::{BatteryState, BatteryStatus, ChargeBehaviour, ChargeType};
     use crate::summary::BuildContext;
 
@@ -1595,8 +1465,7 @@ mod tests {
         }
     }
 
-    /// The charging verdict of a 140 W charger port (no PDO active) with
-    /// the UCSI request `psy` and the system battery `b`.
+    /// 140 W charger port with no active PDO.
     fn battery_verdict(psy: Option<(i64, i64)>, b: &BatteryState) -> VerdictRef {
         let pd = charger(vec![
             pdo(5_000, 3_000, false),
@@ -1741,8 +1610,6 @@ mod tests {
         );
     }
 
-    // ---- hub_power ------------------------------------------------------
-
     fn hub(bm_attributes: u32, children_ma: &[u32]) -> DeviceSummary {
         let children = children_ma
             .iter()
@@ -1789,8 +1656,7 @@ mod tests {
         assert_remedy_free(&v[0].detail);
     }
 
-    /// CHG-04 (D-13): no hub_power text calls a figure delivered or
-    /// measured; they are declared maxima.
+    /// No hub_power text may call a figure delivered or measured: they are declared maxima.
     #[test]
     fn hub_power_never_says_delivered_or_measured() {
         for children in [&[100, 148][..], &[500, 100][..]] {
@@ -1818,12 +1684,9 @@ mod tests {
         assert!(hub(0, &[100]).verdicts().is_empty());
     }
 
-    // ---- network --------------------------------------------------------
-
     use crate::net::NetAdapter;
 
-    /// A USB summary at `usb` Mbps carrying an Ethernet interface at `net`
-    /// Mbps with carrier up.
+    /// Carrier is up.
     fn net_summary(usb: u32, net: Option<u32>) -> DeviceSummary {
         let mut s = DeviceSummary::from_usb_device(&UsbDevice {
             bus_port: "2-1".into(),
@@ -1896,10 +1759,8 @@ mod tests {
             let s = net_summary(usb, Some(net));
             assert!(network_verdict(&s).is_none(), "{net} on {usb}");
         }
-        // Unknown Ethernet speed, unknown USB speed.
         assert!(network_verdict(&net_summary(480, None)).is_none());
         assert!(network_verdict(&net_summary(0, Some(2500))).is_none());
-        // Carrier down or unknown.
         for carrier in [Some(false), None] {
             let mut s = net_summary(480, Some(2500));
             if let Some(n) = s.network.as_mut() {
@@ -1907,13 +1768,11 @@ mod tests {
             }
             assert!(network_verdict(&s).is_none(), "carrier {carrier:?}");
         }
-        // No adapter at all.
         let mut s = net_summary(480, Some(2500));
         s.network = None;
         assert!(network_verdict(&s).is_none());
     }
 
-    /// `net_summary` with the `ethtool` maxima filled in.
     fn probed(
         usb: u32,
         net: u32,
@@ -1952,9 +1811,8 @@ mod tests {
         assert_remedy_free(&v.summary);
         assert_remedy_free(&v.detail);
 
-        // Advertising less than supported, link still below the advertised
-        // maximum: the summary and `advertised_max_mbps` quote the
-        // advertised maximum, `adapter_max_mbps` keeps the supported one.
+        // The summary and `advertised_max_mbps` quote the advertised maximum, `adapter_max_mbps`
+        // the supported one.
         let v = network_verdict(&probed(5000, 100, Some(1000), Some(2500))).expect("verdict");
         assert_eq!(v.code, "below_adapter_maximum");
         assert_eq!(v.fact("advertised_max_mbps"), Some(&FactValue::UInt(1000)));
@@ -1965,24 +1823,20 @@ mod tests {
         );
         assert_remedy_free(&v.summary);
 
-        // No supported maximum: that fact is left out.
         let v = network_verdict(&probed(5000, 1000, Some(2500), None)).expect("verdict");
         assert_eq!(v.facts.len(), 2);
         assert!(v.fact("adapter_max_mbps").is_none());
 
-        // Unknown USB speed cannot raise usb_link_limits.
         let v = network_verdict(&probed(0, 1000, Some(2500), Some(2500))).expect("verdict");
         assert_eq!(v.code, "below_adapter_maximum");
     }
 
     #[test]
     fn network_below_adapter_maximum_no_verdict_cases() {
-        // A link equal to a capped advertised maximum (D-19, Pitfall 7).
+        // A link at a capped advertised maximum raises nothing.
         assert!(network_verdict(&probed(5000, 1000, Some(1000), Some(2500))).is_none());
-        // At the maximum, or no advertised maximum.
         assert!(network_verdict(&probed(5000, 2500, Some(2500), Some(2500))).is_none());
         assert!(network_verdict(&probed(5000, 1000, None, Some(2500))).is_none());
-        // Carrier down or unknown.
         for carrier in [Some(false), None] {
             let mut s = probed(5000, 1000, Some(2500), Some(2500));
             if let Some(n) = s.network.as_mut() {
@@ -1990,7 +1844,6 @@ mod tests {
             }
             assert!(network_verdict(&s).is_none(), "carrier {carrier:?}");
         }
-        // Unknown Ethernet speed.
         let mut s = probed(5000, 1000, Some(2500), Some(2500));
         if let Some(n) = s.network.as_mut() {
             n.speed_mbps = None;
@@ -2043,7 +1896,6 @@ mod tests {
         assert_remedy_free(&v.summary);
         assert_remedy_free(&v.detail);
 
-        // A hub after the adapter maximum.
         if let Some(n) = s.network.as_mut() {
             n.adapter_max_mbps = Some(2500);
         }
@@ -2080,8 +1932,6 @@ mod tests {
         assert!(v.fact("limiting_hub_id").is_none());
     }
 
-    // ---- display --------------------------------------------------------
-
     use crate::display::{DisplayMode, DrmConnector, LiveMode};
 
     /// The Samsung LS34A650U's top mode: 3440×1440 at 99.98 Hz, 543.5 MHz.
@@ -2092,7 +1942,6 @@ mod tests {
         pixel_clock_hz: 543_500_000,
     };
 
-    /// A display entry with the given top mode, live mode and DP lanes.
     fn display_summary(
         top: Option<DisplayMode>,
         live: LiveMode,
@@ -2165,8 +2014,7 @@ mod tests {
         pixel_clock_hz: 964_800_000,
     };
 
-    /// A Studio Display entry; `tiles_live` is what `display::summaries`
-    /// counts across the connectors.
+    /// `tiles_live` is what `display::summaries` counts across connectors.
     fn studio_tiles(live: LiveMode, tile: Option<(u32, u32)>, tiles_live: u32) -> DeviceSummary {
         let mut s = display_summary(Some(STUDIO_TOP), live, None);
         let d = s.display.as_mut().unwrap();
@@ -2175,15 +2023,13 @@ mod tests {
         s
     }
 
-    /// A Studio Display entry with both tiles live.
     fn studio_summary(live: LiveMode, tile: Option<(u32, u32)>) -> DeviceSummary {
         studio_tiles(live, tile, 2)
     }
 
     #[test]
     fn display_one_tile_with_the_other_dark_is_below_the_maximum() {
-        // WR-02: a 2x1 tiled monitor driven over one stream at the tile mode
-        // shows half its picture.
+        // One tile of a 2x1 monitor is half the picture.
         let s = studio_tiles(read(2560, 2880, 60.0), Some((2560, 2880)), 1);
         let v = display_verdict(&s);
         assert_eq!(v.code, "below_monitor_maximum");
@@ -2342,7 +2188,6 @@ mod tests {
             "Running 3840×2160 at 60 Hz; the monitor's native picture runs 3440×1440 at up \
              to 100 Hz"
         );
-        // The same pixels at a lower refresh.
         let s = display_summary(Some(SAMSUNG_TOP), read(3440, 1440, 60.0), None);
         let v = display_verdict(&s);
         assert_eq!(v.code, "below_monitor_maximum");
@@ -2351,7 +2196,6 @@ mod tests {
             "Running 3440×1440 at 60 Hz; the monitor's native picture runs 3440×1440 at up \
              to 100 Hz"
         );
-        // More pixels at the top refresh is still fine.
         let s = display_summary(Some(SAMSUNG_TOP), read(3840, 2160, 100.0), None);
         assert_eq!(display_verdict(&s).code, "fine");
     }
@@ -2376,7 +2220,6 @@ mod tests {
             );
             assert!(v.detail.contains(needle), "{live:?}: {}", v.detail);
         }
-        // No top mode and no live mode: unknown_mode without facts.
         let s = display_summary(None, LiveMode::NotLive, None);
         let v = display_verdict(&s);
         assert_eq!(v.code, "unknown_mode");

@@ -1,10 +1,5 @@
-//! Thin helpers over `/sys` attribute reads, plus the [`Sysfs`] handle that
-//! threads an injectable root path through every enumeration.
-//!
-//! sysfs files are tiny line-oriented pseudo-files; we trim trailing
-//! whitespace and parse on demand. Anything missing or malformed yields
-//! `None` rather than an error — callers treat absence as "this attribute
-//! isn't available on this kernel/hardware combination."
+//! `/sys` attribute reads and the [`Sysfs`] handle with its injectable root; anything missing or
+//! malformed is `None`, not an error.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -64,13 +59,8 @@ impl Sysfs {
         Ok(Sysfs { root, live: false })
     }
 
-    /// Whether this handle reads the running system: true only for
-    /// [`Sysfs::linux`], false for [`Sysfs::with_root`] and
-    /// [`Sysfs::try_with_root`] even when their path is `/sys`.
-    ///
-    /// Queries that bypass sysfs and ask the host kernel directly, such as
-    /// the `ethtool` feature's link-mode probe, run only on a live handle,
-    /// so `--sysfs-root`, captures and fixtures never read the host.
+    /// `true` only for [`Sysfs::linux`] (not `with_root("/sys")`): queries that ask the host kernel
+    /// run only then.
     pub fn is_live(&self) -> bool {
         self.live
     }
@@ -111,20 +101,11 @@ impl Sysfs {
     }
 }
 
-/// Upper bound on one attribute read by [`read_attr`] or [`read_bytes`].
-///
-/// A text attribute is at most one page, and `bos_descriptors` is a
-/// `wTotalLength`-bounded blob of a few hundred bytes; 64 KiB is generous
-/// headroom that still refuses to slurp anything else into memory.
+/// A text attribute is a page at most and `bos_descriptors` a few hundred bytes.
 const MAX_ATTR_BYTES: u64 = 64 * 1024;
 
-/// The content of a regular file of at most [`MAX_ATTR_BYTES`], else `None`.
-///
-/// A replayed capture may come from someone else, and its links can point
-/// anywhere: at `/dev/zero`, which never ends, or at a FIFO, which blocks.
-/// The file type is checked before the open, because opening a FIFO blocks
-/// already. The length is checked on what was read, because many sysfs files
-/// report 0 or 4096 bytes whatever they hold.
+/// A replayed capture may link to `/dev/zero` or a FIFO, so the type is checked before the open
+/// (which blocks on a FIFO) and the length on what was read (sysfs misreports sizes).
 fn read_capped(path: &Path) -> Option<Vec<u8>> {
     if !fs::metadata(path).ok()?.is_file() {
         return None;
@@ -138,8 +119,7 @@ fn read_capped(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= MAX_ATTR_BYTES).then_some(bytes)
 }
 
-/// Read a sysfs attribute as a trimmed string. Returns `None` if it is
-/// missing, unreadable, empty, not UTF-8, not a regular file, or larger than
+/// A trimmed attribute; `None` if missing, unreadable, empty, not UTF-8, not a regular file or over
 /// 64 KiB.
 pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
     let raw = String::from_utf8(read_capped(path.as_ref())?).ok()?;
@@ -175,19 +155,13 @@ pub(crate) fn parse_hex(s: &str) -> Option<u32> {
     u32::from_str_radix(stripped, 16).ok()
 }
 
-/// Read a **binary** sysfs attribute (e.g. `bos_descriptors`) as raw bytes.
-///
-/// Returns `None` when it is missing, unreadable, empty, not a regular file,
-/// or larger than 64 KiB. Same convention as [`read_attr`]: absence is
-/// normal, not an error — see [`super::error::Error`], which is reserved for
-/// misconfiguration rather than missing attributes.
+/// A binary attribute as raw bytes; `None` if missing, unreadable, empty, not a regular file or
+/// over 64 KiB.
 pub fn read_bytes(path: impl AsRef<Path>) -> Option<Vec<u8>> {
     read_capped(path.as_ref()).filter(|bytes| !bytes.is_empty())
 }
 
-/// A sysfs attribute listing its choices with the active one in brackets,
-/// such as power_supply `charge_behaviour` (`auto [inhibit-charge]
-/// force-discharge`) or `charge_type`.
+/// A sysfs attribute listing choices with the active one in brackets (`auto [inhibit-charge]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BracketedAttr {
     /// The bracketed (currently active) choice, brackets removed.
@@ -197,12 +171,7 @@ pub struct BracketedAttr {
     pub options: Vec<String>,
 }
 
-/// Parse a `[x] y z` attribute value into a [`BracketedAttr`].
-///
-/// Tokens are separated by ASCII whitespace. Exactly one token must be
-/// wrapped in `[` and `]` with a non-empty inside free of further brackets;
-/// anything else (no selection, two selections, `[]`, empty input) yields
-/// `None`. Never panics.
+/// Parse `[x] y z`; `None` unless exactly one non-empty token is bracketed.
 pub fn parse_bracketed(s: &str) -> Option<BracketedAttr> {
     let mut selected: Option<String> = None;
     let mut options = Vec::new();
@@ -265,40 +234,25 @@ pub(crate) fn named_subdirs(path: impl AsRef<Path>) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// Read the raw target text of a symlink, without resolving it.
-///
-/// Returns `None` when the path is missing or is not a symlink. Callers
-/// that only need the target's basename (`driver`, `port`, `peer`) use this
-/// rather than [`canonicalize`], which needs the target to exist.
+/// The raw link target, unresolved; unlike [`canonicalize`] it does not need the target to exist.
 pub fn read_link(path: impl AsRef<Path>) -> Option<PathBuf> {
     fs::read_link(path).ok()
 }
 
-/// Read a symlink and return the basename of its target, e.g. `"pd3"` for
-/// `usb_power_delivery -> ../../usb_power_delivery/pd3` or `"usb"` for a
-/// `driver` link.
-///
-/// Built on [`read_link`]: the link is never followed or canonicalized, so
-/// the target need not exist and a crafted target cannot redirect later
-/// reads. Returns `None` when the path is missing, is not a symlink, or its
-/// target has no final file name (`..`, `/`). Never panics.
+/// The basename of a link's target (`"pd3"`); never followed, so a crafted target cannot redirect
+/// later reads.
 pub fn resolve_link(path: impl AsRef<Path>) -> Option<String> {
     link_target_name(&read_link(path)?)
 }
 
-/// The final file name of a link target already read with [`read_link`],
-/// for callers that need both the raw target (to join against) and its
-/// name without reading the link twice. `None` for `..` or `/`.
+/// The final name of a target from [`read_link`]; `None` for `..` or `/`.
 pub(crate) fn link_target_name(target: &Path) -> Option<String> {
     target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-/// Resolve a path to its canonical, symlink-free absolute form.
-///
-/// Returns `None` when the path (or any component it passes through) is
-/// missing or unreadable.
+/// The symlink-free absolute path, `None` when any component is missing.
 pub fn canonicalize(path: impl AsRef<Path>) -> Option<PathBuf> {
     fs::canonicalize(path).ok()
 }
@@ -325,11 +279,8 @@ pub struct DirEntryInfo {
     pub kind: EntryKind,
 }
 
-/// List the files, directories and symlinks directly inside `dir`, sorted
-/// by name. Symlinks are reported as [`EntryKind::Symlink`] and never
-/// followed; other kinds (sockets, FIFOs, devices) are left out.
-///
-/// Returns an empty vec when the directory is missing or unreadable.
+/// Files, directories and symlinks directly in `dir`, sorted by name, links not followed; empty
+/// when unreadable.
 pub fn entries(dir: impl AsRef<Path>) -> Vec<DirEntryInfo> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
@@ -486,11 +437,8 @@ mod tests {
         assert!(read_bytes(&p).is_none());
     }
 
-    /// A crafted capture can link an attribute to anything: `/dev/zero`
-    /// would be read until memory runs out, and opening a named pipe blocks
-    /// until someone writes to it. The pipe is read in a thread that is never
-    /// joined, so that a read that blocks fails the test instead of hanging
-    /// it.
+    /// A crafted link to `/dev/zero` or a pipe would hang; the pipe is read in a never-joined
+    /// thread, so a blocking read fails the test.
     #[test]
     fn only_regular_files_are_attributes() {
         let d = tmp();

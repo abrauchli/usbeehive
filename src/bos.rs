@@ -47,51 +47,36 @@ use crate::topology::Topology;
 use crate::usb::UsbDevice;
 use crate::verdict::Culprit;
 
-/// `bDescriptorType` of the BOS root descriptor.
 const DT_BOS: u8 = 0x0F;
-/// `bDescriptorType` of every Device Capability descriptor inside a BOS.
 const DT_DEVICE_CAPABILITY: u8 = 0x10;
 
-/// Length of the BOS root descriptor itself.
 const BOS_HEADER_LEN: usize = 5;
 
-/// Hard ceiling on the number of capability descriptors decoded from one
-/// blob. A well-formed BOS holds a handful; the cap is belt-and-braces
-/// against a hostile blob, on top of the strictly-increasing offset walk.
+/// Hard ceiling against a hostile blob; a well-formed BOS holds a handful.
 const MAX_CAPABILITIES: usize = 64;
 
-/// `bDevCapabilityType` values decoded into typed variants.
 const CAP_USB_2_0_EXTENSION: u8 = 0x02;
 const CAP_SUPERSPEED_USB: u8 = 0x03;
 const CAP_CONTAINER_ID: u8 = 0x04;
 const CAP_SUPERSPEED_PLUS: u8 = 0x0A;
 const CAP_BILLBOARD: u8 = 0x0D;
 
-/// Fixed part of a Billboard Capability descriptor, measured from `bLength`
-/// (i.e. including the 3-byte descriptor prefix). Alternate-mode entries
-/// follow, 4 bytes each.
+/// Measured from `bLength`, 3-byte prefix included; 4-byte alt-mode entries follow.
 const BILLBOARD_FIXED_LEN: usize = 44;
-/// Size of one Billboard alternate-mode entry
-/// (`wSVID`, `bAlternateOrUSB4Mode`, `iAlternateOrUSB4ModeString`).
+/// `wSVID`, `bAlternateOrUSB4Mode`, `iAlternateOrUSB4ModeString`.
 const BILLBOARD_ALT_MODE_LEN: usize = 4;
-/// Offset of `bmConfigured` within the descriptor body (post-3-byte prefix).
+/// Offset within the body, after the 3-byte prefix.
 const BILLBOARD_BM_CONFIGURED_OFF: usize = 5;
-/// `bmConfigured` is a 32-byte array holding 2 status bits per mode.
+/// 32 bytes, 2 status bits per mode.
 const BILLBOARD_BM_CONFIGURED_LEN: usize = 32;
 
-/// Low Speed (1.5 Mbps) as this crate stores it: the speed fields hold whole
-/// Mbps, so it is `2`, the lower bound of [`crate::usb::LinkSpeed::Low`].
-/// Used for `wSpeedsSupported` bit 0 and for the sysfs `speed` text `1.5`.
+/// 1.5 Mbps as stored: speeds are whole Mbps, so the lower bound 2.
 pub(crate) const SPEED_LOW_MBPS: u32 = 2;
 const SPEED_FULL_MBPS: u32 = 12;
 const SPEED_HIGH_MBPS: u32 = 480;
 const SPEED_GEN1_MBPS: u32 = 5_000;
 
-/// Decoded USB 2.0 Extension capability (`bDevCapabilityType == 0x02`).
-///
-/// Describes Link Power Management support. Carries no data-rate
-/// information; decoded because it is the most common capability and
-/// swallowing it as `Other` would lose the LPM/BESL detail.
+/// USB 2.0 Extension capability (0x02): Link Power Management; no data rate.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Usb2Extension {
     /// Raw `bmAttributes` (little-endian u32) as published.
@@ -124,21 +109,15 @@ impl Usb2Extension {
     }
 }
 
-/// Decoded SuperSpeed USB Device Capability (`bDevCapabilityType == 0x03`).
-///
-/// This is the descriptor that answers "what speeds can this device do at
-/// all", via the `wSpeedsSupported` bitmap, *and* "what is the slowest speed
-/// at which the vendor considers the device fully functional", via
-/// `bFunctionalitySupport`.
+/// SuperSpeed USB Device Capability (0x03): supported speeds and the lowest fully functional one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct SuperSpeedCapability {
     /// `bmAttributes` bit 1 — Latency Tolerance Messaging capable.
     pub ltm_capable: bool,
-    /// Raw `wSpeedsSupported` bitmap. Bit 0 = low, 1 = full, 2 = high,
-    /// 3 = SuperSpeed Gen 1 x1.
+    /// Raw `wSpeedsSupported`: bit 0 low, 1 full, 2 high, 3 SuperSpeed Gen 1 x1.
     pub speeds_supported: u16,
-    /// `bFunctionalitySupport` — the **bit position** in `speeds_supported`
-    /// of the lowest speed at which all device functionality is available.
+    /// `bFunctionalitySupport`: bit position in `speeds_supported` of the lowest fully functional
+    /// speed.
     pub functionality_support: u8,
     /// `bU1DevExitLat`, in microseconds.
     pub u1_dev_exit_lat_us: u8,
@@ -164,8 +143,7 @@ impl SuperSpeedCapability {
         self.speeds_supported & (1 << 3) != 0
     }
 
-    /// Highest speed in `wSpeedsSupported`, in Mbps. Zero when the bitmap is
-    /// empty or holds only bits this decoder does not recognise.
+    /// Highest speed in `wSpeedsSupported` in Mbps; zero when no known bit is set.
     pub fn max_speed_mbps(&self) -> u32 {
         if self.supports_gen1() {
             SPEED_GEN1_MBPS
@@ -180,12 +158,8 @@ impl SuperSpeedCapability {
         }
     }
 
-    /// The vendor's declared floor for *full* functionality, in Mbps.
-    ///
-    /// `bFunctionalitySupport` is a bit index into `wSpeedsSupported`.
-    /// Returns `None` when the index does not name a speed this decoder
-    /// knows, or when the corresponding `wSpeedsSupported` bit is not
-    /// actually set (a self-contradictory descriptor we refuse to trust).
+    /// Vendor's floor for full functionality in Mbps; `None` if the index names no known or no set
+    /// speed bit.
     pub fn functional_floor_mbps(&self) -> Option<u32> {
         let mbps = match self.functionality_support {
             0 => SPEED_LOW_MBPS,
@@ -225,8 +199,7 @@ impl LaneSpeedExponent {
     }
 }
 
-/// `ST` — whether a sublink speed attribute describes the receive or the
-/// transmit direction, and whether the link is symmetric.
+/// `ST`: a sublink's direction (receive or transmit) and whether the link is symmetric.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum SublinkType {
     /// Symmetric link, receive direction.
@@ -241,8 +214,6 @@ pub enum SublinkType {
 
 impl SublinkType {
     fn from_bits(bits: u8) -> Self {
-        // bit 0 of the field: 0 = symmetric, 1 = asymmetric.
-        // bit 1 of the field: 0 = receive,   1 = transmit.
         match bits & 0x3 {
             0b00 => SublinkType::SymmetricRx,
             0b01 => SublinkType::AsymmetricRx,
@@ -283,17 +254,11 @@ impl LinkProtocol {
     }
 }
 
-/// One 32-bit entry of the SuperSpeedPlus `bmSublinkSpeedAttr[]` array.
-///
-/// This array is the only honest way to tell Gen 1x2 (two 5 Gbps lanes)
-/// from Gen 2x1 (one 10 Gbps lane): both aggregate to 10 Gbps and both are
-/// reported as `speed == 10000` by sysfs, but their per-lane mantissa and
-/// lane counts differ.
+/// One `bmSublinkSpeedAttr[]` entry; only lane mantissa and count tell Gen 1x2 from Gen 2x1 (sysfs
+/// shows 10000 for both).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SublinkSpeedAttribute {
-    /// Bits 3:0 — Sublink Speed Attribute ID, referenced by
-    /// [`SuperSpeedPlusCapability::min_functional_ssid`] and by the pairing
-    /// of Rx/Tx entries.
+    /// Bits 3:0: Sublink Speed Attribute ID, pairing Rx and Tx entries.
     pub ssid: u8,
     /// Bits 5:4 — Lane Speed Exponent.
     pub exponent: LaneSpeedExponent,
@@ -316,8 +281,7 @@ impl SublinkSpeedAttribute {
         }
     }
 
-    /// Speed of a **single lane** of this sublink, in Mbps. Saturates rather
-    /// than overflowing on an absurd mantissa.
+    /// Speed of a single lane in Mbps, saturating.
     pub fn lane_speed_mbps(&self) -> u32 {
         let m = self.mantissa as u64;
         let mbps = match self.exponent {
@@ -334,27 +298,22 @@ impl SublinkSpeedAttribute {
 /// (`bDevCapabilityType == 0x0A`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SuperSpeedPlusCapability {
-    /// `bmAttributes` bits 4:0 (`SSAC`) **+ 1** — the number of entries the
-    /// descriptor claims for `sublink_attrs`.
+    /// `SSAC` (`bmAttributes` bits 4:0) + 1: entries claimed for `sublink_attrs`.
     pub sublink_speed_attr_count: u8,
-    /// `bmAttributes` bits 8:5 (`SSIC`) **+ 1** — the number of distinct
-    /// Sublink Speed IDs used.
+    /// `SSIC` (`bmAttributes` bits 8:5) + 1: distinct Sublink Speed IDs.
     pub sublink_speed_id_count: u8,
-    /// `wFunctionalitySupport` bits 3:0 — the `ssid` of the lowest sublink
-    /// speed needed for full device functionality.
+    /// `wFunctionalitySupport` bits 3:0: `ssid` of the lowest fully functional sublink speed.
     pub min_functional_ssid: u8,
     /// `wFunctionalitySupport` bits 11:8 — minimum receive lane count.
     pub min_rx_lane_count: u8,
     /// `wFunctionalitySupport` bits 15:12 — minimum transmit lane count.
     pub min_tx_lane_count: u8,
-    /// Decoded `bmSublinkSpeedAttr[]`. May hold fewer entries than
-    /// `sublink_speed_attr_count` claims when the blob was truncated.
+    /// May hold fewer entries than claimed when the blob was truncated.
     pub sublink_attrs: Vec<SublinkSpeedAttribute>,
 }
 
 impl SuperSpeedPlusCapability {
-    /// Fastest single-lane speed advertised, in Mbps (both directions
-    /// considered). Zero when the attribute array is empty.
+    /// Fastest single-lane speed in either direction, in Mbps; zero without attributes.
     pub fn max_lane_speed_mbps(&self) -> u32 {
         self.sublink_attrs
             .iter()
@@ -363,9 +322,7 @@ impl SuperSpeedPlusCapability {
             .unwrap_or(0)
     }
 
-    /// Lane count to pair with [`Self::max_lane_speed_mbps`] — the smaller of
-    /// the declared minimum Rx and Tx lane counts, floored at 1 so a
-    /// descriptor that leaves the field zero still yields a usable figure.
+    /// Smaller of the minimum Rx and Tx lane counts, at least 1 (devices may leave it zero).
     pub fn effective_lane_count(&self) -> u32 {
         let rx = self.min_rx_lane_count.max(1) as u32;
         let tx = self.min_tx_lane_count.max(1) as u32;
@@ -378,13 +335,7 @@ impl SuperSpeedPlusCapability {
             .saturating_mul(self.effective_lane_count())
     }
 
-    /// USB-IF generation label — `"Gen 1x1"`, `"Gen 1x2"`, `"Gen 2x1"`,
-    /// `"Gen 2x2"`, `"Gen 3x1"`, `"Gen 3x2"` — or `None` when the per-lane
-    /// speed is not one this decoder can name.
-    ///
-    /// This is the whole point of decoding the sublink array: `Gen 1x2` and
-    /// `Gen 2x1` both aggregate to 10 Gbps and are indistinguishable from
-    /// sysfs `speed` alone.
+    /// USB-IF label (`"Gen 1x1"` to `"Gen 3x2"`), `None` for an unnamed per-lane speed.
     pub fn gen_label(&self) -> Option<String> {
         let lanes = self.effective_lane_count();
         let gen = match self.max_lane_speed_mbps() {
@@ -397,8 +348,7 @@ impl SuperSpeedPlusCapability {
     }
 }
 
-/// Configuration state of one Billboard alternate mode, from the 2-bit
-/// field the device publishes in `bmConfigured`.
+/// Configuration state of a Billboard alternate mode (2 bits of `bmConfigured`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum AltModeState {
     /// `0b00` — unspecified error.
@@ -435,8 +385,7 @@ impl AltModeState {
 /// One alternate-mode entry from a Billboard capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct BillboardAltMode {
-    /// Position in the descriptor's alternate-mode array — the index whose
-    /// 2-bit status was read out of `bmConfigured`.
+    /// Index in the alternate-mode array, selecting its bits in `bmConfigured`.
     pub index: u8,
     /// `wSVID` — Standard or Vendor ID. `0xFF01` is DisplayPort.
     pub svid: u16,
@@ -457,20 +406,11 @@ impl BillboardAltMode {
     }
 }
 
-/// Decoded Billboard capability (`bDevCapabilityType == 0x0D`).
-///
-/// A USB Billboard device is what a USB-C dock or monitor enumerates as when
-/// an alternate mode was *not* successfully entered — the descriptor exists
-/// precisely to explain why. That makes it directly actionable: a monitor
-/// reporting `DisplayPort` / [`AltModeState::Unsuccessful`] with
-/// [`Self::no_usb_pd_communication`] set is a "wrong cable" verdict.
-///
-/// Defined by the *USB Device Class Definition for Billboard Devices*,
-/// not the core USB spec.
+/// Billboard capability (0x0D, USB Billboard Device Class): why a USB-C alternate mode was not
+/// entered.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BillboardCapability {
-    /// `bNumberOfAlternateOrUSB4Modes` as declared. May exceed
-    /// `alt_modes.len()` when the descriptor was short.
+    /// `bNumberOfAlternateOrUSB4Modes` as declared; may exceed `alt_modes.len()`.
     pub num_alternate_modes: u8,
     /// `bPreferredAlternateOrUSB4Mode` — index into the alternate-mode array.
     pub preferred_alternate_mode: u8,
@@ -480,9 +420,7 @@ pub struct BillboardCapability {
     pub bcd_version: u16,
     /// `bAdditionalFailureInfo`, raw.
     pub additional_failure_info: u8,
-    /// `bAdditionalFailureInfo` bit 0 — the device saw no USB-PD
-    /// communication (no PD support on the other end, or PD negotiation
-    /// failed). The classic passive-cable / non-PD-port symptom.
+    /// `bAdditionalFailureInfo` bit 0: no USB-PD communication (passive cable or non-PD port).
     pub no_usb_pd_communication: bool,
     /// `bAdditionalFailureInfo` bit 1 — insufficient power / no battery.
     pub no_battery_power: bool,
@@ -499,9 +437,7 @@ impl BillboardCapability {
             .any(|m| m.state == AltModeState::Successful)
     }
 
-    /// The most noteworthy state across all modes — `Successful` when any
-    /// mode came up, else the first non-successful state in descriptor
-    /// order. `None` when the descriptor lists no modes.
+    /// `Successful` if any mode came up, else the first other state; `None` without modes.
     pub fn overall_state(&self) -> Option<AltModeState> {
         if self.alt_modes.is_empty() {
             return None;
@@ -512,9 +448,7 @@ impl BillboardCapability {
         self.alt_modes.first().map(|m| m.state)
     }
 
-    /// Machine-readable failure reasons from `bAdditionalFailureInfo`
-    /// (`"no_usb_pd"`, `"no_battery"`), in bit order. Empty when the device
-    /// reports no additional failure information.
+    /// `"no_usb_pd"` and `"no_battery"` from `bAdditionalFailureInfo`, in bit order.
     pub fn failure_reasons(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
         if self.no_usb_pd_communication {
@@ -527,11 +461,7 @@ impl BillboardCapability {
     }
 }
 
-/// One decoded Device Capability descriptor.
-///
-/// Unknown `bDevCapabilityType` values are preserved verbatim as
-/// [`BosCapability::Other`] rather than dropped, so a future capability is
-/// still visible to callers (and to `--json` consumers) without a decoder.
+/// One Device Capability descriptor; unknown types are kept as `Other`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind")]
 pub enum BosCapability {
@@ -539,8 +469,7 @@ pub enum BosCapability {
     Usb2Extension(Usb2Extension),
     /// `0x03` — SuperSpeed USB Device Capability.
     SuperSpeed(SuperSpeedCapability),
-    /// `0x04` — Container ID (a 16-byte UUID stable across the device's
-    /// interfaces and across re-enumeration on a different port).
+    /// `0x04`: Container ID, a UUID stable across interfaces and ports.
     ContainerId {
         /// Raw 16-byte UUID, in descriptor byte order.
         uuid: [u8; 16],
@@ -549,13 +478,11 @@ pub enum BosCapability {
     SuperSpeedPlus(SuperSpeedPlusCapability),
     /// `0x0D` — Billboard capability (alternate-mode status).
     Billboard(BillboardCapability),
-    /// Any other `bDevCapabilityType`, kept with its payload so nothing is
-    /// silently lost.
+    /// Any other `bDevCapabilityType`, with its payload.
     Other {
         /// The raw `bDevCapabilityType` byte.
         cap_type: u8,
-        /// Descriptor bytes after the 3-byte
-        /// `bLength`/`bDescriptorType`/`bDevCapabilityType` prefix.
+        /// Bytes after the 3-byte prefix.
         data: Vec<u8>,
     },
 }
@@ -577,17 +504,13 @@ impl BosCapability {
 /// A device's decoded Binary Object Store.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BosDescriptors {
-    /// `bNumDeviceCaps` as declared by the BOS root descriptor. May exceed
-    /// `capabilities.len()` on a truncated blob.
+    /// `bNumDeviceCaps` as declared; may exceed `capabilities.len()` on a truncated blob.
     pub num_device_caps: u8,
     /// `wTotalLength` as declared by the BOS root descriptor.
     pub total_length: u16,
     /// Capabilities decoded, in descriptor order.
     pub capabilities: Vec<BosCapability>,
-    /// `true` when the walk stopped early — the blob ran out, a descriptor
-    /// claimed a length that would overrun it, or a descriptor declared an
-    /// impossible `bLength`. Whatever decoded cleanly is still in
-    /// `capabilities`.
+    /// `true` when the walk stopped early on a short or malformed blob.
     pub truncated: bool,
 }
 
@@ -632,9 +555,8 @@ impl BosDescriptors {
         })
     }
 
-    /// Container ID rendered as a lowercase hyphenated UUID string, or
-    /// `None` when absent or all-zero (some devices publish a zero UUID as
-    /// a placeholder, which identifies nothing).
+    /// Lowercase hyphenated UUID; `None` when absent or all-zero (a placeholder some devices
+    /// publish).
     pub fn container_id_string(&self) -> Option<String> {
         let uuid = self.container_id()?;
         if uuid.iter().all(|&b| b == 0) {
@@ -651,12 +573,8 @@ impl BosDescriptors {
         ))
     }
 
-    /// Highest aggregate data rate the device advertises, in Mbps.
-    ///
-    /// Takes the larger of the SuperSpeed `wSpeedsSupported` maximum and the
-    /// SuperSpeedPlus sublink rollup (`per-lane speed × lane count`). Zero
-    /// when neither capability is present — which is the normal case for a
-    /// device whose BOS carries only, say, a Billboard capability.
+    /// Highest advertised rate in Mbps over SuperSpeed and SuperSpeedPlus; zero when neither is
+    /// present.
     pub fn max_capable_mbps(&self) -> u32 {
         let ss = self.superspeed().map(|s| s.max_speed_mbps()).unwrap_or(0);
         let ssp = self
@@ -666,12 +584,7 @@ impl BosDescriptors {
         ss.max(ssp)
     }
 
-    /// The vendor's own declared speed floor for full functionality, in
-    /// Mbps, or `None` when the device declares none.
-    ///
-    /// Only the SuperSpeed capability carries a floor this decoder can map
-    /// onto a Mbps figure; the SuperSpeedPlus `min_functional_ssid` names a
-    /// sublink ID, which is resolved against the sublink array when possible.
+    /// Vendor's speed floor for full functionality in Mbps, `None` when none is declared.
     pub fn functional_floor_mbps(&self) -> Option<u32> {
         if let Some(f) = self.superspeed().and_then(|s| s.functional_floor_mbps()) {
             return Some(f);
@@ -699,26 +612,16 @@ impl BosDescriptors {
     }
 }
 
-/// How a device's negotiated link speed compares with what its BOS says it
-/// can do.
-///
-/// Deliberately **not** a [`crate::Bottleneck`]: that enum, its
-/// [`crate::ChargingDiagnostic`], and the `CapabilityDegraded` D-Bus signal
-/// are entirely power-side and keyed on Type-C port numbers. A data-rate
-/// shortfall on a plain USB device behind a hub has no port number, so it
-/// gets its own vocabulary keyed on the summary `id` string.
+/// Negotiated link speed against the BOS capability; not a `Bottleneck`, which is power-side and
+/// keyed on port numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum DataRateVerdict {
     /// The link negotiated at (or above) everything the device advertises.
     AtCapability,
-    /// The link is slower than the device's advertised maximum, but at or
-    /// above the vendor's own declared floor for full functionality — or the
-    /// vendor declared no floor at all. Informational: the device may be
-    /// perfectly happy here, so this is **never** a warning.
+    /// Below the advertised maximum but not below the declared floor (or no floor): never a
+    /// warning.
     BelowCapability,
-    /// The link negotiated **below the vendor's own declared floor for full
-    /// functionality**. The device is not getting what its maker says it
-    /// needs — the clear "wrong port / wrong cable" case.
+    /// Below the vendor's own floor for full functionality: wrong port or cable.
     Degraded,
     /// Not enough information — no BOS, no speed-bearing capability in it,
     /// or the negotiated speed is unknown.
@@ -738,9 +641,6 @@ impl DataRateVerdict {
 }
 
 /// Result of comparing a negotiated link speed against a decoded BOS.
-///
-/// The data-rate counterpart of [`crate::ChargingDiagnostic`], kept as a
-/// separate type on purpose (see [`DataRateVerdict`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DataRateAssessment {
     /// Categorical verdict.
@@ -753,42 +653,29 @@ pub struct DataRateAssessment {
     /// The vendor's declared floor for full functionality, in Mbps. Zero
     /// when the device declares none.
     pub functional_floor_mbps: u32,
-    /// USB-IF generation label for the advertised capability, `""` when not
-    /// derivable (e.g. no SuperSpeedPlus capability).
+    /// USB-IF generation label, `""` when not derivable.
     pub capable_gen: String,
     /// One-line headline, English prose.
     pub summary: String,
-    /// Optional second-line detail, English prose. `""` when there is
-    /// nothing more to say.
+    /// Second-line detail in English, `""` when none.
     pub detail: String,
-    /// `true` only for [`DataRateVerdict::Degraded`]. Conservative by
-    /// design: a device that declares full functionality at the speed it
-    /// negotiated is never a warning, even when it advertises more.
+    /// `true` only for [`DataRateVerdict::Degraded`].
     pub is_warning: bool,
-    /// The party the shortfall points at. [`Culprit::None`] for
-    /// [`DataRateVerdict::AtCapability`], [`Culprit::Unknown`] otherwise,
-    /// until [`attribute`] names a USB 2.0 or USB 1.1 hub ([`Culprit::Hub`]).
+    /// `None` at capability, else `Unknown` until [`attribute`] names a USB 2.0 or 1.1 hub.
     pub culprit: Culprit,
-    /// Summary id (`usb:<bus_port>`) of the USB 2.0 or 1.1 hub that limits the
-    /// link, set by [`attribute`] together with [`Culprit::Hub`]. Absent
-    /// from JSON when `None`.
+    /// Summary id of the limiting hub, set by [`attribute`]; absent from JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limiting_hub_id: Option<String>,
-    /// Negotiated rate of the hub named by `limiting_hub_id`, in Mbps (`480`
-    /// for a USB 2.0 hub, `12` for a USB 1.1 one), set together with it.
-    /// Absent from JSON when `None`.
+    /// That hub's negotiated rate in Mbps; absent from JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limiting_hub_mbps: Option<u32>,
-    /// `true` when the device sits behind the USB 2 half of a SuperSpeed hub
-    /// whose SuperSpeed half never enumerated: the SuperSpeed link (cable or
-    /// host port) is missing, not the hub. Set only by [`attribute`]; the
-    /// culprit stays [`Culprit::Unknown`]. Absent from JSON when `false`.
+    /// Behind the USB 2 half of a SuperSpeed hub whose SuperSpeed half never enumerated (cable or
+    /// host port missing).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub companion_missing: bool,
 }
 
 /// The USB version a hub's negotiated rate implies, for attribution prose:
-/// `USB 1.1` at 12 Mbps or less, `USB 2.0` otherwise.
 pub(crate) fn hub_version_label(mbps: u32) -> &'static str {
     if mbps <= 12 {
         "USB 1.1"
@@ -811,11 +698,8 @@ pub(crate) fn rate_str(mbps: u32) -> String {
 }
 
 impl DataRateAssessment {
-    /// Compare `negotiated_mbps` (sysfs `speed`) against `bos`.
-    ///
-    /// Returns [`DataRateVerdict::Unknown`] — with empty prose and
-    /// `is_warning == false` — whenever either side of the comparison is
-    /// missing. Never fabricates a verdict from a partial picture.
+    /// `Unknown` with empty prose when either side is missing; never a verdict from a partial
+    /// picture.
     pub fn evaluate(negotiated_mbps: u32, bos: &BosDescriptors) -> DataRateAssessment {
         let capable = bos.max_capable_mbps();
         let floor = bos.functional_floor_mbps();
@@ -847,10 +731,7 @@ impl DataRateAssessment {
             return a;
         }
 
-        // Below the advertised maximum. Whether that is a *problem* is the
-        // vendor's call, via bFunctionalitySupport: a device that declares
-        // full functionality at the speed it got is fine where it is, even
-        // though it can go faster elsewhere.
+        // `bFunctionalitySupport` decides: full functionality at the speed it got is fine.
         match floor {
             Some(f) if negotiated_mbps < f => {
                 a.verdict = DataRateVerdict::Degraded;
@@ -890,9 +771,7 @@ impl DataRateAssessment {
     }
 }
 
-/// `true` when a hub shows evidence of being SuperSpeed-capable: its own
-/// BOS advertises at least 5 Gbps, or its `version` is 3.0 or higher. A
-/// SuperSpeed hub running at High Speed is the USB 2 half of a USB 3 hub.
+/// A SuperSpeed hub running at High Speed is the USB 2 half of a USB 3 hub.
 fn hub_has_superspeed_evidence(hub: &UsbDevice) -> bool {
     let bos_ss = hub
         .bos
@@ -908,18 +787,13 @@ fn hub_has_superspeed_evidence(hub: &UsbDevice) -> bool {
     bos_ss || major >= 3
 }
 
-/// The bus number part of a `bus_port` (`"2"` for `"2-1.3"`).
 fn bus_of(bus_port: &str) -> &str {
     bus_port.split_once('-').map_or(bus_port, |(bus, _)| bus)
 }
 
-/// `true` when the SuperSpeed twin of `hub` (the USB 2 half of a
-/// SuperSpeed hub) shows up: another enumerated hub on a different bus
-/// carries the same non-zero BOS Container ID, or `hub`'s own upstream
-/// port peer is `configured` or `suspended`.
-///
-/// The peer state is a firmware join: it can only clear or set
-/// `companion_missing`, never name a culprit.
+/// Twin: a hub on another bus with the same non-zero Container ID, or a `configured`/`suspended`
+/// upstream port peer.
+/// The peer is a firmware join: it never names a culprit.
 fn superspeed_twin_present(hub: &UsbDevice, topology: &Topology<'_>) -> bool {
     let cid = hub
         .bos
@@ -937,13 +811,8 @@ fn superspeed_twin_present(hub: &UsbDevice, topology: &Topology<'_>) -> bool {
     cid_twin || matches!(hub.port_peer_state.as_str(), "configured" | "suspended")
 }
 
-/// `true` when the root port at the top of `chain` provably carries no
-/// SuperSpeed: the kernel published that port (`port_id`) but no SuperSpeed
-/// companion for it (`port_peer_id` empty), or root hubs are enumerated and
-/// none of them runs at SuperSpeed (a USB 2-only host).
-///
-/// The peer link is a firmware join: it is used here only to withhold a
-/// culprit, never to name one (D-06).
+/// No SuperSpeed companion port, or a USB 2-only host. The firmware peer link only withholds a
+/// culprit, never names one.
 fn root_port_usb2_only(chain: &[&UsbDevice], topology: &Topology<'_>) -> bool {
     let unpeered = chain
         .first()
@@ -953,40 +822,9 @@ fn root_port_usb2_only(chain: &[&UsbDevice], topology: &Topology<'_>) -> bool {
     unpeered || usb2_only_host
 }
 
-/// Attribute a data-rate shortfall to the hub chain above `dev`.
-///
-/// Runs only when the verdict is [`DataRateVerdict::BelowCapability`] or
-/// [`DataRateVerdict::Degraded`], the device negotiated at most 480 Mbps
-/// and its BOS advertises at least 5 Gbps; otherwise `a` is left as is.
-///
-/// Walks [`Topology::hub_chain`] from the root side down and skips hubs
-/// faster than 480 Mbps (and hubs whose speed is unknown). The first hub at
-/// 480 Mbps or less decides:
-///
-/// - if its SuperSpeed twin is present (another hub on a different bus with
-///   its non-zero Container ID, or its upstream peer port `configured` or
-///   `suspended`) it is the USB 2 half of a SuperSpeed hub whose SuperSpeed
-///   half is up: the hub is not the limit and the walk continues down the
-///   chain. The twin counts whatever the hub's own BOS says;
-/// - otherwise, with SuperSpeed evidence (a BOS capability of 5 Gbps or
-///   more, or `version` 3.0 or higher) it is the USB 2 half of a SuperSpeed
-///   hub whose SuperSpeed half never enumerated: `companion_missing` is set,
-///   the culprit stays [`Culprit::Unknown`] and the walk stops: the
-///   SuperSpeed link (cable or host port) is missing, not the hub;
-/// - otherwise it is a USB 2.0 (or, at 12 Mbps or less, USB 1.1) hub:
-///   `culprit` becomes [`Culprit::Hub`], `limiting_hub_id` `usb:<bus_port>`
-///   and `limiting_hub_mbps` the hub's negotiated rate. The exception is a
-///   USB 2-only root port (see `root_port_usb2_only`) with no SuperSpeed
-///   hub or twin above the candidate: the host port limits the link as
-///   much as the hub, so `a` is left as is.
-///
-/// For [`DataRateVerdict::Degraded`] the hub and companion cases replace
-/// the port-or-cable advice in `detail` with the finding.
-///
-/// [`Culprit::Hub`] comes only from the kernel's parent chain and the hub's
-/// own speed, BOS and `version`. The firmware peer link (`port/peer`) may
-/// clear `companion_missing` or keep a hub from being named; it never names
-/// a culprit (D-06).
+/// Blame a shortfall (at most 480 Mbps on a 5 Gbps device) on the first USB 2 hub from the root
+/// side, unless its SuperSpeed twin is up or its SuperSpeed half is missing; the firmware peer link
+/// never names a culprit.
 pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topology<'_>) {
     if !matches!(
         a.verdict,
@@ -999,7 +837,6 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
     let Some(chain) = topology.hub_chain(&dev.bus_port) else {
         return;
     };
-    // A hub above the candidate shows SuperSpeed reaching it from the host.
     let mut superspeed_above = false;
     for hub in &chain {
         if hub.speed > 480 {
@@ -1009,10 +846,8 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
         if hub.speed == 0 {
             continue;
         }
-        // An enumerated SuperSpeed twin proves this is the USB 2 half of a
-        // SuperSpeed hub whose SuperSpeed half is up, whatever its own BOS
-        // says (many such halves publish only a USB 2.0 Extension and a
-        // Container ID): the hub is not the limit.
+        // Twin up: not the limit, whatever its own BOS says (many publish no SuperSpeed
+        // capability).
         if superspeed_twin_present(hub, topology) {
             superspeed_above = true;
             continue;
@@ -1028,9 +863,8 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
             }
             return;
         }
-        // On a USB 2-only root port the host port limits the link as much
-        // as the hub does: removing the hub would not help, so neither is
-        // named and the port-or-cable detail stays (WR-04).
+        // A USB 2-only root port limits as much as the hub: removing the hub would not help, so
+        // name neither.
         if !superspeed_above && root_port_usb2_only(&chain, topology) {
             return;
         }
@@ -1050,10 +884,7 @@ pub fn attribute(a: &mut DataRateAssessment, dev: &UsbDevice, topology: &Topolog
     }
 }
 
-/// Display name of a hub for attribution text: its `iProduct` string
-/// (falling back to `USB hub`) and its `bus_port`, e.g.
-/// `4-Port USB 2.0 Hub (2-1)`. The product string is device-controlled;
-/// renderers escape it.
+/// `iProduct` (or `USB hub`) plus `bus_port`; device-controlled, so renderers escape it.
 pub fn hub_label(hub: &UsbDevice) -> String {
     let name = if hub.product.trim().is_empty() {
         "USB hub"
@@ -1063,13 +894,7 @@ pub fn hub_label(hub: &UsbDevice) -> String {
     format!("{name} ({})", hub.bus_port)
 }
 
-/// Decode a raw `bos_descriptors` blob.
-///
-/// Returns `None` when `blob` is not a BOS at all — too short, or a root
-/// descriptor with the wrong `bLength` / `bDescriptorType`. A blob that
-/// *starts* as a valid BOS but is cut short or holds a malformed capability
-/// yields `Some` with [`BosDescriptors::truncated`] set and whatever decoded
-/// cleanly.
+/// `None` when `blob` is not a BOS; a cut-short or malformed one gives `Some` with `truncated` set.
 pub fn parse(blob: &[u8]) -> Option<BosDescriptors> {
     if blob.len() < BOS_HEADER_LEN {
         return None;
@@ -1081,9 +906,7 @@ pub fn parse(blob: &[u8]) -> Option<BosDescriptors> {
     let total_length = u16::from_le_bytes([blob[2], blob[3]]);
     let num_device_caps = blob[4];
 
-    // Trust the blob's actual length over the declared wTotalLength; a
-    // declared length longer than what we were handed is exactly the
-    // truncation case.
+    // Trust the blob's length over a longer declared wTotalLength (truncation).
     let declared_end = total_length as usize;
     let end = declared_end.min(blob.len());
     let truncated_header = declared_end > blob.len();
@@ -1098,9 +921,8 @@ pub fn parse(blob: &[u8]) -> Option<BosDescriptors> {
     let mut off = BOS_HEADER_LEN;
     while off + 3 <= end {
         let len = blob[off] as usize;
-        // A descriptor must carry at least bLength + bDescriptorType +
-        // bDevCapabilityType. Anything shorter (0 included) would not
-        // advance the walk — bail rather than loop.
+        // Shorter than the 3-byte prefix (0 included) would not advance the walk: bail rather than
+        // loop.
         if len < 3 {
             out.truncated = true;
             break;
@@ -1110,8 +932,7 @@ pub fn parse(blob: &[u8]) -> Option<BosDescriptors> {
             break;
         }
         if blob[off + 1] != DT_DEVICE_CAPABILITY {
-            // Not a Device Capability descriptor — the blob is not laid out
-            // the way the spec says. Stop rather than guess.
+            // Not laid out as the spec says: stop rather than guess.
             out.truncated = true;
             break;
         }
@@ -1133,14 +954,8 @@ pub fn parse(blob: &[u8]) -> Option<BosDescriptors> {
     Some(out)
 }
 
-/// Zero the UUID of every Container ID capability in a raw BOS blob, in
-/// place, and return how many non-zero UUIDs were cleared.
-///
-/// The Container ID identifies one physical unit, like a serial number, so
-/// `--capture-sysfs` clears it. The walk follows [`parse`]'s bounds (a
-/// non-BOS blob is left alone; the walk stops at the first malformed
-/// descriptor) without its capability cap. An all-zero UUID decodes as
-/// absent, so the replay lacks `usb_bos_container_id`.
+/// Zero every Container ID UUID in a raw BOS blob (it identifies one unit, like a serial) and
+/// return how many; no capability cap, stops at the first malformed descriptor.
 #[cfg(feature = "sysfs")]
 pub(crate) fn zero_container_ids(blob: &mut [u8]) -> usize {
     if blob.len() < BOS_HEADER_LEN || blob[0] as usize != BOS_HEADER_LEN || blob[1] != DT_BOS {
@@ -1154,8 +969,7 @@ pub(crate) fn zero_container_ids(blob: &mut [u8]) -> usize {
         if len < 3 || off + len > end || blob[off + 1] != DT_DEVICE_CAPABILITY {
             break;
         }
-        // bLength, bDescriptorType, bDevCapabilityType, bReserved, then the
-        // 16-byte UUID: the same bytes `decode_capability` reads.
+        // 3-byte prefix, bReserved, 16-byte UUID.
         if blob[off + 2] == CAP_CONTAINER_ID && len >= 20 {
             let uuid = &mut blob[off + 4..off + 20];
             if uuid.iter().any(|&b| b != 0) {
@@ -1168,10 +982,7 @@ pub(crate) fn zero_container_ids(blob: &mut [u8]) -> usize {
     cleared
 }
 
-/// Decode one capability body (everything after the 3-byte prefix).
-///
-/// A body too short for its declared type falls back to
-/// [`BosCapability::Other`] so the bytes survive.
+/// A body too short for its type becomes `Other`, so the bytes survive.
 fn decode_capability(cap_type: u8, body: &[u8]) -> BosCapability {
     match cap_type {
         CAP_USB_2_0_EXTENSION if body.len() >= 4 => {
@@ -1192,8 +1003,8 @@ fn decode_capability(cap_type: u8, body: &[u8]) -> BosCapability {
             BosCapability::ContainerId { uuid }
         }
         CAP_SUPERSPEED_PLUS if body.len() >= 9 => {
-            // body: bReserved, bmAttributes[4], wFunctionalitySupport[2],
-            //       wReserved[2], then bmSublinkSpeedAttr[] (4 bytes each).
+            // bReserved, bmAttributes[4], wFunctionalitySupport[2], wReserved[2],
+            // bmSublinkSpeedAttr[] (4 bytes each).
             let bm = u32::from_le_bytes([body[1], body[2], body[3], body[4]]);
             let func = u16::from_le_bytes([body[5], body[6]]);
             let attr_count = ((bm & 0x1F) as u8).saturating_add(1);
@@ -1224,16 +1035,9 @@ fn decode_capability(cap_type: u8, body: &[u8]) -> BosCapability {
             })
         }
         CAP_BILLBOARD if body.len() >= BILLBOARD_FIXED_LEN - 3 => {
-            // Body layout (descriptor offsets minus the 3-byte prefix):
-            //   0      iAdditionalInfoURL
-            //   1      bNumberOfAlternateOrUSB4Modes
-            //   2      bPreferredAlternateOrUSB4Mode
-            //   3..5   VCONN Power
-            //   5..37  bmConfigured (2 status bits per mode)
-            //   37..39 bcdVersion
-            //   39     bAdditionalFailureInfo
-            //   40     bReserved
-            //   41..   alternate-mode entries, 4 bytes each
+            // Body offsets: 0 iAdditionalInfoURL, 1 mode count, 2 preferred mode, 3..5 VCONN power,
+            // 5..37 bmConfigured, 37..39 bcdVersion, 39 bAdditionalFailureInfo, 40 reserved, 41..
+            // 4-byte mode entries.
             let declared = body[1];
             let failure = body[39];
             let bm = &body[BILLBOARD_BM_CONFIGURED_OFF
@@ -1241,16 +1045,15 @@ fn decode_capability(cap_type: u8, body: &[u8]) -> BosCapability {
 
             let entries = &body[BILLBOARD_FIXED_LEN - 3..];
             let available = entries.len() / BILLBOARD_ALT_MODE_LEN;
-            // `bmConfigured` holds 2 bits per mode across 32 bytes, so it can
-            // describe at most 128 modes — the hard bound on the index used
-            // to read it below.
+            // `bmConfigured` (32 bytes, 2 bits per mode) describes at most 128 modes, bounding the
+            // index below.
             let take = (declared as usize)
                 .min(available)
                 .min(BILLBOARD_BM_CONFIGURED_LEN * 4);
             let alt_modes = (0..take)
                 .map(|i| {
                     let o = i * BILLBOARD_ALT_MODE_LEN;
-                    // Two status bits per mode, packed LSB-first.
+                    // 2 bits per mode, LSB-first.
                     let byte = bm[i / 4];
                     let state = AltModeState::from_bits(byte >> ((i % 4) * 2));
                     BillboardAltMode {
@@ -1393,7 +1196,6 @@ mod tests {
         let after = parse(&blob).unwrap();
         assert_eq!(after.container_id(), Some([0u8; 16]));
         assert_eq!(after.container_id_string(), None);
-        // Every other capability decodes unchanged.
         assert_eq!(after.usb2_extension(), before.usb2_extension());
         assert_eq!(after.superspeed(), before.superspeed());
         assert_eq!(after.truncated, before.truncated);
@@ -1528,8 +1330,6 @@ mod tests {
             65_535_000
         );
     }
-
-    // ---- malformed / hostile inputs -------------------------------------
 
     #[test]
     fn empty_blob_is_not_a_bos() {
@@ -1701,13 +1501,8 @@ mod tests {
         assert_eq!(b.container_id_string(), None);
     }
 
-    // ---- billboard ------------------------------------------------------
-
-    /// Build a spec-shaped Billboard capability descriptor.
-    ///
-    /// Synthetic on purpose: this development box has no USB-C alt-mode
-    /// hardware, so the layout is constructed from the *USB Device Class
-    /// Definition for Billboard Devices* rather than captured live.
+    /// Synthetic: layout from the USB Billboard Device Class Definition, not captured from
+    /// hardware.
     fn billboard_descriptor(modes: &[(u16, u8, u8)], failure_info: u8) -> Vec<u8> {
         let mut d = Vec::new();
         let total = BILLBOARD_FIXED_LEN + modes.len() * BILLBOARD_ALT_MODE_LEN;
@@ -1868,13 +1663,10 @@ mod tests {
         );
     }
 
-    // ---- assessment -----------------------------------------------------
-
     #[test]
     fn assessment_suppresses_warning_at_vendor_declared_floor() {
-        // The headline false-positive case: the LAN adapter advertises
-        // SuperSpeed but declares full functionality at High Speed, and it
-        // is linked at High Speed. Informational, never a warning.
+        // The LAN adapter advertises SuperSpeed but is fully functional at High Speed: never a
+        // warning.
         let b = parse(LAN_5_2_1_1).unwrap();
         let a = DataRateAssessment::evaluate(480, &b);
         assert_eq!(a.verdict, DataRateVerdict::BelowCapability);
@@ -1982,8 +1774,6 @@ mod tests {
             DataRateVerdict::Degraded
         );
     }
-
-    // ---- attribute --------------------------------------------------------
 
     fn usb_dev(bus_port: &str, speed: u32, version: &str) -> UsbDevice {
         UsbDevice {
@@ -2101,7 +1891,7 @@ mod tests {
         );
         assert_eq!(a.summary, unattributed.summary);
 
-        // Without a hub to blame, today's detail stays byte for byte.
+        // Without a hub to blame, the detail stays byte for byte.
         let alone = attributed(&devs[..1]);
         assert_eq!(alone.detail, unattributed.detail);
 
@@ -2135,8 +1925,7 @@ mod tests {
 
     #[test]
     fn usb2_only_root_port_names_no_hub() {
-        // WR-04: the root port has no SuperSpeed companion, so removing the
-        // hub would still leave the device at 480 Mbps.
+        // No SuperSpeed companion on the root port: removing the hub would still leave 480 Mbps.
         let degraded = UsbDevice {
             bos: parse(LAN_SS_FLOOR),
             ..usb_dev("2-5.1", 480, "3.20")
@@ -2156,8 +1945,7 @@ mod tests {
         ];
         assert_eq!(attributed(&devs).culprit, Culprit::Hub);
 
-        // Port unknown (no `port` link): no evidence either way, the hub is
-        // named as before.
+        // Port unknown (no `port` link): no evidence either way, so the hub is named.
         let devs = [degraded.clone(), hub_on_port("2-5", "", "")];
         assert_eq!(attributed(&devs).culprit, Culprit::Hub);
 
@@ -2192,7 +1980,7 @@ mod tests {
 
     #[test]
     fn degraded_detail_names_a_full_speed_hub_as_usb_1_1() {
-        // WR-03: a 12 Mbps hub is a USB 1.1 hub, not a USB 2.0 one.
+        // A 12 Mbps hub is a USB 1.1 hub, not a USB 2.0 one.
         let degraded = UsbDevice {
             bos: parse(LAN_SS_FLOOR),
             ..usb_dev("2-1.1", 12, "3.20")
@@ -2304,8 +2092,8 @@ mod tests {
 
     #[test]
     fn container_id_twin_counts_without_a_superspeed_capability() {
-        // CR-01: the USB 2 half (bcdUSB 2.10) shows no SuperSpeed evidence of
-        // its own, but its twin with the same Container ID is up on bus 3.
+        // The USB 2 half (bcdUSB 2.10) shows no SuperSpeed evidence, but its twin with the same
+        // Container ID is up.
         let half_bos = usb2_half_bos_without_ss_cap();
         let half = UsbDevice {
             product: "USB3.0 Hub".into(),

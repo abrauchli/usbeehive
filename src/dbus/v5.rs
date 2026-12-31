@@ -1,8 +1,5 @@
-//! The frozen `org.usbeehive.Devices5` interface and its wire types.
-//!
-//! See the parent [`crate::dbus`] module docs for the full wire surface.
-//! Nothing in this file may change a Devices5 signature (D-14): the
-//! `introspection_guard` test pins the introspection XML byte for byte.
+//! The frozen `org.usbeehive.Devices5` interface and wire types; no signature may change
+//! (`introspection_guard` pins the XML byte for byte).
 
 use std::sync::{Arc, Mutex};
 
@@ -17,22 +14,15 @@ use crate::summary::{is_devices5_id, DeviceSummary, PowerSummary};
 #[cfg(test)]
 use crate::sysfs::manager::DeviceManager;
 
-/// Power flow summary wire type.
-///
-/// Carries the same data as [`crate::summary::PowerSummary`]; enum fields
-/// are flattened to their Debug-variant name as a UTF-8 string for
-/// dbus-monitor friendliness.
+/// Power flow summary wire type; enums are flattened to their Debug names.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct PowerEntry {
-    /// Inbound power the sink *requested* (RDO operating power — a
-    /// negotiated ceiling, not a measured flow), in milliwatts. Zero when
-    /// not sinking. Render as "up to N W".
+    /// The sink's requested RDO operating power in mW (a ceiling, not measured); zero when not
+    /// sinking.
     pub power_in_mw: u32,
     /// Outbound power (we are sourcing) in milliwatts. Zero when not sourcing.
     pub power_out_mw: u32,
-    /// What the active PDO contract *allows*, in milliwatts. Zero when no
-    /// contract was inferred. `contract_mw > power_in_mw` means the sink
-    /// is asking for less than the contract permits (sink-side limit).
+    /// What the active PDO contract allows, in mW; zero without a contract.
     pub contract_mw: u32,
     /// `Source` | `Sink` | `DualRole` | `Unknown`.
     pub power_role: String,
@@ -49,15 +39,11 @@ impl From<&PowerSummary> for PowerEntry {
     }
 }
 
-/// One PDO advertised by a USB-PD source.
-///
-/// Wire mirror of [`crate::power::PowerDataObject`]. The `kind` enum is
-/// flattened to its label string (`"Fixed"`, `"Battery"`, `"Variable"`,
-/// `"PPS"`, `"Unknown"`) for dbus-monitor friendliness.
+/// One PDO of a USB-PD source, mirroring [`crate::power::PowerDataObject`] with `kind` as its
+/// label.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct PdoEntry {
-    /// PDO index in the source capabilities array (1-based as published
-    /// by the kernel under `source-capabilities/<n>:<kind>/`).
+    /// 1-based index as under `source-capabilities/<n>:<kind>/`.
     pub index: u32,
     /// PDO kind label (`"Fixed"` | `"Battery"` | `"Variable"` | `"PPS"`).
     pub kind: String,
@@ -87,18 +73,13 @@ impl From<&crate::power::PowerDataObject> for PdoEntry {
     }
 }
 
-/// Per-entry charging diagnostic. Same shape as `Diagnose(port)`.
-///
-/// `present == false` indicates the port has no diagnostic to report
-/// (non-charging entry, no PD source advertised, …); the remaining
-/// string fields are empty and `is_warning` is `false`.
+/// Charging diagnostic of one entry; when `present` is `false` the rest is empty.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct DiagnosticEntry {
     /// `true` when a diagnostic was computed.
     pub present: bool,
-    /// Bottleneck variant name (`"NoCharger"`, `"ChargerLimit"`,
-    /// `"CableLimit"`, `"CableNoEMarker"`, `"DeviceLimit"`, `"SinkLimit"`,
-    /// `"Fine"`).
+    /// Bottleneck variant name: `NoCharger`, `ChargerLimit`, `CableLimit`, `CableNoEMarker`,
+    /// `DeviceLimit`, `SinkLimit` or `Fine`.
     pub bottleneck: String,
     /// One-line headline.
     pub summary: String,
@@ -123,15 +104,10 @@ impl From<Option<&ChargingDiagnostic>> for DiagnosticEntry {
     }
 }
 
-/// The frozen Devices5 property vocabulary: the key column of
-/// DBUS-V6-DESIGN-SPEC section 6.2, in the spec's row order.
-///
-/// [`DeviceEntry::from`] drops every summary property whose key is not
-/// listed here (D-21). New properties never join this list: they are
-/// Devices6 sections or CLI-only, so they cannot leak into the frozen
-/// Devices5 wire.
+/// Frozen Devices5 property keys (spec section 6.2, in order); other keys are dropped, so never add
+/// one.
 pub const DEVICES5_PROPERTY_KEYS: [&str; 54] = [
-    // `UsbDevice` and `Hub` entries (30).
+    // `UsbDevice` and `Hub` entries.
     "serial",
     "mount",
     "drivers",
@@ -162,7 +138,7 @@ pub const DEVICES5_PROPERTY_KEYS: [&str; 54] = [
     "hub.power_committed_ma",
     "kernel.quirks",
     "product_db",
-    // `TypeCPort` entries (24).
+    // `TypeCPort` entries.
     "data_role",
     "power_mode",
     "usb_device",
@@ -233,11 +209,9 @@ pub struct DeviceEntry {
     pub power: PowerEntry,
     /// Charging diagnostic. `present == false` on every non-`Charging` entry.
     pub charging_diag: DiagnosticEntry,
-    /// Source PDOs advertised by the attached PD partner. Empty for entries
-    /// without a companion `PowerDeliveryPort`.
+    /// Source PDOs of the PD partner; empty without one.
     pub pdo_list: Vec<PdoEntry>,
-    /// Index of the active PDO in `pdo_list`, or `-1` when no contract is
-    /// negotiated (or no PDOs are present).
+    /// Index of the active PDO in `pdo_list`, or `-1`.
     pub active_pdo_index: i32,
 }
 
@@ -288,10 +262,8 @@ impl From<&DeviceSummary> for DeviceEntry {
     }
 }
 
-// The summaries Devices5 publishes: every entry kind it knew when it froze.
-// Later kinds (`tb:` Thunderbolt entries, `drm:` display entries) are
-// Devices6-only, so every Devices5 list, count and JSON snapshot goes
-// through this filter (D-26, D-08).
+// Later entry kinds (`tb:`, `drm:`) are Devices6-only: every Devices5 list, count and JSON goes
+// through this.
 fn devices5(devices: &[DeviceSummary]) -> impl Iterator<Item = &DeviceSummary> {
     devices.iter().filter(|s| is_devices5_id(&s.id()))
 }
@@ -316,9 +288,7 @@ impl DevicesIface {
     /// `SnapshotJson` returns over the wire.
     pub fn snapshot_json_string(&self) -> Result<String, serde_json::Error> {
         let state = self.state.lock().expect("state mutex poisoned");
-        // Devices5 is frozen (D-17, D-08): display entries postdate it, and
-        // summaries go out without the fields later phases added for
-        // Devices6 and the CLI, so the payload stays byte-identical.
+        // Frozen payload: no display entries and none of the fields added for Devices6 and the CLI.
         let frozen: Vec<DeviceSummary> = devices5(state.manager.devices())
             .cloned()
             .map(|mut s| {
@@ -376,13 +346,9 @@ impl DevicesIface {
     }
 
     /// Force a re-enumeration. Returns the new summary count.
-    //
-    // Plain comment, not doc: the doc comment above is part of the frozen
-    // introspection XML (D-14). Devices5 `Refresh` still emits no Devices5
-    // signal, but it sends the Devices6 plan (`DevicesChanged`,
-    // `VerdictChanged`, reason `refresh`) for the transitions it consumed,
-    // so Devices6 `Generation` never advances without a signal. The
-    // `signal_emitter` parameter is not a D-Bus argument.
+    // Plain comment: the doc above is part of the frozen introspection XML.
+    // Sends the Devices6 plan (reason `refresh`) so `Generation` never advances without a signal;
+    // `signal_emitter` is not a D-Bus argument.
     async fn refresh(&mut self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
         emit::refresh_and_send(&self.state, &emitter, |state| {
             let first = state.generation == 0;
@@ -591,10 +557,7 @@ mod tests {
     }
 }
 
-/// Characterization guard for D-14: the `org.usbeehive.Devices5`
-/// introspection XML is frozen. The expected text was captured from the
-/// pre-split code at 4b4c409; any change to a method, property or signal
-/// signature shows up here as an XML diff.
+/// The Devices5 introspection XML is frozen; any signature change shows here as a diff.
 #[cfg(test)]
 mod introspection_guard {
     use super::*;
@@ -719,7 +682,7 @@ mod introspection_guard {
     }
 }
 
-/// D-21: the Devices5 `properties` bag carries only the section 6.2 keys.
+/// The Devices5 `properties` bag carries only the section 6.2 keys.
 #[cfg(test)]
 mod allowlist_tests {
     use super::*;
@@ -727,7 +690,7 @@ mod allowlist_tests {
 
     use crate::usb::UsbDevice;
 
-    /// Keys later plans add to the model; they must never reach Devices5.
+    /// Model keys that must never reach Devices5.
     const UNLISTED: [&str; 2] = ["topology.hub_depth_raw", "usb_link_limited_by"];
 
     fn summary_with(properties: Vec<(String, String)>) -> DeviceSummary {
@@ -781,8 +744,7 @@ mod allowlist_tests {
         assert!(e.properties.is_empty());
     }
 
-    /// D-08: `DeviceCount` (and `Refresh`'s count, same filter) leaves
-    /// display entries out.
+    /// `DeviceCount` and `Refresh`'s count leave display entries out.
     #[test]
     fn device_count_leaves_displays_out() {
         use crate::sysfs::reader::tempdir_lite::TmpDir;

@@ -1,9 +1,4 @@
-//! The Devices6 `identity` section (DBUS-V6-DESIGN-SPEC section 5, identity
-//! rows): what the thing is.
-//!
-//! Every enum goes through an explicit `match` to its section 4 token
-//! (tables 4.3, 4.4, 4.23). A key whose value is unknown is left out, never
-//! sent as `""`, `0` or a sentinel (spec section 3, rule 4).
+//! The `identity` section; unknown keys are left out, never `""`, `0` or a sentinel.
 
 use zbus::Variant;
 
@@ -11,15 +6,8 @@ use super::{ov, SectionMap};
 use crate::summary::{BuildContext, Category, DeviceClass, DeviceSummary};
 use crate::usbids::VendorSource;
 
-/// Build the `identity` section of `s`.
-///
-/// Keys: `device_class`, `device_subclass`, `vendor`, `vendor_source`,
-/// `product`, `vendor_id`, `product_id`, `driver`, `drivers`, `serial`,
-/// `mount`, `product_db`, `container_id`, `xid` (the partner's USB-IF XID
-/// claim from `identity/cert_stat`, Type-C port entries only, absent when
-/// zero). `vendor` follows the source order
-/// of spec 4.38 (iManufacturer, system `usb.ids`, built-in table, kernel)
-/// and `vendor_source` names the one that answered.
+/// `xid` is Type-C only, absent when zero; `vendor` follows spec 4.38 (iManufacturer, `usb.ids`,
+/// built-in, kernel).
 pub(super) fn identity(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -31,9 +19,7 @@ pub(super) fn identity(
         }
     };
 
-    // Only USB entries have a USB device class: Type-C ports (spec 4.3:
-    // Devices5 sent `Unknown`, Devices6 omits the key), display entries and
-    // Thunderbolt entries carry none.
+    // Only USB entries have a device class (spec 4.3).
     if matches!(s.category, Category::UsbDevice | Category::Hub) {
         put("device_class", device_class_token(s.device_class).into());
     }
@@ -62,8 +48,7 @@ pub(super) fn identity(
         if !s.primary_driver.is_empty() {
             put("driver", s.primary_driver.clone().into());
         }
-        // Every bound driver, distinct, in interface order (Devices5 sent
-        // the key only for two or more drivers; Devices6 always lists all).
+        // Devices6 lists every driver, even a single one.
         let mut drivers: Vec<String> = Vec::new();
         for iface in &dev.interfaces {
             if !iface.driver.is_empty() && !drivers.contains(&iface.driver) {
@@ -84,8 +69,7 @@ pub(super) fn identity(
         }
     }
 
-    // The partner's cert_stat VDO (vdos[1], USB-PD spec order): a claim,
-    // never verified (D-18).
+    // Partner cert_stat VDO: a claim, never verified.
     if let Some(xid) = s
         .typec_port
         .as_ref()

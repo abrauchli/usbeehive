@@ -1,9 +1,5 @@
-//! Escaping of device-supplied text for terminals and plain-text reports.
-//!
-//! USB descriptors, Type-C identities and EDID blocks are written by device
-//! makers, so every string they carry is untrusted. [`escape_controls`] is
-//! the one escaper the `usbeehive` CLI text output and the cable report
-//! ([`crate::report`]) share.
+//! Escaping of device-supplied (untrusted) text for terminals and reports: [`escape_controls`],
+//! shared by the CLI and [`crate::report`].
 
 use std::borrow::Cow;
 
@@ -92,7 +88,7 @@ mod tests {
 
     #[test]
     fn escape_controls_escapes_separators_and_invisible_format_characters() {
-        // IN-04: beyond upstream WhatCable.
+        // Beyond upstream WhatCable.
         for (c, escaped) in [
             ('\u{200b}', "\\u{200B}"),
             ('\u{2028}', "\\u{2028}"),

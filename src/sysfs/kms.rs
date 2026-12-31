@@ -1,37 +1,12 @@
-//! Live display mode over KMS (`drm` feature, DISP-03, D-12).
-//!
-//! Reads the mode the kernel currently drives on one DRM connector with three
-//! read-only mode-setting ioctls on `/dev/dri/cardN`: `GETCONNECTOR` (the
-//! connector's encoder), `GETENCODER` (the encoder's CRTC) and `GETCRTC` (the
-//! CRTC's mode). None of them needs DRM master or root; the card node is
-//! normally readable by the seat user through a logind ACL. When the node
-//! cannot be opened the outcome is [`LiveMode::NotPermitted`].
-//!
-//! Three rules keep the read from disturbing the display stack:
-//!
-//! - Opening a card node while no compositor holds DRM master (a VT switch,
-//!   a text console, a headless box) makes this process master, which would
-//!   block the compositor's own `SET_MASTER`. `DROP_MASTER` runs right after
-//!   the open and the descriptor closes as soon as the read is done.
-//! - A successful `DROP_MASTER` means the open made us master, so no display
-//!   server holds the card. If no other process has it open either, our
-//!   close is the card's last close, and the kernel's `drm_lastclose`
-//!   restores the fbdev console mode (a commit that can flicker or re-light
-//!   a blanked console). That case reads [`LiveMode::Unknown`] without the
-//!   mode reads, and the card is left alone for [`MASTERLESS_BACKOFF`]: a
-//!   console or headless box pays that restore at most once a minute per
-//!   card, not on every refresh. Without root nothing can tell beforehand
-//!   whether another process holds the card, so the first open cannot be
-//!   avoided; holding the card open instead would stop the restore when a
-//!   compositor later exits.
-//! - `GETCONNECTOR` with a zero mode count asks the kernel to re-probe the
-//!   connector when the caller is master (slow, may flicker). It is always
-//!   called with a mode count of 1 and a one-mode scratch buffer.
-//!
-//! The module re-allows `unsafe` for the `libc::ioctl` calls only (the crate
-//! denies it elsewhere, as in `watch`). Every struct is the kernel uapi layout
-//! from `include/uapi/drm/drm_mode.h`, `#[repr(C)]`, with a compile-time size
-//! check, so the kernel never writes past the memory handed to it.
+//! Live display mode over KMS (`drm` feature): `GETCONNECTOR`, `GETENCODER`, `GETCRTC` on
+//! `/dev/dri/cardN`, without DRM master or root.
+//! Opening a card nobody masters makes us master, so `DROP_MASTER` runs at once. If that succeeds
+//! our close may be the last one, which restores the fbdev console (flicker), so the card is then
+//! left alone for [`MASTERLESS_BACKOFF`].
+//! `GETCONNECTOR` is never called with a zero mode count: that makes the kernel re-probe when the
+//! caller is master.
+//! `unsafe` is allowed for `libc::ioctl` only; structs mirror `include/uapi/drm/drm_mode.h` with
+//! compile-time size checks.
 
 #![allow(unsafe_code)]
 
@@ -122,13 +97,9 @@ const _: () = assert!(std::mem::size_of::<DrmModeGetConnector>() == 80);
 const _: () = assert!(std::mem::size_of::<DrmModeGetEncoder>() == 20);
 const _: () = assert!(std::mem::size_of::<DrmModeCrtc>() == 104);
 
-/// `DRM_IOCTL_MODE_GETCONNECTOR`: `DRM_IOWR(0xA7, struct drm_mode_get_connector)`.
 const GETCONNECTOR: libc::Ioctl = libc::_IOWR::<DrmModeGetConnector>(b'd' as u32, 0xA7);
-/// `DRM_IOCTL_MODE_GETENCODER`: `DRM_IOWR(0xA6, struct drm_mode_get_encoder)`.
 const GETENCODER: libc::Ioctl = libc::_IOWR::<DrmModeGetEncoder>(b'd' as u32, 0xA6);
-/// `DRM_IOCTL_MODE_GETCRTC`: `DRM_IOWR(0xA1, struct drm_mode_crtc)`.
 const GETCRTC: libc::Ioctl = libc::_IOWR::<DrmModeCrtc>(b'd' as u32, 0xA1);
-/// `DRM_IOCTL_DROP_MASTER`: `DRM_IO(0x1f)`, no argument.
 const DROP_MASTER: libc::Ioctl = libc::_IO(b'd' as u32, 0x1f);
 
 /// `DRM_MODE_FLAG_INTERLACE`.
@@ -136,8 +107,7 @@ const FLAG_INTERLACE: u32 = 1 << 4;
 /// `DRM_MODE_FLAG_DBLSCAN`.
 const FLAG_DBLSCAN: u32 = 1 << 5;
 
-/// `/dev/dri/<card>` for a card name of the form `card` plus ASCII digits;
-/// `None` for anything else, so no other name ever reaches `/dev`.
+/// Only `card` plus digits, so no other name ever reaches `/dev`.
 fn card_path(card: &str) -> Option<PathBuf> {
     let digits = card.strip_prefix("card")?;
     (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
@@ -153,10 +123,8 @@ fn errno_status(err: &io::Error) -> LiveMode {
     }
 }
 
-/// The live mode in a `drm_mode_modeinfo`, refresh computed as the kernel's
-/// `drm_mode_vrefresh` does, in `f64`: clock (kHz) x 1000 over htotal x
-/// vtotal, doubled for interlace, halved for doublescan, divided by vscan
-/// above 1. `None` when the clock or a total is zero.
+/// Refresh computed as the kernel's `drm_mode_vrefresh` does; `None` when the clock or a total is
+/// zero.
 fn live_from_modeinfo(m: &DrmModeModeinfo) -> Option<LiveMode> {
     if m.clock == 0 || m.htotal == 0 || m.vtotal == 0 {
         return None;
@@ -179,11 +147,8 @@ fn live_from_modeinfo(m: &DrmModeModeinfo) -> Option<LiveMode> {
     })
 }
 
-/// The three mode-setting reads, so the chain is testable without a device.
-///
-/// Each method takes ids only and builds its uapi request itself, so no
-/// caller can hand the kernel a pointer or count (WR-04): the memory the
-/// kernel may write is owned by the method for the whole call.
+/// A trait so the chain is testable without a device. Methods take ids only and own the memory the
+/// kernel writes, so no caller can pass it a pointer or count.
 trait Kms {
     /// The connector's current encoder id, `0` for none (`GETCONNECTOR`).
     fn connector_encoder(&mut self, connector_id: u32) -> io::Result<u32>;
@@ -193,10 +158,8 @@ trait Kms {
     fn crtc_mode(&mut self, crtc_id: u32) -> io::Result<Option<DrmModeModeinfo>>;
 }
 
-/// The `GETCONNECTOR` request for `connector_id`: zero encoder and property
-/// counts, so the kernel writes no array there, and a mode count of 1 over
-/// `scratch`. Never a zero mode count: that asks the kernel to re-probe the
-/// connector when the caller is master (slow, may flicker).
+/// No encoder or property arrays, and a mode count of 1: zero would make the kernel re-probe when
+/// the caller is master.
 fn connector_request(connector_id: u32, scratch: &mut [DrmModeModeinfo; 1]) -> DrmModeGetConnector {
     DrmModeGetConnector {
         connector_id,
@@ -206,7 +169,6 @@ fn connector_request(connector_id: u32, scratch: &mut [DrmModeModeinfo; 1]) -> D
     }
 }
 
-/// An open card node.
 struct Card(File);
 
 impl Card {
@@ -288,9 +250,8 @@ fn read(k: &mut impl Kms, connector_id: u32) -> LiveMode {
     }
 }
 
-/// How long a card found without a DRM master is left alone: no open, so no
-/// last-close console restore (module doc), and the live mode reads
-/// [`LiveMode::Unknown`].
+/// How long a card found without a DRM master is not opened again, so it gets no last-close console
+/// restore.
 const MASTERLESS_BACKOFF: Duration = Duration::from_secs(60);
 
 /// Cards whose open made this process DRM master, and when.
@@ -328,14 +289,8 @@ fn read_opened(k: &mut impl Kms, became_master: bool, connector_id: u32) -> Live
     read(k, connector_id)
 }
 
-/// The live mode of connector `connector_id` on `/dev/dri/<card>`.
-///
-/// `card` must be `card` plus digits (the connector name's prefix); any other
-/// name reads `unknown` without touching `/dev`. Opened with the caller's
-/// rights only; refusal reads `not_permitted`. DRM master, if the open
-/// granted it, is dropped at once, the read is skipped (`unknown`) and the
-/// card is not opened again for [`MASTERLESS_BACKOFF`]; the node closes on
-/// return.
+/// The live mode of a connector on `/dev/dri/<card>`; `unknown` for a bad name or when the open
+/// made us master (master is dropped and the card backed off).
 pub(crate) fn read_live(card: &str, connector_id: u32) -> LiveMode {
     let Some(path) = card_path(card) else {
         return LiveMode::Unknown;

@@ -1,78 +1,40 @@
-//! The system battery and the external power supplies, as the Linux
-//! `power_supply` class publishes them.
-//!
-//! Pure model, no IO: the sysfs reader (`Sysfs::power_supplies`, behind the
-//! `sysfs` feature) fills a [`PowerSupplies`], and
-//! [`PowerSupplies::battery_state`] folds it into the one [`BatteryState`]
-//! the Type-C port summaries carry.
-//!
-//! Supplies are chosen by their `type` ([`SupplyKind::from_type`]) and
-//! `scope`, never by name: battery names vary (`BAT0`, `BAT1`, `CMB0`,
-//! `macsmc-battery`) and so do AC adapter names (`AC`, `ACAD`, `ADP1`). A
-//! `scope=Device` supply (a HID mouse or keyboard battery) is not a system
-//! supply and never reaches this model.
-//!
-//! Every kernel string maps through an explicit `match`; anything outside
-//! the known set is the `Unknown` variant, never the raw string. The
-//! `wire_token` functions return the Devices6 tokens of
-//! DBUS-V6-DESIGN-SPEC tables 4.26 (status), 4.27 (charge behaviour) and
-//! 4.28 (charge type). Devices5 never publishes this state, but on a UCSI
-//! port the battery's charge power can change Devices5 contract values: a
-//! charging battery that proves the port's UCSI voltage reading wrong
-//! clears the active PDO, `pd_contract` and the request figures, and with
-//! them `charging_diag` (see
-//! [`crate::summary::DeviceSummary::from_typec_port_in`]).
-//!
-//! [`BatteryHold`] is the 5 s hold ([`ON_BATTERY_HOLD`]) the daemon and
-//! `usbeehive --watch` put in front of the "Charger connected but running
-//! on battery" verdict, so a charger that is still negotiating or a short
-//! dip raises no warning. One-shot `usbeehive` answers at once.
+//! The system battery and external power supplies from the Linux `power_supply` class. Pure model,
+//! no IO.
+//! Supplies are chosen by `type` and `scope`, never by name (names vary); `scope=Device` (mouse,
+//! keyboard) never gets here.
 
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// How long "running on battery while a charger is connected" must hold
-/// before the daemon and `--watch` report it (D-11).
+/// How long running on battery with a charger connected must hold before the daemon and `--watch`
+/// report it.
 pub const ON_BATTERY_HOLD: Duration = Duration::from_secs(5);
 
-/// Holds a condition back until it has been true for a whole hold period.
-///
-/// Pure: it never sleeps and never reads a clock. The caller passes `now`
-/// on every [`Self::observe`] and schedules a wake at the instant it
-/// returns. The daemon and `--watch` each own one; one-shot callers need
-/// none.
+/// Holds a condition back until true for a whole hold period; never sleeps or reads a clock, the
+/// caller passes `now`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatteryHold {
     /// How long the condition must hold.
     hold: Duration,
-    /// When the condition was first seen true in its current run; `None`
-    /// while it is false.
+    /// When the condition was first seen true in its current run;
     since: Option<Instant>,
 }
 
 impl Default for BatteryHold {
-    /// A hold of [`ON_BATTERY_HOLD`].
     fn default() -> Self {
         BatteryHold::new(ON_BATTERY_HOLD)
     }
 }
 
 impl BatteryHold {
-    /// A hold of `hold`. A zero hold reports a true condition at once.
+    /// A zero hold reports a true condition at once.
     pub fn new(hold: Duration) -> Self {
         BatteryHold { hold, since: None }
     }
 
-    /// Feed the condition as seen at `now`. Returns whether the hold has
-    /// elapsed (report the condition) and the instant to look again.
-    ///
-    /// - A false condition resets the hold: `(false, None)`. The next true
-    ///   condition waits the full hold again.
-    /// - A true condition starts the hold on first sight. Before its
-    ///   deadline the result is `(false, Some(deadline))`; at or after it,
-    ///   `(true, None)`. A deadline that overflows [`Instant`] counts as
-    ///   elapsed, so a returned wake is always a real instant after `now`.
+    /// Whether `condition` has held long enough at `now`, and when to look again; a false condition
+    /// restarts the hold.
     pub fn observe(&mut self, condition: bool, now: Instant) -> (bool, Option<Instant>) {
         if !condition {
             self.since = None;
@@ -94,8 +56,7 @@ pub enum BatteryStatus {
     Charging,
     /// `Discharging`: the system runs on the battery.
     Discharging,
-    /// `Not charging`: on external power, the battery is not charging
-    /// (a charge limit, a hold or an inhibit).
+    /// `Not charging`: on external power but not charging (charge limit, hold or inhibit).
     NotCharging,
     /// `Full`: the battery is full.
     Full,
@@ -127,8 +88,7 @@ impl BatteryStatus {
         }
     }
 
-    /// Aggregation rank: Discharging > Charging > Not charging > Full >
-    /// Unknown. The highest rank of several batteries wins.
+    /// Highest wins when several batteries are aggregated.
     fn rank(self) -> u8 {
         match self {
             BatteryStatus::Discharging => 4,
@@ -180,9 +140,7 @@ impl ChargeBehaviour {
         }
     }
 
-    /// `true` when the behaviour keeps the battery from charging on
-    /// external power (`inhibit-charge`, `inhibit-charge-awake`,
-    /// `force-discharge`).
+    /// `true` when the battery is kept from charging on external power.
     pub fn holds_charge(self) -> bool {
         match self {
             ChargeBehaviour::InhibitCharge
@@ -208,8 +166,7 @@ pub enum ChargeType {
     Adaptive,
     /// `Custom`: custom thresholds.
     Custom,
-    /// `Long_Life` (`charge_types`) or `Long Life` (`charge_type`): a
-    /// capped charge set by firmware.
+    /// `Long_Life` / `Long Life`: a capped charge set by firmware.
     LongLife,
     /// `Bypass`: the battery is bypassed, the system runs from AC.
     Bypass,
@@ -218,8 +175,7 @@ pub enum ChargeType {
 }
 
 impl ChargeType {
-    /// Map a kernel charge type. `N/A` is `None` (the key is left out);
-    /// any other unmapped value is `Some(ChargeType::Unknown)`.
+    /// `N/A` is `None` (key left out); any other unmapped value is `Some(ChargeType::Unknown)`.
     pub fn from_kernel(s: &str) -> Option<Self> {
         Some(match s.trim() {
             "N/A" => return None,
@@ -252,17 +208,14 @@ impl ChargeType {
 /// What a `power_supply` entry is, from its kernel `type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupplyKind {
-    /// `Battery`: a battery (a system battery once `scope` is not
-    /// `Device`).
+    /// `Battery`: a system battery once `scope` is not `Device`.
     Battery,
-    /// An external supply that can power the system: `Mains`, the `USB*`
-    /// types, `BrickID` or `Wireless`.
+    /// An external supply: `Mains`, the `USB*` types, `BrickID` or `Wireless`.
     External,
 }
 
 impl SupplyKind {
-    /// Map a kernel `type`. `UPS`, `Unknown` and anything else are `None`
-    /// (ignored).
+    /// `UPS`, `Unknown` and anything else are `None` (ignored).
     pub fn from_type(s: &str) -> Option<Self> {
         match s.trim() {
             "Battery" => Some(SupplyKind::Battery),
@@ -273,47 +226,30 @@ impl SupplyKind {
     }
 }
 
-/// The state of a system battery, or the aggregate of several
-/// ([`PowerSupplies::battery_state`]).
-///
-/// A missing or unparsable attribute is `None` (`status` is
-/// [`BatteryStatus::Unknown`]), never an error.
+/// State of a system battery or the aggregate of several; an unreadable attribute is `None` or
+/// unknown, never an error.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BatteryState {
-    /// Kernel supply name, e.g. `BAT0`. For several batteries, the first
-    /// by name.
+    /// Kernel supply name, e.g. `BAT0`; for several batteries the first by name.
     pub name: String,
     /// Kernel `status`.
     pub status: BatteryStatus,
-    /// Kernel `capacity` in percent, only when within 0..=100. For several
-    /// batteries, the rounded mean of the known values.
+    /// Percent, only within 0..=100; rounded mean over several batteries.
     pub capacity_pct: Option<u8>,
-    /// Kernel `charge_control_start_threshold` in percent, only when within
-    /// 0..=100: the capacity below which the firmware starts charging again
-    /// after it stopped at the end threshold. For several batteries, the
-    /// lowest known value. Left out of the serialized model when unknown.
+    /// Percent (0..=100) below which the firmware charges again; lowest of several batteries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charge_start_threshold_pct: Option<u8>,
-    /// Kernel `charge_control_end_threshold` in percent, only when within
-    /// 0..=100. For several batteries, the lowest known value.
+    /// Percent (0..=100) where the firmware stops charging; lowest of several batteries.
     pub charge_end_threshold_pct: Option<u8>,
     /// Selected kernel `charge_behaviour`, when published.
     pub charge_behaviour: Option<ChargeBehaviour>,
-    /// Selected kernel `charge_types` (or plain `charge_type`); `None` when
-    /// neither is published or the value is `N/A`.
+    /// `charge_types` or `charge_type`; `None` when unpublished or `N/A`.
     pub charge_type: Option<ChargeType>,
-    /// `Some(true)` when an external supply is online, `Some(false)` when
-    /// external supplies exist and none is online, `None` when no external
-    /// supply is published. The reader leaves it `None` on each battery of
-    /// [`PowerSupplies::batteries`]; [`PowerSupplies::battery_state`] fills
-    /// it from [`PowerSupplies::ac_online`].
+    /// `None` without an external supply; the reader leaves it `None` per battery, `battery_state`
+    /// fills it.
     pub ac_online: Option<bool>,
-    /// Power flowing into the battery in mW, only while its status is
-    /// `Charging`: the kernel's `power_now` (microwatts, divided by 1000),
-    /// or `current_now` × `voltage_now` when `power_now` is absent. A
-    /// kernel-derived reading, not a measurement usbeehive makes. For
-    /// several batteries, the sum over the charging ones; `None` when no
-    /// battery is charging or none publishes a reading.
+    /// Charge power in mW while `Charging`, summed over batteries: kernel `power_now`, else
+    /// `current_now` × `voltage_now`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charge_power_mw: Option<u32>,
 }
@@ -324,36 +260,19 @@ pub struct BatteryState {
 pub struct PowerSupplies {
     /// System batteries, sorted by name.
     pub batteries: Vec<BatteryState>,
-    /// `Some(true)` if any external supply (`Mains`, `USB*`, ...) is online,
-    /// `Some(false)` if external supplies exist and none is online, `None`
-    /// if none is published.
+    /// Whether any external supply is online; `None` if none is published.
     pub ac_online: Option<bool>,
-    /// Names of the online external supplies other than `Mains`, sorted:
-    /// the USB types (a UCSI port's own `ucsi-source-psy-*` among them),
-    /// `BrickID` and `Wireless`. These can feed the battery besides a given
-    /// USB-C port. `Mains` is left out: laptop firmware reports its ACPI AC
-    /// adapter online for a USB-C charger too, so an online `Mains` does not
-    /// show a second feed.
+    /// Online non-`Mains` supplies, sorted; `Mains` is left out because firmware reports it online
+    /// for a USB-C charger too.
     pub online_feeds: Vec<String>,
-    /// `Some(true)` if any `Mains` supply (an ACPI AC adapter) is online,
-    /// `Some(false)` if `Mains` supplies are published and none is online,
-    /// `None` if none is published. Unlike [`Self::ac_online`], a USB-C
-    /// charger's own UCSI supply does not count, so `Some(false)` with that
-    /// supply online means the firmware does not count the charger as AC.
+    /// Like `ac_online` for `Mains` only: `Some(false)` with a USB-C supply online means the
+    /// firmware does not count it as AC.
     pub mains_online: Option<bool>,
 }
 
 impl PowerSupplies {
-    /// The one battery state the summaries carry, or `None` without a
-    /// system battery.
-    ///
-    /// Several batteries (a two-battery ThinkPad) aggregate: `name` of the
-    /// first battery, the status that ranks highest in Discharging >
-    /// Charging > Not charging > Full > Unknown, the rounded mean of the
-    /// known capacities, the lowest known start and end thresholds, the
-    /// charge behaviour of a battery that has that status (the first known
-    /// one of any battery when none of them publishes it), and the first
-    /// known charge type. `ac_online` comes from [`Self::ac_online`].
+    /// The one battery state the summaries carry (several aggregate); `None` without a system
+    /// battery.
     pub fn battery_state(&self) -> Option<BatteryState> {
         let first = self.batteries.first()?;
         let status = self
@@ -372,7 +291,7 @@ impl PowerSupplies {
         } else {
             let n = capacities.len() as u32;
             let sum: u32 = capacities.iter().sum();
-            // Round half up: (2 * sum + n) / (2 * n).
+            // Round half up.
             u8::try_from((2 * sum + n) / (2 * n)).ok()
         };
         Some(BatteryState {
@@ -402,8 +321,6 @@ impl PowerSupplies {
     }
 }
 
-/// The summed `charge_power_mw` of the batteries whose status is
-/// `Charging`, saturating; `None` when none of them has a reading.
 fn charge_power_sum(batteries: &[BatteryState]) -> Option<u32> {
     batteries
         .iter()
@@ -412,9 +329,7 @@ fn charge_power_sum(batteries: &[BatteryState]) -> Option<u32> {
         .reduce(u32::saturating_add)
 }
 
-/// Convert a kernel power reading in microwatts to milliwatts, saturating
-/// at `u32::MAX`. Zero, negative (some drivers sign the discharge
-/// direction) or absent readings are `None`.
+/// Zero, negative (some drivers sign the discharge direction) or absent is `None`.
 #[cfg_attr(not(feature = "sysfs"), allow(dead_code))]
 pub(crate) fn microwatts_to_mw(uw: Option<i64>) -> Option<u32> {
     uw.filter(|&v| v > 0)

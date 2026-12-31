@@ -25,7 +25,6 @@ fn main() {
             RefreshReason::Timer => {
                 println!("[+{elapsed}ms] timer wake");
             }
-            // `RefreshReason` is non-exhaustive.
             _ => {
                 println!("[+{elapsed}ms] refresh ({reason:?})");
             }

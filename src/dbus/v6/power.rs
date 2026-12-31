@@ -1,39 +1,13 @@
-//! The Devices6 `power` section (DBUS-V6-DESIGN-SPEC section 5, power
-//! rows): the PD contract of a Type-C port and the declared draw of a USB
-//! device.
-//!
-//! No figure here is a measurement: UCSI publishes the contract's operating
-//! point and a USB descriptor declares a maximum (CHG-04). Every enum goes
-//! through an explicit `match` to its section 4 token (tables 4.5, 4.6,
-//! 4.14); a key whose value is unknown is left out (spec section 3, rule 4).
+//! The `power` section: a Type-C port's PD contract and a USB device's declared draw; no figure is
+//! a measurement.
 
 use super::{dict_list, put, SectionMap};
 use crate::power::{micro_to_milli, PdoType, PowerDataObject};
 use crate::summary::{BuildContext, DeviceSummary, PowerRole};
 
-/// Build the `power` section of `s`.
-///
-/// Type-C port entries: `role`, `requested_mw`, `sourcing_mw`,
-/// `contract_mw`, `contract_mv`, `requested_ma`, `contract_trusted`,
-/// `charger_max_mw`, `pdos`. USB device and hub entries: `source`,
-/// `declared_max_ma`.
-///
-/// `requested_mw`, `contract_mv` and `requested_ma` come from the UCSI
-/// reading, and `contract_trusted` is published whenever that reading would
-/// give one of them. A reading the summary distrusts (a charging battery
-/// draws more than it allows, or an unconfirmed vSafe5V reading: 5 V while
-/// the charger offers 9 V or more to a battery-powered sink) publishes
-/// `contract_trusted` false and leaves the three keys out, so "omitted as
-/// untrusted" differs from "not known". A port without USB PD
-/// (`typec.power_op_mode` default, `typec_1_5a` or `typec_3_0a`) has no
-/// contract: it publishes neither the three keys nor `contract_trusted`.
-/// All of it goes through the one gate,
-/// `crate::summary::ucsi_contract_trust`.
-///
-/// The direction comes from [`DeviceSummary::live_power`]: a port that
-/// powers a dual-role partner publishes role `source` and none of
-/// `requested_mw`, `contract_mw` and `charger_max_mw`, although the partner
-/// advertises source PDOs.
+/// An untrusted UCSI reading gives `contract_trusted` false and omits `requested_mw`,
+/// `contract_mv`, `requested_ma`; without PD there is neither.
+/// A sourcing port publishes none of `requested_mw`, `contract_mw`, `charger_max_mw`.
 pub(super) fn power(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -47,13 +21,11 @@ pub(super) fn power(
             put(&mut map, "role", role);
         }
         let psy = port.power_supply.as_ref();
-        // The same rule the `charging` verdict applies to its facts (D-11).
-        // `None`: no PD contract at all.
+        // Same rule as the `charging` verdict; `None`: no PD contract.
         let trust = crate::summary::ucsi_contract_trust(s);
         let trusted = trust == Some(true);
         let mut has_reading = false;
-        // The sink's RDO operating power: only the UCSI reading, never the
-        // PDO estimate the summary falls back to for display.
+        // Only the UCSI reading, never the summary's PDO estimate.
         if live.power_role == PowerRole::Sink && live.power_in_mw > 0 {
             if let Some(mw) = psy
                 .and_then(|p| p.negotiated_power_mw())
@@ -96,8 +68,7 @@ pub(super) fn power(
             .as_ref()
             .filter(|pd| !pd.source_capabilities.is_empty())
         {
-            // What this port powers is no charger; `pdos` still states what
-            // the partner advertises.
+            // What this port powers is no charger; `pdos` still shows the partner's offer.
             if pd.max_source_power_mw > 0 && !s.is_sourcing() {
                 put(&mut map, "charger_max_mw", pd.max_source_power_mw);
             }
@@ -118,8 +89,7 @@ pub(super) fn power(
     Some(("power", map))
 }
 
-/// One `power.pdos[]` element. `max_voltage_mv` is absent for a fixed
-/// supply (Devices5 sent `0`); every other key is always present.
+/// `max_voltage_mv` is absent for a fixed supply.
 fn pdo_map(p: &PowerDataObject) -> SectionMap {
     let mut m = SectionMap::new();
     put(&mut m, "index", p.index);
@@ -134,10 +104,7 @@ fn pdo_map(p: &PowerDataObject) -> SectionMap {
     m
 }
 
-/// Spec table 4.5. `None` for [`PowerRole::Unknown`]: it means "no PD
-/// information", an absent fact rather than an unmapped value, so it
-/// publishes no key (spec section 3, rule 4; an empty port keeps no
-/// `power` section). Every [`PowerRole`] variant is mapped.
+/// `Unknown` means no PD information: no key.
 pub(super) fn power_role_token(r: PowerRole) -> Option<&'static str> {
     match r {
         PowerRole::Source => Some("source"),
@@ -147,8 +114,7 @@ pub(super) fn power_role_token(r: PowerRole) -> Option<&'static str> {
     }
 }
 
-/// Spec table 4.6. The key is never absent in a PDO element, so an
-/// unrecognized PDO type is the table's own `unknown` row.
+/// `kind` is never absent, so an unrecognized PDO type is `unknown`.
 pub(super) fn pdo_kind_token(t: PdoType) -> &'static str {
     match t {
         PdoType::FixedSupply => "fixed",

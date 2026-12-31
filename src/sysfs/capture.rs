@@ -73,14 +73,10 @@ pub struct CaptureReport {
     pub files: usize,
     /// Symlinks recreated.
     pub links: usize,
-    /// Entries or links left out because they were unresolvable or pointed
-    /// outside the source root (or would resolve outside the destination).
+    /// Entries left out as unresolvable or pointing outside the source or destination root.
     pub skipped: usize,
-    /// Identifying attributes removed: whole files (`serial`,
-    /// `serial_number`, `unique_id`, the `device_name` of a Thunderbolt
-    /// peer, ...) plus each
-    /// `POWER_SUPPLY_SERIAL_NUMBER=` line dropped from a `uevent` and each
-    /// Container ID zeroed in a `bos_descriptors`.
+    /// Identifying data removed: serial and unique-id files, an XDomain peer's `device_name`,
+    /// serial `uevent` lines and BOS Container IDs.
     pub stripped: usize,
 }
 
@@ -89,9 +85,8 @@ const BOS_DESCRIPTORS: &str = "bos_descriptors";
 
 /// USB device attributes that identify one physical unit.
 const USB_STRIP: &[&str] = &["serial"];
-/// The files copied from a USB interface directory. A whitelist, unlike the
-/// strip lists here: class drivers add attributes to that directory, such as
-/// `usblp`'s `ieee1284_id` with the printer's serial number.
+/// A whitelist: class drivers add attributes here, such as `usblp`'s `ieee1284_id` with the
+/// printer's serial number.
 const USB_INTERFACE_FILES: &[&str] = &[
     "bInterfaceNumber",
     "bInterfaceClass",
@@ -262,8 +257,8 @@ impl Walker {
         Ok(())
     }
 
-    /// Copy one attribute byte-exact. Unreadable, write-only, empty and
-    /// oversized attributes are skipped silently, like `read_all_attrs`.
+    /// Byte-exact copy; unreadable, write-only, empty and oversized attributes are skipped
+    /// silently.
     fn copy_file(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         match reader::read_bytes(src) {
             Some(bytes) => self.write_file(rel, &bytes),
@@ -300,10 +295,8 @@ impl Walker {
         }
     }
 
-    /// Rewrite an absolute link target inside the source root as a link
-    /// relative to `parent_rel`. The target's parent is canonicalized and
-    /// its basename kept, because the readers use the basename (`driver`,
-    /// `port`) and the target itself may be a symlink or missing.
+    /// The parent is canonicalized and the basename kept: readers use it (`driver`, `port`), and
+    /// the target may be a symlink or missing.
     fn absolute_to_relative(&self, target: &Path, parent_rel: &Path) -> Option<PathBuf> {
         let Some(Component::Normal(name)) = target.components().next_back() else {
             return None;
@@ -317,11 +310,9 @@ impl Walker {
         Some(relative_between(parent_rel, &rel_parent.join(name)))
     }
 
-    /// Mirror one class or bus tree.
     fn tree(&mut self, rel: &Path, kind: Kind) -> io::Result<()> {
         let dir = self.src.join(rel);
         let Some(canon) = reader::canonicalize(&dir) else {
-            // The tree does not exist on this system: nothing to capture.
             return Ok(());
         };
         let Some(crel) = self.rel_of(&canon) else {
@@ -333,11 +324,8 @@ impl Walker {
         }
         self.mkdir(&crel)?;
         for e in reader::entries(&canon) {
-            // Entries no enumerator reads are left out entirely: no class
-            // link, no canonical device path (both can carry a Bluetooth
-            // MAC, `hid-<MAC>-battery`). Kept: UCSI source supplies, and
-            // system batteries and external supplies chosen by the same
-            // `type` / `scope` predicate the battery reader uses.
+            // Other supplies are left out entirely: their class link and device path can carry a
+            // Bluetooth MAC (`hid-<MAC>-battery`).
             if kind == Kind::PowerSupply
                 && !e.name.starts_with(UCSI_PSY_PREFIX)
                 && super::battery::supply_kind(&e.path).is_none()
@@ -358,8 +346,7 @@ impl Walker {
                     if !self.link(&e.path, &entry_rel)? {
                         continue;
                     }
-                    // Interface bus entries: their content comes with the
-                    // device, only the bus link is needed.
+                    // Interfaces are copied with their device; only the bus link is needed.
                     if kind == Kind::Usb && e.name.contains(':') {
                         continue;
                     }
@@ -372,7 +359,6 @@ impl Walker {
         Ok(())
     }
 
-    /// Mirror one class or bus entry with its per-kind whitelist.
     fn entry(&mut self, kind: Kind, src: &Path, rel: &Path, name: &str) -> io::Result<()> {
         if !self.seen.insert(rel.to_path_buf()) {
             return Ok(());
@@ -387,11 +373,9 @@ impl Walker {
         }
     }
 
-    /// Thunderbolt router: files minus the private ones, and each
-    /// `usb4_port<N>` child with its files and its `connector` link (link
-    /// text recreated, never followed, T-05-11), so a replay keeps the
-    /// router-to-Type-C join. Of an XDomain peer the `device_name` goes too:
-    /// Linux fills it with the other computer's hostname.
+    /// The XDomain `device_name` is dropped too (Linux fills it with the other computer's
+    /// hostname). The `connector` link is recreated, never followed, so replays keep the Type-C
+    /// join.
     fn thunderbolt(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         let strip = super::thunderbolt::PRIVATE_ATTRS;
         if super::thunderbolt::is_xdomain_peer(src) {
@@ -444,9 +428,7 @@ impl Walker {
         Ok(())
     }
 
-    /// USB device: depth-0 files minus `serial` (with the BOS Container ID
-    /// zeroed), the `port` link and every interface directory. Child devices
-    /// come through their own bus entry.
+    /// Child devices come through their own bus entry.
     fn usb_device(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         self.files(src, rel, USB_STRIP)?;
         for e in reader::entries(src) {
@@ -492,11 +474,8 @@ impl Walker {
         Ok(())
     }
 
-    /// Type-C port, partner, cable or plug: files, `identity/`, altmode
-    /// children `{name}.{digits}` (with the DisplayPort altmode's
-    /// `displayport/` group: `pin_assignment`, `configuration`, `hpd`), the
-    /// `usb_power_delivery` link and the partner's USB bus-port children (as
-    /// links, or as empty directories when they are plain directories).
+    /// Files, `identity/`, altmodes (with `displayport/`), the `usb_power_delivery` link and the
+    /// partner's USB children.
     fn typec(&mut self, src: &Path, rel: &Path, name: &str) -> io::Result<()> {
         self.files(src, rel, &[])?;
         for e in reader::entries(src) {
@@ -540,9 +519,7 @@ impl Walker {
         Ok(())
     }
 
-    /// A UCSI source supply, system battery or external supply (the caller
-    /// drops every other entry): files minus `serial_number`, with the
-    /// serial line removed from `uevent`.
+    /// Files minus `serial_number`, with the serial line removed from `uevent`.
     fn power_supply(&mut self, src: &Path, rel: &Path) -> io::Result<()> {
         self.mkdir(rel)?;
         for e in reader::entries(src) {
@@ -581,18 +558,8 @@ fn is_altmode_child(entry: &str, child: &str) -> bool {
         .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Resolve relative link text against the link's directory (both relative
-/// to the root) without touching the filesystem. `None` when the result
-/// would climb above the root, the text is not purely relative, or a `..`
-/// follows a normal component.
-///
-/// That last rule is what makes the lexical check sound. A leading `..`
-/// run climbs real directories (the link's parent is a mirrored canonical
-/// path), so it ends where the lexical walk says. A `..` after a normal
-/// component would climb out of whatever that component resolves to, and
-/// it can be another recreated link (`A/port -> ../B/port/../../..`) that
-/// leads elsewhere. Kernel links and [`relative_between`] only ever have a
-/// leading `..` run.
+/// `None` if the result climbs above the root or a `..` follows a normal component: that component
+/// may be another recreated link, so the path could escape the capture.
 fn resolve_lexically(base: &Path, text: &Path) -> Option<PathBuf> {
     let mut stack: Vec<OsString> = base
         .components()
@@ -679,9 +646,8 @@ mod tests {
         reader::read_link(p).is_none() && !reader::path_exists(p)
     }
 
-    /// Root hub usb5 with port usb5-port2 (peer usb6-port2), device 5-2 on
-    /// it with a serial, a binary BOS and a driver-bound hub interface with
-    /// one port object. Absolute links, like the fixture builder makes.
+    /// Root hub usb5 with device 5-2 (serial, binary BOS, bound hub interface); absolute links,
+    /// like the fixture builder's.
     fn usb_tree(root: &Path) {
         let devs = root.join("bus/usb/devices");
         let usb5 = devs.join("usb5");
@@ -952,11 +918,8 @@ mod tests {
         assert_eq!(r.files, 2);
     }
 
-    /// The UCSI supply, the laptop battery (without its serial) and the AC
-    /// adapter are copied; a Bluetooth peripheral's `hid-<MAC>-battery`
-    /// (`scope` Device; kernel shape: a class link into
-    /// `devices/virtual/misc/uhid/...`) leaves no trace, neither the class
-    /// link nor the canonical device directory.
+    /// A Bluetooth peripheral's `hid-<MAC>-battery` must leave no trace, neither class link nor
+    /// device directory.
     #[test]
     fn power_supply_copies_ucsi_battery_and_ac_but_not_device_scope() {
         const MAC: &str = "ec:3a:11:22:33:44";
@@ -1124,11 +1087,8 @@ mod tests {
         out
     }
 
-    /// A chained escape the lexical check alone accepted: `1-2/port` leads
-    /// to the root (fine on its own), and `1-1/port -> ../1-2/port/../../..`
-    /// climbs three more levels from there, above the capture. A `..` after
-    /// a normal component is refused, so no recreated link resolves outside
-    /// the destination.
+    /// A chained escape: each link looks fine alone, but `..` after a normal component climbs out
+    /// of another link's target, so it is refused.
     #[test]
     fn chained_relative_link_cannot_escape_the_capture() {
         let src = TmpDir::new("cap-src");

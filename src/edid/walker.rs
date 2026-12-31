@@ -45,8 +45,7 @@ pub(crate) struct Walked {
     pub(crate) tile_size: Option<(u32, u32)>,
 }
 
-/// Walk the whole buffer (upstream `EDIDBlockWalker.walk`). Never panics: a
-/// buffer shorter than one block gives an empty result.
+/// Never panics: under one block gives an empty result.
 pub(crate) fn walk(bytes: &[u8]) -> Walked {
     let base = base_block::parse(bytes);
     let mut out = Walked {
@@ -74,14 +73,10 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
         let index = u32::try_from(ext + 1).unwrap_or(u32::MAX);
         let tag = block.first().copied().unwrap_or(0);
         let kind = match tag {
-            // CTA-861: VICs (plain and 4:2:0-only), embedded DisplayID
-            // timings and the CTA DTDs, in block order.
             0x02 => {
                 out.modes.extend(cta::parse(bytes, start, index).modes);
                 BlockKind::Cta
             }
-            // DisplayID: every mode-naming data block, the preferred flag
-            // and the tiled topology.
             0x70 => {
                 let d = displayid::parse(bytes, start, index);
                 out.modes.extend(d.modes);
@@ -92,11 +87,8 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
                     version: block.get(1).copied().unwrap_or(0),
                 }
             }
-            // Block map: the tags it names add nothing the blocks' own tag
-            // bytes do not; recorded as a fact only.
+            // Block map: adds nothing the blocks' tag bytes do not.
             0xF0 => BlockKind::BlockMap,
-            // An all-zero block is padding; any other tag (VTB-EXT 0x10,
-            // DI-EXT 0x40, LS-EXT 0x50, ...) is unknown.
             _ if block.iter().all(|&b| b == 0) => BlockKind::Padding,
             _ => BlockKind::Unknown { tag },
         };
@@ -119,12 +111,8 @@ pub(crate) fn walk(bytes: &[u8]) -> Walked {
     out
 }
 
-/// The tiled composite (upstream `EDIDBlockWalker.walk`, rule 4 revised):
-/// with more than one tile, the highest-pixel-clock declared,
-/// non-interlaced mode of exactly the tile's size, from any source, times
-/// the topology (`h_tiles x v_tiles` streams, each carrying that mode).
-/// Both inputs are declared bytes; `None` when no mode matches the tile or
-/// a product does not fit.
+/// The highest-clock non-interlaced mode of exactly the tile's size times the topology; `None` when
+/// none matches or a product does not fit.
 fn tiled_composite(modes: &[EdidMode], t: TiledTopology) -> Option<EdidMode> {
     let tiles = t.h_tiles.checked_mul(t.v_tiles)?;
     if tiles <= 1 {
@@ -153,8 +141,7 @@ fn tiled_composite(modes: &[EdidMode], t: TiledTopology) -> Option<EdidMode> {
     })
 }
 
-/// The EDID checksum rule for one block: its 128 bytes sum to 0 mod 256
-/// (upstream `checksumValid`). `false` for anything but a whole block.
+/// The block's 128 bytes sum to 0 mod 256; `false` for anything but a whole block.
 pub(crate) fn checksum_valid(block: &[u8]) -> bool {
     block.len() == BLOCK_LEN && block.iter().fold(0u8, |acc, &b| acc.wrapping_add(b)) == 0
 }

@@ -1,45 +1,17 @@
-//! Suspend and resume detection from two kernel clocks (LIVE-02, SC4).
-//!
-//! `CLOCK_BOOTTIME` counts the time the machine spent suspended and
-//! `CLOCK_MONOTONIC` does not, so between two samples the amount by which
-//! BOOTTIME advanced beyond MONOTONIC is the time the machine slept.
-//! [`ResumeDetector`] turns that gap into a "resumed" flag that stays up for
-//! [`RESUME_SETTLE`] of monotonic time, because devices keep re-enumerating
-//! for a while after wake. While it is up, fault tracking rebases instead of
-//! counting, so a wake never reads as a fault.
-//!
-//! `std::time::Instant` is not used: Rust leaves its behavior across suspend
-//! unspecified. There is no logind dependency.
-//!
-//! # Limitations
-//!
-//! The clocks are sampled only when a refresh runs; the daemon adds no
-//! polling timer (inferred decision). After a sleep with no refresh between
-//! it and the next genuine hot-plug event, that next refresh reads as resume
-//! once: its events carry `reason` `resume` and it counts no fault. A timer
-//! sample or logind `PrepareForSleep` would fix this and is deferred until
-//! hardware UAT shows the need.
+//! Suspend detection: `CLOCK_BOOTTIME` counts suspend time, `CLOCK_MONOTONIC` does not; fault
+//! tracking rebases while resumed so a wake is no fault.
+//! Not `Instant`: its suspend behavior is unspecified. Sampled only at refreshes, so the first one
+//! after a sleep reads as resume even if a real hot-plug triggered it.
 
 use std::time::Duration;
 
-/// BOOTTIME advancing more than this beyond MONOTONIC between two samples
-/// means the machine was suspended. A threshold UAT may retune.
+/// BOOTTIME advancing this much more than MONOTONIC means a suspend.
 pub const SUSPEND_GAP: Duration = Duration::from_secs(3);
 
-/// How long after a detected suspend (in monotonic time) refreshes still
-/// count as resume, since devices keep re-enumerating after wake. A
-/// threshold UAT may retune.
+/// Monotonic time after a suspend during which devices still re-enumerate.
 pub const RESUME_SETTLE: Duration = Duration::from_secs(10);
 
-/// Recognizes a suspend from the BOOTTIME / MONOTONIC gap between samples.
-///
-/// Feed it one [`sample`] per refresh with [`ResumeDetector::observe`].
-///
-/// # Limitations
-///
-/// Samples are taken only at refreshes (no polling timer), so the first
-/// refresh after a sleep reads as resume even when a genuine event triggered
-/// it. See the [module docs](self).
+/// Detects a suspend from one [`sample`] per refresh.
 #[derive(Debug, Clone, Default)]
 pub struct ResumeDetector {
     /// The previous `(boot, mono)` sample.
@@ -54,11 +26,8 @@ impl ResumeDetector {
         Self::default()
     }
 
-    /// Record one `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)` sample and return
-    /// `true` while inside the resume window: a suspend was seen between
-    /// this sample and the previous one, or within the [`RESUME_SETTLE`]
-    /// before it. The first sample returns `false`. Clocks that go backwards
-    /// never panic and never read as a suspend.
+    /// `true` inside the resume window; the first sample is `false`, and clocks going backwards
+    /// never read as a suspend.
     pub fn observe(&mut self, boot: Duration, mono: Duration) -> bool {
         if let Some((last_boot, last_mono)) = self.last {
             let gap = boot
@@ -73,13 +42,8 @@ impl ResumeDetector {
     }
 }
 
-/// Read `(CLOCK_BOOTTIME, CLOCK_MONOTONIC)` now.
-///
-/// `None` when either read fails or returns an out-of-range value. Callers
-/// skip [`ResumeDetector::observe`] then, so the next good sample compares
-/// with the last good one: a failed read never fakes a gap (a zero
-/// BOOTTIME followed by a real one would read as a suspend as long as the
-/// uptime).
+/// `None` on a failed read; skip `observe` then, or a zero BOOTTIME would later read as a suspend
+/// of the whole uptime.
 #[allow(unsafe_code)]
 pub fn sample() -> Option<(Duration, Duration)> {
     fn read(clock: libc::clockid_t) -> Option<Duration> {

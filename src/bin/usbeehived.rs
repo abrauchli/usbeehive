@@ -59,13 +59,9 @@ use zbus::{block_on, connection};
 
 const SERVICE_FILE_NAME: &str = "usbeehived.service";
 
-/// udev subsystems the daemon watches: the shared
-/// [`usbeehive::watch::HOTPLUG_SUBSYSTEMS`], which `usbeehive --watch`
-/// follows too. Feature phases append there.
 const DAEMON_SUBSYSTEMS: &[&str] = usbeehive::watch::HOTPLUG_SUBSYSTEMS;
 
-/// Trailing debounce of the hot-plug loop: about 1.5 s, the settle window
-/// that folds a dock's burst into one refresh (LIVE-01).
+/// The settle window that folds a dock's burst into one refresh.
 const DAEMON_DEBOUNCE: Duration = Duration::from_millis(1500);
 
 /// Longest a continuous event stream may delay a refresh.
@@ -125,23 +121,17 @@ fn print_help() {
     );
 }
 
-/// The state the daemon starts serving with: `manager` refreshed once, so
-/// `Generation` is 1 and the snapshot is complete before any client can ask.
-/// The refresh plans no signal (Devices6 spec 8.2: the initial enumeration
-/// emits nothing).
+/// Refreshed once, so `Generation` is 1 and the snapshot complete before any client asks; the
+/// initial enumeration emits no signal.
 fn primed_state(manager: DeviceManager) -> State {
     let mut state = State::new(manager);
     state.refresh();
     state
 }
 
-/// Refresh `state` and plan the signals of what changed: Devices5 first,
-/// then Devices6. Also returns the next wake: the earlier of two reasons.
-/// 5 s ahead while the snapshot holds a USB network adapter (its carrier and
-/// speed change without a uevent), and the on-battery hold deadline
-/// (`State::battery_wake`, D-11), so the held verdict appears on time
-/// without a uevent. A D-Bus `Refresh` call also updates the battery wake,
-/// but the hot-plug loop picks it up only at its own next refresh.
+/// Next wake: 5 s while a USB network adapter is present (carrier and speed change without a
+/// uevent), or the battery hold deadline.
+/// The loop picks up a D-Bus `Refresh` wake only at its next refresh.
 fn refresh_and_plan(
     state: &mut State,
     origin: emit::Origin,
@@ -155,8 +145,6 @@ fn refresh_and_plan(
     (signals, wake)
 }
 
-/// The message for a failed connection setup. A taken bus name says who has
-/// it and how to stop that one; any other error keeps its own text.
 fn connection_error(e: zbus::Error) -> String {
     match e {
         zbus::Error::NameTaken => format!(
@@ -167,9 +155,7 @@ fn connection_error(e: zbus::Error) -> String {
     }
 }
 
-/// How the daemon ends, from what the hot-plug thread left on the quit
-/// channel: its result, or an error when it panicked (the panic drops the
-/// sender unused).
+/// A panicked hot-plug thread drops the sender unused, which is an error.
 fn worker_exit(received: Result<Result<(), String>, RecvError>) -> Result<(), String> {
     received.unwrap_or_else(|RecvError| Err("the hot-plug thread panicked".into()))
 }
@@ -177,18 +163,14 @@ fn worker_exit(received: Result<Result<(), String>, RecvError>) -> Result<(), St
 fn run_daemon() -> Result<(), String> {
     eprintln!("usbeehived {}: starting…", env!("CARGO_PKG_VERSION"));
 
-    // Manager + state are shared between dispatch thread (zbus) and the
-    // background hot-plug thread.
     if let Some(message) = usbeehive::fingerprints::check(|k| std::env::var(k).ok()) {
         eprintln!("usbeehived: {message}");
     }
     // Enumerate before the bus name appears: clients list the devices as
     // soon as they see it.
     let mut state = primed_state(DeviceManager::new().with_system_names());
-    // Fault uevents (over-current, Type-C partner add / remove) travel from
-    // the watcher to the fault tracker through a bounded channel: the
-    // watcher never blocks on it (a full channel drops notes) and every
-    // refresh, a D-Bus `Refresh` included, drains it first.
+    // Bounded channel: the watcher never blocks (a full channel drops notes); every refresh drains
+    // it first.
     let (notes_tx, notes_rx) = std::sync::mpsc::sync_channel(usbeehive::fault::MAX_PENDING_NOTES);
     state.set_fault_notes(notes_rx);
     let state = Arc::new(Mutex::new(state));
@@ -199,13 +181,10 @@ fn run_daemon() -> Result<(), String> {
         state: state.clone(),
     };
 
-    // Build the session-bus connection and register both interfaces on the
-    // one path: `serve_at` only replaces an interface of the same name.
-    // The name is exclusive: zbus would by default take it from a running
-    // daemon, which then lives on unreachable.
-    // zbus 6 has no blocking API: the builder is async. Once built, the
-    // connection is served by zruntime's helper thread while no thread is
-    // inside `block_on`, so main() may block on the quit channel below.
+    // `serve_at` only replaces an interface of the same name. zbus would by default take the name
+    // from a running daemon, which then lives on unreachable.
+    // zbus 6 has no blocking API; once built, zruntime's helper thread serves the connection, so
+    // main() may block below.
     let connection = block_on(
         connection::Builder::session()
             .name(BUS_NAME)
@@ -222,7 +201,6 @@ fn run_daemon() -> Result<(), String> {
         BUS_NAME, OBJECT_PATH
     );
 
-    // The hot-plug thread sends its result here when it ends.
     let (quit_tx, quit_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let watcher_state = state.clone();
     let watcher_conn = connection.clone();
@@ -231,16 +209,13 @@ fn run_daemon() -> Result<(), String> {
         let _ = quit_tx.send(result);
     });
 
-    // Block here until the hot-plug thread ends: `Ok` after SIGINT/SIGTERM
-    // (`usbeehive::watch::install_default_signal_handlers`), an error for
-    // anything else, so systemd's `Restart=on-failure` applies.
+    // An error exit makes systemd's `Restart=on-failure` apply.
     worker_exit(quit_rx.recv())?;
     eprintln!("usbeehived: shutting down");
     Ok(())
 }
 
-/// The hot-plug thread: follow uevents, refresh `state` and send the signals
-/// on `conn`. Returns `Ok` only when a signal ended the loop.
+/// Returns `Ok` only when a signal ended the loop.
 fn watch_and_signal(
     conn: &zbus::Connection,
     state: &Mutex<State>,
@@ -259,19 +234,14 @@ fn watch_and_signal(
         fault_notes: Some(notes),
     };
     run_loop_with(config, |reason| {
-        // The loop's first pass is an ordinary refresh: it runs after the
-        // udev monitor opened and diffs against the primed snapshot, so it
-        // signals exactly what changed in between and nothing on an
-        // unchanged tree.
+        // The first pass runs after the udev monitor opened, so it signals exactly what changed
+        // since priming.
         let origin = match reason {
             RefreshReason::Timer => emit::Origin::Timer,
             _ => emit::Origin::Hotplug,
         };
-        // Refresh and plan the signals under the lock, then drop the guard
-        // before any D-Bus call: a slow bus or a method call waiting on the
-        // same lock must never stall the refresh thread. `refresh_and_send`
-        // keeps the sends in planning order across this thread and both
-        // `Refresh` methods (WR-01).
+        // Drop the lock before any D-Bus call: a slow bus must never stall the refresh thread.
+        // `refresh_and_send` keeps planning order across refreshers.
         let wake = block_on(emit::refresh_and_send(state, emitter, |state| {
             refresh_and_plan(state, origin)
         }));
@@ -302,14 +272,8 @@ fn resolve_unit_dir(
     Ok(PathBuf::from(home).join(".config/systemd/user"))
 }
 
-/// The `ExecStart=` value for the binary at `path`: in double quotes, with
-/// `%` doubled so systemd reads no specifier. `$` stays single: systemd
-/// substitutes no variable in the executable path, and `$$` would name
-/// another file.
-///
-/// A path systemd cannot run is an error. It refuses an executable path with
-/// quotes or a backslash even when they are escaped, a control character can
-/// end the line, and a unit file is UTF-8.
+/// Quoted, `%` doubled; `$` stays single (`$$` would name another file). systemd refuses quotes and
+/// backslashes even escaped, so they are errors, as are control characters and non-UTF-8.
 fn exec_start_value(path: &Path) -> Result<String, String> {
     match path.to_str() {
         Some(p) if !p.contains(|c: char| c.is_control() || matches!(c, '"' | '\'' | '\\')) => {
@@ -345,9 +309,7 @@ fn render_unit(exec_start: &Path) -> Result<String, String> {
     ))
 }
 
-/// Write the unit for the binary `exe` into `dir`. Returns its path and
-/// whether it replaced an existing unit. An unusable `exe` fails before
-/// anything is created.
+/// An unusable `exe` fails before anything is created.
 fn write_unit(dir: &Path, exe: &Path) -> Result<(PathBuf, bool), String> {
     let unit = render_unit(exe)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
@@ -357,9 +319,8 @@ fn write_unit(dir: &Path, exe: &Path) -> Result<(PathBuf, bool), String> {
     Ok((path, existed))
 }
 
-/// The commands to run after `--install-service`. An update must restart the
-/// daemon (`enable --now` leaves a running one alone) and re-create the
-/// links of a changed `[Install]` section.
+/// An update must restart the daemon (`enable --now` leaves a running one) and re-create changed
+/// `[Install]` links.
 fn next_steps(existed: bool) -> Vec<&'static str> {
     let mut steps = if existed {
         vec![
@@ -411,9 +372,7 @@ fn uninstall_service() -> Result<(), String> {
     let dir = user_unit_dir()?;
     let path = dir.join(SERVICE_FILE_NAME);
 
-    // Best-effort stop+disable+reset before removing. The unit may not be
-    // enabled, loaded, or systemctl may be absent — suppress noise from
-    // those expected "nothing to do" cases.
+    // Best effort: the unit may not be enabled or loaded, or systemctl absent.
     let quiet = |args: &[&str]| {
         let _ = Command::new("systemctl")
             .args(args)
@@ -449,7 +408,6 @@ mod tests {
     use std::ffi::OsStr;
     use usbeehive::Sysfs;
 
-    /// Plug a USB stick in at `bus_port`.
     fn plug(root: &Path, bus_port: &str, dev_num: u32) {
         UsbDeviceFixture {
             bus_port,

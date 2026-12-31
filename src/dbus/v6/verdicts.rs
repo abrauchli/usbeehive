@@ -1,6 +1,5 @@
-//! The Devices6 `verdicts` section: one verdict envelope per family
-//! (DBUS-V6-DESIGN-SPEC section 7.1), built entirely from
-//! [`DeviceSummary::verdicts`], so a new family needs no edit here (D-13).
+//! The `verdicts` section, built from [`DeviceSummary::verdicts`], so a new family needs no edit
+//! here.
 
 use std::collections::BTreeMap;
 
@@ -10,12 +9,7 @@ use super::{append_or_report, ov, SectionMap};
 use crate::summary::DeviceSummary;
 use crate::verdict::{FactValue, Family, VerdictRef};
 
-/// The spec 7.1 envelope of `v` as an `a{sv}`.
-///
-/// `family`, `code`, `severity`, `culprit` and `summary` are always present,
-/// `detail` only when non-empty, `facts` always (possibly empty), and
-/// `since_generation` is the `Generation` in which this code and severity
-/// began.
+/// `detail` only when non-empty, `facts` always.
 pub fn verdict_map(v: &VerdictRef, since_generation: u32) -> SectionMap {
     let mut map = SectionMap::new();
     let mut put = |key: &str, value: Option<OwnedVariant>| {
@@ -42,7 +36,6 @@ pub fn verdict_map(v: &VerdictRef, since_generation: u32) -> SectionMap {
     map
 }
 
-/// A fact as its spec type: `s`, `b`, `u`, `i` or `d`.
 fn fact_value(f: &FactValue) -> Option<OwnedVariant> {
     match f {
         FactValue::Str(s) => ov(s.clone()),
@@ -53,11 +46,7 @@ fn fact_value(f: &FactValue) -> Option<OwnedVariant> {
     }
 }
 
-/// The `verdicts` section of `s` as an `aa{sv}`, in [`Family::ALL`] order,
-/// or `None` when `s` has no verdict (spec 2.2: never an empty section).
-///
-/// `since` is the daemon's per-(id, family) `since_generation`; a verdict
-/// missing from it carries `generation`.
+/// `None` without verdicts; one missing from `since` carries `generation`.
 pub(super) fn verdicts_section(
     s: &DeviceSummary,
     since: &BTreeMap<(String, Family), u32>,

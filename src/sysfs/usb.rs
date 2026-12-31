@@ -1,8 +1,5 @@
-//! USB device enumeration from `/sys/bus/usb/devices/`.
-//!
-//! sysfs interleaves device-level entries (`1-1`, `usb1`) with interface
-//! entries (`1-1:1.0`) in the same directory. We treat any name containing
-//! a colon as an interface child of its parent device.
+//! USB devices from `/sys/bus/usb/devices/`; a name containing a colon is an interface of its
+//! parent device.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -35,9 +32,7 @@ fn parse_max_power(s: &str) -> u32 {
     n
 }
 
-/// The `speed` attribute in whole Mbps. The kernel writes Low Speed, the only
-/// speed that is not a whole number, as `1.5`; it is stored as
-/// [`SPEED_LOW_MBPS`]. Anything malformed is 0, "not reported".
+/// Whole Mbps; the kernel's `1.5` (Low Speed) maps to [`SPEED_LOW_MBPS`], malformed to 0.
 fn parse_speed(s: &str) -> u32 {
     if s == "1.5" {
         return SPEED_LOW_MBPS;
@@ -73,14 +68,10 @@ fn read_interfaces(dev_path: &Path) -> Vec<UsbInterface> {
     out
 }
 
-/// Port states that mean "a device is sitting here". `powered`,
-/// `reconnecting`, `unauthenticated` and friends are transient or empty, and
-/// `not attached` is the idle case.
+/// Port states meaning a device is there; the others are transient or empty.
 const OCCUPIED_PORT_STATES: [&str; 2] = ["configured", "suspended"];
 
-/// The physical-connector view of a device: which hub port it hangs off,
-/// that port's connector type, and — for a root-hub port — the companion
-/// port of the *other* speed half of the same receptacle.
+/// Physical connector view: hub port, connector type and, on a root port, the companion port.
 #[derive(Default)]
 struct PortView {
     id: String,
@@ -90,13 +81,8 @@ struct PortView {
     over_current_count: Option<u32>,
 }
 
-/// Resolve `<dev>/port`, then `<port>/peer`.
-///
-/// Both are relative symlinks (`../5-0:1.0/usb5-port2`,
-/// `../../../usb6/6-0:1.0/usb6-port2`). We deliberately *join* rather than
-/// canonicalize: the kernel resolves the `..` components against the real
-/// device directory at open() time, which is exactly what we want, and it
-/// keeps the injectable-root design working for fixtures.
+/// Join rather than canonicalize the relative links: the kernel resolves `..` at open(), and
+/// fixtures keep working.
 fn read_port_view(dev_path: &Path) -> PortView {
     let mut view = PortView::default();
     let Some(port_link) = reader::read_link(dev_path.join("port")) else {
@@ -110,9 +96,8 @@ fn read_port_view(dev_path: &Path) -> PortView {
     view.over_current_count =
         reader::read_int(port_dir.join("over_current_count")).and_then(|n| u32::try_from(n).ok());
 
-    // The kernel writes the literal "unknown" on every hub-internal port.
-    // Emitting that would put a useless value on most devices; absence
-    // already means "unknown" throughout this crate's key vocabulary.
+    // The kernel writes literal "unknown" on hub-internal ports; absence already means unknown
+    // here.
     view.connect_type = reader::read_attr(port_dir.join("connect_type"))
         .filter(|s| s != "unknown")
         .unwrap_or_default();
@@ -125,12 +110,8 @@ fn read_port_view(dev_path: &Path) -> PortView {
     view
 }
 
-/// Count this hub's occupied downstream ports.
-///
-/// The port objects are children of the hub's *interface* directory
-/// (`5-2/5-2:1.0/5-2-port1`, `usb5/5-0:1.0/usb5-port2`), not of the device
-/// directory itself. `None` when no port object was readable — which is not
-/// the same statement as "zero ports in use".
+/// Port objects live under the hub's interface directory (`5-2:1.0/5-2-port1`). `None` when none is
+/// readable, which is not zero.
 fn count_ports_used(dev_path: &Path) -> Option<u32> {
     let mut seen = false;
     let mut used = 0;
@@ -160,12 +141,7 @@ fn count_ports_used(dev_path: &Path) -> Option<u32> {
     seen.then_some(used)
 }
 
-/// Model name from the udev hardware database (`ID_MODEL_FROM_DATABASE`).
-///
-/// Only available when the `watch` feature brings in the `udev` crate; every
-/// other build simply omits the name, which callers already treat as "not
-/// looked up". Never fails loudly: a missing udev database, a fixture root,
-/// or a device with no hwdb match all yield an empty string.
+/// udev hwdb model name, only with the `watch` feature; empty otherwise or without a match.
 #[cfg(feature = "watch")]
 fn read_product_db(path: &Path) -> String {
     udev::Device::from_syspath(path)
@@ -228,10 +204,8 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         is_hub,
         is_root_hub: name.starts_with("usb"),
 
-        // Physical connector view. `port_peer_state` is the key that makes a
-        // BOS capability shortfall actionable: a SuperSpeed-capable device
-        // linked at 480 Mbps whose companion port reads `not attached` never
-        // trained its SuperSpeed lanes.
+        // A SuperSpeed device at 480 Mbps whose companion port reads `not attached` never trained
+        // its SuperSpeed lanes.
         port_id: port.id,
         port_peer_id: port.peer_id,
         port_peer_state: port.peer_state,
@@ -240,16 +214,13 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
         max_child: if is_hub { int("maxchild") } else { 0 },
         ports_used: if is_hub { count_ports_used(path) } else { None },
 
-        // Config `bmAttributes` — bit 6 self-powered, bit 5 remote wakeup.
-        // Without it `bMaxPower` cannot be read as a bus-power commitment.
+        // `bmAttributes`: bit 6 self-powered, bit 5 remote wakeup; needed to read `bMaxPower`.
         bm_attributes: hex("bmAttributes").unwrap_or(0),
 
         product_db: read_product_db(path),
 
-        // Optional by design: USB 2.0-only devices publish no BOS and the
-        // kernel does not create the attribute. Absence is never an error —
-        // and when `USB_QUIRK_NO_BOS` is set it does not even imply the
-        // device lacks the capability (see `UsbDevice::data_rate`).
+        // USB 2.0 devices have no BOS, and with `USB_QUIRK_NO_BOS` absence implies nothing (see
+        // `UsbDevice::data_rate`).
         bos: reader::read_bytes(path.join("bos_descriptors"))
             .as_deref()
             .and_then(crate::bos::parse),
@@ -263,10 +234,7 @@ fn from_sysfs(path: &Path, name: &str) -> Option<UsbDevice> {
     Some(dev)
 }
 
-/// Attach each non-root device as a child of its parent (by `bus_port` name).
-///
-/// Processed deepest-first so a child's `children` vector is fully populated
-/// before the child itself is cloned into its parent.
+/// Deepest first, so a child's `children` is complete before it is cloned into its parent.
 fn build_topology(devices: &mut [UsbDevice]) {
     let mut idx: HashMap<String, usize> = HashMap::with_capacity(devices.len());
     for (i, d) in devices.iter().enumerate() {

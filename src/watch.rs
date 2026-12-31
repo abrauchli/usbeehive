@@ -95,8 +95,7 @@ pub enum WaitResult {
     Interrupted,
 }
 
-/// Subscriptions for [`Watcher`]. Defaults to `usb` + `typec`, which is the
-/// pair usbeehive cares about.
+/// Defaults to `usb` + `typec`.
 #[derive(Debug, Clone)]
 pub struct WatcherConfig {
     /// Subsystems to subscribe to (passed to `udev_monitor_filter_add_match_subsystem_devtype`).
@@ -111,9 +110,7 @@ impl Default for WatcherConfig {
     }
 }
 
-/// Live udev hotplug subscription.
-///
-/// Holds an open netlink socket. Drop the value to close the subscription.
+/// Open netlink socket; dropping it closes the subscription.
 pub struct Watcher {
     socket: udev::MonitorSocket,
 }
@@ -134,27 +131,19 @@ impl Watcher {
         Ok(Watcher { socket })
     }
 
-    /// Raw fd suitable for `poll(2)` / `epoll(7)` integration.
+    /// For `poll(2)` / `epoll(7)`.
     pub fn fd(&self) -> RawFd {
         self.socket.as_raw_fd()
     }
 
-    /// Consume any pending events. Returns the number drained — a non-zero
-    /// value confirms that at least one matching kernel event arrived.
-    /// Most callers can ignore the count and just re-enumerate.
-    ///
-    /// Fault notes carried by the events are discarded; use
-    /// [`Watcher::drain_notes`] to keep them.
+    /// Returns the number of events drained and discards their fault notes;
+    /// [`Watcher::drain_notes`] keeps them.
     pub fn drain(&mut self) -> usize {
         self.drain_notes().0
     }
 
-    /// Consume any pending events, like [`Watcher::drain`], and also return
-    /// the [`FaultNote`]s they carry: an [`OverCurrentNote`] for every event
-    /// that carries both `OVER_CURRENT_PORT` and `OVER_CURRENT_COUNT` (the
-    /// kernel's hub-port over-current uevent), and a [`PartnerNote`] for
-    /// every `add` or `remove` of a `typec` partner. Events that give no
-    /// note still count.
+    /// Like [`Watcher::drain`], plus a note per hub-port over-current uevent (`OVER_CURRENT_PORT`
+    /// and `OVER_CURRENT_COUNT`) and per `typec` partner `add`/`remove`.
     pub fn drain_notes(&mut self) -> (usize, Vec<FaultNote>) {
         let mut count = 0;
         let mut notes = Vec::new();
@@ -182,11 +171,7 @@ impl Watcher {
         (count, notes)
     }
 
-    /// Block until the socket becomes readable or `timeout` elapses.
-    ///
-    /// Pass `None` for an infinite wait. The implementation uses a single
-    /// `poll(2)` syscall; signals like `SIGINT` will return
-    /// [`WaitResult::Interrupted`] without consuming any pending data.
+    /// `None` waits forever; a signal returns [`WaitResult::Interrupted`] without consuming data.
     pub fn wait(&self, timeout: Option<Duration>) -> WaitResult {
         let timeout_ms: i32 = match timeout {
             Some(d) => d.as_millis().min(i32::MAX as u128) as i32,
@@ -213,9 +198,8 @@ impl Watcher {
 }
 
 static GLOBAL_RUNNING: AtomicBool = AtomicBool::new(true);
-// Self-pipe so the signal handler can wake [`run_loop`]'s poll(2) regardless
-// of which thread the kernel chose to deliver the signal to. -1 means the
-// pipe hasn't been created yet.
+// Self-pipe so the signal handler wakes [`run_loop`]'s poll(2) on whichever thread gets the signal;
+// -1 until created.
 static SHUTDOWN_PIPE_READ: AtomicI32 = AtomicI32::new(-1);
 static SHUTDOWN_PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
 
@@ -235,9 +219,7 @@ extern "C" fn on_signal(_: libc::c_int) {
     }
 }
 
-/// Hook `SIGINT` and `SIGTERM` to exit the next [`run_loop`] cleanly.
-///
-/// Safe to call multiple times.
+/// `SIGINT` and `SIGTERM` end the next [`run_loop`]; safe to call repeatedly.
 pub fn install_default_signal_handlers() {
     GLOBAL_RUNNING.store(true, Ordering::SeqCst);
     if SHUTDOWN_PIPE_READ.load(Ordering::SeqCst) < 0 {
@@ -258,16 +240,9 @@ pub fn install_default_signal_handlers() {
     }
 }
 
-/// Pure, clock-injected refresh timing for [`run_loop_with`].
-///
-/// A trailing debounce restarts on every event, but never past
-/// `max_latency` after the first event of the pending burst, so a chatty
-/// device cannot starve refreshes. Independently, a timer requested by the
-/// refresh callback fires a [`RefreshReason::Timer`] refresh with no event.
-/// When a pending burst and the timer are both due, one
-/// [`RefreshReason::Hotplug`] refresh absorbs the timer.
-///
-/// No method reads the clock; callers pass `now`.
+/// Clock-injected trailing debounce, capped at `max_latency` after a burst's first event so a
+/// chatty device cannot starve refreshes.
+/// A due callback timer is absorbed by a due event refresh.
 #[derive(Debug, Clone)]
 pub struct Debounce {
     debounce: Duration,
@@ -281,8 +256,8 @@ pub struct Debounce {
 }
 
 impl Debounce {
-    /// Timing with a trailing `debounce` window capped at `max_latency`
-    /// after the first pending event.
+    /// Timing with a trailing `debounce` window capped at `max_latency` after the first pending
+    /// event.
     pub fn new(debounce: Duration, max_latency: Duration) -> Self {
         Debounce {
             debounce,
@@ -293,12 +268,8 @@ impl Debounce {
         }
     }
 
-    /// Record an event at `now`: the deadline moves to `now + debounce`,
-    /// but never past `first_pending + max_latency`.
-    ///
-    /// Never panics on a huge duration (`Duration::MAX` as "no cap"): a
-    /// bound past what [`Instant`] can represent drops out, and if both do
-    /// the burst is due at once.
+    /// Never panics on a huge duration (`Duration::MAX` as no cap): a bound past [`Instant`]'s
+    /// range drops out, and if both do the burst is due at once.
     pub fn on_event(&mut self, now: Instant) {
         let first = *self.first_pending.get_or_insert(now);
         let trailing = now.checked_add(self.debounce);
@@ -309,13 +280,13 @@ impl Debounce {
         };
     }
 
-    /// Replace the requested timer wake (`None` cancels it).
+    /// `None` cancels it.
     pub fn set_timer(&mut self, at: Option<Instant>) {
         self.timer = at;
     }
 
-    /// The earliest instant at which [`Debounce::due`] can return a reason,
-    /// or `None` when nothing is pending and no timer is set.
+    /// The earliest instant at which [`Debounce::due`] can return a reason, or `None` when nothing
+    /// is pending and no timer is set.
     pub fn next_deadline(&self) -> Option<Instant> {
         match (self.deadline, self.timer) {
             (Some(d), Some(t)) => Some(d.min(t)),
@@ -323,12 +294,8 @@ impl Debounce {
         }
     }
 
-    /// The refresh due at `now`, if any, clearing the state it consumes.
-    ///
-    /// A passed event deadline yields [`RefreshReason::Hotplug`] and also
-    /// clears a timer that is due by then (the refresh covers it); a timer
-    /// still in the future stays set. Otherwise a passed timer yields
-    /// [`RefreshReason::Timer`].
+    /// A due event yields [`RefreshReason::Hotplug`] and clears a due timer; otherwise a due timer
+    /// yields [`RefreshReason::Timer`].
     pub fn due(&mut self, now: Instant) -> Option<RefreshReason> {
         if self.deadline.is_some_and(|d| now >= d) {
             self.deadline = None;
@@ -346,14 +313,9 @@ impl Debounce {
     }
 }
 
-/// The udev subsystems both `usbeehived` and `usbeehive --watch` follow.
-///
-/// `net` brings netdev add, remove and rename; carrier and speed changes
-/// send no uevent, and only the daemon has a refresh timer for them
-/// ([`crate::net::next_refresh`]). `power_supply` follows the battery and
-/// the AC supplies (a capacity tick alone changes nothing), `drm` a monitor
-/// plug or unplug, and `thunderbolt` router and XDomain hot-plug.
-/// [`WatchConfig::default`] stays `usb` and `typec`.
+/// For `usbeehived` and `--watch`; [`WatchConfig::default`] stays `usb` and `typec`.
+/// Carrier and speed changes send no `net` uevent (only the daemon has a timer,
+/// [`crate::net::next_refresh`]); a `power_supply` capacity tick alone changes nothing.
 pub const HOTPLUG_SUBSYSTEMS: &[&str] =
     &["usb", "typec", "net", "power_supply", "drm", "thunderbolt"];
 
@@ -362,15 +324,12 @@ pub const HOTPLUG_SUBSYSTEMS: &[&str] =
 pub struct WatchConfig {
     /// udev subsystems to watch.
     pub subsystems: Vec<String>,
-    /// Trailing debounce: a refresh waits this long after the last event.
+    /// Trailing debounce:
     pub debounce: Duration,
-    /// Upper bound from the first pending event to its refresh, however
-    /// often events keep arriving.
+    /// From the first pending event, however many follow.
     pub max_latency: Duration,
-    /// Where fault notes ([`Watcher::drain_notes`]: over-current and Type-C
-    /// partner uevents) go, sent as the events arrive, before the refresh
-    /// they trigger. A bounded channel, because the loop must never block on
-    /// it: a full or closed channel drops the notes. `None` drops them all.
+    /// Gets fault notes before the refresh they trigger; the loop never blocks, so a full or closed
+    /// channel drops them.
     pub fault_notes: Option<SyncSender<FaultNote>>,
 }
 
@@ -387,16 +346,11 @@ impl Default for WatchConfig {
     }
 }
 
-/// The over-current note of one uevent, from its `OVER_CURRENT_PORT` and
-/// `OVER_CURRENT_COUNT` values: `None` when either is missing, not UTF-8
-/// or does not parse ([`OverCurrentNote::from_uevent`]).
 fn note_from(port: Option<&OsStr>, count: Option<&OsStr>) -> Option<OverCurrentNote> {
     OverCurrentNote::from_uevent(port?.to_str()?, count?.to_str()?)
 }
 
-/// The partner note of one uevent: `Some` only for an `add` or `remove`
-/// (`add_or_remove`) in the `typec` subsystem whose `DEVTYPE` and sysname
-/// parse ([`PartnerNote::from_uevent`]).
+/// `Some` only for a `typec` `add` or `remove`.
 fn partner_note_from(
     add_or_remove: bool,
     subsystem: Option<&OsStr>,
@@ -409,11 +363,8 @@ fn partner_note_from(
     PartnerNote::from_uevent(devtype?.to_str()?, sysname.to_str()?)
 }
 
-/// Send `notes` to `sink` without blocking: stop at the first note the
-/// channel cannot take (full or disconnected) and drop the rest. Never
-/// `send`: the daemon drains the receiver only when something refreshes, on
-/// this loop's own thread or in a D-Bus `Refresh`, so a blocking send could
-/// stall the loop for good.
+/// Never `send`: the receiver is drained on this loop's thread or in a D-Bus `Refresh`, so blocking
+/// could stall the loop for good.
 fn forward_notes(sink: Option<&SyncSender<FaultNote>>, notes: Vec<FaultNote>) {
     let Some(sink) = sink else {
         return;
@@ -458,8 +409,7 @@ where
     )
 }
 
-/// Poll timeout in milliseconds until `deadline`, rounded up so the loop
-/// does not spin through the final sub-millisecond; `None` waits forever.
+/// Rounded up so the loop does not spin through the last sub-millisecond; `None` waits forever.
 fn poll_timeout_ms(deadline: Option<Instant>, now: Instant) -> i32 {
     match deadline.map(|d| d.saturating_duration_since(now)) {
         Some(d) => d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32,
@@ -529,8 +479,7 @@ where
             continue;
         }
         if shutdown_fd >= 0 && (pfds[1].revents & libc::POLLIN) != 0 {
-            // Signal handler woke us — drain the pipe and exit. The pipe is
-            // non-blocking so this can't get stuck.
+            // The pipe is non-blocking, so draining it can't get stuck.
             let mut buf = [0u8; 64];
             loop {
                 // SAFETY: `buf` is a valid, writable local of `buf.len()`
@@ -561,8 +510,6 @@ where
 }
 
 /// Why [`run_loop`] / [`run_loop_with`] is invoking the refresh callback.
-///
-/// Non-exhaustive: later releases may add reasons (e.g. resume).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RefreshReason {
@@ -624,9 +571,7 @@ mod tests {
         assert_eq!(poll_timeout_ms(Some(t0 + DEBOUNCE), t0), 500);
     }
 
-    /// Feed an event every `DEBOUNCE / 2` from `start`, checking `due` at
-    /// each step as `run_loop_with` does, and return when it fired. The
-    /// deadline must never move past `start + MAX_LATENCY`.
+    /// The deadline must never move past `start + MAX_LATENCY`.
     fn stream_until_refresh(d: &mut Debounce, start: Instant) -> Instant {
         let step = DEBOUNCE / 2;
         let mut t = start;
@@ -688,7 +633,7 @@ mod tests {
 
     #[test]
     fn debounce_hotplug_keeps_a_timer_that_is_not_due_yet() {
-        // IN-06: only a due timer is absorbed by an event-driven refresh.
+        // Only a due timer is absorbed by an event-driven refresh.
         let t0 = Instant::now();
         let mut d = Debounce::new(DEBOUNCE, MAX_LATENCY);
         let wake = t0 + Duration::from_secs(10);
@@ -701,7 +646,7 @@ mod tests {
 
     #[test]
     fn debounce_huge_durations_never_panic() {
-        // WR-05: `Duration::MAX` as "no cap" must not overflow `Instant`.
+        // `Duration::MAX` as "no cap" must not overflow `Instant`.
         let t0 = Instant::now();
         let mut d = Debounce::new(DEBOUNCE, Duration::MAX);
         d.on_event(t0);
@@ -837,10 +782,7 @@ mod tests {
         forward_notes(None, vec![note("1-1", 1)]);
     }
 
-    // Real watcher construction needs libudev. Inside this repo's CI we have
-    // it (CI installs libudev-dev), so this test runs there. On systems
-    // without libudev or in sandboxed builds it'll fail gracefully — that's
-    // an environmental error, not a logic bug.
+    // Needs libudev: without it, or in a sandbox, a failure here is environmental.
     #[test]
     #[cfg(target_os = "linux")]
     fn watcher_can_open_and_close() {

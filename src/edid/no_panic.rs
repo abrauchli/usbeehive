@@ -1,9 +1,6 @@
-//! Robustness suite (D-04): no input panics [`super::parse`].
-//!
-//! Tests run in the default (debug) profile, where integer overflow
-//! panics, so they also catch unwidened arithmetic. A panic found here is
-//! fixed in the parser file it comes from, never by catching it. Random
-//! inputs come from a seeded xorshift64 so every run is the same run.
+//! No input panics [`super::parse`]. Tests run in debug so overflow panics too; a panic is fixed in
+//! its parser, never caught.
+//! Seeded xorshift64 keeps runs identical.
 
 use super::{parse, test_vectors, EdidError, HEADER};
 
@@ -35,8 +32,7 @@ impl XorShift64 {
     }
 }
 
-/// Parse and, for an `Ok`, exercise everything a caller reads: the top
-/// mode and every mode's refresh, which must be finite.
+/// For an `Ok`, exercise all a caller reads; refresh rates must be finite.
 fn check(bytes: &[u8], what: &str) {
     if let Ok(info) = parse(bytes) {
         let _ = info.top_mode();
@@ -46,8 +42,7 @@ fn check(bytes: &[u8], what: &str) {
     }
 }
 
-/// A valid header followed by `len - 8` bytes from `rng`, with each
-/// extension block's tag forced to a parsed kind most of the time.
+/// A valid header plus random bytes, block tags mostly forced to a parsed kind.
 fn random_edid(rng: &mut XorShift64, len: usize) -> Vec<u8> {
     let mut b = vec![0u8; len];
     rng.fill(&mut b);

@@ -7,14 +7,8 @@ use crate::usb::{UsbDevice, UsbInterface};
 use crate::usbids::{VendorName, VendorSource};
 use crate::vendor;
 
-/// `true` when a hardware-database model name carries no information the
-/// device's own `iProduct` string does not already carry — i.e. it is equal
-/// to it, or contained in it (case-insensitively).
-///
-/// Ordinary substring containment, not tokenisation: hwdb legitimately
-/// answers just `"Hub"` for generic silicon, which is noise next to an
-/// `iProduct` of `"USB2.0 Hub"`, while `"RTS5411 Hub"` next to
-/// `"4-Port USB 2.0 Hub"` names the actual chip and is worth surfacing.
+/// Plain substring containment on purpose: hwdb's "Hub" is noise next to "USB2.0 Hub", while
+/// "RTS5411 Hub" names the chip.
 fn adds_nothing_over_product(product_db: &str, product: &str) -> bool {
     if product.is_empty() {
         return false;
@@ -23,10 +17,7 @@ fn adds_nothing_over_product(product_db: &str, product: &str) -> bool {
 }
 
 fn canonical_usb_version(bcd: &str) -> String {
-    // bcdUSB sysfs strings are decimal-formatted like "2.10", "3.20", "4.00".
-    // The `.NN` part is *decimal subversion* in USB-IF convention, not a
-    // fraction — "2.10" means USB 2.1, "3.20" means USB 3.2. Round-trip
-    // through f32 to drop the trailing zero while preserving "2.0" / "4.0".
+    // bcdUSB is major.subversion ("2.10" is USB 2.1); f32 drops the trailing zero and keeps "2.0".
     if bcd.is_empty() {
         return String::new();
     }
@@ -53,9 +44,7 @@ fn is_security_key(vendor_id: u16, product_lower: &str) -> bool {
     .any(|needle| product_lower.contains(needle))
 }
 
-/// Known phone-maker USB vendor IDs. Used as a fallback signal when a
-/// composite advertises an MTP/PTP function but no ADB function — most real
-/// phones do, modulo developer-mode off.
+/// Phone-maker vendor IDs: a fallback for phones that show MTP/PTP but no ADB function.
 const PHONE_VIDS: &[u16] = &[
     0x18D1, // Google
     0x04E8, // Samsung
@@ -87,28 +76,19 @@ fn is_phone(vendor_id: u16, product_lower: &str, ifaces: &[UsbInterface]) -> boo
     if product_lower.contains("android") {
         return true;
     }
-    // ADB function signature. No camera, printer, or UART bridge uses this
-    // triple — it's a strong positive indicator of an Android composite.
+    // ADB function triple, a strong sign of an Android composite.
     if iface_matches(ifaces, 0xFF, 0x42, 0x01) {
         return true;
     }
     let has_ptp = iface_matches(ifaces, 0x06, 0x01, 0x01);
-    // MTP isn't a USB-IF class — it's typically advertised as vendor-specific
-    // (0xFF). Phones that expose MTP without ADB show a 0xFF interface
-    // alongside the PTP one.
+    // MTP has no USB-IF class and is typically advertised as vendor-specific (0xFF).
     let has_vendor_specific = ifaces.iter().any(|i| i.class_code == 0xFF);
-    // PTP-only is a DSLR (Canon, Nikon). PTP paired with vendor-specific is
-    // the Android composite shape.
+    // PTP alone is a DSLR; with a vendor-specific interface it is the Android composite shape.
     if has_ptp && has_vendor_specific {
         return true;
     }
-    // Phone-VID fallback: catches Android phones that don't expose ADB and
-    // are PTP-only (e.g. Cat S61 in MTP/Photo Transfer modes) or MTP-only.
-    // These vendors also make Wi-Fi dongles, LTE sticks and printers with
-    // vendor-specific interfaces, so one counts only when it looks like
-    // Android's MTP function: FF/FF/00 without a kernel driver. MTP is
-    // handled in user space, so the interface has no driver, or `usbfs`
-    // while a program (such as gvfs on GNOME) has claimed it.
+    // For phones without ADB. These vendors also make dongles and printers, so only Android's MTP
+    // shape counts: FF/FF/00 with no kernel driver, or `usbfs` while a program holds it.
     let has_mtp = ifaces.iter().any(|i| {
         i.class_code == 0xFF
             && i.sub_class == 0xFF
@@ -126,8 +106,7 @@ fn is_capture_card(product_lower: &str) -> bool {
     .any(|needle| product_lower.contains(needle))
 }
 
-/// Drivers commonly bound to USB-to-UART vendor-specific bridges.
-/// Matched against `UsbDevice.primary_driver()` to classify [`DeviceClass::Serial`].
+/// Drivers of vendor-specific USB-to-UART bridges.
 const SERIAL_DRIVERS: &[&str] = &[
     "ftdi_sio",
     "cp210x",
@@ -175,10 +154,8 @@ fn unique_drivers(dev: &UsbDevice) -> Vec<String> {
     out
 }
 
-/// Classify a [`UsbDevice`] into a coarse [`DeviceClass`] plus optional
-/// subclass hint. Reads interface class/subclass/protocol bytes plus
-/// vendor + product string heuristics. See CONTEXT.md for the day-one
-/// fidelity matrix.
+/// Coarse [`DeviceClass`] and subclass hint from the interface triples and the vendor and product
+/// strings.
 pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
     if dev.is_hub {
         return (DeviceClass::Hub, String::new());
@@ -197,18 +174,14 @@ pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
     let driver = primary_driver(dev);
     let driver_l = driver.to_ascii_lowercase();
 
-    // Before the interface scan: RNDIS declares itself as CDC ACM (02/02/FF)
-    // or Wireless (E0/01/03), so only the bound driver tells it apart.
+    // RNDIS declares CDC ACM (02/02/FF) or Wireless (E0/01/03), so only the bound driver tells it
+    // apart; hence before the scan.
     if ETHERNET_DRIVERS.iter().any(|d| driver_l == *d) {
         return (DeviceClass::NetworkWired, String::new());
     }
 
-    // Interface-class scan. First match wins — order is important for
-    // overlapping cases (e.g. CCID + HID is a smartcard, not a keyboard).
-    //
-    // Of the HID interfaces the first keyboard or mouse decides: gaming mice
-    // carry a keyboard interface for macro keys after the mouse, keyboards a
-    // mouse interface after the keyboard.
+    // First match wins, order matters (CCID + HID is a smartcard). Of HID interfaces the first
+    // keyboard or mouse decides: gaming mice and keyboards carry both.
     let mut hid_boot: Option<DeviceClass> = None;
     let mut hid_other = false;
     for iface in &dev.interfaces {
@@ -249,24 +222,18 @@ pub fn classify_usb(dev: &UsbDevice) -> (DeviceClass, String) {
                 return (DeviceClass::Camera, "webcam".into());
             }
             0xE0 => {
-                // Wireless. Subclass 0x01 = Radio Frequency. Protocol 0x01 = Bluetooth.
                 if iface.sub_class == 0x01 && iface.protocol == 0x01 {
                     return (DeviceClass::Bluetooth, String::new());
                 }
                 return (DeviceClass::NetworkWireless, String::new());
             }
-            0x02 => {
-                // CDC. Subclass 0x06 = Ethernet, 0x0D = NCM (Ethernet),
-                // 0x02 = ACM (serial).
-                match iface.sub_class {
-                    0x06 | 0x0D => return (DeviceClass::NetworkWired, String::new()),
-                    0x02 => return (DeviceClass::Serial, String::new()),
-                    _ => {}
-                }
-            }
+            0x02 => match iface.sub_class {
+                0x06 | 0x0D => return (DeviceClass::NetworkWired, String::new()),
+                0x02 => return (DeviceClass::Serial, String::new()),
+                _ => {}
+            },
             0x03 => {
-                // HID. Protocol 0x01 = keyboard, 0x02 = mouse. Tablets /
-                // gamepads use product-string heuristics on the boot protocol 0.
+                // Tablets and gamepads use boot protocol 0, told apart by product string.
                 match iface.protocol {
                     0x01 => {
                         hid_boot.get_or_insert(DeviceClass::Keyboard);
@@ -343,10 +310,7 @@ fn refine_audio_icon(class: DeviceClass, subclass: &str) -> &'static str {
 }
 
 impl DeviceSummary {
-    /// Build a summary for a [`UsbDevice`].
-    ///
-    /// Context-free: equivalent to [`Self::from_usb_device_in`] with an
-    /// empty [`BuildContext`], so no cross-device facts (hub depth) appear.
+    /// Summary of a [`UsbDevice`] without cross-device facts such as hub depth.
     pub fn from_usb_device(dev: &UsbDevice) -> DeviceSummary {
         Self::from_usb_device_in(dev, &BuildContext::default())
     }
@@ -389,11 +353,7 @@ impl DeviceSummary {
             String::new()
         };
 
-        // Headline preference: iProduct descriptor first; otherwise
-        // synthesize a friendlier name than the raw VID:PID. Lots of
-        // built-in chips (Intel 8087:0029 Bluetooth, USB-IF root hubs,
-        // composite SoCs) ship without an iProduct string — UI clients
-        // showing only the headline would otherwise render "8087:0029".
+        // Many built-in chips ship without iProduct; don't show a bare VID:PID.
         let headline = if !dev.product.is_empty() {
             dev.product.clone()
         } else {
@@ -413,7 +373,6 @@ impl DeviceSummary {
 
         let primary = primary_driver(dev);
 
-        // Properties — machine keys per CONTEXT.md.
         let mut properties: Vec<(String, String)> = Vec::new();
         if !dev.serial.is_empty() {
             properties.push(("serial".into(), dev.serial.clone()));
@@ -430,8 +389,7 @@ impl DeviceSummary {
             properties.push(("usb_max_power_ma".into(), dev.max_power_ma.to_string()));
         }
 
-        // Transport flags — only emit booleans that fire. USB devices can't
-        // expose DP or Thunderbolt altmodes; those live on the Type-C port.
+        // USB devices can't expose DP or Thunderbolt altmodes; those live on the Type-C port.
         if (1..=480).contains(&dev.speed) {
             properties.push(("transport.usb2".into(), "true".into()));
         }
@@ -439,17 +397,9 @@ impl DeviceSummary {
             properties.push(("transport.usb3".into(), "true".into()));
         }
 
-        // Capability (BOS) vs negotiated link. Every key here is optional —
-        // USB 2.0-only devices publish no BOS at all, which is normal, so
-        // absence must never render as a fault.
-        // `evaluate` compares the device against its own BOS only; the hub
-        // chain above it, when the context has a topology, then says who
-        // the shortfall points at (FIX-11).
-        // The data link of the Type-C port this device's partner enumerated
-        // as: computed from raw data through the topology, so it does not
-        // depend on the order summaries are built in (D-04).
-        // A port joined to a Thunderbolt router carries a Thunderbolt link:
-        // its verdict lives on the `tb:` entry, never on a USB device.
+        // USB 2.0-only devices publish no BOS, so absent keys are never a fault. The port's data
+        // link comes from the topology, independent of build order; a Thunderbolt link's verdict
+        // lives on the `tb:` entry.
         let data_link = ctx.topology.and_then(|topo| {
             topo.typec_port_for_usb(&dev.bus_port)
                 .filter(|port| topo.router_for_typec(port).is_none())
@@ -471,10 +421,8 @@ impl DeviceSummary {
                     properties.push(("usb_capable_tx_lanes".into(), tx.to_string()));
                 }
             }
-            // Billboard: why an alternate mode is (not) up. Facts only — no
-            // warning flag and no signal, because a Billboard device that
-            // never attempted a mode is often simply not plugged into a
-            // Type-C port at all.
+            // Facts only, no warning: a Billboard device that never attempted a mode is often just
+            // not on a Type-C port.
             if let Some(bb) = bos.billboard() {
                 let svids: Vec<String> = bb
                     .alt_modes
@@ -493,10 +441,8 @@ impl DeviceSummary {
                 }
             }
         } else if dev.bos_suppressed_by_quirk() {
-            // The kernel refuses to read this device's BOS
-            // (USB_QUIRK_NO_BOS). Absence here says nothing about what the
-            // device can do — surface that explicitly so a client never
-            // renders "no BOS" as "USB 2.0 only".
+            // USB_QUIRK_NO_BOS: the kernel won't read the BOS, so a client must not read its
+            // absence as "USB 2.0 only".
             properties.push(("usb_bos_suppressed".into(), "true".into()));
         }
         if let Some(a) = &data_rate {
@@ -519,8 +465,6 @@ impl DeviceSummary {
             if a.verdict != crate::bos::DataRateVerdict::Unknown {
                 properties.push(("usb_link_verdict".into(), a.verdict.label().into()));
             }
-            // Flag key — present only when it fires, per the convention used
-            // by the transport.* / cable.trust.* families.
             if a.is_warning {
                 properties.push(("usb_link_degraded".into(), "true".into()));
             }
@@ -540,11 +484,8 @@ impl DeviceSummary {
             }
         }
 
-        // Physical connector / port. `port.peer_state` is the companion of
-        // the BOS verdict above: the BOS says "this device could go faster",
-        // a peer state of `not attached` says "because the SuperSpeed lanes
-        // of this connector never trained". Keys are absent, never zero,
-        // when the kernel publishes no port object.
+        // `port.peer_state` `not attached` means the SuperSpeed lanes never trained. Keys are
+        // absent, never zero, without a port object.
         if !dev.port_id.is_empty() {
             properties.push(("port.id".into(), dev.port_id.clone()));
         }
@@ -557,8 +498,7 @@ impl DeviceSummary {
         if !dev.port_connect_type.is_empty() {
             properties.push(("port.connect_type".into(), dev.port_connect_type.clone()));
         }
-        // Hubs above this device, root hub excluded. Absent (not zero) when
-        // there is no topology or the parent chain is broken.
+        // Root hub excluded; absent, not zero, without a topology or with a broken parent chain.
         if let Some(d) = ctx.topology.and_then(|t| t.hub_depth(&dev.bus_port)) {
             properties.push(("topology.hub_depth_raw".into(), d.raw.to_string()));
             properties.push(("topology.hub_depth_external".into(), d.external.to_string()));
@@ -572,9 +512,7 @@ impl DeviceSummary {
             }
         }
 
-        // Power source and, for a bus-powered hub, its downstream budget
-        // versus what its children have declared. Every figure here is a
-        // *declared* maximum from a descriptor, never a measured draw.
+        // Every figure is a declared maximum from a descriptor, never a measured draw.
         if let Some(self_powered) = dev.self_powered() {
             properties.push((
                 "power.source".into(),
@@ -588,24 +526,17 @@ impl DeviceSummary {
             properties.push(("hub.power_committed_ma".into(), committed.to_string()));
         }
 
-        // Kernel workarounds applied to this device, from the bitmask the
-        // BOS work already reads. Absent when the kernel applied none.
         let quirks = dev.quirk_names();
         if !quirks.is_empty() {
             properties.push(("kernel.quirks".into(), quirks.join(",")));
         }
 
-        // hwdb model name. Advisory and secondary: it never overrides the
-        // device's own `iProduct`, and is omitted when it adds nothing over
-        // it — hwdb answers "Hub" for a device whose iProduct already says
-        // "USB2.0 Hub", but "RTS5411 Hub" for one that says
-        // "4-Port USB 2.0 Hub", and only the latter is worth a key.
+        // Advisory: the hwdb name never overrides `iProduct` and is omitted when it adds nothing.
         if !dev.product_db.is_empty() && !adds_nothing_over_product(&dev.product_db, &dev.product) {
             properties.push(("product_db".into(), dev.product_db.clone()));
         }
 
-        // The USB Ethernet interface this device carries (Phase 6, NET-01).
-        // Every key is present only when the kernel reported its value.
+        // Keys are present only when the kernel reported a value.
         let network = crate::net::pick_for_usb(ctx.net_adapters, &dev.bus_port).cloned();
         if let Some(n) = &network {
             push_net_properties(&mut properties, n);
@@ -856,10 +787,7 @@ mod tests {
 
     #[test]
     fn classify_phone_android_via_adb_signature() {
-        // Pixel-like composite with USB debugging enabled — ADB function
-        // present alongside MTP (vendor-class) and an ACM serial diag
-        // interface. The serial interface would otherwise win the inner
-        // CDC-ACM branch and misclassify the device.
+        // Android with ADB: the ACM diag interface must not make it Serial.
         let d = UsbDevice {
             vendor_id: 0x18D1,
             product: "Pixel 7".into(),
@@ -883,9 +811,8 @@ mod tests {
 
     #[test]
     fn classify_phone_cat_s61_via_vid_and_ptp() {
-        // Cat S61 (Bullitt 0x1BBB). iProduct is the model name — no `android`
-        // substring — and the device exposes PTP + a CDC-ACM diag function.
-        // Without the VID+PTP fallback this gets classified as Serial.
+        // Cat S61: no "android" in iProduct, PTP plus CDC-ACM; without the VID+PTP fallback it
+        // reads Serial.
         let d = UsbDevice {
             vendor_id: 0x1BBB,
             product: "Cat S61".into(),
@@ -1030,9 +957,7 @@ mod tests {
 
     #[test]
     fn classify_camera_not_misidentified_as_phone() {
-        // DSLR exposing pure PTP (no vendor-class interface, unknown VID).
-        // Must classify as Camera, not Phone — the heuristic threshold is
-        // PTP + vendor-class, OR phone-VID + PTP.
+        // Pure PTP from an unknown VID is a Camera, not a Phone.
         let d = UsbDevice {
             vendor_id: 0x04A9, // Canon
             product: "EOS R5".into(),
@@ -1071,9 +996,7 @@ mod tests {
 
     #[test]
     fn headline_synthesizes_vendor_class_when_iproduct_is_empty() {
-        // Intel 8087:0029 Bluetooth radio — built-in chip with no iProduct
-        // descriptor. UI clients reading only `headline` should see
-        // "Intel Wireless" instead of "8087:0029".
+        // Built-in chip without iProduct: the headline reads "Intel Wireless", not "8087:0029".
         let d = UsbDevice {
             vendor_id: 0x8087,
             product_id: 0x0029,
@@ -1084,8 +1007,6 @@ mod tests {
         };
         let s = DeviceSummary::from_usb_device(&d);
         assert_eq!(s.headline, "Intel Wireless");
-        // Vendor / product / VID:PID are still exposed structurally for UI
-        // clients that want to render the raw identifier.
         assert_eq!(s.vendor_id, 0x8087);
         assert_eq!(s.product_id, 0x0029);
     }
@@ -1152,8 +1073,7 @@ mod tests {
 
     #[test]
     fn headline_prefers_iproduct_descriptor_when_present() {
-        // Existing behaviour preserved: a real iProduct string wins over
-        // the synthesized vendor+class form.
+        // A real iProduct wins over the synthesized form.
         let d = UsbDevice {
             vendor_id: 0x05AC,
             product_id: 0x12A8,
@@ -1167,7 +1087,6 @@ mod tests {
         assert_eq!(s.headline, "iPhone");
     }
 
-    /// Helper for the connector/power/quirk key tests: fetch one property.
     fn prop<'a>(s: &'a DeviceSummary, key: &str) -> Option<&'a str> {
         s.properties
             .iter()
@@ -1177,9 +1096,7 @@ mod tests {
 
     #[test]
     fn port_keys_mirror_the_reference_hub_connector() {
-        // Live values for `5-2` (RTS5411): a USB 3 hub linked at 480 Mbps
-        // whose companion root-hub port never saw the SuperSpeed lanes come
-        // up. This pairing is what makes the BOS verdict actionable.
+        // RTS5411: a USB 3 hub at 480 Mbps whose companion port never saw SuperSpeed.
         let d = UsbDevice {
             bus_port: "5-2".into(),
             speed: 480,
@@ -1203,9 +1120,8 @@ mod tests {
 
     #[test]
     fn port_keys_are_absent_rather_than_empty_or_zero() {
-        // A hub-internal port has no peer and reports connect_type
-        // "unknown", which the sysfs layer already drops. Nothing may be
-        // emitted as an empty string, and a non-hub gets no hub.* key.
+        // A hub-internal port has no peer and no connect_type: no empty values, and no hub.* key on
+        // a non-hub.
         let d = UsbDevice {
             bus_port: "5-2.4.1".into(),
             port_id: "5-2.4-port1".into(),
@@ -1334,9 +1250,7 @@ mod tests {
 
     #[test]
     fn hub_ports_used_zero_is_emitted_but_unreadable_is_not() {
-        // `Some(0)` is a real answer ("4-port hub, nothing plugged in" —
-        // live on `3-6`); `None` means no port object was readable, which
-        // must not be flattened into "0 in use".
+        // `Some(0)` is a real answer; `None` means no port object was readable.
         let mk = |used: Option<u32>| UsbDevice {
             is_hub: true,
             max_child: 4,
@@ -1355,8 +1269,7 @@ mod tests {
 
     #[test]
     fn power_source_and_hub_budget_track_bmattributes() {
-        // Live `5-2.4`: a bus-powered USB 1.1 keyboard hub with a 90 mA
-        // keyboard and a 98 mA mouse behind it.
+        // A bus-powered USB 1.1 keyboard hub with a 90 mA keyboard and a 98 mA mouse.
         let child = |ma: u32| UsbDevice {
             max_power_ma: ma,
             bm_attributes: 0xa0,
@@ -1378,8 +1291,7 @@ mod tests {
 
     #[test]
     fn self_powered_hub_reports_source_but_no_budget() {
-        // Live `5-2`: self-powered, so there is no bus-derived ceiling to
-        // quote — but its one bus-powered child's commitment still is.
+        // Self-powered: no bus ceiling, but its bus-powered child's commitment still counts.
         let d = UsbDevice {
             is_hub: true,
             bm_attributes: 0xe0,
@@ -1423,8 +1335,7 @@ mod tests {
 
     #[test]
     fn product_db_only_when_it_adds_something() {
-        // Live: hwdb says "RTS5411 Hub" where iProduct says "4-Port USB 2.0
-        // Hub" — the chip name is a real capability clue, so it is emitted.
+        // The chip name in hwdb's "RTS5411 Hub" is a capability clue, so it is emitted.
         let d = UsbDevice {
             product: "4-Port USB 2.0 Hub".into(),
             product_db: "RTS5411 Hub".into(),
@@ -1445,8 +1356,7 @@ mod tests {
             Some("AX200 Bluetooth")
         );
 
-        // Live: hwdb says just "Hub" where iProduct says "USB2.0 Hub" —
-        // pure noise, dropped.
+        // hwdb's bare "Hub" against "USB2.0 Hub" is noise and dropped.
         let d = UsbDevice {
             product: "USB2.0 Hub".into(),
             product_db: "Hub".into(),

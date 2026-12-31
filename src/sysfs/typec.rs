@@ -10,11 +10,7 @@ use crate::typec::{
 use super::reader::{self, Sysfs};
 
 impl Sysfs {
-    /// Walk this sysfs root's Type-C ports directory and return a snapshot.
-    ///
-    /// Many systems lack `/sys/class/typec` (it's published only when a
-    /// supporting controller driver is loaded). In that case this returns
-    /// an empty `Vec`.
+    /// Type-C ports under this root; empty when no controller driver publishes the directory.
     pub fn typec_ports(&self) -> Vec<TypeCPort> {
         let psy_root = self.power_supply_dir();
         enumerate_in(&self.typec_dir(), &psy_root)
@@ -31,15 +27,12 @@ fn read_identity(path: &Path) -> Option<TypeCIdentity> {
         id.vendor_id = (v & 0xFFFF) as u16;
     }
     if let Some(v) = reader::read_hex(id_path.join("product")) {
-        // Product VDO: bits 31:16 USB Product ID, bits 15:0 bcdDevice. The
-        // kernel reads it the same way: `PD_PRODUCT_PID(vdo) (((vdo) >> 16)
-        // & 0xffff)` in include/linux/usb/pd_vdo.h. bcdDevice stays
-        // recoverable as `vdos[2] & 0xFFFF`.
+        // Product VDO: PID in bits 31:16, bcdDevice in 15:0, as `PD_PRODUCT_PID` in
+        // include/linux/usb/pd_vdo.h.
         id.product_id = (v >> 16) as u16;
     }
-    // Push VDOs in USB-PD spec order — *not* alphabetical filename order,
-    // which would put cert_stat ahead of id_header. Decoders rely on this
-    // (CableInfo reads vdos[0] as the ID Header and vdos[3] as Cable VDO).
+    // USB-PD spec order, not filename order: decoders read vdos[0] as ID Header and vdos[3] as
+    // Cable VDO.
     const SPEC_ORDER: &[&str] = &[
         "id_header",
         "cert_stat",
@@ -52,9 +45,8 @@ fn read_identity(path: &Path) -> Option<TypeCIdentity> {
         if let Some(v) = reader::read_hex(id_path.join(entry)) {
             id.vdos.push(v);
         } else {
-            // Preserve indexing for downstream consumers (vdos[3] must be
-            // product_type_vdo1 for cables); pad with zero when a slot is
-            // missing.
+            // Pad a missing slot with zero to keep the indices (vdos[3] is product_type_vdo1 for
+            // cables).
             id.vdos.push(0);
         }
     }
@@ -113,14 +105,9 @@ fn port_controller(port_path: &Path) -> Option<String> {
     Some(parent.file_name()?.to_string_lossy().into_owned())
 }
 
-/// The UCSI supply directory of `port`, one of `ports`.
-///
-/// The kernel names it `ucsi-source-psy-<controller><connector>`. The
-/// connector number starts at 1 within the controller, while `port<N>` counts
-/// across all Type-C controllers, so the number is the port's rank among the
-/// ports of its controller. When that supply does not exist, `N + 1` is
-/// tried, for a tree that lacks some ports of the controller, unless that
-/// number is another port's rank: it would name a neighbor's supply.
+/// `ucsi-source-psy-<controller><connector>`, connector counted from 1 per controller, so use the
+/// port's rank there. `N + 1` is tried for trees lacking ports, unless it would name a neighbor's
+/// supply.
 fn ucsi_supply_dir(port: &PortDir, ports: &[PortDir], psy_root: &Path) -> Option<PathBuf> {
     let controller = port.controller.as_deref()?;
     let number = usize::try_from(port.number).ok()?;
@@ -194,16 +181,8 @@ pub fn ucsi_controller(path: &str) -> Option<String> {
     }
 }
 
-/// Resolve the basename of the partner's `usb_power_delivery` symlink
-/// target (e.g. `"pd2"`) — the kernel's linkage from a partner to its
-/// node under `/sys/class/usb_power_delivery/`. The `pdN` nodes carry no
-/// `parent_port*` attribute, so this symlink is the only pairing signal
-/// on real kernels.
-///
-/// Fallback when the symlink is absent: the `pdN` device directory is a
-/// child of the partner directory (`.../port1-partner/pd2`), so scan for
-/// a subdirectory named `pd<digits>` and take the first (sorted) match.
-/// Both lookups are best-effort — failure returns an empty string.
+/// The partner's `usb_power_delivery` symlink is the only pairing signal on real kernels; fallback
+/// is a `pd<N>` child of the partner. Empty on failure.
 fn partner_pd_name(partner_path: &Path) -> String {
     if let Some(name) = reader::resolve_link(partner_path.join("usb_power_delivery")) {
         return name;
@@ -220,10 +199,7 @@ fn partner_pd_name(partner_path: &Path) -> String {
     candidates.into_iter().next().unwrap_or_default()
 }
 
-/// The names of the partner's enumerated USB device child directories (a
-/// `bus-port` like `"2-2"`), sorted: the kernel's canonical linkage from a
-/// Type-C partner to its USB device nodes. The kernel links both halves of a
-/// USB 3 hub or dock. Empty when the partner enumerates no USB device.
+/// The partner's USB child devices (both halves of a USB 3 hub or dock), sorted; empty without any.
 fn partner_usb_names(partner_path: &Path) -> Vec<String> {
     reader::named_subdirs(partner_path)
         .into_iter()
@@ -232,9 +208,7 @@ fn partner_usb_names(partner_path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The alternate-mode directories `<owner>.<index>` below a partner or cable
-/// plug directory `owner_dir`, in index order (by name, `.10` would come
-/// before `.2`).
+/// In index order (by name `.10` would sort before `.2`).
 fn altmode_dirs(owner_dir: &Path) -> Vec<PathBuf> {
     let Some(owner) = owner_dir.file_name().and_then(|n| n.to_str()) else {
         return Vec::new();
@@ -253,19 +227,8 @@ fn altmode_dirs(owner_dir: &Path) -> Vec<PathBuf> {
     indexed.into_iter().map(|(_, path)| path).collect()
 }
 
-/// Enumerate the alternate modes of a partner (or cable plug) directory.
-///
-/// Alternate modes are child devices of the partner, not members of the
-/// typec class: Documentation/driver-api/usb/typec.rst says "the Alternate
-/// Mode devices will not be attached to the typec class" and that partner
-/// modes are presented under `/sys/class/typec/port0-partner/`. Each mode is
-/// a child directory named `<owner>.<index>` (e.g.
-/// `port0-partner/port0-partner.0/`). Per
-/// Documentation/ABI/testing/sysfs-bus-typec the kernel prints `svid` as
-/// hex and `active` as `yes`/`no`.
-///
-/// Entries are returned in index order. Returns an empty vec when the
-/// directory is unreadable or carries no altmodes.
+/// Altmodes are `<owner>.<index>` children of the partner or plug, not typec class members
+/// (Documentation/driver-api/usb/typec.rst); returned in index order.
 fn read_altmodes(owner_dir: &Path) -> Vec<TypeCAltMode> {
     let mut modes = Vec::new();
     for sub in altmode_dirs(owner_dir) {
@@ -291,12 +254,8 @@ fn read_altmodes(owner_dir: &Path) -> Vec<TypeCAltMode> {
     modes
 }
 
-/// Fill the DisplayPort facts of a `0xFF01` altmode from its `displayport/`
-/// attribute group (kernel
-/// `Documentation/ABI/testing/sysfs-driver-typec-displayport`):
-/// `pin_assignment` and `configuration` bracket the active choice
-/// (`C [D]`, `USB [source] sink`), `hpd` is `1` or `0`. A missing group or
-/// attribute leaves the field `None`.
+/// Reads `displayport/` (kernel ABI `sysfs-driver-typec-displayport`): brackets mark the active
+/// choice, missing values stay `None`.
 fn read_displayport_group(dp: &Path, altmode: &mut TypeCAltMode) {
     altmode.dp_pin_assignment =
         reader::read_bracketed(dp.join("pin_assignment")).map(|b| b.selected);
@@ -355,9 +314,7 @@ fn from_sysfs(dir: &PortDir, ports: &[PortDir], psy_root: &Path) -> TypeCPort {
     port
 }
 
-/// The `vdo` of the first (lowest index) `<plug>.<N>` alternate mode of the
-/// cable plug `plug_dir` whose `svid` is the Thunderbolt 3 SVID `8087`.
-/// `None` when the plug, the mode or a readable `vdo` is missing.
+/// The `vdo` of the plug's first Thunderbolt 3 (SVID `8087`) altmode.
 fn read_tbt3_mode_vdo(plug_dir: &Path) -> Option<u32> {
     altmode_dirs(plug_dir).into_iter().find_map(|sub| {
         let svid = reader::read_hex(sub.join("svid"))?;
@@ -520,8 +477,6 @@ mod tests {
         assert!(result.is_empty());
     }
 
-    // --- partner_usb_names tests ---
-
     fn make_tmp(label: &str) -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};
         static N: AtomicU64 = AtomicU64::new(0);
@@ -591,7 +546,7 @@ mod tests {
         // Kernel layout: altmodes are children of the partner device.
         write_altmode(&partner.join("port0-partner.0"), "ff01", "yes");
         write_altmode(&partner.join("port0-partner.1"), "8087", "no");
-        // Decoy: the sibling layout 0.12.1 scanned; no kernel produces it.
+        // Decoy: a sibling layout no kernel produces.
         write_altmode(&typec.join("port0-partner.2"), "ff01", "yes");
 
         let ports = enumerate_in(&typec, Path::new("/no/such/usbeehive/psy"));

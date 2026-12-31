@@ -1,43 +1,11 @@
-//! The Devices6 `topology` section (DBUS-V6-DESIGN-SPEC section 5,
-//! topology rows): where an entry sits in the USB tree and which other
-//! entries it is joined to.
-//!
-//! Hub depth, `parent_id` and the Type-C joins come from the snapshot's
-//! [`crate::topology::Topology`] through the same accessors the CLI
-//! properties use, so the CLI and the wire share one derivation. Without a
-//! topology in the context those keys are absent.
-//!
-//! Thunderbolt entries carry `tb_route`, `tb_depth` and a `tb:` `parent_id`,
-//! all derived from the route string ([`crate::topology::Topology::tb_depth`],
-//! [`crate::topology::Topology::tb_parent_route`]). A Type-C port entry
-//! whose host router links a `usb4_port` to it carries `via` = `tb:<route>`
-//! of the router behind it ([`crate::topology::Topology::router_for_typec`],
-//! stored on [`DeviceSummary::tb_route`]); without the join there is no key.
-//!
-//! Display entries (Phase 7) publish `via` only: the `typec:` id of the
-//! Type-C port a DisplayPort alt-mode monitor hangs off, when the join is
-//! known ([`crate::topology::typec_port_for_display`]).
-//!
-//! Every enum goes through an explicit `match` to its section 4 token
-//! (tables 4.12, 4.13). An empty string (the kernel's own `unknown`
-//! connect type included) publishes no key; any other unmapped kernel
-//! string is the table's `unknown` row (spec section 4).
+//! The `topology` section: USB tree position and joins, via the same `Topology` accessors as the
+//! CLI; empty strings publish no key, unmapped ones `unknown`.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
 use crate::topology::Topology;
 
 /// Build the `topology` section of `s`.
-///
-/// USB entries: `parent_id`, `hub_depth_raw`, `hub_depth_external`,
-/// `typec_port_id`, `port_id`, `peer_port_id`, `peer_port_state`,
-/// `connect_type`, and on hubs `hub_ports_total`, `hub_ports_used`,
-/// `hub_power_budget_ma`, `hub_power_committed_ma`. Type-C port entries:
-/// `usb_device_id`, and `via` (`tb:<route>`) when a Thunderbolt router is
-/// joined to the port. Display entries joined to a Type-C port: `via` (the
-/// port's id); an unjoined display has no section. Thunderbolt entries:
-/// `tb_route`, `tb_depth`, and `parent_id` when the parent router is itself
-/// an entry (not a host).
 pub(super) fn topology(
     s: &DeviceSummary,
     ctx: &BuildContext<'_>,
@@ -116,8 +84,7 @@ pub(super) fn topology(
     Some(("topology", map))
 }
 
-/// The Thunderbolt chain keys from a route string. Host routers are not
-/// entries, so a router on a host port (depth 1) has no `parent_id`.
+/// Host routers are not entries, so a depth-1 router has no `parent_id`.
 fn put_tb_topology(map: &mut SectionMap, route: &str) {
     put(map, "tb_route", route.to_string());
     if let Some(depth) = Topology::tb_depth(route) {
@@ -130,9 +97,8 @@ fn put_tb_topology(map: &mut SectionMap, route: &str) {
     }
 }
 
-/// Spec table 4.12, from the kernel port `connect_type`. `None` for the
-/// kernel's own `unknown` (the reader already maps it to `""`); any other
-/// string outside the table is the table's `unknown` row.
+/// The kernel's `unknown` (read as `""`) gives no key; other strings outside the table are
+/// `unknown`.
 pub(super) fn connect_type_token(kernel: &str) -> Option<&'static str> {
     match kernel {
         "" | "unknown" => None,

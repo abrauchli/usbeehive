@@ -1,31 +1,11 @@
-//! The Devices6 `kernel` section (DBUS-V6-DESIGN-SPEC section 5, kernel
-//! rows): workarounds the kernel applies to a USB device.
-//!
-//! `quirks` is an `as` of table 4.24 tokens, ascending by bit, from the
-//! same [`crate::usb::UsbDevice::quirk_names`] the CLI and Devices5 use.
-//! Every USB entry carries the key, an empty list when the kernel applied
-//! no quirk. A name outside the table is the table's `unknown` row, never
-//! sent raw.
-//!
-//! `over_current_count` (`u`) is the number of over-current events the
-//! USB entry's hub port reported since the connection was first seen,
-//! published on USB entries whose hub port counter is readable (0
-//! included). It comes from [`DeviceSummary::fault`], so it is present only
-//! where fault tracking runs (the daemon).
-//!
-//! `reenumeration_count` (`u`) is the number of re-enumeration events
-//! while the port's partner stayed attached: refreshes in which at least
-//! one device behind the partner came back with a new device number (a
-//! dock whose devices all renumber together is one event). It is the only
-//! key a Type-C port carries, and only a port with a partner, while fault
-//! tracking runs (0 included); every other entry without a USB device has
-//! no `kernel` section.
+//! The `kernel` section: quirks (table 4.24), `over_current_count` and, on Type-C ports with a
+//! partner, `reenumeration_count`.
+//! The counters exist only where fault tracking runs (the daemon); 0 is published.
 
 use super::{put, SectionMap};
 use crate::summary::{BuildContext, DeviceSummary};
 
-/// Build the `kernel` section of `s`: USB device and hub entries, and
-/// Type-C ports with a partner while fault tracking runs.
+/// Build the `kernel` section of `s`:
 pub(super) fn kernel(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -46,8 +26,6 @@ pub(super) fn kernel(
     Some(("kernel", map))
 }
 
-/// The `kernel` section of a Type-C port: only `reenumeration_count`, and
-/// only on a port with a partner and a fault hint (D-10).
 fn typec_port_kernel(s: &DeviceSummary) -> Option<(&'static str, SectionMap)> {
     let port = s.typec_port.as_ref()?;
     port.partner.as_ref()?;
@@ -57,9 +35,7 @@ fn typec_port_kernel(s: &DeviceSummary) -> Option<(&'static str, SectionMap)> {
     Some(("kernel", map))
 }
 
-/// Spec table 4.24, from a [`crate::usb::quirk_names`] name. A bit this
-/// build has no name for (`bit<N>`) becomes `bit_<N>`; anything else
-/// outside the table is the table's `unknown` row.
+/// `bit<N>` becomes `bit_<N>`; anything else outside the table is `unknown`.
 pub(super) fn quirk_token(name: &str) -> String {
     let token = match name {
         "STRING_FETCH_255" => "string_fetch_255",

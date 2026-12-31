@@ -33,8 +33,8 @@ pub struct Snapshot {
     pub pd_ports: Vec<PowerDeliveryPort>,
     /// Thunderbolt / USB4 routers observed in `/sys/bus/thunderbolt/devices/`.
     pub thunderbolt_routers: Vec<ThunderboltRouter>,
-    /// Plain-English summaries (one per non-root-hub device + one per Type-C
-    /// port + one per connected external monitor).
+    /// One summary per non-root-hub device, Type-C port, connected external monitor and non-host
+    /// Thunderbolt entry.
     pub summaries: Vec<DeviceSummary>,
     /// USB Ethernet interfaces observed in `/sys/class/net/`.
     pub net_adapters: Vec<NetAdapter>,
@@ -42,24 +42,9 @@ pub struct Snapshot {
     pub displays: Vec<DrmConnector>,
 }
 
-/// What changed between two [`Snapshot`]s.
-///
-/// Computed by [`Snapshot::diff`]. Identifiers come from
-/// [`DeviceSummary::id`] (`"typec:port0"`, `"usb:1-1.4"`, …).
-///
-/// Two independent degradation channels, keyed differently on purpose:
-///
-/// - `newly_degraded` / `resolved` carry Type-C **port numbers** — the
-///   power-side [`crate::ChargingDiagnostic`], which only Type-C summaries
-///   can hold.
-/// - `newly_rate_degraded` / `rate_restored` carry summary **ids** — the
-///   data-side [`crate::bos::DataRateAssessment`], which lands on plain USB
-///   devices that have no port number at all.
-///
-/// Those two Devices5 channels stay as they are. Devices6 reads the generic
-/// channel instead: `verdict_raised` / `verdict_updated` / `verdict_cleared`
-/// list [`VerdictChange`]s of every family, keyed by (id, family) on the
-/// envelope [`DeviceSummary::verdicts`] derives.
+/// What changed between two [`Snapshot`]s, by [`DeviceSummary::id`]. `newly_degraded` / `resolved`
+/// are Type-C port numbers and the data-rate lists ids (both Devices5); Devices6 reads the
+/// `verdict_*` lists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SnapshotDiff {
     /// Summary ids that exist in `self` but not in the previous snapshot.
@@ -72,77 +57,36 @@ pub struct SnapshotDiff {
     /// Type-C port numbers whose previously-warning diagnostic has cleared
     /// (e.g. user swapped the cable for a properly-rated one).
     pub resolved: Vec<i32>,
-    /// Summary ids present in BOTH snapshots whose curated user-visible
-    /// state changed (status, power/data role, transport flags, link speed,
-    /// USB version, active PDO index, primary driver, data-rate verdict) —
-    /// excludes raw power magnitudes so 500ms mW/mV jitter does not wake
-    /// consumers.
+    /// Ids in both snapshots whose curated state changed; raw power magnitudes are left out so
+    /// mW/mV jitter does not wake consumers.
     pub changed: Vec<String>,
-    /// Summary **ids** whose data-rate assessment newly raised `is_warning`
-    /// (or which appeared already warning).
-    ///
-    /// Deliberately ids, not port numbers: a data-rate shortfall lands on a
-    /// plain USB device behind a hub, which has no Type-C port number. This
-    /// is why it cannot reuse `newly_degraded` / `CapabilityDegraded (iss)`.
+    /// Ids whose data-rate assessment newly warns; ids, not port numbers, since the device may sit
+    /// behind a hub.
     pub newly_rate_degraded: Vec<String>,
     /// Summary ids whose previously-warning data-rate assessment cleared
     /// (e.g. the user moved the device to a faster port).
     pub rate_restored: Vec<String>,
-    /// Verdicts of any family that an entry carries now and did not carry
-    /// in the previous snapshot, including every verdict on a newly added
-    /// entry (Devices6 `VerdictChanged` `raised`, spec 8.1). `key` is the
-    /// new fingerprint.
+    /// Verdicts new on an entry, including all of a new entry's (Devices6 `VerdictChanged`
+    /// `raised`, spec 8.1); `key` is the new fingerprint.
     pub verdict_raised: Vec<VerdictChange>,
-    /// Verdicts present before and after whose code or severity changed
-    /// (Devices6 `VerdictChanged` `updated`, spec 8.1). A change of culprit,
-    /// summary, detail or facts alone is not listed. `key` is the new
-    /// fingerprint.
+    /// Verdicts whose code or severity changed, nothing else (Devices6 `updated`, spec 8.1); `key`
+    /// is the new fingerprint.
     pub verdict_updated: Vec<VerdictChange>,
-    /// Verdicts that disappeared from an entry that still exists (Devices6
-    /// `VerdictChanged` `cleared`, spec 8.1). A removed entry takes its
-    /// verdicts with it and is never listed here. `key` is the last
-    /// fingerprint before the verdict cleared. Lists every family, raised-only
-    /// ones ([`Family::is_raised_only`]) included, so `since_generation`
-    /// bookkeeping drops them; neither the `Generation` nor Devices6 counts
-    /// those.
+    /// Verdicts gone from a remaining entry (Devices6 `cleared`, spec 8.1), raised-only families
+    /// included though they don't count there; `key` is the last fingerprint.
     pub verdict_cleared: Vec<VerdictChange>,
-    /// Summary ids present in both snapshots whose curated state changed,
-    /// judged without the data-rate verdict (Devices6 `DevicesChanged` kind
-    /// `changed`, spec 8.2). A verdict-only change reaches Devices6 as a
-    /// verdict transition, not also as a `changed`.
-    /// It adds the Ethernet `net.carrier`, `net.ifname` and `net.speed_mbps`
-    /// (D-20), which the Devices5 fingerprint of [`Self::changed`] never
-    /// reads. Computed independently of `changed`: neither is a subset of
-    /// the other.
-    ///
-    /// Its fingerprint also covers the system battery a Type-C entry
-    /// carries (status, end threshold, charge behaviour, charge type, AC
-    /// online), never the capacity or the charge power, so a 1 % tick or a
-    /// power reading alone changes nothing. A change of those battery facts
-    /// alone is listed here but not in [`Self::changed`], whose Devices5
-    /// fingerprint has no battery and keeps `usb_link_verdict` (D-17).
-    ///
-    /// The battery's charge power can still reach Devices5 on a UCSI port:
-    /// a charging battery that proves the port's UCSI voltage reading wrong
-    /// clears the active PDO (see
-    /// [`DeviceSummary::from_typec_port_in`]), which also changes the
-    /// Devices5 `active_pdo_index`, `pd_contract`, `charging_diag` and
-    /// `power_in_mw`. The active PDO is in both fingerprints, so a charge
-    /// power crossing that PDO's power lists the port in [`Self::changed`]
-    /// as well and sends a Devices5 `DeviceChanged`.
+    /// Ids whose state changed without the data-rate verdict (Devices6 `changed`, spec 8.2),
+    /// including `net.*` link facts and battery state, never capacity or charge power. Neither this
+    /// nor [`Self::changed`] is a subset of the other.
     pub state_changed: Vec<String>,
-    /// Summary ids present in both snapshots whose USB `bus_num` or
-    /// `dev_num` changed: a replug or re-enumeration that kept the location,
-    /// and so the id. In current snapshot order. Devices5 does not read it;
-    /// Devices6 plans it as `reconnected` or `changed` (spec 8.2).
+    /// Ids whose USB `bus_num` or `dev_num` changed (a replug at the same location); Devices6 only
+    /// (spec 8.2).
     pub reenumerated: Vec<String>,
 }
 
 impl SnapshotDiff {
-    /// `true` when no entries appeared, disappeared, changed (on either
-    /// fingerprint, [`Self::changed`] or [`Self::state_changed`]) or
-    /// re-enumerated, and no verdict transitioned. A cleared verdict of a
-    /// raised-only family ([`Family::is_raised_only`]) still counts here.
+    /// `true` when no entry appeared, disappeared, changed (either fingerprint) or re-enumerated,
+    /// and no verdict transitioned.
     pub fn is_empty(&self) -> bool {
         self.added.is_empty()
             && self.removed.is_empty()
@@ -158,15 +102,8 @@ impl SnapshotDiff {
             && self.reenumerated.is_empty()
     }
 
-    /// `true` exactly for the refreshes that advance the Devices6
-    /// `Generation` (spec 2.3): an entry was added, removed or
-    /// re-enumerated ([`Self::reenumerated`]), an entry's verdict-free state
-    /// changed ([`Self::state_changed`]), or a verdict of any family was
-    /// raised, updated or cleared. A `changed` caused only by the Devices5
-    /// `usb_link_verdict` key, with no verdict transition, does not count,
-    /// and neither does a cleared verdict of a raised-only family
-    /// ([`Family::is_raised_only`], spec 8.1). [`Self::verdict_cleared`]
-    /// still lists those, so `since_generation` bookkeeping drops them.
+    /// `true` exactly for refreshes that advance the Devices6 `Generation` (spec 2.3); a
+    /// Devices5-only `changed` or a cleared raised-only verdict does not.
     pub fn has_generation_events(&self) -> bool {
         !self.added.is_empty()
             || !self.removed.is_empty()
@@ -182,12 +119,8 @@ impl SnapshotDiff {
 }
 
 impl Snapshot {
-    /// Compute the difference of `self` relative to `previous`.
-    ///
-    /// "Added" / "removed" use [`DeviceSummary::id`]; "degraded" / "resolved"
-    /// use Type-C `port_number`. Warnings carried by ports that already
-    /// existed in `previous` are only re-reported when their `is_warning`
-    /// flag flipped.
+    /// The difference of `self` relative to `previous`; an existing port's warning is reported
+    /// again only when `is_warning` flips.
     pub fn diff(&self, previous: &Snapshot) -> SnapshotDiff {
         use std::collections::{HashMap, HashSet};
 
@@ -231,12 +164,7 @@ impl Snapshot {
             }
         }
 
-        // Ids present in BOTH snapshots whose curated state fingerprint
-        // differs. `changed` keeps the Devices5 fingerprint (with
-        // `usb_link_verdict`, without the battery or `net.*`);
-        // `state_changed` is judged on its own fingerprint, which drops the verdict and adds the battery and
-        // the Ethernet carrier, name and speed for Devices6 (spec 8.2, D-12,
-        // D-17, D-20).
+        // `changed` uses the Devices5 fingerprint, `state_changed` the Devices6 one (spec 8.2).
         let mut changed = Vec::new();
         let mut state_changed = Vec::new();
         for s in &self.summaries {
@@ -252,8 +180,7 @@ impl Snapshot {
             }
         }
 
-        // Data-rate warnings, keyed on the summary id (see the field docs on
-        // `newly_rate_degraded` for why this cannot reuse port numbers).
+        // Keyed on id: see `newly_rate_degraded`.
         let rate_warns = |s: &DeviceSummary| s.data_rate.as_ref().is_some_and(|d| d.is_warning);
         let mut newly_rate_degraded = Vec::new();
         let mut rate_restored = Vec::new();
@@ -267,11 +194,8 @@ impl Snapshot {
             }
         }
 
-        // Generic verdict channel (spec 8.1), keyed by (id, family). Only a
-        // code or severity change is a transition (spec 7.1, 8.1): a
-        // culprit-only change fires nothing and keeps `since_generation`.
-        // Every family goes through here; a new family needs only a
-        // producer in `verdict.rs`.
+        // Keyed by (id, family); only a code or severity change is a transition (spec 7.1, 8.1). A
+        // new family needs only a producer in `verdict.rs`.
         let mut verdict_raised = Vec::new();
         let mut verdict_updated = Vec::new();
         let mut verdict_cleared = Vec::new();
@@ -335,30 +259,10 @@ impl Snapshot {
 /// verdict); left out of the Devices6 state fingerprint.
 const VERDICT_PROPERTY_KEY: &str = "usb_link_verdict";
 
-/// Property keys — besides the whole `transport.*` family — whose value is
-/// part of the curated state fingerprint.
-///
-/// The bar for membership is: **static for the life of a connection, or a
-/// transition a consumer genuinely wants to re-snapshot on.** Anything that
-/// can move while the user is not touching the machine would turn
-/// `DeviceChanged` into a poll-rate heartbeat.
-///
-/// - `port.peer_state` earns its place: a companion port training late (or
-///   dropping) is precisely the "the SuperSpeed lanes came up / went away"
-///   transition that makes a BOS capability verdict actionable.
-/// - `power.source` and `kernel.quirks` are static per connection; including
-///   them costs nothing and catches a re-configuration.
-/// - Deliberately **excluded**: `hub.ports_used` and
-///   `hub.power_committed_ma`. They move only on plug/unplug, which already
-///   fires `DeviceAdded` / `DeviceRemoved`; fingerprinting them would add a
-///   redundant `DeviceChanged` on the hub for every such event.
-/// - Also excluded: `port.id`, `port.peer_id`, `port.connect_type`,
-///   `hub.ports_total`, `hub.power_budget_ma`, `product_db` — static, and a
-///   change to any of them implies a re-enumeration under a new id anyway.
-/// - No `net.*` key is here: Devices5 is frozen. Devices6 adds
-///   [`DEVICES6_NET_PROPERTY_KEYS`]; `net.operstate` and the error counters
-///   stay out of both, since a counter ticks with traffic and operstate
-///   moves with carrier anyway, so either would make `changed` a heartbeat.
+/// Property keys, besides `transport.*`, in the state fingerprint: only facts static per connection
+/// or worth a re-snapshot, never ones that move untouched.
+/// `hub.ports_used` and `hub.power_committed_ma` move only on (un)plug, which already signals; no
+/// `net.*` here (Devices5 is frozen).
 const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
     "data_role",
     "usb_link_verdict",
@@ -367,18 +271,12 @@ const FINGERPRINTED_PROPERTY_KEYS: [&str; 5] = [
     "kernel.quirks",
 ];
 
-/// Ethernet keys only the Devices6 fingerprint reads (D-20): carrier and
-/// negotiated speed, the two link facts a consumer re-reads on, and the
-/// interface name, which a rename (`eth0` to `enx…`, a udev rename at
-/// plug-in) changes in the `network` section. The kernel sends no uevent
-/// for carrier or speed, so the daemon's timer refresh finds them; a
-/// rename comes as a `net` uevent. None of them ticks with traffic.
+/// `net.*` keys only the Devices6 fingerprint reads; none ticks with traffic. The kernel sends no
+/// uevent for carrier or speed, so the timer refresh finds them.
 const DEVICES6_NET_PROPERTY_KEYS: [&str; 3] = ["net.carrier", "net.ifname", "net.speed_mbps"];
 
-/// The frozen Devices5 USB4 flag: system-wide, so it is set on every port
-/// with a partner while any USB4 link is up. The CLI JSON lists it as is;
-/// Devices6 and the CLI's text views go by [`DeviceSummary::usb4_active`]
-/// instead.
+/// Frozen, system-wide USB4 flag (on every partnered port while any USB4 link is up); Devices6 and
+/// the text views use [`DeviceSummary::usb4_active`].
 const SYSTEM_USB4_PROPERTY_KEY: &str = "transport.usb4";
 
 /// Which interface a state fingerprint is for.
@@ -387,28 +285,19 @@ enum Fingerprint {
     /// Devices5 `DeviceChanged`: keeps `usb_link_verdict`, reads no `net.*`
     /// key (frozen).
     Devices5,
-    /// Devices6 `DevicesChanged` `changed`: drops `usb_link_verdict`, adds
-    /// [`DEVICES6_NET_PROPERTY_KEYS`], and reads USB4 per port instead of
-    /// [`SYSTEM_USB4_PROPERTY_KEY`].
+    /// Devices6 `changed`: drops `usb_link_verdict`, adds [`DEVICES6_NET_PROPERTY_KEYS`], reads
+    /// USB4 per port.
     Devices6,
 }
 
-/// Build a deterministic state fingerprint for [`DeviceSummary`] that covers
-/// only the curated user-visible fields. Raw power magnitudes (`power_in_mw`,
-/// `power_out_mw`, `contract_mw`) and raw-magnitude properties (`pd_contract`,
-/// `charger_max`, `usb_max_power_ma`, …) are deliberately excluded so that
-/// the daemon's ~500ms poll jitter does not wake consumers.
+/// Fingerprint of the curated user-visible fields only; raw power magnitudes are left out so ~500
+/// ms poll jitter does not wake consumers.
 fn state_fingerprint(s: &crate::summary::DeviceSummary) -> String {
     state_fingerprint_with(s, Fingerprint::Devices5)
 }
 
-/// [`state_fingerprint`] for one interface. Devices5 `changed` includes the
-/// data-rate verdict key (`usb_link_verdict`); Devices6 `changed` leaves it
-/// out, since a verdict-only change reaches Devices6 as a verdict
-/// transition (spec 8.2), and adds [`DEVICES6_NET_PROPERTY_KEYS`] (D-20).
-/// Its status and role are the live ones ([`DeviceSummary::live_status`]).
+/// [`state_fingerprint`] for one interface (spec 8.2); status and role are the live ones.
 fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint) -> String {
-    // Active PDO index: position of the active entry in source_capabilities.
     let active_pdo: i32 = s
         .power_delivery
         .as_ref()
@@ -416,8 +305,7 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
         .map(|i| i as i32)
         .unwrap_or(-1);
 
-    // Curated subset of properties: data_role + transport.* keys, sorted for
-    // determinism (source-order churn must not flip the fingerprint).
+    // Sorted, so source-order churn can't flip the fingerprint.
     let mut curated_props: Vec<(&str, &str)> = s
         .properties
         .iter()
@@ -468,13 +356,8 @@ fn state_fingerprint_with(s: &crate::summary::DeviceSummary, which: Fingerprint)
     )
 }
 
-/// The display facts a Devices6 `changed` covers (WR-01): which monitor
-/// (EDID identity and top mode), the live mode and its status, and the
-/// Type-C join with its lanes. Every other field of a display entry is
-/// constant, so without these a display never changes. Modes go in as the
-/// `display.*_mode` property text (refresh to two decimals); the live
-/// refresh comes from integer KMS timings, so it does not jitter between
-/// reads.
+/// Without these a display never changes. The live refresh comes from integer KMS timings, so it
+/// does not jitter.
 fn display_fingerprint(d: &crate::display::DisplayInfo) -> String {
     let mode = |w: u32, h: u32, hz: f64| format!("{w}x{h}@{hz:.2}");
     let live = match d.live {
@@ -514,14 +397,8 @@ fn devices6_fingerprint(s: &DeviceSummary) -> String {
     )
 }
 
-/// The battery facts a Devices6 consumer re-reads on: the wire tokens of
-/// the status, charge behaviour and charge type, the start and end
-/// thresholds and AC online, joined with `|`; empty without a battery
-/// (D-12).
-///
-/// Never the capacity or the charge power: both move while nobody touches
-/// the machine, and a `power_supply` uevent for a 1 % tick must not wake
-/// any consumer. They still show in whatever a real change renders.
+/// Battery facts Devices6 re-reads on; never capacity or charge power, so a 1 % tick wakes no
+/// consumer.
 fn battery_fingerprint(s: &DeviceSummary) -> String {
     let Some(b) = &s.battery else {
         return String::new();
@@ -583,11 +460,8 @@ impl DeviceManager {
         }
     }
 
-    /// Track mid-session faults (LIVE-02) from the next refresh on: hub-port
-    /// over-current counter rises and re-enumerations under an attached
-    /// Type-C partner fill [`DeviceSummary::fault`]. The daemon enables it;
-    /// the one-shot CLI never does, so it shows no hint. Calling it again
-    /// keeps the existing tracker and what it has counted.
+    /// Track over-current rises and re-enumerations from the next refresh on, filling
+    /// [`DeviceSummary::fault`]; daemon only. Calling again keeps the counts.
     pub fn enable_fault_tracking(&mut self) {
         if self.fault.is_none() {
             self.fault = Some((
@@ -597,43 +471,32 @@ impl DeviceManager {
         }
     }
 
-    /// Queue a fault uevent note (an `OVER_CURRENT_*` uevent,
-    /// [`crate::fault::OverCurrentNote`], or a Type-C partner `add` /
-    /// `remove`, [`crate::fault::PartnerNote`]) for the next refresh.
-    /// Without fault tracking ([`DeviceManager::enable_fault_tracking`]) the
-    /// note is dropped.
+    /// Queue an over-current or partner uevent note for the next refresh; dropped without fault
+    /// tracking.
     pub fn note_fault(&mut self, note: impl Into<crate::fault::FaultNote>) {
         if let Some((tracker, _)) = self.fault.as_mut() {
             tracker.note(note);
         }
     }
 
-    /// Name vendors from the `usb.ids` file at `path` (LINK-07). A missing,
-    /// non-regular or oversized file leaves the manager on the built-in
-    /// vendor table. Takes effect at the next [`Self::refresh`].
+    /// Name vendors from the `usb.ids` at `path` from the next refresh; a missing, non-regular or
+    /// oversized file leaves the built-in table.
     pub fn with_usb_ids(mut self, path: &Path) -> Self {
         self.names.set_usb_ids(usbids::load(path));
         self
     }
 
-    /// Name matching cables from the fingerprints file at `path` (LINK-08,
-    /// [`crate::fingerprints`]). A missing, non-regular or oversized file
-    /// loads nothing. Takes effect at the next [`Self::refresh`]. Needs the
-    /// `cli` or `dbus` feature (the JSON parser).
+    /// Name cables from the fingerprints file at `path` ([`crate::fingerprints`]) from the next
+    /// refresh; an unusable file loads nothing. Needs `cli` or `dbus`.
     #[cfg(any(feature = "cli", feature = "dbus"))]
     pub fn with_fingerprints(mut self, path: &Path) -> Self {
         self.names.set_fingerprints(crate::fingerprints::load(path));
         self
     }
 
-    /// Load the system name databases the environment points at: the first
-    /// of the `usb.ids` files [`usbids::usb_ids_candidates`] lists that
-    /// loads (an oversized or unreadable one is skipped, an explicit
-    /// `$USBEEHIVE_USB_IDS` is the only candidate) and (with the `cli` or
-    /// `dbus` feature) the cable fingerprints file at
-    /// [`crate::fingerprints::fingerprints_path`] when it exists.
-    /// [`Self::new`] and [`Self::with_sysfs`] read no name file; the CLI
-    /// and the daemon call this.
+    /// Load the `usb.ids` ([`usbids::usb_ids_candidates`], `$USBEEHIVE_USB_IDS` exclusive) and
+    /// cable fingerprint files (`cli` or `dbus`) the environment points at; the constructors read
+    /// none.
     pub fn with_system_names(self) -> Self {
         let env = |k: &str| std::env::var(k).ok();
         let mut mgr = self;
@@ -656,20 +519,14 @@ impl DeviceManager {
         &self.names
     }
 
-    /// Re-read every backing directory and rebuild [`Snapshot::summaries`].
-    ///
-    /// Answers at once: a charger port running on battery gets its
-    /// `on_battery_with_charger` verdict on this very refresh. Long-running
-    /// callers that want the 5 s hold use [`Self::refresh_with_hold`].
+    /// Re-read sysfs and rebuild [`Snapshot::summaries`], answering at once; long-running callers
+    /// wanting the on-battery hold use [`Self::refresh_with_hold`].
     pub fn refresh(&mut self) {
         self.refresh_with_resume(false);
     }
 
-    /// [`DeviceManager::refresh`], telling the fault tracker whether this
-    /// refresh falls inside the suspend and resume window. With `resumed`
-    /// set, fault baselines are rebased and nothing is counted, so a device
-    /// the system re-enumerated on resume raises no hint. Without fault
-    /// tracking the flag has no effect.
+    /// [`Self::refresh`]; with `resumed` set (suspend/resume window) fault baselines are rebased
+    /// and nothing is counted.
     pub fn refresh_with_resume(&mut self, resumed: bool) {
         let raw = self.read_raw();
         let mut summaries = raw.build(&self.names, false);
@@ -677,30 +534,14 @@ impl DeviceManager {
         self.snapshot = raw.into_snapshot(summaries);
     }
 
-    /// [`Self::refresh`] with the on-battery hold (D-11): the
-    /// `on_battery_with_charger` charging verdict appears only once its
-    /// condition has held for the whole of `hold`.
-    ///
-    /// Reads sysfs once and builds the summaries as [`Self::refresh`] does.
-    /// The condition is "some summary's battery-aware `charging` is
-    /// [`crate::diagnostic::Bottleneck::OnBatteryWithCharger`]", one hold for
-    /// every port. It feeds `hold.observe(condition, now)`; while the hold
-    /// has not elapsed, the summaries are rebuilt from the same read with
-    /// the verdict held back
-    /// ([`BuildContext::with_on_battery_pending`]), so no second sysfs read
-    /// can race the first. Devices5's `charging_diag` is the same either
-    /// way.
-    ///
-    /// Returns the instant the caller should refresh again (the hold
-    /// deadline), or `None` when no wake is needed.
+    /// [`Self::refresh`] holding back `on_battery_with_charger` until its condition has lasted all
+    /// of `hold`; returns when to refresh again, if at all.
     pub fn refresh_with_hold(&mut self, hold: &mut BatteryHold, now: Instant) -> Option<Instant> {
         self.refresh_with_hold_and_resume(hold, now, false)
     }
 
-    /// [`Self::refresh_with_hold`] and [`Self::refresh_with_resume`] in one
-    /// read: the on-battery hold decides the charging verdict, then the
-    /// fault tracker (when enabled) observes the final summaries with
-    /// `resumed`. The daemon refreshes through this.
+    /// [`Self::refresh_with_hold`] plus [`Self::refresh_with_resume`] from one read; the daemon
+    /// refreshes through this.
     pub fn refresh_with_hold_and_resume(
         &mut self,
         hold: &mut BatteryHold,
@@ -723,9 +564,7 @@ impl DeviceManager {
         wake
     }
 
-    /// Feed `summaries` to the fault tracker, when fault tracking is on, and
-    /// fill their [`DeviceSummary::fault`] hints. Called once per refresh,
-    /// on the final summaries.
+    /// Fill the fault hints; once per refresh, on the final summaries.
     fn track_faults(&mut self, summaries: &mut [DeviceSummary], resumed: bool) {
         if let Some((tracker, origin)) = self.fault.as_mut() {
             // The tracker only compares observation times with each other,
@@ -801,18 +640,8 @@ impl DeviceManager {
     }
 }
 
-/// Keep the last known `ethtool` maxima of every adapter in `current` that
-/// has none this round, taken from the same adapter (same `ifname` on the
-/// same `usb_bus_port`) in `previous`.
-///
-/// The probe answers `None` both for a permanent cause (no ethtool family,
-/// `EOPNOTSUPP`) and a transient one (a timeout on a busy host, `EBUSY`
-/// mid-resume, a rename race). Treating one failed round as "no maximum"
-/// would clear `below_adapter_maximum` and raise it again on the next good
-/// probe, each time a `VerdictChanged` signal and a Devices6 generation.
-/// An adapter that was never probed successfully has nothing to carry, and
-/// one that leaves the snapshot, or comes back under another name or
-/// port, starts fresh.
+/// Carry the same adapter's last `ethtool` maxima over a failed probe: a transient failure would
+/// otherwise clear `below_adapter_maximum` and raise it again, signaling each time.
 fn carry_link_maxima(current: &mut [NetAdapter], previous: &[NetAdapter]) {
     for a in current
         .iter_mut()
@@ -885,11 +714,8 @@ impl RawRead {
     }
 }
 
-/// The live-mode outcome for a display read through `sysfs`. Only the live
-/// handle ([`Sysfs::is_live`]) ever reads the live mode, whatever the build
-/// (D-13a): the handle is checked before the `drm` feature, so replayed
-/// output (`--sysfs-root`, captures, fixtures) is identical with and
-/// without it.
+/// Only a live handle reads the live mode, checked before the `drm` feature, so replayed output is
+/// identical with and without it.
 fn live_mode_for(sysfs: &Sysfs, c: &DrmConnector) -> LiveMode {
     if !sysfs.is_live() {
         return LiveMode::NotLive;
@@ -897,16 +723,13 @@ fn live_mode_for(sysfs: &Sysfs, c: &DrmConnector) -> LiveMode {
     live_mode_on_sys(c)
 }
 
-/// Built without the `drm` feature: the live mode is never read.
 #[cfg(not(feature = "drm"))]
 fn live_mode_on_sys(_c: &DrmConnector) -> LiveMode {
     LiveMode::FeatureDisabled
 }
 
-/// Built with the `drm` feature: a connector without an encoder (`enabled`
-/// reads `disabled`) is not driven, one without the sysfs `connector_id`
-/// (kernels before about 6.5) is unknown; otherwise KMS reads it on the
-/// connector's `card<N>` node.
+/// A disabled connector is not driven; one without sysfs `connector_id` (kernels before about 6.5)
+/// is unknown.
 #[cfg(feature = "drm")]
 fn live_mode_on_sys(c: &DrmConnector) -> LiveMode {
     if c.enabled == Some(false) {
@@ -919,16 +742,8 @@ fn live_mode_on_sys(c: &DrmConnector) -> LiveMode {
     super::kms::read_live(card, id)
 }
 
-/// Build per-device summaries from the structured snapshot inputs. Public so
-/// callers using a non-sysfs backend can still get the aggregate view.
-///
-/// `tb` carries the Thunderbolt / USB4 router list: every non-host router
-/// and XDomain peer becomes a `tb:<route>` entry, and the list derives the
-/// `transport.usb4` property on Type-C ports when both ends of the link
-/// negotiated USB4. Pass `&[]` if you don't have the data.
-///
-/// Builds without power-supply state: no summary carries
-/// [`DeviceSummary::battery`].
+/// Summaries from raw lists, for non-sysfs backends too; `tb` may be `&[]`. No summary carries a
+/// battery.
 pub fn build_summaries(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
@@ -980,9 +795,7 @@ pub fn build_summaries_with_net(
     )
 }
 
-/// The live facts [`build_summaries_ctx`] hands to every summary through
-/// [`BuildContext`]: the name databases, the power supplies and the USB
-/// Ethernet interfaces.
+/// The live facts [`build_summaries_ctx`] hands to every summary.
 #[derive(Default)]
 struct PowerContext<'a> {
     /// [`BuildContext::names`]; `None` names vendors from the built-in
@@ -1002,13 +815,7 @@ struct PowerContext<'a> {
     net_adapters: &'a [NetAdapter],
 }
 
-/// [`build_summaries`] with the name databases ([`BuildContext::names`]),
-/// the system battery state, the online supplies besides `Mains`
-/// ([`BuildContext::online_feeds`]), the `Mains` supply state
-/// ([`BuildContext::mains_online`]), the on-battery hold state
-/// ([`BuildContext::on_battery_pending`]), the UCSI readings the previous
-/// refresh distrusted ([`BuildContext::ucsi_distrusted`]) and the USB
-/// Ethernet interfaces ([`BuildContext::net_adapters`]).
+/// [`build_summaries`] with every live fact of [`BuildContext`].
 fn build_summaries_ctx(
     usb: &[UsbDevice],
     ports: &[TypeCPort],
@@ -1016,8 +823,6 @@ fn build_summaries_ctx(
     tb: &[ThunderboltRouter],
     power: PowerContext<'_>,
 ) -> Vec<DeviceSummary> {
-    // Pass 1: index the whole snapshot once. Pass 2: build every summary
-    // from its raw struct plus this shared, read-only context.
     let topo = Topology::build(usb, ports, pd, tb);
     let mut ctx = BuildContext::with_topology(&topo)
         .with_battery(power.battery)
@@ -1031,17 +836,12 @@ fn build_summaries_ctx(
     let usb4_link = topo.system_has_usb4_link();
 
     for tc in ports {
-        // Pairing precedence and the USB join are documented on
-        // `Topology::pd_for_typec` / `Topology::usb_for_typec`.
         let pd_match = topo.pd_for_typec(tc).cloned();
         let usb_match = topo.usb_for_typec(tc);
         let cable = tc.cable.as_ref().map(CableInfo::from_typec_cable);
         let mut summary = DeviceSummary::from_typec_port_in(tc, pd_match, cable, usb_match, &ctx);
-        // USB4 isn't an altmode — it's negotiated in PD enter-mode and only
-        // surfaces through the `thunderbolt` subsystem. `transport.usb4` is
-        // the frozen Devices5 signal, system-wide on purpose: it fires when
-        // the system has an active USB4 link AND this port has a partner.
-        // The per-port answer is `DeviceSummary::usb4_active`.
+        // USB4 is no altmode and only shows up in `thunderbolt`. `transport.usb4` is the frozen,
+        // system-wide Devices5 signal; the per-port answer is `DeviceSummary::usb4_active`.
         if usb4_link && tc.partner.is_some() {
             summary
                 .properties
@@ -1057,8 +857,7 @@ fn build_summaries_ctx(
         out.push(DeviceSummary::from_usb_device_in(d, &ctx));
     }
 
-    // Thunderbolt routers and XDomain peers are their own `tb:` entries;
-    // host routers are the local controller, not entries (D-03).
+    // Host routers are the local controller, not entries.
     for r in tb.iter().filter(|r| !r.is_host) {
         out.push(DeviceSummary::from_thunderbolt_router_in(r, &ctx));
     }
@@ -1160,11 +959,8 @@ mod tests {
 
     #[test]
     fn partner_symlink_pairs_pd_and_unlinked_pd_never_matches_port0() {
-        // Mirrors the real-laptop layout: two ports, charger on port1, and
-        // the pd nodes carry no parent_port_number (-1). The partner's
-        // pd_name is the only linkage. Regression: the derived Default
-        // used to leave parent_port_number at 0, spuriously pairing every
-        // unlinked pd node with port 0.
+        // Charger on port1 and pd nodes without parent_port_number (-1): the partner's pd_name is
+        // the only link; a 0 default would pair every unlinked node with port 0.
         let p0 = TypeCPort {
             port_number: 0,
             partner: Some(TypeCPartner::default()),
@@ -1210,8 +1006,7 @@ mod tests {
 
     #[test]
     fn partner_symlink_wins_over_parent_port_number() {
-        // Symlink linkage is the kernel's canonical signal — it must beat
-        // a (fixture-style) parent_port_number pointing elsewhere.
+        // The symlink must beat a parent_port_number pointing elsewhere.
         let p0 = TypeCPort {
             port_number: 0,
             partner: Some(TypeCPartner {
@@ -1496,8 +1291,8 @@ mod tests {
 
     #[test]
     fn culprit_only_change_fires_nothing() {
-        // WR-02: a hub's twin appearing moves the culprit `hub` -> `unknown`
-        // under the same code and severity: no transition (spec 7.1, 8.1).
+        // A hub's twin appearing moves the culprit from `hub` to `unknown` under the same code and
+        // severity: no transition (spec 7.1, 8.1).
         use crate::bos::DataRateVerdict as V;
         let mut prev = usb_snapshot(&["1-1"]);
         let mut hub = rate(V::Degraded);
@@ -1888,8 +1683,7 @@ mod tests {
 
     #[test]
     fn snapshot_diff_flags_status_only_transition_as_changed() {
-        // Port present in both snapshots; only Status changes (Charging -> Connected).
-        // Expect diff.changed contains the port's id; added/removed/degraded/resolved empty.
+        // Only the status changes: `changed` holds the id, nothing else.
         let port = TypeCPort {
             port_number: 0,
             partner: Some(TypeCPartner {
@@ -1933,8 +1727,7 @@ mod tests {
 
     #[test]
     fn snapshot_diff_ignores_raw_power_jitter() {
-        // Port present in both; only raw power magnitudes differ (power_in_mw, contract_mw,
-        // pd_contract property). Curated fingerprint is unchanged -> changed must be empty.
+        // Only raw power magnitudes differ: `changed` stays empty.
         let port = TypeCPort {
             port_number: 0,
             partner: Some(TypeCPartner::default()),

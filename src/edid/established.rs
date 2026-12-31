@@ -114,11 +114,8 @@ const fn fixed(
     }
 }
 
-/// The 17 Established Timings I/II bits, byte 35 bit 7 down to byte 37 bit 7
-/// (byte 37 bits 6 to 0 are manufacturer-reserved). Upstream
-/// `EDIDEstablishedTimings.legacy`.
+/// The 17 Established Timings I/II bits; byte 37 bits 6-0 are manufacturer-reserved.
 pub(crate) const LEGACY: [Legacy; 17] = [
-    // Byte 35, bit 7 to 0.
     fixed(35, 7, 720, 400, 900, 449, 28_320), // IBM 720x400@70
     fixed(35, 6, 720, 400, 900, 449, 35_500), // IBM 720x400@88
     dmt(35, 5, 0x04),
@@ -127,7 +124,6 @@ pub(crate) const LEGACY: [Legacy; 17] = [
     dmt(35, 2, 0x06),
     dmt(35, 1, 0x08),
     dmt(35, 0, 0x09),
-    // Byte 36, bit 7 to 0.
     dmt(36, 7, 0x0A),
     dmt(36, 6, 0x0B),
     fixed(36, 5, 832, 624, 1152, 667, 57_284), // Apple 832x624@75
@@ -136,13 +132,11 @@ pub(crate) const LEGACY: [Legacy; 17] = [
     dmt(36, 2, 0x11),
     dmt(36, 1, 0x12),
     dmt(36, 0, 0x24),
-    // Byte 37, bit 7 only.
     fixed(37, 7, 1152, 870, 1456, 915, 100_000), // Apple 1152x870@75
 ];
 
-/// Established Timings III (EDID 1.4, descriptor tag 0xF7): 44 DMT ids, one
-/// per bit of descriptor bytes 6 to 11, bit 7 first (edid-decode
-/// `established_timings3_dmt_ids[]`). Bits 44 to 47 are reserved.
+/// Established Timings III (EDID 1.4, 0xF7): DMT ids for bytes 6-11, bit 7 first; bits 44-47 are
+/// reserved.
 pub(crate) const III_DMT_IDS: [u8; 44] = [
     // Descriptor byte 6, bit 7 to 0.
     0x01, 0x02, 0x03, 0x07, 0x0E, 0x0C, 0x13, 0x15, //

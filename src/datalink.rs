@@ -1,23 +1,6 @@
-//! Per-port data-link verdict (LINK-02, LINK-03): which party limits the
-//! link between this computer and the device on one Type-C port.
-//!
-//! Pure: [`classify`] compares the host, cable, hub and device ceilings with
-//! the active rate and returns a [`DataLinkVerdict`]; [`assess_port`]
-//! gathers those ceilings from the raw model through [`Topology`]. Nothing
-//! here reads sysfs.
-//!
-//! The rule order is ported from upstream WhatCable
-//! `Sources/WhatCableCore/USB/DataLinkDiagnostic.swift` (Darryl Morley,
-//! MIT): speeds come in well separated tiers, so a ratio inside
-//! [`SAME_TIER_LOW`]..=[`SAME_TIER_HIGH`] counts as the same tier, a ceiling
-//! meaningfully below the rate the link demonstrably carried is dropped as
-//! self-refuting, and when several parties tie at the floor the device is
-//! named before the hub, the host and the cable (the cable is named only as
-//! the unique floor).
-//!
-//! The verdict lives on the entry attached to the port (D-04); the
-//! `typec_port` entry keeps the same outcome for its "Data link" CLI line and
-//! the cable's trust grade, but publishes no verdict.
+//! Per-port data-link verdict: which of host, cable, hub or device limits the link. Pure, no sysfs.
+//! Rules ported from WhatCable `DataLinkDiagnostic.swift` (Darryl Morley, MIT): close speeds tie,
+//! self-refuting ceilings are dropped, and the cable is named only as the unique floor.
 
 use crate::bos::{hub_version_label, rate_str, SPEED_LOW_MBPS};
 use crate::cable::CableInfo;
@@ -39,12 +22,10 @@ pub const SAME_TIER_HIGH: f64 = 1.111;
 /// (upstream `meaningfullySlower`).
 pub const MEANINGFUL_RATIO: f64 = 0.9;
 
-/// The USB 2.0 data rate in Mbps: the host ceiling of a port whose
-/// `usb_capability` lists neither `usb3` nor `usb4`, and a USB 2.0 cable's.
+/// USB 2.0 data rate: host ceiling of a USB 2-only port, and a USB 2.0 cable's.
 const USB2_MBPS: u32 = 480;
 
-/// The ceilings of one link, in Mbps (D-09). `None` is an unknown ceiling,
-/// never a zero one.
+/// Ceilings of one link in Mbps; `None` is unknown, never zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ceilings {
     /// The rate the link runs at now (USB `speed`, already aggregate).
@@ -66,15 +47,8 @@ pub struct Ceilings {
 pub struct LinkPath {
     /// A Thunderbolt / USB4 link is up and carried `active`.
     pub live_tb: bool,
-    /// The cable's e-marker figure is not authoritative for this live
-    /// Thunderbolt link, in one of two explained cases: a Thunderbolt 3 cable
-    /// reads USB 3.2 Gen 2 in its e-marker yet carries 20 Gb/s per lane, and
-    /// a passive USB4 Gen 3 (40 Gbps) cable carries 40 Gb/s per lane, since
-    /// USB4 version 2 and Thunderbolt 5 run 80 Gbps over existing passive 40
-    /// Gbps cables. [`classify`] then compares a cable figure meaningfully
-    /// below the link as the link's own rate ([`effective_cable_mbps`])
-    /// instead of calling it a contradiction. Any other cable below a live
-    /// link still contradicts it.
+    /// The e-marker figure does not bind this live Thunderbolt link: TB3 and passive USB4 Gen 3
+    /// cables carry more than they claim.
     pub cable_may_exceed_emarker: bool,
     /// The device ceiling describes the end of a multi-hop chain, not the
     /// direct partner, so it may legitimately sit below `active`.
@@ -170,10 +144,8 @@ impl DataLinkCode {
 pub struct DataLinkVerdict {
     /// The outcome.
     pub code: DataLinkCode,
-    /// The ceilings the code was decided on: a host or direct-device ceiling
-    /// meaningfully below the active rate is dropped (`None`). The cable
-    /// figure is always the e-marker's own, never floored; see
-    /// [`LinkPath::cable_may_exceed_emarker`] and [`effective_cable_mbps`].
+    /// Ceilings used: self-refuting host or device figures dropped; the cable figure stays the
+    /// e-marker's.
     pub ceilings: Ceilings,
     /// The path facts the code was decided on.
     pub path: LinkPath,
@@ -203,10 +175,8 @@ enum Party {
     Cable,
 }
 
-/// The cable figure a verdict compares with the link: the e-marker's own
-/// figure, except that when [`LinkPath::cable_may_exceed_emarker`] says the
-/// e-marker does not bind this live Thunderbolt link, a figure meaningfully below `active` stands for the rate the link
-/// demonstrably carried. The published ceiling stays the e-marker's.
+/// Cable figure compared with the link: the link's own rate when a slower e-marker does not bind
+/// it; the published ceiling is unchanged.
 pub fn effective_cable_mbps(cable: Option<u32>, active: u32, p: &LinkPath) -> Option<u32> {
     cable.filter(|&v| v > 0).map(|v| {
         if p.cable_may_exceed_emarker && meaningfully_slower(v, active) {
@@ -217,9 +187,7 @@ pub fn effective_cable_mbps(cable: Option<u32>, active: u32, p: &LinkPath) -> Op
     })
 }
 
-/// Classify one link (rule order of upstream `DataLinkDiagnostic`).
-///
-/// `None` when the active rate is unknown (0) and the link is not blocked.
+/// Classify one link; `None` when the active rate is 0 and the link is not blocked.
 pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
     let done = |code, ceilings| {
         Some(DataLinkVerdict {
@@ -228,7 +196,6 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
             path: p.clone(),
         })
     };
-    // 1. The host blocks the link: nothing else is meaningful.
     if p.authorized == Some(false) {
         return done(DataLinkCode::BlockedBySecurity, *c);
     }
@@ -236,18 +203,17 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
     if active == 0 {
         return None;
     }
-    // 2. Host to host: the peer's ceiling is unknowable, no culprit.
+    // The peer's ceiling is unknowable: no culprit.
     if p.xdomain {
         return done(DataLinkCode::HostToHost, *c);
     }
 
-    // 3. Drop ceilings the active rate refutes. A zero ceiling is unknown.
+    // Drop ceilings the active rate refutes; zero is unknown.
     let host = c.host.filter(|&h| h > 0 && !meaningfully_slower(h, active));
     let device = c
         .device
         .filter(|&d| d > 0 && (p.multi_hop || !meaningfully_slower(d, active)));
     let cable = c.cable.filter(|&v| v > 0);
-    // What the cable is compared as; see `effective_cable_mbps`.
     let cable_cmp = effective_cable_mbps(cable, active, p);
     let hub = c.hub.filter(|&h| h > 0);
     let seen = Ceilings {
@@ -258,16 +224,14 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
         hub,
     };
 
-    // 4. The link runs faster than the e-marker claims: one of the two
-    //    readings is wrong.
+    // One of the two readings is wrong.
     if let Some(v) = cable_cmp {
         if v < active && !same_tier(v, active) {
             return done(DataLinkCode::CableContradictsActive, seen);
         }
     }
 
-    // 5. Every known ceiling, in culprit priority order. A hub counts only
-    //    when `bos::attribute` named it.
+    // Culprit priority order; a hub counts only when `bos::attribute` named it.
     let caps: Vec<(Party, u32)> = [
         (Party::Device, device),
         (Party::Hub, hub.filter(|_| p.limiting_hub_id.is_some())),
@@ -281,8 +245,7 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
         return done(DataLinkCode::UnknownCable, seen);
     };
 
-    // 6. Slower than every known ceiling. Only a device seen to do more,
-    //    with a cable figure in hand, earns `degraded`.
+    // `degraded` needs a device seen to do more and a cable figure.
     if meaningfully_slower(active, expected) {
         let device_exceeds = device.is_some_and(|d| meaningfully_slower(active, d));
         let code = if !device_exceeds || cable_cmp.is_none() {
@@ -293,9 +256,8 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
         return done(code, seen);
     }
 
-    // 7. At the floor: the floor holds the link back only when another known
-    //    part is faster. On a multi-hop chain the link itself demonstrably
-    //    carried more than an end device below it can take.
+    // The floor limits only when another part is faster; on a multi-hop chain the link already
+    // carried more than the end device takes.
     let faster = caps.iter().any(|&(_, v)| meaningfully_slower(expected, v))
         || (p.multi_hop && meaningfully_slower(expected, active));
     if !faster {
@@ -314,15 +276,8 @@ pub fn classify(c: &Ceilings, p: &LinkPath) -> Option<DataLinkVerdict> {
     done(code, seen)
 }
 
-/// The cable's ceiling for this link in Mbps: the e-marker's per-lane USB
-/// rate times the lanes in use, so a Gen 2x2 device over a Gen 2 cable is
-/// at the cable's rate. `rx_lanes` is authoritative when the kernel reports
-/// it: `1` is a known single lane (every SuperSpeed device, Gen x1) and
-/// `2` or more is two lanes (Gen x2). Only `0` (unknown) infers the lanes
-/// from the link, two when it runs above one lane's rate (Pitfall 6); a
-/// link above one lane's rate over a known single lane is the cable
-/// contradicting the link, not a second lane. `None` for a reserved speed
-/// encoding.
+/// E-marker per-lane USB rate times lanes: `rx_lanes` is authoritative, only 0 (unknown) infers two
+/// lanes from a rate above one; `None` for a reserved speed.
 pub fn cable_ceiling_mbps(speed: CableSpeed, active: u32, rx_lanes: u32) -> Option<u32> {
     let per_lane = |rate: u32| {
         let lanes = match rx_lanes {
@@ -342,11 +297,8 @@ pub fn cable_ceiling_mbps(speed: CableSpeed, active: u32, rx_lanes: u32) -> Opti
     }
 }
 
-/// The e-marker figure of `cable` for a link at `active` ([`cable_ceiling_mbps`]).
-/// An active cable with a PD 3 layout states its lanes in Active Cable
-/// VDO2 (identity `vdos[4]`, [`active_cable_two_lanes`]): two lanes there
-/// count two; otherwise `rx_lanes` and the link rate decide (05-02
-/// inference). `None` without a readable speed.
+/// An active PD 3 cable states its lanes in Active Cable VDO2 (`vdos[4]`); otherwise `rx_lanes` and
+/// the rate decide.
 fn emarker_ceiling_mbps(cable: &TypeCCable, active: u32, rx_lanes: u32) -> Option<u32> {
     let info = CableInfo::from_typec_cable(cable);
     let vdo2 = cable.identity.as_ref().and_then(|i| i.vdos.get(4).copied());
@@ -358,10 +310,8 @@ fn emarker_ceiling_mbps(cable: &TypeCCable, active: u32, rx_lanes: u32) -> Optio
     cable_ceiling_mbps(info.speed?, active, lanes)
 }
 
-/// The host ceiling of `dev`'s controller: the faster of its own root hub
-/// and the companion root hub of the other half of the controller (Pitfall
-/// 5: a USB 3 device that came up on the USB 2 bus would otherwise see a
-/// 480 Mbps host). A root hub speed of `0` is unknown.
+/// Faster of both halves' root hubs, or a USB 3 device on the USB 2 bus would see a 480 Mbps host;
+/// speed 0 is unknown.
 fn host_ceiling_mbps(dev: &UsbDevice, topo: &Topology<'_>) -> Option<u32> {
     // The device on the root port carries the port peer: `dev` itself, or
     // the first hub above it.
@@ -380,26 +330,16 @@ fn host_ceiling_mbps(dev: &UsbDevice, topo: &Topology<'_>) -> Option<u32> {
     .max()
 }
 
-/// The device's own maximum in Mbps: the BOS figure, 480 for a device known
-/// to do USB 2.0 only, or Low Speed for a device that runs at it. `None` when
-/// its capability is unknown.
-///
-/// A device is USB 2.0 only when it runs at 480 Mbps and either its complete
-/// BOS lists no SuperSpeed capability, or it has no BOS and its bcdUSB is
-/// below 2.01. The version matters because a SuperSpeed-capable device on a
-/// high-speed link reports 2.10, also on kernels that publish no BOS. The
-/// 480 Mbps link matters because a full-speed headset reports bcdUSB 2.00 as
-/// well: a 480 Mbps ceiling on its 12 Mbps link would make [`classify`] call
-/// it degraded. A BOS the kernel suppresses (`USB_QUIRK_NO_BOS`) proves
-/// nothing.
+/// USB 2.0 only: at 480 Mbps with a complete BOS lacking SuperSpeed, or no BOS and bcdUSB below
+/// 2.01 (SuperSpeed devices report 2.10; full-speed headsets also report 2.00).
+/// A kernel-suppressed BOS proves nothing.
 fn device_ceiling_mbps(dev: &UsbDevice) -> Option<u32> {
     let bos_max = dev.bos.as_ref().map_or(0, |b| b.max_capable_mbps());
     if bos_max > 0 {
         return Some(bos_max);
     }
-    // A Low-Speed device is built for that rate alone: its pull-up resistor
-    // sits on D- and tells the host so, and it has no faster mode to fall
-    // back from. No cable or port could make it run faster.
+    // Low Speed is fixed by a pull-up on D-: there is no faster mode, so no cable or port would
+    // help.
     if dev.speed == SPEED_LOW_MBPS {
         return Some(SPEED_LOW_MBPS);
     }
@@ -413,16 +353,13 @@ fn device_ceiling_mbps(dev: &UsbDevice) -> Option<u32> {
     usb2_only.then_some(USB2_MBPS)
 }
 
-/// The kernel's `version` attribute (`" 2.10"`) as its two BCD parts,
-/// `(2, 10)`. `None` when empty or malformed.
+/// `" 2.10"` becomes `(2, 10)`, the BCD parts.
 fn bcd_usb(version: &str) -> Option<(u8, u8)> {
     let (major, minor) = version.trim().split_once('.')?;
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// `true` when the port's `usb_capability` lists modes but neither `usb3`
-/// nor `usb4` (brackets around the active mode ignored): the port itself
-/// carries USB 2 only. An empty value says nothing.
+/// `true` when `usb_capability` lists modes but neither `usb3` nor `usb4`; empty says nothing.
 pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
     let mut tokens = usb_capability
         .split_whitespace()
@@ -431,22 +368,8 @@ pub fn caps_host_to_usb2(usb_capability: &str) -> bool {
     tokens.peek().is_some() && !tokens.any(|t| t == "usb3" || t == "usb4")
 }
 
-/// Gather the ceilings of the USB link on `port` and classify them. `None`
-/// when the partner enumerated no USB device or its rate is unknown.
-///
-/// - active: the device's `speed` (already aggregate, D-06);
-/// - host: the faster root hub of the controller (both halves), capped at
-///   480 Mbps by a USB 2-only `usb_capability`;
-/// - cable: the e-marker speed for the lanes in use
-///   ([`cable_ceiling_mbps`]);
-/// - device: the BOS maximum, 480 Mbps for a USB 2.0-only device, or Low
-///   Speed for a Low-Speed device;
-/// - hub: the hub `bos::attribute` names, with its id and the
-///   `companion_missing` finding.
-///
-/// A port whose host router links a `usb4_port` to it carries a Thunderbolt
-/// link instead: that link is assessed by [`assess_router`] on the router
-/// behind it, and the USB path is not consulted.
+/// Classify the USB link on `port` (`None` without a device or rate); a port with a Thunderbolt
+/// router is assessed by [`assess_router`] instead.
 pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
     if let Some(r) = topo.router_for_typec(port) {
         return assess_router(r, topo);
@@ -468,8 +391,7 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
             h
         }
     });
-    // The hub on the path comes from the Phase 3 attribution (D-12), never
-    // from a second hub walk.
+    // Take the hub from `bos::attribute`, never from a second hub walk.
     let mut path = LinkPath::default();
     let mut hub = None;
     if let Some(mut a) = dev.data_rate() {
@@ -488,40 +410,15 @@ pub fn assess_port(port: &TypeCPort, topo: &Topology<'_>) -> Option<DataLinkVerd
     classify(&ceilings, &path)
 }
 
-/// Gather the ceilings of the Thunderbolt link of router `r` and classify
-/// them (D-09, D-11).
-///
-/// - A router whose kernel `authorized` is `0`, at any depth, gives
-///   `blocked_by_security`; an absent `authorized` never does.
-/// - An XDomain peer gives `host_to_host` with its active rate and lanes.
-/// - Otherwise only the router on a host port (depth 1) carries the link
-///   verdict; deeper routers and host routers give `None`. Its ceilings:
-///   - active: per-lane rx speed times rx lanes
-///     ([`ThunderboltRouter::link_mbps`]);
-///   - host: [`tb_generation_ceiling_mbps`] of the domain's host router;
-///   - device: the same mapping on the end of the chain below `r` (the
-///     deepest router whose route descends from it), `multi_hop` when that
-///     is not `r` itself;
-///   - cable: the larger of the e-marker figure and the TBT3 cable-mode
-///     figure of the Type-C port the router is joined to
-///     ([`Topology::typec_port_for_router`]), `None` without a join;
-///   - a known active rate makes the link live; a TBT3 cable that reads
-///     exactly USB 3.2 Gen 2 in its e-marker, and a passive USB4 Gen 3 cable
-///     on 40 Gb/s lanes, are compared as the link's own rate
-///     ([`LinkPath::cable_may_exceed_emarker`]); any other cable below a
-///     live link contradicts it. The published cable figure is the
-///     e-marker's, never floored.
-///
-/// A generation 4 ceiling is known only with a 40 Gb/s lane to show for it
-/// (Pitfall 7): for the host router, any router in the domain reporting
-/// one; for a device, its own link (IN-05).
+/// Classify a router's Thunderbolt link: unauthorized blocks at any depth, XDomain is host-to-host,
+/// else only a depth-1 router carries the verdict.
 pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataLinkVerdict> {
     if r.is_host {
         return None;
     }
     let active = r.link_mbps().unwrap_or(0);
-    // Rule 1 at any depth: the unauthorized router is the one the user has
-    // to approve (inferred). Only the kernel's own `0` counts (Pitfall 3).
+    // At any depth: the unauthorized router is the one to approve. Only the kernel's own `0`
+    // counts.
     if r.authorized == Some(false) {
         let path = LinkPath {
             authorized: Some(false),
@@ -529,7 +426,6 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
         };
         return classify(&Ceilings::default(), &path);
     }
-    // Rule 2: a host-to-host link names no party; the lanes are its fact.
     if r.xdomain {
         let path = LinkPath {
             live_tb: active > 0,
@@ -551,11 +447,8 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
     let lane_40g_seen = topo
         .tb_routers_in(r.domain)
         .any(|x| x.rx_lane_speed_mbps == Some(40_000));
-    // A generation 4 router covers USB4 v1 (40 Gbps) and v2 (80 Gbps), so
-    // its ceiling needs evidence of a 40 Gb/s lane. The host router has no
-    // speed attribute, so any 40 Gb/s lane in the domain stands for it; a
-    // device must show one on its own link, or a USB4 v1 device behind a
-    // Thunderbolt 5 hop would read 80 Gbps (IN-05).
+    // Generation 4 covers USB4 v1 (40 Gbps) and v2 (80), so it needs a 40 Gb/s lane as evidence:
+    // any in the domain for the host, its own for a device.
     let ceiling = |x: &ThunderboltRouter| {
         let seen = if x.is_host {
             lane_40g_seen
@@ -570,9 +463,8 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
         .and_then(ceiling);
     let end = chain_end(r, topo);
     let device = ceiling(end);
-    // The e-marker's USB figure and the TBT3 cable-mode figure, the larger
-    // one (D-10): a TB3 cable reads USB 3.2 Gen 2 in its e-marker but
-    // carries 20 Gb/s per lane in Thunderbolt mode.
+    // A TB3 cable reads USB 3.2 Gen 2 in its e-marker but carries 20 Gb/s per lane, so take the
+    // larger of both figures.
     let plug = topo
         .typec_port_for_router(&r.route)
         .and_then(|p| p.cable.as_ref());
@@ -580,19 +472,14 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
         .and_then(|c| c.tbt3_mode_vdo)
         .and_then(tbt3_cable_speed_mbps);
     let cable = plug.and_then(|c| {
-        // Lanes unknown (0): the router's `rx_lanes` counts bonded
-        // Thunderbolt lanes, not the USB 3 lanes the e-marker rates, so
-        // the lanes are inferred from the link's rate.
+        // `rx_lanes` counts bonded Thunderbolt lanes, not the e-marker's USB 3 lanes: infer from
+        // the rate.
         let emarker = emarker_ceiling_mbps(c, active, 0);
         emarker.max(tbt3)
     });
-    // Two cables carry more than their e-marker says (the field's docs):
-    // a TBT3 cable, which reads exactly USB 3.2 Gen 2, unless its TBT3 mode
-    // VDO gave a figure of its own; and a passive USB4 Gen 3 cable on 40
-    // Gb/s lanes, whatever its TBT3 mode VDO says (a Thunderbolt 4 cable
-    // often reads 40 Gbps there too). Any other cable below the live link
-    // (USB 2.0, Gen 1, an active Gen 3 cable, whose electronics are rated
-    // for its lane speed, a TBT3 figure below the link) contradicts it.
+    // Only TBT3 cables (exactly Gen 2, no TBT3 figure of its own) and passive USB4 Gen 3 cables on
+    // 40 Gb/s lanes (whatever their TBT3 VDO says) carry more than claimed; any other slower cable
+    // contradicts the link.
     let cable_may_exceed_emarker = active > 0
         && plug.is_some_and(|c| {
             let info = CableInfo::from_typec_cable(c);
@@ -623,9 +510,7 @@ pub fn assess_router(r: &ThunderboltRouter, topo: &Topology<'_>) -> Option<DataL
     )
 }
 
-/// The router at the end of the chain below `r`: the deepest non-host,
-/// non-XDomain router whose parent walk reaches `r` (the first in route
-/// order on a tie), or `r` itself when nothing hangs off it.
+/// The deepest non-host, non-XDomain router below `r` (first in route order on a tie), or `r`.
 fn chain_end<'a>(r: &'a ThunderboltRouter, topo: &Topology<'a>) -> &'a ThunderboltRouter {
     let descends = |x: &ThunderboltRouter| {
         let mut route = Topology::tb_parent_route(&x.route);
@@ -682,16 +567,11 @@ impl DataLinkVerdict {
         (names, capable)
     }
 
-    /// The cable figure the code was decided on ([`effective_cable_mbps`]):
-    /// the e-marker's own, or the link's rate for a cable the e-marker does
-    /// not bind ([`LinkPath::cable_may_exceed_emarker`]).
     fn cable_compared(&self) -> Option<u32> {
         effective_cable_mbps(self.ceilings.cable, self.ceilings.active, &self.path)
     }
 
-    /// The finding in one clause, without the active rate and without a
-    /// remedy: "the cable's e-marker caps it at 5 Gbps; the host and device
-    /// can do 10 Gbps".
+    /// The finding in one clause, without the active rate or a remedy.
     pub fn finding(&self) -> String {
         let c = &self.ceilings;
         let others = |floor: u32| {
@@ -788,7 +668,7 @@ impl DataLinkVerdict {
         }
     }
 
-    /// One line of verdict prose: "Data link 5 Gbps: " and [`Self::finding`].
+    /// One line of prose: the active rate and [`Self::finding`].
     pub fn summary(&self) -> String {
         if self.code == DataLinkCode::BlockedBySecurity && self.ceilings.active == 0 {
             return format!("Data link blocked: {}", self.finding());
@@ -800,8 +680,7 @@ impl DataLinkVerdict {
         )
     }
 
-    /// The known ceilings as one line ("Host 10 Gbps, cable 5 Gbps, device
-    /// 10 Gbps"), `""` when none is known.
+    /// The known ceilings as one line, `""` when none is known.
     pub fn ceilings_line(&self) -> String {
         let c = &self.ceilings;
         let mut parts = Vec::new();
@@ -841,9 +720,7 @@ impl Verdict for DataLinkVerdict {
     }
 }
 
-/// `data_link` producer (spec 7.2): from [`DeviceSummary::data_link`] on the
-/// entry attached to the port. A `typec_port` entry publishes none (D-04);
-/// [`DataLinkCode::Fine`] publishes none.
+/// A `typec_port` entry and `Fine` publish none.
 pub(crate) fn producer(s: &DeviceSummary) -> Option<VerdictRef> {
     if s.category == Category::TypeCPort {
         return None;
@@ -956,8 +833,7 @@ mod tests {
             code(ceil(10_000, None, Some(10_000), None)),
             Some(DataLinkCode::Fine)
         );
-        // No device figure exceeds the active rate (upstream
-        // `deviceExceedsActive`), so the cable claim is unverified.
+        // No device figure exceeds the active rate, so the cable claim is unverified.
         assert_eq!(
             code(ceil(5000, None, Some(10_000), None)),
             Some(DataLinkCode::UnknownCable)
@@ -1114,8 +990,7 @@ mod tests {
         }
     }
 
-    /// One row per LINK-03 rule; a failing row is a porting bug in
-    /// `classify`, never a reason to change the row.
+    /// A failing row is a porting bug in `classify`, never a reason to change the row.
     #[test]
     fn every_rule_has_a_row() {
         use DataLinkCode::*;
@@ -1412,8 +1287,7 @@ mod tests {
             cable_ceiling_mbps(CableSpeed::Usb32Gen1, 5000, 0),
             Some(5000)
         );
-        // A known single lane stays one lane: 10 Gbps over a Gen 1 cable
-        // is a contradiction, not a second lane (CR-01).
+        // A known single lane stays one: 10 Gbps over a Gen 1 cable is a contradiction.
         assert_eq!(
             cable_ceiling_mbps(CableSpeed::Usb32Gen1, 10_000, 1),
             Some(5000)
@@ -1537,9 +1411,8 @@ mod tests {
 
     #[test]
     fn a_usb4_v1_device_behind_a_tb5_hop_is_not_given_80_gbps() {
-        // Host and dock show a 40 Gb/s lane (Thunderbolt 5); the SSD behind
-        // the dock links at 2 x 20 Gb/s. The domain-wide 40 Gb/s lane proves
-        // the host, not the device: its ceiling stays unknown (IN-05).
+        // Thunderbolt 5: the domain's 40 Gb/s lane proves the host, not the SSD behind the dock at
+        // 2 x 20 Gb/s.
         let tb = [
             tb_router("0-0", 4, None, None),
             tb_router("0-1", 4, Some(40_000), Some(2)),
@@ -1671,10 +1544,8 @@ mod tests {
         assert_eq!(v.ceilings.cable, Some(40_000));
         assert_eq!(v.code, DataLinkCode::Fine);
 
-        // Without the TBT3 mode the Gen 2 figure (20000) sits below the
-        // live link. A Gen 2 e-marker is how TBT3 cables read, so the link
-        // is compared as the cable's rate (never cable_limit or a
-        // contradiction) while the e-marker's own figure stays published.
+        // A Gen 2 e-marker is how TBT3 cables read: compared as the link's rate, published figure
+        // unchanged.
         let v = tb_on_port(20_000, emarked("passive", 3, 2 | (1 << 5), None));
         assert_eq!(v.ceilings.cable, Some(20_000));
         assert!(v.path.cable_may_exceed_emarker);
@@ -1685,8 +1556,7 @@ mod tests {
         c.tbt3_mode_vdo = Some(1 << 16);
         assert_eq!(tb_on_port(20_000, c).ceilings.cable, Some(40_000));
 
-        // Any other e-marker below the live link contradicts it (WR-01):
-        // USB 2.0, USB 3.2 Gen 1, and a TBT3 figure below the link.
+        // Any other e-marker below the live link contradicts it.
         for speed in [0, 1] {
             let v = tb_on_port(20_000, emarked("passive", 3, speed | (1 << 5), None));
             assert!(!v.path.cable_may_exceed_emarker, "speed {speed}");
@@ -1738,8 +1608,7 @@ mod tests {
         // even on a link that does not show the second lane.
         let two = emarked("active", 4, 2, Some(1 << 3));
         assert_eq!(emarker_ceiling_mbps(&two, 10_000, 1), Some(20_000));
-        // VDO2 one lane: a known single lane, whatever the link shows
-        // (a 20 Gbps link over it contradicts the e-marker, CR-01).
+        // VDO2 one lane is known: a 20 Gbps link over it contradicts the e-marker.
         let one = emarked("active", 4, 2, Some(0));
         assert_eq!(emarker_ceiling_mbps(&one, 10_000, 2), Some(10_000));
         assert_eq!(emarker_ceiling_mbps(&one, 20_000, 2), Some(10_000));
@@ -1779,8 +1648,7 @@ mod tests {
         }];
         let topo = Topology::build(&usb, &ports, &[], &[]);
         let v = assess_port(&ports[0], &topo).unwrap();
-        // max(usb1 480, usb2 10000): a USB 3 device on the USB 2 bus is not
-        // host-limited (Pitfall 5).
+        // A USB 3 device on the USB 2 bus is not host-limited.
         assert_eq!(v.ceilings.host, Some(10_000));
         assert_ne!(v.code, DataLinkCode::HostLimit);
 

@@ -3,13 +3,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
-/// Errors that can be surfaced by the sysfs backend.
-///
-/// Most enumeration is intentionally infallible: missing files yield empty
-/// results because that's the natural sysfs idiom (the kernel may have
-/// published or unpublished an attribute between two reads). [`Error`] is
-/// reserved for cases where the configuration itself is wrong — e.g., a
-/// caller pointed [`crate::Sysfs`] at a path that doesn't exist.
+/// Errors of the sysfs backend, reserved for misconfiguration: a missing attribute is normal and
+/// reads as empty.
 #[derive(Debug)]
 pub enum Error {
     /// The supplied sysfs root does not exist or is not a directory.

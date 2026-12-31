@@ -1,7 +1,5 @@
-// `zbus`'s `#[interface]` macro generates trait-impl glue for every method
-// without forwarding our doc comments to the synthesized `&self` shims, so
-// `missing_docs` fires on lines we cannot annotate. Silence it for the
-// module — the public surface is still documented above each method.
+// zbus's `#[interface]` glue drops doc comments, so `missing_docs` fires on lines that cannot be
+// annotated.
 #![allow(missing_docs)]
 
 //! Optional D-Bus interfaces for `usbeehive`.

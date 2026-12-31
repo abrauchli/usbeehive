@@ -23,7 +23,6 @@ use super::formulas;
 use super::tables;
 use super::{Derivation, EdidMode, ModeSource, RangeLimits, StandardTimingId, TimingSupport};
 
-/// Byte offsets of the four 18-byte descriptor slots.
 const DESCRIPTOR_OFFSETS: [usize; 4] = [54, 72, 90, 108];
 
 /// Length of one descriptor slot.
@@ -44,9 +43,7 @@ pub(crate) struct BaseBlock {
     pub(crate) preferred: Option<EdidMode>,
 }
 
-/// Decode the base block, bytes 0..128 of `bytes` (upstream
-/// `EDIDBaseBlockParser.parse`). A buffer shorter than 128 bytes gives an
-/// empty result.
+/// Upstream `EDIDBaseBlockParser.parse`; under 128 bytes gives an empty result.
 pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
     let mut out = BaseBlock::default();
     let Some(b) = bytes
@@ -81,8 +78,7 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
         ));
     }
 
-    // Display Range Limits (0xFD) and the monitor name (0xFC) in one pass,
-    // before the standard timings, whose derivation depends on 0xFD.
+    // 0xFD first: the standard timings depend on it.
     for d in descriptors(b) {
         if !is_display_descriptor(d) {
             continue;
@@ -90,13 +86,12 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
         match d[3] {
             0xFD => out.range_limits = Some(range_limits(d, is_edid14)),
             0xFC => out.monitor_name = d.get(5..).and_then(decode_descriptor_string),
-            // 0xFF (serial string) is never decoded (D-06).
+            // 0xFF (serial string) is never decoded.
             _ => {}
         }
     }
 
-    // Detailed Timing Descriptors and the other display descriptors (0xF7,
-    // 0xF8, 0xFA), in slot order. The DTD index only advances on a real DTD.
+    // The DTD index only advances on a real DTD.
     let mut dtd_index = 0u32;
     for d in descriptors(b) {
         if is_display_descriptor(d) {
@@ -124,7 +119,6 @@ pub(crate) fn parse(bytes: &[u8]) -> BaseBlock {
     out
 }
 
-/// A mode from resolved established/DMT totals.
 fn mode_from_totals(totals: established::Totals, source: ModeSource) -> EdidMode {
     let (width, height, h_total, v_total, pixel_clock_khz, interlaced) = totals;
     EdidMode {
@@ -139,9 +133,7 @@ fn mode_from_totals(totals: established::Totals, source: ModeSource) -> EdidMode
     }
 }
 
-/// A mode from formula totals; `None` when a total or the clock does not
-/// fit the model (negative or past `u32`), which a finite formula result
-/// for byte-sized inputs never is.
+/// `None` when a total or the clock does not fit the model.
 pub(crate) fn mode_from_timing(
     width: u32,
     height: u32,
@@ -160,9 +152,7 @@ pub(crate) fn mode_from_timing(
     })
 }
 
-/// Decode the 2-byte standard-timing pairs in `pairs` (base slots, or a
-/// 0xFA descriptor's six), labelled from `start_index` (upstream
-/// `appendStandardTimings`).
+/// Upstream `appendStandardTimings`: base slots or a 0xFA descriptor's six, from `start_index`.
 fn append_standard_timings(pairs: &[u8], start_index: u8, edid_minor: u8, out: &mut BaseBlock) {
     for (i, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
         let index = start_index.saturating_add(u8::try_from(i).unwrap_or(u8::MAX));
@@ -180,24 +170,15 @@ fn append_standard_timings(pairs: &[u8], start_index: u8, edid_minor: u8, out: &
     }
 }
 
-/// A standard timing decodes to a mode, or to a bare fact with no formula
-/// behind it (upstream `Either<EDIDMode, StandardTimingID>`).
+/// A mode, or a bare fact with no formula behind it.
 #[derive(Debug, Clone, PartialEq)]
 enum StdTiming {
     Mode(EdidMode),
     Undecoded(StandardTimingId),
 }
 
-/// Decode one 2-byte standard timing (upstream `standardTiming`). `None`
-/// for the unused code (`byte1 <= 0x01`).
-///
-/// A DMT match always wins. Otherwise EDID 1.4 uses the formula the 0xFD
-/// descriptor declares (CVT, default GTF, or the secondary GTF curve above
-/// its start frequency) and has none with a range-limits-only or missing
-/// descriptor; EDID 1.2 and 1.3 assume GTF (the secondary curve when 0xFD
-/// declares one); below 1.2 there is no formula. A formula with no finite
-/// answer leaves the timing undecoded. Upstream's `gtfOnly` argument serves
-/// only the VTB-EXT parser, which is not ported.
+/// A DMT match wins; else 1.4 uses the 0xFD-declared formula, 1.2 and 1.3 assume GTF, below 1.2
+/// there is none. Upstream's `gtfOnly` (VTB-EXT) is not ported.
 fn standard_timing(
     byte1: u8,
     byte2: u8,
@@ -326,10 +307,8 @@ fn gtf_applying_secondary(
     Some((secondary, Derivation::GtfSecondary))
 }
 
-/// Decode one CVT 3-byte code into up to five modes, one per supported
-/// refresh bit in byte 2 (upstream `cvtCodeModes`, edid-decode
-/// `detailed_cvt_descriptor`). A refresh whose CVT timing has no finite
-/// answer yields no mode.
+/// One CVT mode per supported refresh bit (upstream `cvtCodeModes`); a CVT timing without a finite
+/// answer is skipped.
 fn cvt_code_modes(code: [u8; 3], block: u32, index: u32) -> Vec<EdidMode> {
     let [b0, b1, b2] = code;
     let vact = ((u32::from(b0) | (u32::from(b1 & 0xF0) << 4)) + 1) * 2;
@@ -374,9 +353,8 @@ fn cvt_code_modes(code: [u8; 3], block: u32, index: u32) -> Vec<EdidMode> {
         .collect()
 }
 
-/// 0xF8 CVT 3-byte Timing Codes (upstream `cvtDescriptorModes`): byte 5
-/// must be version 1, then four codes at bytes 6, 9, 12 and 15. An all-zero
-/// code after the first is absent.
+/// 0xF8: byte 5 must be version 1, codes at 6, 9, 12, 15; an all-zero code after the first is
+/// absent.
 fn cvt_descriptor_modes(d: &[u8; DESCRIPTOR_LEN]) -> Vec<EdidMode> {
     if d[5] != 1 {
         return Vec::new();
@@ -391,9 +369,7 @@ fn cvt_descriptor_modes(d: &[u8; DESCRIPTOR_LEN]) -> Vec<EdidMode> {
         .collect()
 }
 
-/// 0xF7 Established Timings III (upstream `establishedIIIModes`): descriptor
-/// bytes 6-11 are a 48-bit map read bit 7 first, indexed like
-/// [`established::III_DMT_IDS`].
+/// 0xF7: bytes 6-11 are a 48-bit map, bit 7 first, indexed like [`established::III_DMT_IDS`].
 fn established_iii_modes(d: &[u8; DESCRIPTOR_LEN]) -> Vec<EdidMode> {
     established::III_DMT_IDS
         .iter()
@@ -418,7 +394,6 @@ fn established_iii_modes(d: &[u8; DESCRIPTOR_LEN]) -> Vec<EdidMode> {
         .collect()
 }
 
-/// The four descriptor slots as fixed 18-byte arrays.
 fn descriptors(b: &[u8; 128]) -> impl Iterator<Item = &[u8; DESCRIPTOR_LEN]> {
     DESCRIPTOR_OFFSETS.iter().filter_map(move |&off| {
         b.get(off..off + DESCRIPTOR_LEN)
@@ -431,14 +406,8 @@ fn is_display_descriptor(d: &[u8; DESCRIPTOR_LEN]) -> bool {
     d[0] == 0 && d[1] == 0 && d[2] == 0
 }
 
-/// Decode one 18-byte detailed timing descriptor starting at `d[0]`
-/// (upstream `detailedTiming`). `None` when the slice is shorter than 18
-/// bytes or the pixel clock is below 10 MHz (including 0, a display
-/// descriptor), which edid-decode treats as invalid data
-/// (`detailed_timings`, parse-base-block.cpp).
-///
-/// `h_total = hact + hblank` and `v_total = vact + vblank` straight off the
-/// bytes: the border term cancels in edid-decode's own total.
+/// `None` when short or the pixel clock is below 10 MHz (invalid in edid-decode). Borders cancel in
+/// the totals.
 pub(crate) fn detailed_timing(d: &[u8], block: u32, index: u32) -> Option<EdidMode> {
     let d: &[u8; DESCRIPTOR_LEN] = d.get(..DESCRIPTOR_LEN)?.try_into().ok()?;
     let pclk_khz = u32::from(u16::from_le_bytes([d[0], d[1]])) * 10;
@@ -468,9 +437,7 @@ pub(crate) fn detailed_timing(d: &[u8], block: u32, index: u32) -> Option<EdidMo
     })
 }
 
-/// 0xFD Display Range Limits (upstream `rangeLimits`, edid-decode
-/// `detailed_display_range_limits`). `d[0]` is the zero that marks the slot a
-/// display descriptor.
+/// 0xFD Display Range Limits (edid-decode `detailed_display_range_limits`).
 fn range_limits(d: &[u8; DESCRIPTOR_LEN], is_edid14: bool) -> RangeLimits {
     let (mut v_max_off, mut v_min_off, mut h_max_off, mut h_min_off) = (0u16, 0u16, 0u16, 0u16);
     if is_edid14 {
@@ -494,8 +461,7 @@ fn range_limits(d: &[u8; DESCRIPTOR_LEN], is_edid14: bool) -> RangeLimits {
     let timing_support = match d[10] {
         0x00 => TimingSupport::DefaultGtf,
         0x01 => TimingSupport::RangeLimitsOnly,
-        // An all-zero curve block is no curve (edid-decode
-        // `supports_sec_gtf = !memchk(x + 12, 6)`): the default curve applies.
+        // An all-zero curve block means the default curve (edid-decode `supports_sec_gtf`).
         0x02 if d[12..18].iter().all(|&b| b == 0) => TimingSupport::DefaultGtf,
         0x02 => TimingSupport::SecondaryGtf {
             start_frequency_khz: u16::from(d[12]) * 2,
@@ -532,10 +498,7 @@ fn range_limits(d: &[u8; DESCRIPTOR_LEN], is_edid14: bool) -> RangeLimits {
     }
 }
 
-/// Decode a 13-byte descriptor text payload (upstream
-/// `decodeDescriptorString`): printable ASCII 0x20-0x7E only, stopping at the
-/// first other byte (the 0x0A terminator, or a hostile non-ASCII byte), then
-/// trimmed. `None` when nothing printable remains.
+/// Printable ASCII only, stopping at the first other byte (0x0A terminator or hostile), trimmed.
 fn decode_descriptor_string(raw: &[u8]) -> Option<String> {
     let s: String = raw
         .iter()
@@ -819,9 +782,8 @@ mod tests {
         )
     }
 
-    /// Upstream `baseBlockG34wStandardTimings`, the non-DMT slot: `81 8a`
-    /// on an EDID 1.3 block decodes through GTF
-    /// (`edid-decode --gtf w=1280,h=1024,fps=70`).
+    /// Upstream `baseBlockG34wStandardTimings`, non-DMT slot via GTF (`edid-decode --gtf
+    /// w=1280,h=1024,fps=70`).
     #[test]
     fn g34w_non_dmt_standard_timing_uses_gtf() {
         let r = parse(&hex(G34W_BASE));
@@ -834,9 +796,8 @@ mod tests {
         assert!(r.undecoded.is_empty());
     }
 
-    /// Upstream `baseBlockSyntheticCVTRangeLimitsStandardTiming`: EDID 1.4
-    /// with a CVT 0xFD descriptor decodes `81 0a` through CVT
-    /// (`edid-decode --cvt w=1280,h=800,fps=70`).
+    /// `edid-decode --cvt w=1280,h=800,fps=70` (upstream
+    /// `baseBlockSyntheticCVTRangeLimitsStandardTiming`).
     #[test]
     fn cvt_range_limits_drive_a_non_dmt_standard_timing() {
         let fd = descriptor(

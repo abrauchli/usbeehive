@@ -58,23 +58,15 @@ pub enum ProductType {
     Host,
     /// Power brick / charger (DFP product type 3).
     PowerBrick,
-    /// Power sink device: what UFP product type 3 means for a port partner
-    /// (SOP). [`decode_id_header`] never yields it: it reads the shared field
-    /// the cable (SOP') way, as [`ProductType::PassiveCable`].
+    /// Power sink device (UFP type 3 on SOP); [`decode_id_header`] yields
+    /// [`ProductType::PassiveCable`] for it.
     Psd,
     /// Reserved or vendor-specific value not interpreted.
     Other,
 }
 
-/// USB data-rate capability advertised in a Cable VDO.
-///
-/// Invariant: variants are declared in ascending speed order — the
-/// derived `Ord` relies on it (`Usb20 < Usb32Gen1 < … < Usb4Gen4`), so
-/// callers can compare a cable's rating against a device's capability.
-///
-/// [`CableSpeed::Reserved`] is declared last, so it compares **above**
-/// every real speed. It is not a speed: callers must exclude it before
-/// any `<` / `<=` comparison.
+/// Cable VDO data rate, variants declared in ascending order for `Ord`; [`CableSpeed::Reserved`]
+/// sorts above all, so exclude it before comparing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[non_exhaustive]
 pub enum CableSpeed {
@@ -84,15 +76,11 @@ pub enum CableSpeed {
     Usb32Gen1,
     /// USB 3.2 Gen 2 — 10 Gbps single lane.
     Usb32Gen2,
-    /// USB4 Gen 3 — 20 Gbps single lane / 40 Gbps dual lane (Thunderbolt 4
-    /// class).
+    /// USB4 Gen 3: 20 Gbps per lane, 40 Gbps on two.
     Usb4Gen3,
-    /// USB4 Gen 4 — 40 Gbps single lane / 80 Gbps dual lane (Thunderbolt 5
-    /// class).
+    /// USB4 Gen 4: 40 Gbps per lane, 80 Gbps on two.
     Usb4Gen4,
-    /// A speed encoding the cable's VDO layout reserves (the raw field
-    /// value). Not a speed; compares above every real speed (see the type
-    /// docs), so exclude it before comparing.
+    /// Reserved encoding (raw value); not a speed, yet compares above every real one.
     Reserved(u8),
 }
 
@@ -106,8 +94,7 @@ pub enum CableCurrent {
     ThreeAmp,
     /// 5 A rating (100W at 20V, 240W at 48V).
     FiveAmp,
-    /// The reserved current encoding (the raw field value, always 3).
-    /// The rating is unknown.
+    /// Reserved encoding (always 3); the rating is unknown.
     Reserved(u8),
 }
 
@@ -122,12 +109,8 @@ pub struct PdRevision {
 }
 
 impl PdRevision {
-    /// Parse the kernel's `"X.Y"` revision string.
-    ///
-    /// The kernel ABI publishes `"X.Y"`, or `"0.0"` when USB Power Delivery
-    /// is not supported. UCSI fills the cable revision only on UCSI 2.1+ and
-    /// only the major revision, so `None` is common. A bare major (`"3"`)
-    /// parses as `X.0`; `"0.0"`, an empty string and garbage give `None`.
+    /// `None` for `"0.0"` (no PD), empty or garbage; a bare major is `X.0`. UCSI often gives no
+    /// cable revision.
     pub fn parse(s: &str) -> Option<PdRevision> {
         let s = s.trim();
         let (major, minor) = s.split_once('.').unwrap_or((s, "0"));
@@ -154,11 +137,10 @@ pub enum CableKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub enum CableVdoLayout {
-    /// USB-PD 2.0 layout: bits 10..7 are SuperSpeed directionality, bit 4
-    /// VBUS through cable, bit 3 SOP'' controller present, no max-VBUS field.
+    /// PD 2.0: bits 10..7 directionality, bit 4 VBUS through, bit 3 SOP'' controller, no max-VBUS
+    /// field.
     Pd2,
-    /// USB-PD 3.x layout: bits 10..9 max VBUS, bit 17 EPR capable; on
-    /// passive cables bits 8..7 and 4..3 are reserved.
+    /// PD 3.x: bits 10..9 max VBUS, bit 17 EPR; passive reserves bits 8..7 and 4..3.
     Pd3,
 }
 
@@ -221,17 +203,12 @@ pub struct CableVdo {
     pub speed: CableSpeed,
     /// Maximum VBUS current rating.
     pub current_rating: CableCurrent,
-    /// `true` when the cable carries VBUS through to the partner. Read only
-    /// for active cables and the PD 2.0 layout; bit 4 is reserved on PD 3.x
-    /// passive cables, so this is `false` there.
+    /// VBUS passes through; read for active and PD 2.0 cables only (bit 4 is reserved on PD 3.x
+    /// passive).
     pub vbus_through_cable: bool,
-    /// Maximum VBUS voltage the cable is rated for, in volts: 20 or 50 on the
-    /// PD 3.x layout, 20 on PD 2.0 with a known revision, and `None` when
-    /// the PD 2.0 layout was inferred without a revision (that layout has
-    /// no max-VBUS field).
+    /// Rated volts; `None` for a PD 2.0 layout inferred without a revision.
     pub max_vbus_volts: Option<u32>,
-    /// `true` when the PD 3.x max-VBUS field uses a deprecated encoding
-    /// (1 = 30 V, 2 = 40 V), which now reads as 20 V.
+    /// Deprecated max-VBUS encoding (30 V or 40 V), read as 20 V.
     pub max_vbus_deprecated: bool,
     /// `true` when the PD 3.x EPR-capable bit (17) is set.
     pub epr_capable: bool,
@@ -242,9 +219,7 @@ pub struct CableVdo {
     /// `true` when a PD 3.x passive Cable VDO sets reserved bits 8..7
     /// (see [`cable_vdo_reserved_bits_set`]).
     pub reserved_bits_set: bool,
-    /// `true` when a PD 3.x passive Cable VDO sets bit 3, which only active
-    /// cables define (SOP'' controller). Evidence the cable may be active;
-    /// never a trust flag.
+    /// PD 3.x passive sets the active-only bit 3: evidence it may be active, never a trust flag.
     pub layout_contradiction: bool,
     /// Rated cable power in watts, from [`cable_max_watts`]; 0 when the
     /// current rating is unknown.
@@ -252,8 +227,7 @@ pub struct CableVdo {
 }
 
 impl CableVdo {
-    /// Decode warnings for the reserved encodings this VDO carries, in
-    /// field order (speed, then current). Empty for a clean VDO.
+    /// Reserved encodings, speed first, then current.
     pub fn warnings(&self) -> Vec<CableDecodeWarning> {
         let mut w = Vec::new();
         if let CableSpeed::Reserved(n) = self.speed {
@@ -295,9 +269,7 @@ pub fn cable_speed_label(s: CableSpeed) -> &'static str {
     }
 }
 
-/// Headline single-lane Gbps figure for a [`CableSpeed`].
-///
-/// Returns 0 for [`CableSpeed::Usb20`] and [`CableSpeed::Reserved`].
+/// Headline single-lane Gbps; 0 for [`CableSpeed::Usb20`] and [`CableSpeed::Reserved`].
 pub fn cable_speed_max_gbps(s: CableSpeed) -> u32 {
     match s {
         CableSpeed::Usb20 => 0,
@@ -319,8 +291,7 @@ pub fn cable_current_label(c: CableCurrent) -> &'static str {
     }
 }
 
-/// Headline aggregate (Devices6 `cable.speed_mbps`) of a cable speed in Mbps; `None` for a reserved
-/// encoding.
+/// Aggregate Mbps (Devices6 `cable.speed_mbps`); `None` for a reserved encoding.
 pub(crate) fn cable_speed_mbps(s: CableSpeed) -> Option<u32> {
     match s {
         CableSpeed::Usb20 => Some(480),
@@ -342,9 +313,7 @@ pub(crate) fn cable_current_ma(c: CableCurrent) -> Option<u32> {
     }
 }
 
-/// Numeric ampere figure for a [`CableCurrent`].
-///
-/// `0.0` means unknown: [`CableCurrent::Reserved`] carries no rating.
+/// Amperes of a [`CableCurrent`]; `0.0` for `Reserved` (unknown).
 pub fn cable_current_max_amps(c: CableCurrent) -> f64 {
     match c {
         CableCurrent::UsbDefault => 0.9,
@@ -366,11 +335,8 @@ fn ufp_from_bits(bits: u32) -> Option<ProductType> {
     }
 }
 
-/// What a decoded UFP product type means for a port partner (SOP).
-///
-/// The ID Header decoder shares one UFP table between SOP and SOP' and reads
-/// it the cable way. On SOP, type 3 is a power sink device (USB-PD R3.1 Table
-/// 6.30, the kernel's `IDH_PTYPE_PSD`) and type 4 is reserved.
+/// On SOP, UFP type 3 is a power sink (USB-PD R3.1 Table 6.30) and 4 is reserved; the shared
+/// decoder reads both the cable way.
 pub(crate) fn partner_ufp_type(t: ProductType) -> ProductType {
     match t {
         ProductType::PassiveCable => ProductType::Psd,
@@ -379,10 +345,7 @@ pub(crate) fn partner_ufp_type(t: ProductType) -> ProductType {
     }
 }
 
-/// DFP product type field (ID Header bits 25..23). The DFP table differs
-/// from the UFP one: 1 hub, 2 host, 3 power brick; 0 is "not a DFP" and
-/// 4..7 are reserved. Matches the kernel's `IDH_PTYPE_DFP_HUB` /
-/// `IDH_PTYPE_DFP_HOST` / `IDH_PTYPE_DFP_PB` in `include/linux/usb/pd_vdo.h`.
+/// DFP type (bits 25..23): 1 hub, 2 host, 3 power brick, others none (kernel `IDH_PTYPE_DFP_*`).
 fn dfp_from_bits(bits: u32) -> Option<ProductType> {
     match bits {
         1 => Some(ProductType::Hub),
@@ -392,9 +355,7 @@ fn dfp_from_bits(bits: u32) -> Option<ProductType> {
     }
 }
 
-/// Decode the ID Header VDO into typed fields.
-///
-/// See USB-PD R3.x § 6.4.4.2.1.
+/// Decode the ID Header VDO (USB-PD R3.x § 6.4.4.2.1).
 pub fn decode_id_header(vdo: u32) -> IdHeaderVdo {
     IdHeaderVdo {
         usb_comm_capable_as_host: (vdo >> 31) & 1 != 0,
@@ -406,20 +367,8 @@ pub fn decode_id_header(vdo: u32) -> IdHeaderVdo {
     }
 }
 
-/// Decode the *USB Highest Speed* field of a UFP VDO1.
-///
-/// `vdo1` is the fourth VDO of a Discover Identity response
-/// (`product_type_vdo1`) when the ID Header's `ufp_product_type` is
-/// [`ProductType::Hub`] or [`ProductType::Peripheral`] — callers gate on
-/// that; this function only decodes the bits.
-///
-/// Returns `None` when `vdo1` is zero or its UFP VDO version bits
-/// `[31:29]` are zero — PD 2.0 identities carry no UFP VDO, and the
-/// sysfs reader pads the missing slot with zero. Bits `[2:0]` map
-/// 0 → USB 2.0, 1 → Gen 1, 2 → Gen 2, 3 → USB4 Gen 3, 4 → USB4 Gen 4;
-/// other values are reserved → `None`.
-///
-/// See USB-PD R3.x § 6.4.4.3.1.4 (UFP VDO).
+/// USB Highest Speed of a hub or peripheral UFP VDO1 (USB-PD R3.x § 6.4.4.3.1.4); `None` for PD 2.0
+/// (version bits zero) or reserved values.
 pub fn decode_ufp_vdo_highest_speed(vdo1: u32) -> Option<CableSpeed> {
     if vdo1 == 0 || (vdo1 >> 29) & 0x7 == 0 {
         return None;
@@ -434,18 +383,11 @@ pub fn decode_ufp_vdo_highest_speed(vdo1: u32) -> Option<CableSpeed> {
     }
 }
 
-/// Mask of Cable VDO bits 8..7: SuperSpeed directionality in PD 2.0, SBU
-/// fields on PD 3.x active cables, reserved on PD 3.x passive cables.
+/// Directionality in PD 2.0, SBU fields on PD 3.x active, reserved on PD 3.x passive.
 const BITS_8_7: u32 = 0x0000_0180;
 
-/// Choose the Cable VDO bit layout.
-///
-/// - A known revision decides: major `<= 2` is [`CableVdoLayout::Pd2`],
-///   anything newer [`CableVdoLayout::Pd3`].
-/// - Without a revision, a passive cable that sets bits 8..7 is read as
-///   PD 2.0 (those bits are directionality there and reserved on a PD 3.x
-///   passive cable). Every other cable, including an active one (bits 8..7
-///   are its SBU fields), is read as PD 3.x.
+/// A known revision decides; without one a passive cable with bits 8..7 set is PD 2.0, everything
+/// else PD 3.x.
 pub fn cable_vdo_layout(vdo: u32, kind: CableKind, rev: Option<PdRevision>) -> CableVdoLayout {
     match rev {
         Some(r) if r.major <= 2 => CableVdoLayout::Pd2,
@@ -455,44 +397,19 @@ pub fn cable_vdo_layout(vdo: u32, kind: CableKind, rev: Option<PdRevision>) -> C
     }
 }
 
-/// `true` when the raw Cable VDO sets bits its layout defines as reserved —
-/// a soft trust signal that the e-marker either is buggy or reuses a
-/// counterfeit reference design.
-///
-/// Only PD 3.x passive cables qualify, and only bits 8..7: those are
-/// directionality on PD 2.0 cables and SBU fields on active cables. Bit 3
-/// is never a reserved-bits flag: it is the SOP'' controller field on
-/// active and PD 2.0 cables, and on a PD 3.x passive cable it is a
-/// classification contradiction ([`CableVdo::layout_contradiction`]), not
-/// a trust signal.
-///
-/// Callers pass the same `kind` and `rev` used with [`decode_cable_vdo`].
+/// Reserved bits 8..7 on a PD 3.x passive cable, a soft trust signal; pass the same `kind` and
+/// `rev` as to [`decode_cable_vdo`].
 pub fn cable_vdo_reserved_bits_set(vdo: u32, kind: CableKind, rev: Option<PdRevision>) -> bool {
     kind == CableKind::Passive
         && cable_vdo_layout(vdo, kind, rev) == CableVdoLayout::Pd3
         && vdo & BITS_8_7 != 0
 }
 
-/// Highest voltage USB Power Delivery ever delivers: the EPR fixed 48 V
-/// supply. A 50 V e-marker rating is insulation headroom, not a delivery
-/// voltage.
+/// EPR tops out at 48 V; a 50 V e-marker rating is insulation headroom.
 pub const MAX_PD_DELIVERY_VOLTS: u32 = 48;
 
-/// Rated cable power in watts.
-///
-/// This is the single place the cable power rule lives:
-///
-/// - A cable rated above 20 V reaches `min(max_vbus, MAX_PD_DELIVERY_VOLTS)`
-///   only with the EPR-capable bit set (a 50 V 5 A EPR cable: 240 W).
-///   Without the bit it cannot enter EPR, so the SPR ceiling of 20 V
-///   applies (the same cable: 100 W).
-/// - Unknown max VBUS (`None`) uses the SPR floor of 20 V.
-/// - An unknown current ([`CableCurrent::Reserved`]) gives 0 W (unknown).
-///
-/// **Inferred decision awaiting user confirmation (D-09).** Upstream
-/// WhatCable shows 240 W for any 50 V 5 A cable regardless of the EPR bit;
-/// this rule deviates from it. Change it here (and
-/// [`MAX_PD_DELIVERY_VOLTS`]) only.
+/// The single cable power rule: above 20 V needs the EPR bit, else 100 W (inferred, unlike
+/// WhatCable's 240 W); unknown VBUS counts 20 V, unknown current 0 W.
 pub fn cable_max_watts(
     max_vbus_volts: Option<u32>,
     epr_capable: bool,
@@ -505,25 +422,8 @@ pub fn cable_max_watts(
     (f64::from(volts) * cable_current_max_amps(current)).round() as u32
 }
 
-/// Decode a Cable VDO.
-///
-/// `kind` should come from the cable's ID Header product type and `rev`
-/// from the cable's `usb_power_delivery_revision` ([`PdRevision::parse`]).
-/// The layout is chosen first ([`cable_vdo_layout`]), then the fields:
-///
-/// | Field | PD 2.0 layout | PD 3.x layout |
-/// |---|---|---|
-/// | speed (bits 2..0) | 0..2; 3..7 reserved | 0..4; 5..7 reserved |
-/// | current (bits 6..5) | 0 default, 1 3 A, 2 5 A, 3 reserved | same |
-/// | VBUS through (bit 4) | read | active only (reserved on passive) |
-/// | max VBUS (bits 10..9) | none: 20 V with a known revision, else unknown | 0..2 20 V (1, 2 deprecated), 3 50 V |
-/// | EPR capable (bit 17) | ignored | read |
-///
-/// Total over every `u32`, kind and revision: reserved encodings become
-/// [`CableSpeed::Reserved`] / [`CableCurrent::Reserved`], never a panic.
-///
-/// See USB-PD R3.x § 6.4.4.3.1 (Passive Cable VDO), § 6.4.4.3.1.1 (Active
-/// Cable VDO), and the kernel's `include/linux/usb/pd_vdo.h` (PD 2.0 layout).
+/// Layout from [`cable_vdo_layout`]; total over every input, reserved encodings become `Reserved`.
+/// USB-PD R3.x § 6.4.4.3.1 and kernel `pd_vdo.h`.
 pub fn decode_cable_vdo(vdo: u32, kind: CableKind, rev: Option<PdRevision>) -> CableVdo {
     let layout = cable_vdo_layout(vdo, kind, rev);
     let is_active = kind == CableKind::Active;
@@ -570,11 +470,7 @@ pub fn decode_cable_vdo(vdo: u32, kind: CableKind, rev: Option<PdRevision>) -> C
     }
 }
 
-/// Decoded fields of a VPD (VCONN-Powered Device) VDO.
-///
-/// A VPD answers Discover Identity on SOP' like a cable e-marker does, but
-/// it is a device on the cable path (e.g. a charge-through dongle), not a
-/// cable: its 4th VDO is a VPD VDO, never a Cable VDO.
+/// VPD VDO fields: a VPD answers on SOP' like an e-marker, but its 4th VDO is never a Cable VDO.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct VpdVdo {
@@ -584,8 +480,7 @@ pub struct VpdVdo {
     pub fw_version: u8,
     /// VDO version (bits 23..21); only 0 is valid.
     pub vdo_version: u8,
-    /// Maximum VBUS voltage in volts, from bits 16..15: 0 gives 20, the
-    /// deprecated encodings 1 and 2 give 20, 3 gives 50.
+    /// Max VBUS from bits 16..15: 20 V, or 50 V for encoding 3.
     pub max_vbus_volts: u32,
     /// Charge-through current support (bit 14): 0 is 3 A, 1 is 5 A.
     pub charge_through_current: CableCurrent,
@@ -597,12 +492,8 @@ pub struct VpdVdo {
     pub charge_through: bool,
 }
 
-/// Decode a VPD VDO.
-///
-/// Derived from WhatCable `PD/USBPDVDO.swift` `decodeVPDVDO` (Darryl
-/// Morley); bit layout per USB-PD R3.2 Table 6.45 (bits 16..15, 14 and 0
-/// also in the kernel's `include/linux/usb/pd_vdo.h` "VPD VDO"). Total over
-/// every `u32`.
+/// Bit layout per USB-PD R3.2 Table 6.45, after WhatCable `decodeVPDVDO` (Darryl Morley); total
+/// over `u32`.
 pub fn decode_vpd_vdo(vdo: u32) -> VpdVdo {
     VpdVdo {
         hw_version: ((vdo >> 28) & 0xF) as u8,
@@ -623,14 +514,8 @@ pub fn decode_vpd_vdo(vdo: u32) -> VpdVdo {
 /// The Thunderbolt 3 SVID (kernel `USB_TYPEC_TBT_SID`).
 pub const TBT3_SVID: u16 = 0x8087;
 
-/// Data rate in Mbps over two lanes from a cable plug's TBT3 Discover Mode
-/// VDO: the `TBT_CABLE_SPEED` field, bits 18..16 (kernel
-/// `include/linux/usb/typec_tbt.h`). 3 (`TBT_CABLE_10_AND_20GBPS`) gives
-/// 40000; 1 (`TBT_CABLE_USB3_GEN1`) and 2 (`TBT_CABLE_USB3_PASSIVE`) give
-/// 20000; 0 and the reserved 4..7 give `None`. Only this field is decoded.
-///
-/// \[ASSUMED: the encodings name per-lane rates (3 = 20 Gb/s per lane, 1 and
-/// 2 = 10 Gb/s per lane); the header only names them.\] Total over `u32`.
+/// Two-lane Mbps from the TBT3 cable speed (bits 18..16): 3 is 40000, 1 and 2 are 20000, else
+/// `None`. The per-lane rates are assumed; the kernel only names the encodings.
 pub fn tbt3_cable_speed_mbps(vdo: u32) -> Option<u32> {
     match (vdo >> 16) & 0x7 {
         3 => Some(40_000),
@@ -639,34 +524,14 @@ pub fn tbt3_cable_speed_mbps(vdo: u32) -> Option<u32> {
     }
 }
 
-/// `true` when an Active Cable VDO2 (identity `product_type_vdo2`) says the
-/// cable carries two USB lanes: bit 3, "USB lanes supported" (kernel
-/// `include/linux/usb/pd_vdo.h` "Active Cable VDO 2", `ACAB2_LANES_ONE` 0,
-/// `ACAB2_LANES_TWO` 1). Only this bit is decoded. Total over `u32`.
+/// Active Cable VDO2 bit 3: the cable carries two USB lanes (kernel `pd_vdo.h`).
 pub fn active_cable_two_lanes(vdo2: u32) -> bool {
     vdo2 & (1 << 3) != 0
 }
 
-/// PD 3.x conformance warnings of a Cable VDO (LINK-04), in field order:
-/// latency, VDO version, termination, then the EPR claim. Call it only for
-/// the [`CableVdoLayout::Pd3`] layout; `kind` is the layout the e-marker
-/// claims (its ID Header product type).
-///
-/// Field positions per the kernel `include/linux/usb/pd_vdo.h` passive and
-/// active Cable VDO; validity rules ported from upstream WhatCable
-/// `PD/USBPDVDO.swift` `decodeCableVDO` (Darryl Morley, MIT):
-///
-/// | Field | Passive valid | Active valid |
-/// |---|---|---|
-/// | latency (bits 16..13) | 1..=8 | 1..=10 |
-/// | VDO version (bits 23..21) | 0 | 0, 2, 3 |
-/// | termination (bits 12..11) | 0, 1 | 2, 3 |
-///
-/// A passive cable with the EPR-capable bit 17 and a max VBUS encoding
-/// (bits 10..9) other than 3 (50 V) gives [`CableDecodeWarning::EprWith20vMax`];
-/// active cables are never flagged for it. Masked shifts only: total over
-/// `u32`. These never enter [`CableVdo::warnings`] (the Devices5
-/// `cable.decode_warning` source).
+/// PD 3.x conformance warnings by the e-marker's claimed `kind` (rules from WhatCable, MIT):
+/// latency, VDO version, termination, EPR with 20 V on passive; never part of
+/// [`CableVdo::warnings`].
 pub fn cable_conformance_warnings(vdo: u32, kind: CableKind) -> Vec<CableDecodeWarning> {
     let active = kind == CableKind::Active;
     let latency = ((vdo >> 13) & 0xF) as u8;
@@ -699,8 +564,7 @@ pub fn cable_conformance_warnings(vdo: u32, kind: CableKind) -> Vec<CableDecodeW
     w
 }
 
-/// The far-end plug of a PD 3.x Cable VDO, bits 19..18 (kernel `pd_vdo.h`
-/// `CABLE_CTYPE` 2, `CABLE_CAPTIVE` 3; spec table 4.39).
+/// Far-end plug of a PD 3.x Cable VDO, bits 19..18 (spec table 4.39).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub enum CablePlug {
@@ -708,8 +572,7 @@ pub enum CablePlug {
     TypeC,
     /// `11b`: captive cable.
     Captive,
-    /// `00b` / `01b`: reserved in PD 3.x (Type-A / Type-B in older
-    /// revisions).
+    /// `00b` / `01b`: reserved in PD 3.x (Type-A / Type-B before).
     Reserved,
 }
 
@@ -1226,8 +1089,7 @@ mod tests {
 
     #[test]
     fn cable_speed_ord_follows_declaration_order() {
-        // The Ord derive backs the cable-vs-device comparison; lock the
-        // ascending declaration order.
+        // The `Ord` derive backs the cable-vs-device comparison.
         assert!(CableSpeed::Usb20 < CableSpeed::Usb32Gen2);
         assert!(CableSpeed::Usb32Gen2 < CableSpeed::Usb4Gen4);
         assert!(CableSpeed::Usb32Gen1 < CableSpeed::Usb32Gen2);

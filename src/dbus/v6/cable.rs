@@ -1,16 +1,5 @@
-//! The Devices6 `cable` section (DBUS-V6-DESIGN-SPEC section 5, cable
-//! rows): what the cable's e-marker claims, read from the typed
-//! [`CableInfo`] (no property-string parsing).
-//!
-//! Every value here is the cable's own claim; `trust` says how far to
-//! believe it. Every enum goes through an explicit `match` to its section 4
-//! token (tables 4.9-4.11). `emarker_read` is `true` or absent, never
-//! `false`: UCSI may hide cable nodes, so "not visible" is not "missing".
-//! `epr_capable`, `plug_type` and `latency_max_ns` (LINK-04) come from the
-//! Cable VDO; `emarker_chip_vendor` (LINK-06) replaces `vendor` when the VID
-//! is an e-marker chip maker's. `vendor_source` (spec 4.38) says whether
-//! `vendor` came from the system `usb.ids` or the built-in table;
-//! `fingerprint_name` (LINK-08) is a name from the user's fingerprints file.
+//! The `cable` section: the e-marker's claims (`trust` says how far to believe them).
+//! `emarker_read` is `true` or absent, never `false`: UCSI may hide cable nodes.
 
 use super::identity::vendor_source_token;
 use super::{put, SectionMap};
@@ -20,14 +9,7 @@ use crate::summary::{cable_identity, BuildContext, DeviceSummary};
 use crate::usbids::VendorSource;
 use crate::vendor;
 
-/// Build the `cable` section of `s`: Type-C port entries with a cable
-/// attached.
-///
-/// Keys: `speed`, `speed_mbps`, `current`, `max_current_ma`,
-/// `max_power_mw`, `max_vbus_mv`, `epr_capable`, `plug_type`,
-/// `latency_max_ns`, `type`, `vendor` and `vendor_source` or
-/// `emarker_chip_vendor`, `fingerprint_name`, `vendor_id`, `product_id`,
-/// `emarker_read`, `vpd`.
+/// Build the `cable` section of `s`:
 pub(super) fn cable(
     s: &DeviceSummary,
     _ctx: &BuildContext<'_>,
@@ -35,8 +17,7 @@ pub(super) fn cable(
     let c: &CableInfo = s.cable.as_ref()?;
     let mut map = SectionMap::new();
 
-    // A VPD has no cable speed, current or power: the decoder leaves them
-    // unset, so these keys are absent for it.
+    // A VPD decodes no speed, current or power, so those keys are absent.
     if let Some(speed) = c.speed {
         put(&mut map, "speed", cable_speed_token(speed));
         if let Some(mbps) = cable_speed_mbps(speed) {
@@ -55,8 +36,7 @@ pub(super) fn cable(
     if let Some(volts) = c.max_vbus_volts {
         put(&mut map, "max_vbus_mv", volts.saturating_mul(1000));
     }
-    // Whenever a Cable VDO was decoded: the PD 2.0 layout has no EPR bit,
-    // so `false` there is the e-marker's real answer.
+    // PD 2.0 has no EPR bit, so `false` there is the real answer.
     if c.vdo_layout.is_some() {
         put(&mut map, "epr_capable", c.epr_capable);
     }
@@ -71,8 +51,7 @@ pub(super) fn cable(
     } else if c.is_passive {
         put(&mut map, "type", "passive");
     }
-    // An e-marker chip maker's VID names the silicon, not the cable brand
-    // (D-16): `emarker_chip_vendor` instead of `vendor`.
+    // A chip maker's VID names the silicon, not the brand.
     if let Some(chip) = c.emarker_chip_vendor {
         put(&mut map, "emarker_chip_vendor", chip);
     } else if c.vendor_id != 0 {
@@ -85,15 +64,13 @@ pub(super) fn cable(
             put(&mut map, "vendor_source", vendor_source_token(source));
         }
     }
-    // A name from the user's fingerprints file: never a trust signal and
-    // no vendor source of its own (D-23).
+    // From the user's fingerprints file: never a trust signal, no vendor source.
     if let Some(name) = c.fingerprint_name.as_deref().filter(|n| !n.is_empty()) {
         put(&mut map, "fingerprint_name", name.to_string());
     }
 
     if let Some(id) = cable_identity(s) {
-        // The e-marker's own declaration: zero is a declared answer here
-        // (it is what the `zero_vid` trust flag is about).
+        // Zero is a declared answer here (see the `zero_vid` flag).
         put(&mut map, "vendor_id", u32::from(id.vendor_id));
         put(&mut map, "product_id", u32::from(id.product_id));
         put(&mut map, "emarker_read", true);
@@ -266,8 +243,7 @@ mod tests {
 
     #[test]
     fn chip_maker_vid_publishes_the_chip_vendor_not_a_vendor() {
-        // VIA Labs is in the built-in table, but 0x2109 is VIA's e-marker
-        // silicon VID: the chip maker, never the cable brand.
+        // 0x2109 is VIA's e-marker silicon VID: the chip maker, never the brand.
         for (vid, chip) in [(0x315C_u32, "CPS"), (0x2109, "VIA")] {
             let s = with_cable("passive", Some(vec![PASSIVE_HDR | vid, 0, 0, 2 | (1 << 5)]));
             let (_, map) = cable(&s, &BuildContext::default()).unwrap();

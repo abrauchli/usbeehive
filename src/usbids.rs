@@ -1,16 +1,6 @@
-//! Vendor names from the system `usb.ids` database (LINK-07).
-//!
-//! [`parse`] reads the vendor lines of a `usb.ids` file; [`load`] reads one
-//! from disk with a size cap; [`usb_ids_path`] finds the system copy in the
-//! documented search order. [`NameDb`] is what the summary builders ask:
-//! the `usb.ids` name first, then the built-in [`crate::vendor`] table, with
-//! a [`VendorSource`] that says which one answered.
-//!
-//! The library default reads no name database: a
-//! [`DeviceManager`](crate::DeviceManager) loads one only when asked
-//! (`with_usb_ids`, `with_system_names`), so fixture snapshots never depend
-//! on the host. The parsed table lives in its manager; there is no
-//! process-global cache.
+//! Vendor names from the system `usb.ids`, ahead of the built-in [`crate::vendor`] table.
+//! The library reads no database unless a [`DeviceManager`](crate::DeviceManager) is asked, so
+//! fixture snapshots never depend on the host.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -20,20 +10,16 @@ use std::path::{Path, PathBuf};
 use crate::fingerprints::Fingerprints;
 use crate::vendor;
 
-/// The largest `usb.ids` file [`load`] reads (8 MiB; the real database is
-/// under 1 MiB). A bigger file is ignored: no names, never an error.
+/// 8 MiB (the real file is under 1 MiB); a bigger file is ignored, not an error.
 pub const MAX_USB_IDS_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The longest vendor name [`parse`] keeps, in characters. Longer lines are
-/// skipped as malformed.
+/// In characters; longer lines are skipped as malformed.
 pub const MAX_VENDOR_NAME_CHARS: usize = 128;
 
-/// Environment variable that names the `usb.ids` file explicitly. When set
-/// (non-empty) it is the only path considered.
+/// When set and non-empty, the only `usb.ids` path considered.
 pub const USB_IDS_ENV: &str = "USBEEHIVE_USB_IDS";
 
-/// Vendor names parsed from a `usb.ids` file, keyed by USB vendor ID.
-/// Product lines are not parsed.
+/// Vendor names by USB vendor ID; product lines are not parsed.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct UsbIds {
     vendors: BTreeMap<u16, String>,
@@ -93,10 +79,8 @@ pub fn parse(text: &str) -> UsbIds {
     UsbIds { vendors }
 }
 
-/// `true` when a name read from a file may be published: no control
-/// character (a NUL breaks a D-Bus string, ANSI and C1 controls reach
-/// terminals) and no bidirectional override or isolate (U+202A-U+202E,
-/// U+2066-U+2069). The data files are not trusted input.
+/// No control characters or bidi overrides (U+202A-U+202E, U+2066-U+2069): file names are
+/// untrusted, NUL breaks D-Bus and ANSI/C1 reach terminals.
 pub(crate) fn name_is_publishable(name: &str) -> bool {
     !name
         .chars()
@@ -117,19 +101,14 @@ fn vendor_line(line: &str) -> Option<(u16, &str)> {
     Some((u16::from_str_radix(hex, 16).ok()?, name))
 }
 
-/// Read and parse the `usb.ids` file at `path`.
-///
-/// `None` when the path is not a regular file (a FIFO or a device is never
-/// opened), is larger than [`MAX_USB_IDS_BYTES`], or cannot be read. Invalid
-/// UTF-8 is replaced, not refused.
+/// `None` for a non-regular file (a FIFO or device is never opened), one over [`MAX_USB_IDS_BYTES`]
+/// or unreadable; invalid UTF-8 is replaced.
 pub fn load(path: &Path) -> Option<UsbIds> {
     let text = read_capped(path, MAX_USB_IDS_BYTES)?;
     Some(parse(&text))
 }
 
-/// Read a regular file of at most `cap` bytes as lossy UTF-8. Checks the
-/// metadata before opening (so a FIFO never blocks the open) and bounds the
-/// read itself (the file may grow in between).
+/// Checks metadata before opening (a FIFO would block) and bounds the read (the file may grow).
 pub(crate) fn read_capped(path: &Path, cap: u64) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > cap {
@@ -147,21 +126,9 @@ pub(crate) fn read_capped(path: &Path, cap: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The system `usb.ids` to read, in this order (first existing file wins):
-///
-/// 1. `$USBEEHIVE_USB_IDS` when set and non-empty. It is then the only
-///    candidate: a missing file gives `None`, not a host fallback.
-/// 2. Each absolute `$XDG_DATA_DIRS` entry joined with `usb/usb.ids`
-///    (default `/usr/local/share/:/usr/share/` when unset or empty). A
-///    relative entry is ignored: it would resolve against the current
-///    directory.
-/// 3. `/usr/share/hwdata/usb.ids`.
-/// 4. `/usr/share/misc/usb.ids`.
-///
-/// `env` and `exists` are injected so the order is testable without
-/// touching the process environment; [`crate::DeviceManager`] passes
-/// `std::env::var` and `Path::is_file`. See [`usb_ids_candidates`] for every
-/// existing file in that order.
+/// First existing of `$USBEEHIVE_USB_IDS` (then the only candidate), absolute `$XDG_DATA_DIRS`
+/// entries + `usb/usb.ids`, `/usr/share/hwdata/usb.ids`, `/usr/share/misc/usb.ids`.
+/// `env` and `exists` are injected for tests.
 pub fn usb_ids_path(
     env: impl Fn(&str) -> Option<String>,
     exists: impl Fn(&Path) -> bool,
@@ -169,9 +136,8 @@ pub fn usb_ids_path(
     usb_ids_candidates(env, exists).into_iter().next()
 }
 
-/// Every existing `usb.ids` in the order of [`usb_ids_path`], so a loader
-/// can fall through to the next one when the first is oversized or
-/// unreadable. An explicit `$USBEEHIVE_USB_IDS` is the only candidate.
+/// Every existing candidate of [`usb_ids_path`], so a loader can fall through an oversized or
+/// unreadable one.
 pub fn usb_ids_candidates(
     env: impl Fn(&str) -> Option<String>,
     exists: impl Fn(&Path) -> bool,
@@ -194,8 +160,7 @@ pub fn usb_ids_candidates(
         .collect()
 }
 
-/// Where a vendor name came from (Devices6 `identity.vendor_source` /
-/// `cable.vendor_source`, spec table 4.38).
+/// Devices6 `vendor_source` (spec table 4.38).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VendorSource {
     /// The device's own iManufacturer string.
@@ -211,15 +176,14 @@ pub enum VendorSource {
 /// A vendor name and where it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VendorName {
-    /// The name, untrusted text.
+    /// Untrusted text.
     pub name: String,
     /// Its source.
     pub source: VendorSource,
 }
 
-/// The name databases a snapshot is built with: the system `usb.ids` and a
-/// user's cable fingerprints file ([`crate::fingerprints`]). Empty by
-/// default; the built-in vendor table is always available.
+/// Name databases for a snapshot (`usb.ids`, [`crate::fingerprints`]); the built-in vendor table is
+/// always available.
 #[derive(Debug, Clone, Default)]
 pub struct NameDb {
     usb_ids: Option<UsbIds>,
@@ -256,8 +220,7 @@ impl NameDb {
         self.fingerprints = fingerprints;
     }
 
-    /// The fingerprints name of a cable claiming `vid`, `pid` and `xid`
-    /// ([`Fingerprints::lookup`]); `None` without a fingerprints file.
+    /// The fingerprints name of a cable claiming `vid`, `pid` and `xid` ([`Fingerprints::lookup`]);
     pub fn cable_fingerprint(&self, vid: u16, pid: u16, xid: Option<u32>) -> Option<&str> {
         self.fingerprints.as_ref()?.lookup(vid, pid, xid)
     }
@@ -277,9 +240,8 @@ impl NameDb {
         self.usb_ids = usb_ids;
     }
 
-    /// The vendor name for `vid`: the `usb.ids` name unless it is a
-    /// placeholder ("Unknown", "... Vendor ID ..."), else the built-in
-    /// table, else `None`.
+    /// The `usb.ids` name unless it is a placeholder ("Unknown", "... Vendor ID ..."), else the
+    /// built-in table.
     pub fn vendor_name(&self, vid: u16) -> Option<VendorName> {
         if let Some(name) = self
             .usb_ids
@@ -325,8 +287,6 @@ mod tests {
 
     #[test]
     fn names_with_control_or_bidi_characters_are_skipped() {
-        // NUL (breaks a D-Bus string), tab, ESC, C1, DEL and the bidi
-        // overrides and isolates never reach a consumer (WR-03).
         for bad in [
             "Evil\0Corp",
             "Tab\tbed",
@@ -344,7 +304,6 @@ mod tests {
         // A skipped line does not claim the ID: a later clean one is used.
         let ids = parse("05ac  Bad\0Name\n05ac  Apple, Inc.\n");
         assert_eq!(ids.vendor(0x05AC), Some("Apple, Inc."));
-        // Non-ASCII letters are fine.
         assert_eq!(parse("05ac  Zürich\n").vendor(0x05AC), Some("Zürich"));
     }
 
@@ -415,7 +374,6 @@ mod tests {
             usb_ids_path(env_of(&[(USB_IDS_ENV, "/x")]), exists_of(&["/x"])),
             Some(PathBuf::from("/x"))
         );
-        // An explicit path that is missing never falls back to the host.
         assert_eq!(
             usb_ids_path(
                 env_of(&[(USB_IDS_ENV, "/x")]),
@@ -442,7 +400,6 @@ mod tests {
                 Some(PathBuf::from(all[i]))
             );
         }
-        // Empty variables count as unset.
         assert_eq!(
             usb_ids_path(
                 env_of(&[(USB_IDS_ENV, ""), ("XDG_DATA_DIRS", "")]),
@@ -463,7 +420,6 @@ mod tests {
             ),
             Some(PathBuf::from("/b/usb/usb.ids"))
         );
-        // Every existing file, in order: the loader can fall through.
         assert_eq!(
             usb_ids_candidates(
                 env_of(&[("XDG_DATA_DIRS", "/a:/b")]),
@@ -479,7 +435,6 @@ mod tests {
                 PathBuf::from("/usr/share/misc/usb.ids"),
             ]
         );
-        // An explicit path stays the only candidate.
         assert_eq!(
             usb_ids_candidates(
                 env_of(&[(USB_IDS_ENV, "/x")]),
