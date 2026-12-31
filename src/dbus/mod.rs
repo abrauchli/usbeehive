@@ -10,8 +10,7 @@
 //! - `org.usbeehive.Devices6` ([`Devices6Iface`], see [`v6`]): the current
 //!   interface. Typed-core entries `(ssssssa{sv})` with named sections, a
 //!   generic verdict envelope, `Generation`, `Features`, and the
-//!   `DevicesChanged` / `VerdictChanged` signals. Contract:
-//!   `.planning/specs/DBUS-V6-DESIGN-SPEC.md`.
+//!   `DevicesChanged` / `VerdictChanged` signals.
 //! - `org.usbeehive.Devices5` ([`DevicesIface`], documented below):
 //!   **deprecated** in favor of Devices6 and **frozen**. Its introspection
 //!   XML, its 54 property keys ([`DEVICES5_PROPERTY_KEYS`]) and its values
@@ -166,10 +165,7 @@
 //!
 //! A second additive family, on `UsbDevice` / `Hub` entries only. Same
 //! rules: every key is optional, **absence means "unknown / not applicable",
-//! never zero**, and adding keys does not bump the interface. The full
-//! client-facing contract — value formats, when-absent semantics, live
-//! examples and display labels — is
-//! `.planning/specs/DBUS-TRIM-CONSUMER-SPEC.md`.
+//! never zero**, and adding keys does not bump the interface.
 //!
 //! | Key | Value | Notes |
 //! |---|---|---|

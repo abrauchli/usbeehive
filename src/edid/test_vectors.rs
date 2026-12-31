@@ -1,12 +1,7 @@
-//! EDID test vectors (test-only).
-//!
-//! Hex vectors from WhatCable (`Tests/WhatCableCoreTests/EDIDInfoTests.swift`
-//! and `EDIDDisplayIDTimingDecoderTests.swift` at 96c118e2), MIT, Copyright
-//! (c) 2026 Darryl Morley; several are edid-decode's own MIT test data, as
-//! named on each. Vectors whose base block carried an ID serial or a 0xFF
-//! serial-string descriptor have both zeroed and the base checksum fixed
-//! (D-06). The Samsung fixture is
-//! this project's own capture (07-RESEARCH "Real-hardware sanity").
+//! Hex vectors from WhatCable (`Tests/WhatCableCoreTests/EDIDInfoTests.swift` and
+//! `EDIDDisplayIDTimingDecoderTests.swift` at 96c118e2), MIT, Copyright (c) 2026 Darryl Morley;
+//! several are edid-decode's own MIT test data, as named on each. ID serials and 0xFF serial
+//! strings are zeroed, checksums fixed. The Samsung fixture is this project's own capture.
 
 /// A real Samsung LS34A650U, serial bytes and 0xFF descriptor zeroed, checksums fixed (sha256
 /// `0ee70962...`).

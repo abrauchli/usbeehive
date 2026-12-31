@@ -81,9 +81,8 @@ pub enum DeviceClass {
     VideoCapture,
     /// USB-IF Printer (0x07).
     Printer,
-    /// iPhones (Apple VID + product) and Android handsets — detected via
-    /// product-string `android`, ADB/PTP+vendor-class interface signatures,
-    /// or a phone-VID allowlist paired with PTP / MTP-shaped functions.
+    /// iPhones (Apple VID + product) and Android handsets: product string `android`, ADB or
+    /// PTP+vendor-class interfaces, or an allowlisted phone VID with PTP/MTP functions.
     Phone,
     /// USB-IF Hub (0x09).
     Hub,

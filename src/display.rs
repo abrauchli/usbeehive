@@ -153,10 +153,8 @@ pub struct DisplayInfo {
 /// Every other type is internal, virtual or legacy TV output (spec table 4.36 minus eDP).
 const EXTERNAL_TYPES: [&str; 7] = ["DP", "HDMI-A", "HDMI-B", "DVI-D", "DVI-I", "VGA", "USB"];
 
-/// Split a `class/drm` directory name into (connector type, connector name)
-/// for an external connector: `card1-HDMI-A-1` gives `("HDMI-A",
-/// "HDMI-A-1")`. `None` for the card node (`card1`), render nodes,
-/// `version`, and every connector type outside the external allowlist.
+/// `card1-HDMI-A-1` gives `("HDMI-A", "HDMI-A-1")`; `None` for anything but an allowlisted external
+/// connector.
 pub fn split_connector_name(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("card")?;
     let (card, connector) = rest.split_once('-')?;

@@ -271,10 +271,9 @@ fn standard_timing(
     Some(decoded)
 }
 
-/// Default GTF curve first, then the secondary curve when its start
-/// frequency licenses it (upstream `gtfApplyingSecondary`), returning which
-/// curve was used. `None` when the licensed curve has no finite timing; the
-/// default curve is not substituted for it.
+/// Default GTF curve first, then the secondary one when its start frequency licenses it (upstream
+/// `gtfApplyingSecondary`). `None` if that curve has no finite timing, never the default in its
+/// place.
 fn gtf_applying_secondary(
     width: u32,
     height: u32,

@@ -1,60 +1,11 @@
-//! Capture a replayable sysfs fixture tree from a live system.
-//!
-//! [`Sysfs::capture_into`] copies the attributes and links the enumerators
-//! read from five trees (`bus/usb/devices`, `class/typec`,
-//! `class/usb_power_delivery`, `class/power_supply`,
-//! `bus/thunderbolt/devices`) into a destination directory. Two trees they
-//! read are left out on purpose:
-//!
-//! - `class/net`: interface names can embed a MAC address (D-20). A replay
-//!   has no network data and no `network` verdict.
-//! - `class/drm`: an EDID carries the monitor's serial number. A replay has
-//!   no display entries and no `display` verdict.
-//!
-//! Of `class/power_supply` the UCSI source supplies
-//! (`ucsi-source-psy-*`), system batteries and AC / USB supplies are read,
-//! so only they are copied, selected by `type` and `scope` like the
-//! battery reader. A `scope=Device` peripheral (the `hid-<MAC>-battery`
-//! of a Bluetooth keyboard or mouse) never is, and serial numbers are
-//! stripped from every supply. Replay the result with
-//! `usbeehive --sysfs-root <DIR>` or [`Sysfs::with_root`].
-//!
-//! # Layout
-//!
-//! Every device directory is mirrored at its **canonical** path relative to
-//! the sysfs root (`devices/pci0000:00/.../usb5/5-2`), and each class or bus
-//! entry is recreated as a symlink with the original link text. The readers
-//! resolve relative links such as `port -> ../5-0:1.0/usb5-port2` against
-//! the real directory, and UCSI power-supply matching canonicalizes a port
-//! path to find its `USBC000:00` controller, so a flat copy would not replay.
-//!
-//! # Privacy
-//!
-//! The walker is a whitelist: it copies files only at enumerated depths and
-//! never follows a symlink, so network addresses, SCSI VPD pages and HID
-//! descriptors never enter a capture. It drops USB `serial`, power-supply
-//! `serial_number` (and every `POWER_SUPPLY_SERIAL_NUMBER=` line of its
-//! `uevent`), and Thunderbolt `unique_id`, `key` and `boot_acl`. The USB BOS
-//! Container ID is a UUID unique to one physical unit, so it is zeroed in
-//! the copied `bos_descriptors`; the replay then lacks
-//! `usb_bos_container_id`, the way it shows a blank USB serial.
-//!
-//! Of a USB interface only four descriptor files are copied, because class
-//! drivers add their own: a printer's `ieee1284_id` holds its serial number.
-//! The `device_name` of a Thunderbolt host-to-host peer is the other
-//! computer's hostname, so it is dropped too, and the replay shows the peer
-//! under its generic name.
-//!
-//! # Write safety
-//!
-//! Every destination path is the destination joined with a relative path
-//! made only of normal components. Entries whose canonical path leaves the
-//! source root are skipped. Absolute link targets inside the source root
-//! are rewritten as relative links inside the destination; links that would
-//! resolve outside it are skipped, and so is relative link text with a `..`
-//! after a normal component, which the lexical check cannot follow through
-//! another recreated link. Files are created with `create_new`, so nothing
-//! pre-existing is overwritten or followed.
+//! Capture a sysfs fixture tree from a live system, replayable with `usbeehive --sysfs-root <DIR>`.
+//! Privacy: a whitelist copying only enumerated depths, never following symlinks. Left out or
+//! stripped: `class/net` (names can embed a MAC), `class/drm` (EDID holds the monitor serial),
+//! `scope=Device` peripheral batteries (`hid-<MAC>-battery`), USB and power-supply serials,
+//! Thunderbolt `unique_id`, `key`, `boot_acl` and peer `device_name` (a hostname), the BOS
+//! Container ID (zeroed), and class-driver files such as a printer's `ieee1284_id`.
+//! Directories keep their canonical paths and link text, since a flat copy would not replay.
+//! Nothing is written outside the destination, and `create_new` never overwrites or follows.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -120,24 +71,10 @@ const TREES: &[(&str, Kind)] = &[
 ];
 
 impl Sysfs {
-    /// Copy the sysfs attributes usbeehive reads from this root into `dest`,
-    /// as a tree that [`Sysfs::with_root`]`(dest)` enumerates the same way
-    /// (minus the stripped identifiers), except for USB network adapters and
-    /// displays: `class/net` is not copied (interface names can embed a MAC
-    /// address, D-20) and neither is `class/drm` (an EDID carries the
-    /// monitor's serial number), so a replayed capture has no `network` data,
-    /// no display entries and no verdict of either family.
-    ///
-    /// `dest` is created when missing. An existing non-empty `dest` (or a
-    /// non-directory) is refused with [`io::ErrorKind::AlreadyExists`]
-    /// before anything is written; a `dest` inside the source root is
-    /// refused with [`io::ErrorKind::InvalidInput`]. A missing source root
-    /// is [`io::ErrorKind::NotFound`]. Missing trees (no Type-C, no
-    /// Thunderbolt) are simply absent from the capture. Write failures are
-    /// returned as-is and leave a partial capture behind.
-    ///
-    /// All reads go through [`reader`]; see the [module docs](self) for the
-    /// layout, privacy and write-safety rules.
+    /// Copy what usbeehive reads into `dest`, as a tree [`Sysfs::with_root`] replays without
+    /// identifiers, network or display data (see the [module docs](self)). A non-empty or
+    /// non-directory `dest` is `AlreadyExists`, one inside the source root `InvalidInput`, a
+    /// missing source root `NotFound`. A write failure leaves a partial capture.
     pub fn capture_into(&self, dest: &Path) -> io::Result<CaptureReport> {
         let src = reader::canonicalize(self.root()).ok_or_else(|| {
             io::Error::new(
